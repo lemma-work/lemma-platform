@@ -35,6 +35,35 @@ class ScheduleSettings(BaseSettings):
             "retried forever."
         ),
     )
+    schedule_capacity_retry_limit: int = Field(
+        default=3,
+        ge=0,
+        description=(
+            "How many times a fire whose function never started for want of a "
+            "free worker is started again, with backoff. Such a failure is not "
+            "counted by the breaker. Zero turns the retry off. Env: "
+            "``SCHEDULE_CAPACITY_RETRY_LIMIT``."
+        ),
+    )
+    schedule_capacity_retry_base_seconds: float = Field(
+        default=60.0,
+        gt=0,
+        description=(
+            "Delay before the first capacity retry; each later one doubles it. "
+            "Env: ``SCHEDULE_CAPACITY_RETRY_BASE_SECONDS``."
+        ),
+    )
+    schedule_capacity_alert_after: int = Field(
+        default=5,
+        ge=1,
+        le=BREAKER_STREAK_SCAN_LIMIT,
+        description=(
+            "Report a schedule to the operator once this many of its newest "
+            "runs in a row failed for capacity: the breaker no longer pauses "
+            "it for that, so this is how a target that only ever overloads is "
+            "noticed. Env: ``SCHEDULE_CAPACITY_ALERT_AFTER``."
+        ),
+    )
     schedule_minimum_interval_minutes: int = Field(
         default=15,
         ge=1,

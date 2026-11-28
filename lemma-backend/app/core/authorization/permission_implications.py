@@ -25,19 +25,31 @@ IMPLIED_PERMISSIONS: dict[str, frozenset[str]] = {
     # row changing, and so passes the invoker ceiling when their software uses
     # it. Not transitive (`equivalent_permission_ids` reads one level), so
     # `channel.manage` names it as well.
+    # The same for `channel.post`: a member who writes in channels passes the
+    # ceiling of their software granted one group channel.
     Permissions.CHANNEL_WRITE: frozenset(
-        {Permissions.CHANNEL_READ, Permissions.CHANNEL_NOTIFY_SELF}
+        {
+            Permissions.CHANNEL_READ,
+            Permissions.CHANNEL_NOTIFY_SELF,
+            Permissions.CHANNEL_POST,
+        }
     ),
     Permissions.CHANNEL_MANAGE: frozenset(
         {
             Permissions.CHANNEL_WRITE,
             Permissions.CHANNEL_READ,
             Permissions.CHANNEL_NOTIFY_SELF,
+            Permissions.CHANNEL_POST,
         }
     ),
     # Writing to a contact is done looking at who they are and what they said.
     Permissions.CONTACT_MESSAGE: frozenset({Permissions.CONTACT_READ}),
     Permissions.MACHINE_MANAGE: frozenset({Permissions.MACHINE_USE}),
+    # Whoever may run every operation of a connector may run its read-only
+    # ones: a grant of `connector.use` keeps working wherever `connector.read`
+    # is asked, and every member holding `connector.use` passes the invoker
+    # ceiling of a workload granted `connector.read`.
+    Permissions.CONNECTOR_USE: frozenset({Permissions.CONNECTOR_READ}),
     # Executing a workload requires reading its definition (an agent's
     # instructions, a function's source) to run it at all, so execute-only
     # grants must satisfy read checks. Read does NOT imply execute.
@@ -70,6 +82,12 @@ def pod_principal_may_hold(permission_id: str) -> bool:
     who wrote to this pod did not write to the pods it is linked to -- and
     its channels carry what they said.
     """
-    if permission_id in (Permissions.CONTACT_READ, Permissions.CHANNEL_READ):
+    if permission_id in (
+        Permissions.CONTACT_READ,
+        Permissions.CHANNEL_READ,
+        # Runs calls on this pod's credentials, whatever its name says: a
+        # linked pod reads this pod's things, not through its accounts.
+        Permissions.CONNECTOR_READ,
+    ):
         return False
     return permission_id.endswith(".read") or permission_id == Permissions.AGENT_EXECUTE

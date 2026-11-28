@@ -62,6 +62,14 @@ runner = CliRunner()
             },
         ),
         (
+            "connector:github:read",
+            {
+                "resource_type": "connector",
+                "resource_name": "github",
+                "permission_ids": ["connector.read"],
+            },
+        ),
+        (
             "function:write_lesson:execute",
             {
                 "resource_type": "function",
@@ -136,7 +144,7 @@ def test_grant_presets_only_use_permissions_the_backend_accepts():
         },
         "folder": {"folder.read", "folder.write", "folder.delete", "folder.share"},
         "document": {"folder.read", "folder.write", "folder.delete", "folder.share"},
-        "connector": {"connector.use"},
+        "connector": {"connector.use", "connector.read"},
         "function": {
             "function.read",
             "function.execute",

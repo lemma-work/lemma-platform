@@ -244,3 +244,90 @@ def test_shell_refuses_without_a_terminal(runner) -> None:
 
     assert result.exit_code == 1
     assert "lemma machine exec me" in " ".join(result.stderr.split())
+
+
+@pytest.mark.parametrize(
+    ("words", "flag"),
+    [
+        (["--time-limit", "30", "ls"], "--time-limit"),
+        (["--time-limit=30", "ls"], "--time-limit"),
+        (["--cwd", "/tmp", "ls"], "--cwd"),
+        (["-e", "A=1", "ls"], "-e"),
+        (["--env=A=1", "ls"], "--env"),
+    ],
+)
+def test_exec_refuses_its_own_option_after_the_ref(
+    runner, patch_run, pod_state, words, flag
+) -> None:
+    machines = FakeMachines(FakeStream([], 0, "succeeded"))
+    _patch(patch_run, pod_state, machines)
+
+    result = runner.invoke(app, ["machine", "exec", "me", *words])
+
+    assert result.exit_code == 2
+    message = " ".join(result.stderr.split())
+    assert flag in message
+    assert "options go before the ref" in message
+    assert machines.calls == []
+
+
+def test_exec_passes_anything_after_a_double_dash_through(
+    runner, patch_run, pod_state
+) -> None:
+    machines = FakeMachines(FakeStream([], 0, "succeeded"))
+    _patch(patch_run, pod_state, machines)
+
+    result = runner.invoke(app, ["machine", "exec", "me", "--", "--time-limit", "30"])
+
+    assert result.exit_code == 0, result.stderr
+    assert machines.calls[0][1] == ("me", "--time-limit 30")
+
+
+def test_exec_asks_for_a_git_credential_by_connector_and_repositories(
+    runner, patch_run, pod_state
+) -> None:
+    machines = FakeMachines(FakeStream([], 0, "succeeded"))
+    _patch(patch_run, pod_state, machines)
+
+    result = runner.invoke(
+        app,
+        [
+            "machine",
+            "exec",
+            "--git-credentials",
+            "github:write",
+            "--repo",
+            "acme/api",
+            "--repo",
+            "acme/web",
+            "pod:builder",
+            "git push",
+        ],
+    )
+
+    assert result.exit_code == 0, result.stderr
+    asked = machines.calls[0][2]["git_credentials"]
+    assert (asked.connector, asked.access, list(asked.repositories)) == (
+        "github",
+        "write",
+        ["acme/api", "acme/web"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("spec", "repos", "problem"),
+    [
+        ("github:admin", None, "--git-credentials"),
+        (":read", None, "--git-credentials"),
+        (None, ["acme/api"], "--repo"),
+    ],
+)
+def test_a_git_credential_it_cannot_read_is_a_usage_error(spec, repos, problem) -> None:
+    with pytest.raises(typer.BadParameter) as refused:
+        machine._git_credentials(spec, repos)
+
+    assert refused.value.param_hint == problem
+
+
+def test_no_git_credential_asks_for_none() -> None:
+    assert machine._git_credentials(None, None) is None

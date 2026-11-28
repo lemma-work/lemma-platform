@@ -75,7 +75,14 @@ operation can present as two different callers — see below.
 auth configs. `pod.connector.manage` (POD_EDITOR, POD_ADMIN) declares pod
 connectors. `connector.use` on a pod connector runs it — POD_USER and above by
 default, and what you grant an agent or function. A POD_VIEWER runs nothing.
-See `authorization-model.md` §8.
+`connector.read` (grant verb `read`) runs only the operations that change
+nothing upstream: OpenAPI `GET`/`HEAD`/`OPTIONS` operations, MCP tools that
+declare `readOnlyHint`, SQL queries, and `<connector>_http_request` with a safe
+method. Everything else — writes, and any operation nothing labels — needs
+`connector.use`, and a workload holding only `connector.read` is shown only the
+operations it could run. Either grant also lets a workload read that
+connector's declaration (`GET /pods/{pod}/connectors/{slug}`) without
+`pod.read`. See `authorization-model.md` §8.
 
 **Delegated identity.** When a function or agent runs, it acts as the user who
 invoked it (`pod-model.md` → delegated identity). A PER_MEMBER connector
@@ -204,6 +211,10 @@ lemma connectors pod-add support-inbox workspace-gmail --mode SHARED \
   --shared-account <pod-account-id>
 # ...or, when the owner may also manage pod connectors, both in one step:
 lemma connectors pod-share-as <pod-account-id> support-inbox
+
+# Move a connector to another installation of the same connector; its slug
+# and every grant on it stay. Refused while a schedule listens through it.
+lemma connectors pod-update github --installation github-ops
 ```
 
 `--required` asks every member to connect their own account. `pod-coverage
@@ -502,7 +513,12 @@ pod.connectors.execute("gmail", "GMAIL_SEND_EMAIL", {
   is reachable by path.
 - A file **result** lands in the pod when it is large, or wherever
   `output_path` in the payload says, and comes back as
-  `{"type": "pod_file", "pod_path": ...}`.
+  `{"type": "pod_file", "pod_path": ...}`. A repository archive is
+  `repos_download_tarball_archive` (or `_zipball_`) with `output_path`.
+- `<connector>_http_request` follows no redirect by default: a `3xx` comes back
+  as `{"status", "location", "headers"}`. Pass `"follow_redirects": true` to
+  follow it; every hop is checked, and the credential is dropped when a hop
+  leaves the API's own host.
 - Native Gmail installs have `send_message` / `create_draft`, which take `to`,
   `subject`, `text` and `attachments` and build the MIME themselves.
 

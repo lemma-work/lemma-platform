@@ -35,6 +35,26 @@ workload's `permissions.grants`:
 }
 ```
 
+### Telling people something from a function or agent
+
+`channel.write` (writing to anybody, starting groups) is never grantable to a
+workload. Two narrower grants are:
+
+| Grant | What it lets the workload do | Call |
+|---|---|---|
+| `{"resource_type": "pod", "resource_name": "/", "permission_ids": ["channel.notify_self"]}` | Write a line in the **own channel of the person it runs as**, and nobody else's. | `pod.channels.notify_me(text)` (`POST /pods/{pod}/members/me/notices`) |
+| `{"resource_type": "channel", "resource_name": "<group channel id>", "permission_ids": ["channel.post"]}` | Post in **that one group channel**. A person's own channel or a contact's cannot be granted. | `pod.channels.post(channel_id, text)` (`POST /pods/{pod}/channels/{id}/messages`) |
+
+Both follow the intersection rule: the person it runs as must be able to do the
+same (members hold both through `channel.write`; a viewer holds neither) and,
+for `channel.post`, see the channel. The line is said by the agent — a named
+agent by itself, a function by the pod's agent — on that person's behalf, never
+as them. Both share one budget of 20 lines a minute per person per pod (429 with
+`Retry-After` past it). A **person-less run** (a function serving a contact or
+an anonymous form) has nobody to tell or speak for and may do neither. A
+channel grant is named by the channel's id, so a bundle carrying one only
+applies in the pod that channel lives in.
+
 ## §2 Delegated identity + the intersection rule
 
 When a function or agent runs, it acts **as the user who invoked it** — not a service
@@ -162,6 +182,7 @@ friendly verbs, or raw permission ids when you need one the presets don't cover.
 | `doc:/contracts/msa.pdf:read` | `document` → `folder.read` | one specific file |
 | `/reports:read,share` | `folder` → `folder.read`, `folder.share` | read files and make public links to them |
 | `connector:gmail:use` | `connector` → `connector.use` | one of the pod's connectors, by slug (see below) |
+| `connector:github:read` | `connector` → `connector.read` | only that connector's read-only operations (§8) |
 | `function:score_ticket:execute` | `function` → `function.execute` | expose a function as a tool (§6) |
 | `agent:researcher:execute` | `agent` → `agent.execute` | dispatch another agent (§7) |
 | `workflow:intake:execute` | `workflow` → `workflow.execute` | start a workflow |
@@ -278,6 +299,7 @@ Who may do what:
 | `org.installation.manage` | ORG_OWNER, ORG_EDITOR | installing, changing, disabling installations |
 | `pod.connector.manage` | POD_EDITOR, POD_ADMIN | declaring pod connectors, choosing a SHARED one's account among accounts already shared, removing a pod account |
 | `connector.use` | POD_USER+ (POD-visible connector); grantable to agents, functions, roles, members | running operations through a pod connector |
+| `connector.read` | whoever holds `connector.use` (implied); grantable like it | running only operations labelled `read` (safe HTTP methods, read-only MCP tools, SQL); an unlabelled operation needs `connector.use` |
 | `connector_account.use` | the owner; POD_USER+ when POD-visible; grantees when RESTRICTED | the account half of a SHARED call |
 | `connector_account.share` | **the account's owner only** — no role, never conferrable | widening a pod account's visibility |
 

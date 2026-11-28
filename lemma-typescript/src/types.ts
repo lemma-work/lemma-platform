@@ -102,6 +102,25 @@ export interface RunFunctionOptions {
    * always gets the revision the pod has signed off on.
    */
   revision?: string;
+  /**
+   * How long the request may stay open, in ms. For `runs.create` it defaults
+   * to `FUNCTION_SYNC_RUN_TIMEOUT_MS`, long enough for an API function to start
+   * and finish; `runs.start` answers at once and uses the client's own timeout.
+   */
+  timeoutMs?: number;
+}
+
+/** Options for `functions.runs.wait`. */
+export interface WaitFunctionRunOptions {
+  /** Give up after this many ms; the run itself goes on. Default: no limit. */
+  timeoutMs?: number;
+  /** Longest gap between reads of the run (default 5000). The first read
+   *  comes sooner and the gap doubles up to this. */
+  maxPollIntervalMs?: number;
+  /** Stops waiting (with an `AbortError`) when aborted. */
+  signal?: AbortSignal;
+  /** Called with every read of the run, finished or not. */
+  onRun?: (run: FunctionRunResponse) => void;
 }
 
 /** Form field values submitted to a workflow form node. */

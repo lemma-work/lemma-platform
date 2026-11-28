@@ -11,7 +11,9 @@ from uuid import UUID
 
 from sandbox_runtime.tasks import create_background_task, create_inherited_task
 
+from .run_scratch import remove_run_scratch, run_scratch_root
 from .runtime_models import (
+    WORKER_FRAME_LIMIT_BYTES,
     FunctionSchemaSet,
     WorkerReady,
     WorkerRequest,
@@ -141,6 +143,7 @@ class RevisionWorker:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 start_new_session=True,
+                limit=WORKER_FRAME_LIMIT_BYTES,
             )
             assert process.stderr is not None
             stderr_task = create_background_task(cls._discard_stderr(process.stderr))
@@ -186,10 +189,17 @@ class RevisionWorker:
         assert self._process.stdout is not None
         self._process.stdin.write(request.model_dump_json().encode() + b"\n")
         await self._process.stdin.drain()
-        line = await asyncio.wait_for(
-            self._process.stdout.readline(),
-            timeout=remaining,
-        )
+        try:
+            line = await asyncio.wait_for(
+                self._process.stdout.readline(),
+                timeout=remaining,
+            )
+        except ValueError as exc:
+            # ``readline`` past the limit. The worker keeps its lines under it,
+            # so this is a worker that broke the protocol; it is discarded.
+            raise WorkerProtocolError(
+                f"revision worker reply exceeded {WORKER_FRAME_LIMIT_BYTES} bytes"
+            ) from exc
         if not line:
             raise WorkerProtocolError("revision worker exited without a response")
         return WorkerResponse.model_validate_json(line)
@@ -250,6 +260,10 @@ class RevisionWorkerPool:
         self._workers: set[RevisionWorker] = set()
         self._bootstrap_task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
+
+    @property
+    def root(self) -> Path:
+        return self._root
 
     async def acquire(self, *, deadline_at: datetime) -> RevisionWorker:
         bootstrap: asyncio.Task[None] | None = None
@@ -376,6 +390,16 @@ class RevisionWorkerRegistry:
         self._pool_leases: dict[tuple[UUID, str], int] = {}
         self._active: dict[UUID, tuple[RevisionWorkerPool, RevisionWorker]] = {}
         self._lock = asyncio.Lock()
+        self._scratch_root = run_scratch_root()
+
+    def artifact_roots(self) -> frozenset[Path]:
+        """Every revision a pool may still start a worker from.
+
+        The artifact cache must not evict these: an idle pool starts its next
+        worker from the same directory.
+        """
+
+        return frozenset(pool.root.resolve() for pool in tuple(self._pools.values()))
 
     async def execute(
         self,
@@ -424,6 +448,10 @@ class RevisionWorkerRegistry:
                     await pool.release(worker)
                 else:
                     await pool.discard(worker)
+                    # A worker killed mid-run never removed its run directory.
+                    await asyncio.to_thread(
+                        remove_run_scratch, run_id, root=self._scratch_root
+                    )
             await self._release_pool_lease(key)
 
     async def inspect_schemas(

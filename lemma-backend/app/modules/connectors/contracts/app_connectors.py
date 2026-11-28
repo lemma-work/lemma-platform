@@ -25,6 +25,7 @@ from app.modules.connectors.domain.app_installation import (
     pick_installation,
     requested_owner,
 )
+from app.modules.connectors.domain.operation_access import ConnectorAccess
 from app.modules.connectors.domain.pod_connector import PodConnectorMode
 from app.modules.connectors.domain.pod_connector_errors import (
     AppConnectorUnsupportedError,
@@ -106,16 +107,20 @@ async def resolve_pod_connector_or_app(
     pod_id: UUID,
     slug: str,
     pod_account_id: UUID | None = None,
+    access: ConnectorAccess = "write",
 ) -> PodConnectorAccount | PodConnectorApp:
     """``resolve_pod_connector``, or the App for an APP connector.
 
     For a caller that can act as the App (a schedule): ``connector.use`` on the
-    connector is asked either way; an APP connector asks nothing more.
+    connector is asked either way -- ``connector.read`` with ``access="read"``,
+    for a caller that then keeps to reading; an APP connector asks nothing more.
     """
     resolver = _resolver(uow)
     connector = await resolver.connector(pod_id, slug)
     return _present_any(
-        await resolver.resolve_any(ctx, connector, pod_account_id=pod_account_id)
+        await resolver.resolve_any(
+            ctx, connector, pod_account_id=pod_account_id, access=access
+        )
     )
 
 

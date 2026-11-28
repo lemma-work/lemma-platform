@@ -47,6 +47,7 @@ from app.modules.connectors.domain.auth_config import (
     AuthConfigStatus,
 )
 from app.modules.connectors.domain.errors import ConnectorAccessDeniedError
+from app.modules.connectors.domain.operation_access import ConnectorAccess
 from app.modules.connectors.domain.pod_connector import (
     SLUG_PATTERN,
     PodAccountEntity,
@@ -153,14 +154,17 @@ class PodConnectorResolver:
         pod_connector: PodConnectorEntity,
         *,
         pod_account_id: UUID | None = None,
+        access: ConnectorAccess = "write",
     ) -> ResolvedPodConnector:
         """The account ``pod_connector`` runs as for ``ctx``, authorized.
 
         ``pod_account_id`` pins one of the acting person's own accounts on a
         PER_MEMBER connector -- what a binding they are making will keep.
+        ``access="read"`` asks only ``connector.read``: for a use that cannot
+        write, which the caller then holds to that.
         """
         resolved = await self.resolve_any(
-            ctx, pod_connector, pod_account_id=pod_account_id
+            ctx, pod_connector, pod_account_id=pod_account_id, access=access
         )
         if isinstance(resolved, ResolvedAppConnector):
             raise AppConnectorUnsupportedError(slug=pod_connector.slug)
@@ -172,10 +176,11 @@ class PodConnectorResolver:
         pod_connector: PodConnectorEntity,
         *,
         pod_account_id: UUID | None = None,
+        access: ConnectorAccess = "write",
     ) -> ResolvedPodConnector | ResolvedAppConnector:
         """``resolve``, or the App for an APP connector: operations, schedules."""
         auth_config = await self._installation(pod_connector)
-        await self.require_use(ctx, pod_connector, auth_config)
+        await self.require_access(ctx, pod_connector, access, auth_config)
         return await self.picker.pick_any(
             pod_connector,
             auth_config,
@@ -401,6 +406,26 @@ class PodConnectorResolver:
         return account
 
     # -- the checks -----------------------------------------------------------
+
+    async def require_access(
+        self,
+        ctx: Context,
+        pod_connector: PodConnectorEntity,
+        access: ConnectorAccess,
+        auth_config: AuthConfigEntity | None = None,
+    ) -> None:
+        """``connector.read`` for a read (``connector.use`` implies it), and
+        ``connector.use`` for anything else. Refused, it is ``connector.use``
+        the error names: the grant a card offers, whatever was asked."""
+        ref = ResourceRef.connector(pod_connector.pod_id, pod_connector.id)
+        # `connector.use` first: what most callers hold, and what the next
+        # question about this call (`held_access`) asks, from the cache.
+        if access == "read" and (
+            await ctx.can(Permissions.CONNECTOR_USE, ref)
+            or await ctx.can(Permissions.CONNECTOR_READ, ref)
+        ):
+            return
+        await self.require_use(ctx, pod_connector, auth_config)
 
     async def require_use(
         self,

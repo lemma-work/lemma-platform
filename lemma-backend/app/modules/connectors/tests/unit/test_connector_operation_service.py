@@ -481,7 +481,11 @@ def _resolver(account: SimpleNamespace) -> SimpleNamespace:
     return SimpleNamespace(
         connector=AsyncMock(return_value=SimpleNamespace()),
         pod_connectors=SimpleNamespace(
-            get_by_slug=AsyncMock(return_value=SimpleNamespace(slug="connector"))
+            get_by_slug=AsyncMock(
+                return_value=SimpleNamespace(
+                    slug="connector", pod_id=uuid4(), id=uuid4()
+                )
+            )
         ),
         resolve_any=AsyncMock(
             return_value=SimpleNamespace(auth_config=auth_config, account=account)
@@ -490,7 +494,10 @@ def _resolver(account: SimpleNamespace) -> SimpleNamespace:
 
 
 async def _execute(service, *, operation_name: str, payload: dict):
-    ctx = SimpleNamespace(delegating_user_id=None, user_id=uuid4())
+    # Holds `connector.use`: which operations it may run is not the question.
+    ctx = SimpleNamespace(
+        delegating_user_id=None, user_id=uuid4(), can=AsyncMock(return_value=True)
+    )
     resolved = await service.resolve_pod_connector_execution(
         ctx,
         pod_id=uuid4(),
@@ -890,7 +897,7 @@ async def test_a_marked_account_whose_grant_is_confirmed_gone_asks_for_a_reconne
     pod_id = uuid4()
     resolver = _resolver(account)
     resolver.pod_connectors.get_by_slug = AsyncMock(
-        return_value=SimpleNamespace(slug="bigquery", pod_id=pod_id)
+        return_value=SimpleNamespace(slug="bigquery", pod_id=pod_id, id=uuid4())
     )
     resolver.resolve_any.return_value.pod_account = SimpleNamespace(
         owner_user_id=account.user_id
@@ -925,6 +932,7 @@ async def test_a_marked_account_whose_grant_is_confirmed_gone_asks_for_a_reconne
         actor=Person(user_id=account.user_id),
         delegating_user_id=None,
         user_id=account.user_id,
+        can=AsyncMock(return_value=True),
     )
 
     with pytest.raises(ReauthRequiredError) as raised:

@@ -16,12 +16,16 @@ from datetime import datetime, timezone
 from typing import Any, Literal, Optional
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.modules.connectors.domain.connector import (
     AuthProvider,
     ConnectorKind,
     kind_to_provider,
+)
+from app.modules.connectors.domain.operation_access import (
+    OperationAccess,
+    with_access_label,
 )
 
 
@@ -52,6 +56,13 @@ class _OperationFields(BaseModel):
         default=None,
         description="JSON schema describing the operation output",
     )
+    access: OperationAccess = Field(
+        default="unknown",
+        description=(
+            "Whether the operation only reads (``connector.read`` runs it) or "
+            "may write; derived from the descriptor when not given."
+        ),
+    )
 
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
@@ -81,6 +92,13 @@ class ConnectorOperationEntity(_OperationFields):
         """Deprecated alias derived from :attr:`kind`."""
         return kind_to_provider(self.kind)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _label_access(cls, data: object) -> object:
+        # A stored row carries its label; a new one (the catalog import) is
+        # labelled from what it does, so no writer has to remember to.
+        return with_access_label(data)
+
 
 class InstallOperationEntity(_OperationFields):
     """An operation discovered for one install, owned by one organization."""
@@ -91,6 +109,11 @@ class InstallOperationEntity(_OperationFields):
     execution: dict[str, Any] = Field(
         ..., description="Execution descriptor; always present for discovered ops"
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _label_access(cls, data: object) -> object:
+        return with_access_label(data)
 
 
 class ResolvedOperation(BaseModel):
@@ -104,6 +127,9 @@ class ResolvedOperation(BaseModel):
     output_schema: Optional[dict[str, Any]] = None
     execution: Optional[dict[str, Any]] = None
     source: Literal["catalog", "install"] = "catalog"
+    #: The stored label; the raw passthrough's is decided per call
+    #: (``operation_access.call_access``).
+    access: OperationAccess = "unknown"
 
     @property
     def execution_name(self) -> str:
@@ -118,6 +144,7 @@ class ResolvedOperation(BaseModel):
             output_schema=entity.output_schema,
             execution=entity.execution,
             source="catalog",
+            access=entity.access,
         )
 
     @classmethod
@@ -129,4 +156,5 @@ class ResolvedOperation(BaseModel):
             output_schema=entity.output_schema,
             execution=entity.execution,
             source="install",
+            access=entity.access,
         )

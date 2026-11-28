@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LemmaClient } from "../client.js";
+import { FunctionRunFailedError } from "../http.js";
 import {
   functionRunPollDelay,
   isTerminalFunctionStatus,
@@ -76,6 +77,9 @@ export function useFunctionSession({
   // The id of a run already held in its final state, which nothing needs to
   // fetch again.
   const finishedRunIdRef = useRef<string | null>(null);
+  // The id of a run `start` is waiting on itself; the effects leave it alone
+  // rather than read it a second time.
+  const waitingRunIdRef = useRef<string | null>(null);
 
   useEffect(() => { onRunRef.current = onRun; }, [onRun]);
   useEffect(() => { onErrorRef.current = onError; }, [onError]);
@@ -155,35 +159,60 @@ export function useFunctionSession({
     const scopedClient = resolvePodClient(client, resolvePodId(client, podId));
     const name = resolveFunctionName(functionName, options.functionName);
 
-    const created = await scopedClient.functions.runs.create(name, {
+    // Queued, not run inside this request: a run longer than the client's
+    // request timeout used to be dropped by the browser while it went on.
+    const created = await scopedClient.functions.runs.start(name, {
       input: options.input,
       revision: options.revision,
     });
 
-    const nextStatus = normalizeRunStatus(created.status);
-    // An API function answers with its finished run. Reading it back, here and
-    // again from each effect below, only added round trips before the caller
-    // saw a result it already had.
-    const finished = isTerminalFunctionStatus(nextStatus);
-    if (finished) {
-      finishedRunIdRef.current = created.id;
+    const observe = (next: FunctionRun) => {
+      const nextStatus = normalizeRunStatus(next.status);
+      if (isTerminalFunctionStatus(nextStatus)) {
+        finishedRunIdRef.current = next.id;
+      }
+      setRun(next);
+      setStatus(nextStatus);
+      onRunRef.current?.(next);
+    };
+
+    if (options.connect === false || isTerminalFunctionStatus(created.status)) {
+      setRunIdState(created.id);
+      observe(created);
+      return created;
     }
-    setRun(created);
+
+    waitingRunIdRef.current = created.id;
     setRunIdState(created.id);
-    setStatus(nextStatus);
-    onRunRef.current?.(created);
-
-    if (options.connect !== false && !finished) {
-      await refresh(created.id);
+    observe(created);
+    setIsPolling(true);
+    try {
+      return await scopedClient.functions.runs.wait(name, created.id, {
+        maxPollIntervalMs: pollIntervalMs,
+        onRun: observe,
+      });
+    } catch (waitError) {
+      // A failed run is still the run the caller asked for, as it was when
+      // this answered with the run itself.
+      if (waitError instanceof FunctionRunFailedError) {
+        return waitError.run as FunctionRun;
+      }
+      const normalized = normalizeError(waitError, "Failed while waiting for function run.");
+      setError(normalized);
+      onErrorRef.current?.(waitError);
+      throw waitError;
+    } finally {
+      if (waitingRunIdRef.current === created.id) {
+        waitingRunIdRef.current = null;
+      }
+      setIsPolling(false);
     }
-
-    return created;
-  }, [client, functionName, podId, refresh]);
+  }, [client, functionName, podId, pollIntervalMs]);
 
   useEffect(() => {
     // With polling on, the poll's first look is this fetch; doing both read
     // the same run twice at once.
-    if (!runId || autoPoll || finishedRunIdRef.current === runId) {
+    if (!runId || autoPoll || finishedRunIdRef.current === runId || waitingRunIdRef.current === runId) {
       return;
     }
 
@@ -205,7 +234,7 @@ export function useFunctionSession({
   }, [autoPoll, refresh, runId]);
 
   useEffect(() => {
-    if (!autoPoll || !runId || finishedRunIdRef.current === runId) {
+    if (!autoPoll || !runId || finishedRunIdRef.current === runId || waitingRunIdRef.current === runId) {
       return;
     }
 

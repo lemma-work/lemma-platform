@@ -93,12 +93,24 @@ class PodConnectorCreateRequest(BaseModel):
 
 class PodConnectorUpdateRequest(StrictPatch):
     """Fields left out are unchanged; `shared_pod_account_id: null` clears it.
-    Its slug and installation are fixed: a different one is a different
-    connector, which apps, agents and bundles already address."""
 
-    fixed_fields = frozenset({"slug", "auth_config_id", "connector_id"})
+    Its slug and connector are fixed: a different one is a different
+    connector, which apps, agents and bundles already address. Its
+    installation can move to another installation of the same connector in
+    the pod's organization (`auth_config_id`), keeping every grant on it; a
+    shared account from the old installation is let go, and the move is
+    refused while a schedule listens for events through the connector."""
+
+    fixed_fields = frozenset({"slug", "connector_id"})
     fixed_remedy = "remove the connector and add it again"
 
+    auth_config_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Another installation of the same connector, in the pod's "
+            "organization, for this connector to run through."
+        ),
+    )
     mode: PodConnectorMode | None = None
     shared_pod_account_id: UUID | None = None
     required: bool | None = None

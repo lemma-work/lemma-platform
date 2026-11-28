@@ -538,6 +538,7 @@ class ConnectorOperationService:
             operation_name=operation.name,
             input_schema=getattr(operation, "input_schema", None),
             output_schema=getattr(operation, "output_schema", None),
+            operation_access=getattr(operation, "access", "unknown"),
             third_party_credentials=credentials,
             payload=payload or {},
             account_id=account.id,

@@ -142,6 +142,36 @@ async def test_minting_presents_the_jwt_and_returns_the_token(app_key):
     assert captured[0].headers["Authorization"].startswith("Bearer ey")
 
 
+async def test_a_scoped_mint_names_its_repositories_and_permissions(app_key):
+    """A token for a process on a machine reaches only what it was asked for:
+    the repositories named, at the permission named, and nothing the App
+    holds beyond that. Sent as the body GitHub narrows a token by."""
+    import json
+
+    captured: list[httpx.Request] = []
+    async with _minting_client(captured) as client:
+        minted = await github_app.scoped_installation_token(
+            "158040062",
+            repositories=("api", "web"),
+            permissions={"contents": "read"},
+            client=client,
+        )
+
+    assert minted.token == "ghs_installation_token"
+    assert json.loads(captured[0].content) == {
+        "repositories": ["api", "web"],
+        "permissions": {"contents": "read"},
+    }
+
+
+async def test_an_unscoped_mint_sends_no_body(app_key):
+    captured: list[httpx.Request] = []
+    async with _minting_client(captured) as client:
+        await github_app._mint("158040062", client=client)
+
+    assert captured[0].content == b""
+
+
 async def test_a_refused_mint_says_so_rather_than_returning_nothing(app_key):
     """The commonest cause is an App uninstalled since the id was stored, so
     the caller needs to distinguish it from a token it can use."""

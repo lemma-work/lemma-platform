@@ -23,26 +23,37 @@ class ImportPlanResponse:
     """
     Attributes:
         format_version (int):
+        bundle_key (None | str | Unset): What this bundle is installed as (its pod.json name as a slug); null when it
+            has no name, and the install is not recorded.
         bundle_name (None | str | Unset):
         connectors (list[ConnectorPlan] | Unset): The bundle's pod connectors, each with the importing org's
             installations of its catalog connector, whether one can be created, and (SHARED) your own accounts you could
             share. NEEDS_INSTALLATION and CONFLICT block the apply until resolved; NEEDS_ACCOUNT imports, waiting for an
             account.
         has_destructive_steps (bool | Unset):  Default: False.
+        not_updated (list[str] | Unset): KIND:name of every part the plan keeps exactly as the pod has it: already here,
+            and not this bundle's to rewrite.
         outcome (ImportPlanOutcome | None | Unset): What the bundle's pod owned (`pod.json -> outcome`) and whether the
             import sets it on this pod, which it does only when the pod owns nothing yet. Null when the bundle's pod owned
             nothing, when its block is invalid (said in `warnings`), or for a template import, whose start sets it.
         steps (list[PlanStepResponse] | Unset):
+        upgrade (bool | Unset): The pod already has this bundle installed. Functions and agents it made that nobody has
+            changed since are planned UPDATE (code included), and parts the new version dropped are planned DELETE; a
+            dropped table is deleted only when applied with confirm_destructive=true, and otherwise kept and detached.
+            Default: False.
         variables (list[VariableSpecResponse] | Unset):
         warnings (list[str] | Unset):
     """
 
     format_version: int
+    bundle_key: None | str | Unset = UNSET
     bundle_name: None | str | Unset = UNSET
     connectors: list[ConnectorPlan] | Unset = UNSET
     has_destructive_steps: bool | Unset = False
+    not_updated: list[str] | Unset = UNSET
     outcome: ImportPlanOutcome | None | Unset = UNSET
     steps: list[PlanStepResponse] | Unset = UNSET
+    upgrade: bool | Unset = False
     variables: list[VariableSpecResponse] | Unset = UNSET
     warnings: list[str] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -51,6 +62,12 @@ class ImportPlanResponse:
         from ..models.import_plan_outcome import ImportPlanOutcome
 
         format_version = self.format_version
+
+        bundle_key: None | str | Unset
+        if isinstance(self.bundle_key, Unset):
+            bundle_key = UNSET
+        else:
+            bundle_key = self.bundle_key
 
         bundle_name: None | str | Unset
         if isinstance(self.bundle_name, Unset):
@@ -67,6 +84,10 @@ class ImportPlanResponse:
 
         has_destructive_steps = self.has_destructive_steps
 
+        not_updated: list[str] | Unset = UNSET
+        if not isinstance(self.not_updated, Unset):
+            not_updated = self.not_updated
+
         outcome: dict[str, Any] | None | Unset
         if isinstance(self.outcome, Unset):
             outcome = UNSET
@@ -81,6 +102,8 @@ class ImportPlanResponse:
             for steps_item_data in self.steps:
                 steps_item = steps_item_data.to_dict()
                 steps.append(steps_item)
+
+        upgrade = self.upgrade
 
         variables: list[dict[str, Any]] | Unset = UNSET
         if not isinstance(self.variables, Unset):
@@ -100,16 +123,22 @@ class ImportPlanResponse:
                 "format_version": format_version,
             }
         )
+        if bundle_key is not UNSET:
+            field_dict["bundle_key"] = bundle_key
         if bundle_name is not UNSET:
             field_dict["bundle_name"] = bundle_name
         if connectors is not UNSET:
             field_dict["connectors"] = connectors
         if has_destructive_steps is not UNSET:
             field_dict["has_destructive_steps"] = has_destructive_steps
+        if not_updated is not UNSET:
+            field_dict["not_updated"] = not_updated
         if outcome is not UNSET:
             field_dict["outcome"] = outcome
         if steps is not UNSET:
             field_dict["steps"] = steps
+        if upgrade is not UNSET:
+            field_dict["upgrade"] = upgrade
         if variables is not UNSET:
             field_dict["variables"] = variables
         if warnings is not UNSET:
@@ -126,6 +155,15 @@ class ImportPlanResponse:
 
         d = dict(src_dict)
         format_version = d.pop("format_version")
+
+        def _parse_bundle_key(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        bundle_key = _parse_bundle_key(d.pop("bundle_key", UNSET))
 
         def _parse_bundle_name(data: object) -> None | str | Unset:
             if data is None:
@@ -146,6 +184,8 @@ class ImportPlanResponse:
                 connectors.append(connectors_item)
 
         has_destructive_steps = d.pop("has_destructive_steps", UNSET)
+
+        not_updated = cast(list[str], d.pop("not_updated", UNSET))
 
         def _parse_outcome(data: object) -> ImportPlanOutcome | None | Unset:
             if data is None:
@@ -173,6 +213,8 @@ class ImportPlanResponse:
 
                 steps.append(steps_item)
 
+        upgrade = d.pop("upgrade", UNSET)
+
         _variables = d.pop("variables", UNSET)
         variables: list[VariableSpecResponse] | Unset = UNSET
         if _variables is not UNSET:
@@ -186,11 +228,14 @@ class ImportPlanResponse:
 
         import_plan_response = cls(
             format_version=format_version,
+            bundle_key=bundle_key,
             bundle_name=bundle_name,
             connectors=connectors,
             has_destructive_steps=has_destructive_steps,
+            not_updated=not_updated,
             outcome=outcome,
             steps=steps,
+            upgrade=upgrade,
             variables=variables,
             warnings=warnings,
         )

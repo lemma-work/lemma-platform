@@ -20,6 +20,10 @@ export type UpdateFunctionRequest = {
     code?: (string | null);
     config?: (JsonObject | null);
     description?: (string | null);
+    /**
+     * The revision_hash this edit was made against. When given and the function's live revision is different -- someone else saved in the meantime -- the update is refused with 409 and nothing changes. Omit to save unconditionally.
+     */
+    expected_revision_hash?: (string | null);
     icon_url?: (string | null);
     /**
      * Optional resource grants to REPLACE on this function, in the same request. Equivalent to calling the permissions-replace endpoint right after this call — grants are keyed by resource_name. Omit the key to leave existing grants alone; an empty grant list revokes them.

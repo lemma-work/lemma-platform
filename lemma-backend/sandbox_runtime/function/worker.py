@@ -3,20 +3,29 @@ from __future__ import annotations
 import asyncio
 import argparse
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import inspect
 import io
 import os
 from pathlib import Path
+import shutil
+import signal
 import sys
+import tempfile
+import threading
 import traceback
-from types import ModuleType
+from types import FrameType, ModuleType
 from typing import Any, Iterator
 
 from lemma_sdk import FunctionContext
 from lemma_sdk.runtime import FunctionInvocationBinding, function_invocation_scope
+from pydantic_core import to_json
 
+from .run_scratch import make_run_scratch, run_scratch_root
 from .runtime_models import (
+    MAX_OUTPUT_BYTES,
+    WORKER_FRAME_LIMIT_BYTES,
     FunctionArtifactManifest,
     FunctionSchemaSet,
     RuntimeFailure,
@@ -29,6 +38,93 @@ from .types import JsonObject
 
 _MAX_LOG_BYTES = 4 * 1024 * 1024
 _MISSING_ENV = object()
+#: Fixed at start: during a run ``TMPDIR`` points into that run's directory.
+_SCRATCH_ROOT = run_scratch_root()
+#: How long before the hard deadline a run is cancelled, so it can still answer
+#: with what it logged. At most this many seconds, and at most a tenth of the
+#: time the run had, so a short run is not cancelled at its start.
+_SOFT_CANCEL_SECONDS = float(os.environ.get("LEMMA_FUNCTION_SOFT_CANCEL_SECONDS", "5"))
+_SOFT_CANCEL_FRACTION = 0.1
+_DEADLINE_MESSAGE = (
+    "function was stopped at its deadline; partial output is in its logs"
+)
+
+
+class FunctionResultTooLarge(ValueError):
+    """The function returned more than a run may carry back."""
+
+
+def _soft_deadline(deadline_at: datetime | None) -> datetime | None:
+    if deadline_at is None:
+        return None
+    remaining = (deadline_at - datetime.now(timezone.utc)).total_seconds()
+    lead = min(_SOFT_CANCEL_SECONDS, max(0.0, remaining) * _SOFT_CANCEL_FRACTION)
+    return deadline_at - timedelta(seconds=lead)
+
+
+def _seconds_until(moment: datetime) -> float:
+    return (moment - datetime.now(timezone.utc)).total_seconds()
+
+
+@contextmanager
+def _sync_deadline(moment: datetime | None) -> Iterator[None]:
+    """Interrupt synchronous user code at ``moment`` with ``TimeoutError``.
+
+    Synchronous code blocks the event loop, so a task cancel would never be
+    seen; a signal is delivered between bytecodes and interrupts a sleep. Only
+    the main thread receives signals, which is where the worker runs code.
+    """
+
+    if moment is None or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def _raise(_signum: int, _frame: FrameType | None) -> None:
+        raise TimeoutError(_DEADLINE_MESSAGE)
+
+    remaining = _seconds_until(moment)
+    if remaining <= 0:
+        raise TimeoutError(_DEADLINE_MESSAGE)
+    previous = signal.signal(signal.SIGALRM, _raise)
+    signal.setitimer(signal.ITIMER_REAL, remaining)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+async def _call_with_deadline(
+    function: Any, context: FunctionContext, data: Any, moment: datetime | None
+) -> Any:
+    """Run the entrypoint, cancelling it at ``moment``.
+
+    A coroutine is cancelled (it sees ``CancelledError``); synchronous code is
+    interrupted by a signal. Either way the run fails as timed out, with the
+    output it produced so far, before the hard deadline kills the worker.
+    """
+
+    if inspect.iscoroutinefunction(function):
+        return await _await_with_deadline(function(context, data), moment)
+    with _sync_deadline(moment):
+        result = function(context, data)
+    if inspect.isawaitable(result):
+        return await _await_with_deadline(result, moment)
+    return result
+
+
+async def _await_with_deadline(awaitable: Any, moment: datetime | None) -> Any:
+    if moment is None:
+        return await awaitable
+    loop = asyncio.get_running_loop()
+    timeout = asyncio.timeout_at(loop.time() + _seconds_until(moment))
+    try:
+        async with timeout:
+            return await awaitable
+    except TimeoutError:
+        if timeout.expired():
+            raise TimeoutError(_DEADLINE_MESSAGE) from None
+        raise
 
 
 class _BoundedTextBuffer(io.TextIOBase):
@@ -81,7 +177,9 @@ class LoadedRevision:
 
 
 @contextmanager
-def _invocation_environment(request: WorkerRequest) -> Iterator[None]:
+def _invocation_environment(
+    request: WorkerRequest, *, scratch: Path | None = None
+) -> Iterator[None]:
     """Expose the legacy function environment for one isolated worker request.
 
     Revision workers execute one request at a time. Temporarily setting these
@@ -106,18 +204,30 @@ def _invocation_environment(request: WorkerRequest) -> Iterator[None]:
         ),
         "LEMMA_USER_EMAIL": identity.user_email,
         "LEMMA_USER_NAME": identity.user_name,
+        "LEMMA_FUNCTION_DEADLINE": (
+            request.deadline_at.isoformat() if request.deadline_at else None
+        ),
     }
+    if scratch is not None:
+        for name in ("TMPDIR", "TEMP", "TMP"):
+            values[name] = str(scratch)
     previous: dict[str, str | object] = {
         key: os.environ.get(key, _MISSING_ENV) for key in values
     }
+    previous_tempdir = tempfile.tempdir
     for key, value in values.items():
         if value is None:
             os.environ.pop(key, None)
         else:
             os.environ[key] = value
+    if scratch is not None:
+        # ``tempfile`` caches its directory on first use, so the variable alone
+        # would not move a process that had already asked.
+        tempfile.tempdir = str(scratch)
     try:
         yield
     finally:
+        tempfile.tempdir = previous_tempdir
         for key, value in previous.items():
             if value is _MISSING_ENV:
                 os.environ.pop(key, None)
@@ -147,6 +257,8 @@ def _load_module(root: Path, source_path: str, revision_key: str) -> ModuleType:
 async def execute_loaded(
     request: WorkerRequest,
     revision: LoadedRevision,
+    *,
+    scratch: Path | None = None,
 ) -> JsonObject:
     root = Path(request.artifact_root).resolve()
     if root != revision.root or request.manifest != revision.manifest:
@@ -159,11 +271,19 @@ async def execute_loaded(
         organization_id=identity.organization_id,
         run_id=request.run_id,
     )
-    with _invocation_environment(request), function_invocation_scope(binding):
+    with (
+        _invocation_environment(request, scratch=scratch),
+        function_invocation_scope(binding),
+    ):
         config: Any = request.config
         if revision.config_model is not None and config is not None:
             config = revision.config_model(**config)
         data = revision.input_model(**request.input_data)
+        extra: dict[str, Any] = {}
+        # A function may vendor its own copy of the SDK, older than this
+        # runtime's; such a context has no deadline to be told.
+        if "deadline" in FunctionContext.model_fields:
+            extra["deadline"] = request.deadline_at
         context = FunctionContext(
             pod_id=identity.pod_id,
             function_id=str(identity.function_id),
@@ -172,17 +292,33 @@ async def execute_loaded(
             user_name=identity.user_name,
             contact_id=identity.contact_id,
             config=config,
+            **extra,
         )
-        result = revision.function(context, data)
-        if inspect.isawaitable(result):
-            result = await result
+        result = await _call_with_deadline(
+            revision.function,
+            context,
+            data,
+            _soft_deadline(request.deadline_at),
+        )
         if hasattr(result, "model_dump"):
             output = result.model_dump()
         elif isinstance(result, dict):
             output = result
         else:
             output = revision.output_model.model_validate(result).model_dump()
-        return revision.output_model(**output).model_dump()
+        output = revision.output_model(**output).model_dump()
+        _check_output_size(output)
+        return output
+
+
+def _check_output_size(output: JsonObject) -> None:
+    size = len(to_json(output))
+    if size > MAX_OUTPUT_BYTES:
+        raise FunctionResultTooLarge(
+            f"function result is {size} bytes; the limit is {MAX_OUTPUT_BYTES} "
+            "bytes. Write large results to a file or table and return a "
+            "reference to it."
+        )
 
 
 def _failure(exc: BaseException) -> RuntimeFailure:
@@ -199,9 +335,11 @@ async def _serve_request(
 ) -> WorkerResponse:
     stdout = _BoundedTextBuffer()
     stderr = _BoundedTextBuffer()
+    scratch: Path | None = None
     try:
+        scratch = make_run_scratch(request.run_id, root=_SCRATCH_ROOT)
         with redirect_stdout(stdout), redirect_stderr(stderr):
-            output = await execute_loaded(request, revision)
+            output = await execute_loaded(request, revision, scratch=scratch)
         return WorkerResponse(
             ok=True,
             output_data=output,
@@ -217,10 +355,37 @@ async def _serve_request(
             stderr=stderr.value(),
             output_truncated=stdout.truncated or stderr.truncated,
         )
+    finally:
+        if scratch is not None:
+            shutil.rmtree(scratch, ignore_errors=True)
 
 
-def _write_protocol(stream, model) -> None:
-    stream.write(model.model_dump_json().encode() + b"\n")
+def _frame(model: WorkerReady | WorkerResponse) -> bytes:
+    """One protocol line, kept under the reader's limit.
+
+    The result is capped on its own, but logs that escape badly in JSON can
+    still push a line past the limit; they are cut, not the result.
+    """
+
+    line = model.model_dump_json().encode()
+    while (
+        isinstance(model, WorkerResponse)
+        and len(line) >= WORKER_FRAME_LIMIT_BYTES
+        and (model.stdout or model.stderr)
+    ):
+        model = model.model_copy(
+            update={
+                "stdout": model.stdout[: len(model.stdout) // 2],
+                "stderr": model.stderr[: len(model.stderr) // 2],
+                "output_truncated": True,
+            }
+        )
+        line = model.model_dump_json().encode()
+    return line + b"\n"
+
+
+def _write_protocol(stream, model: WorkerReady | WorkerResponse) -> None:
+    stream.write(_frame(model))
     stream.flush()
 
 

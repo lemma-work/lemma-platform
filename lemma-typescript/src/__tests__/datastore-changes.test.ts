@@ -629,6 +629,32 @@ describe("watchDatastoreChanges", () => {
         }
     });
 
+    it("reconnects after a 4401 with the token the refresh returned", async () => {
+        // A token-mode client's getAccessToken keeps answering with the token
+        // it was built with; the reconnect must present the renewed one.
+        const auth = makeAuth();
+        const handle = watchDatastoreChanges(
+            "https://api.x.test",
+            auth,
+            "POD",
+            { onChange: vi.fn() },
+        );
+        await flush();
+        expect(FakeWebSocket.instances[0].url).toContain("TOKEN");
+
+        FakeWebSocket.instances[0].onclose?.({ code: 4401 });
+        await settle();
+
+        expect(FakeWebSocket.instances[1].url).toContain("TOKEN2");
+        // Only that once: a later reconnect asks the provider again.
+        FakeWebSocket.instances[1].receive({ type: "ready" });
+        FakeWebSocket.instances[1].onclose?.({ code: 1006 });
+        await settle();
+        await settle();
+        expect(auth.getAccessToken).toHaveBeenCalledTimes(2);
+        handle.close();
+    });
+
     it("allows another refresh once the socket has been ready again", async () => {
         const auth = makeAuth();
         const handle = watchDatastoreChanges(

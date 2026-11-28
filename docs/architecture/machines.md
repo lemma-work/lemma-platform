@@ -122,6 +122,21 @@ token (`services/machine_process_credentials.py`). On `me`, where nobody else
 runs anything, a person's process keeps their own token. Work that must not
 share with another run, or person, belongs on a machine of its own.
 
+A process started over the API can also ask for a GitHub credential for its
+`git` and `gh` (`git_credentials`: a pod connector, `read` or `write`, and the
+repositories). It is decided as the caller, by the same rule as the agents'
+git bridge (`connectors/contracts/git_credentials.py`): a person's account
+needs `connector.use`, since its token cannot be narrowed, and somebody
+else's shared account goes on a machine only if its owner allows use inside
+sandboxes; a connector acting as the organization's GitHub App mints a token
+narrowed to the named repositories, with `contents: read` (needing only
+`connector.read`) or `contents: write`. The token is written into a
+directory of that process's own under `/tmp`, which its environment names
+and which is removed when it ends; it is never in an environment variable
+and never stored. A service started again after a pause gets one decided
+and minted afresh. Co-tenants can read it while it lives, like everything
+else on the machine.
+
 ```mermaid
 flowchart TD
   C[A caller names a machine] --> K{Which machine?}

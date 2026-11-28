@@ -21,6 +21,9 @@ def _routers():
     from app.modules.pod_bundle.api.controllers.install_controller import (
         router as install_router,
     )
+    from app.modules.pod_bundle.api.controllers.installed_controller import (
+        router as installed_router,
+    )
     from app.modules.pod_bundle.api.controllers.publish_controller import (
         router as publish_router,
     )
@@ -37,6 +40,7 @@ def _routers():
         start_router,
         import_router,
         install_router,
+        installed_router,
         export_router,
         publish_router,
     ]

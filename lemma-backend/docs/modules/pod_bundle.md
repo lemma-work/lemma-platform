@@ -33,6 +33,13 @@ running job and ends a queued one in its own transaction. An item that goes
 dead (attempts, lease losses, the 30-minute cap) ends its job FAILED, or
 CANCELLED if it was cancelling, in the dead transaction.
 
+## Installed bundles
+
+| Table | Meaning |
+| --- | --- |
+| `pod_bundle_installs` | One row per bundle installed in a pod, keyed by the bundle's `pod.json` name as a slug (`lemma_pod_bundle.installs.bundle_key`), with its version, digest and installer. A table rather than the import job's snapshot, which is deleted with the job: upgrade and uninstall need to know what a bundle brought for as long as it is installed |
+| `pod_bundle_install_parts` | One row per part a bundle created (`created`) or found already there (`adopted`), with the part's content fingerprint when recorded. Upgrade removes a part the new version dropped, and uninstall removes a part, only when the bundle created it, its fingerprint is unchanged, and no other install records it. A table is deleted only on request; otherwise it is kept with its rows |
+
 ## Job state
 
 | Job | Typical states |

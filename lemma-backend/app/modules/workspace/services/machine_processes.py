@@ -17,6 +17,8 @@ Three kinds of process, by what ends them:
 - a **service** is exempt from both: not killed at run end, restarted when
   its machine resumes (``restart: on-resume``) with a freshly minted token,
   and kept to its own idle ceiling rather than the process lifetime cap.
+
+Any may carry a GitHub credential, gone when it ends (``machine_git_credentials``).
 """
 
 from __future__ import annotations
@@ -33,12 +35,17 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.config import settings
 from app.core.infrastructure.redis.client import get_redis
 from app.core.log.log import get_logger
+from app.modules.connectors.contracts.git_credentials import GitCredential
 from app.modules.workspace.config import workspace_settings
 from app.modules.workspace.domain.machine_errors import (
     MachineAccessDenied,
     MachineConflict,
 )
 from app.modules.workspace.process_output import has_stopped
+from app.modules.workspace.services.machine_git_credentials import (
+    place_git_credential,
+    restart_git_credential,
+)
 from app.modules.workspace.providers.runtime_client import WorkspaceRuntimeError
 from app.modules.workspace.services.machine_services import (
     MAX_SERVICES,
@@ -182,6 +189,8 @@ class StartProcess:
     #: What the process's token was minted for. Kept with a service, so a
     #: restart mints the same reach afresh.
     claims: TokenClaims | None = None
+    #: Written into a directory of the process's own; never kept.
+    git_credential: GitCredential | None = field(default=None, repr=False)
 
 
 class MachineProcesses:
@@ -249,9 +258,13 @@ class MachineProcesses:
                 )
             )
         )
+        # A GitHub credential's variables after the caller's: they asked for it.
+        shell_command, git_env = await place_git_credential(
+            self._client(), machine_id, str(operation_id), request
+        )
         environment = tuple(
             EnvironmentVariable(name=name, value=value)
-            for name, value in {**base_env, **request.env}.items()
+            for name, value in {**base_env, **request.env, **git_env}.items()
         )
         await self._client().start_process(
             WorkloadKind.WORKSPACE,
@@ -259,7 +272,7 @@ class MachineProcesses:
             operation_id=operation_id,
             deadline_at=now + lifetime,
             cwd=request.cwd,
-            shell_command=request.command,
+            shell_command=shell_command,
             environment=environment,
             tty=request.tty,
         )
@@ -515,10 +528,14 @@ class MachineProcesses:
         *,
         may_restart: Callable[[ServiceDefinition], Awaitable[bool]],
         mint: Callable[[TokenClaims], Awaitable[dict[str, str]]] = mint_env,
+        git: Callable[
+            [UUID, ServiceDefinition], Awaitable[GitCredential | None]
+        ] = restart_git_credential,
     ) -> list[ProcessRecord]:
         """Start again every service the last pause ended, under its own name,
         with a token minted afresh for the claims the first start used. A
-        service whose claims were never recorded starts with none.
+        service whose claims were never recorded starts with none. A GitHub
+        credential it asked for is decided and minted afresh too (``git``).
 
         ``may_restart`` decides again whether its starter may use the machine
         (``machine_service_starter``): a fresh token is a fresh grant. One
@@ -532,7 +549,7 @@ class MachineProcesses:
                 continue
             try:
                 record = await self._restart_one(
-                    machine_id, definition, may_restart, mint
+                    machine_id, definition, may_restart, mint, git
                 )
             except _RESTART_FAILURES as exc:
                 logger.warning(
@@ -553,6 +570,7 @@ class MachineProcesses:
         definition: ServiceDefinition,
         may_restart: Callable[[ServiceDefinition], Awaitable[bool]],
         mint: Callable[[TokenClaims], Awaitable[dict[str, str]]],
+        git: Callable[[UUID, ServiceDefinition], Awaitable[GitCredential | None]],
     ) -> ProcessRecord | None:
         if definition.process_id:
             await self._registry.drop(machine_id, [definition.process_id])
@@ -575,6 +593,7 @@ class MachineProcesses:
                 restart_on_resume=True,
                 started_by=definition.started_by,
                 claims=definition.claims,
+                git_credential=await git(machine_id, definition),
             ),
             base_env=base_env,
         )

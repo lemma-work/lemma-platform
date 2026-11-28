@@ -173,10 +173,12 @@ async def test_apply_idempotent_on_reapply(
         )
         assert final["status"] == "COMPLETED", final
 
-    # The second import found everything there and kept it — no duplication.
+    # The second import is an upgrade of the bundle the first installed: it
+    # rewrites the agent it made (nobody changed it) and keeps the table,
+    # which only gains what it lacks -- nothing is created twice.
     assert actions == [
         {"TABLE": "CREATE", "AGENT": "CREATE"},
-        {"TABLE": "SKIP", "AGENT": "SKIP"},
+        {"TABLE": "SKIP", "AGENT": "UPDATE"},
     ]
     tables = await authenticated_client.get(f"/pods/{pod_id}/datastore/tables")
     names = [t["name"] for t in tables.json()["items"]]

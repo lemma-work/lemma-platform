@@ -28,6 +28,13 @@ from app.modules.datastore.domain.record_entities import RecordEntity
 from app.modules.datastore.infrastructure.record_errors import (
     raise_record_write_error,
 )
+from app.modules.datastore.infrastructure.session import get_datastore_engine
+from app.modules.datastore.infrastructure.record_sequences import (
+    advance_serials,
+    ensure_sequences_table,
+    has_numbered_columns,
+    number_rows,
+)
 from app.modules.datastore.infrastructure.record_optimistic_lock import (
     apply_expected_updated_at,
     primary_key_scope,
@@ -67,26 +74,33 @@ async def create_logged(
     row and logs no change (``services/record_idempotency``)."""
     converted = convert_record(ctx.columns, dict(data), skip_auto=False)
     values = repo._serialize_record_values(ctx, converted, user_id)
-    columns = ", ".join(f'"{key}"' for key in values)
-    placeholders = ", ".join(f":{key}" for key in values)
     key = ctx.primary_key_column
-    conflict = (
-        f'ON CONFLICT ("{key}") DO NOTHING '
-        if existing_on_conflict and key in values
-        else ""
-    )
-    sql = (
-        f'INSERT INTO "{ctx.schema_name}"."{ctx.table_name}" '
-        f"({columns}) VALUES ({placeholders}) {conflict}RETURNING *"
-    )
+    numbered = has_numbered_columns(ctx)
     await changes.prepare()
+    if numbered:
+        await ensure_sequences_table(get_datastore_engine(), ctx.schema_name)
     try:
         async with repo.schema_manager.session_factory() as session:
             if (principal := ctx.row_principal(user_id)) is not None:
                 await repo.schema_manager.set_rls_context(session, principal)
             await changes.begin(session)
+            if numbered:
+                # In this transaction: an insert that fails hands its number back.
+                await number_rows(session, ctx, [values])
+            conflict = (
+                f'ON CONFLICT ("{key}") DO NOTHING '
+                if existing_on_conflict and key in values
+                else ""
+            )
+            columns = ", ".join(f'"{name}"' for name in values)
+            placeholders = ", ".join(f":{name}" for name in values)
+            sql = (
+                f'INSERT INTO "{ctx.schema_name}"."{ctx.table_name}" '
+                f"({columns}) VALUES ({placeholders}) {conflict}RETURNING *"
+            )
             statement, params = changes.wrap(sql, dict(values), op="I")
             row = (await session.execute(text(statement), params)).fetchone()
+            await advance_serials(session, ctx, [values])
             if row is None and conflict:
                 row = (
                     await session.execute(
@@ -232,27 +246,31 @@ async def bulk_write_logged(
     if not records:
         return 0
     prepared: list[RecordValues] = []
-    keys: set[str] = set()
     for record in records:
         converted = convert_record(ctx.columns, dict(record), skip_auto=False)
-        values = repo._serialize_record_values(ctx, converted, user_id)
-        prepared.append(values)
-        keys.update(values)
-    ordered = order_bulk_keys(ctx.primary_key_column, keys)
-    conflict = bulk_conflict_clause(ctx, ordered) if upsert else ""
-    statements = build_bulk_statements(ctx, ordered, prepared, conflict)
+        prepared.append(repo._serialize_record_values(ctx, converted, user_id))
+    numbered = has_numbered_columns(ctx)
+    # Built before the transaction when nothing in them waits on it; a table
+    # with numbered columns builds them once its rows are numbered, inside.
+    statements = None if numbered else _bulk_statements(ctx, prepared, upsert)
     await changes.prepare()
+    if numbered:
+        await ensure_sequences_table(get_datastore_engine(), ctx.schema_name)
     try:
         async with repo.schema_manager.session_factory() as session:
             if (principal := ctx.row_principal(user_id)) is not None:
                 await repo.schema_manager.set_rls_context(session, principal)
             await changes.begin(session)
+            if statements is None:
+                await number_rows(session, ctx, prepared)
+                statements = _bulk_statements(ctx, prepared, upsert)
             written = 0
             for sql, params in statements:
                 statement, bound = changes.wrap(
                     sql, params, op=None if upsert else "I", returning="count"
                 )
                 written += changes.count(await session.execute(text(statement), bound))
+            await advance_serials(session, ctx, prepared)
             await changes.wake_handoff(session)
             await session.commit()
     except DBAPIError as exc:
@@ -262,3 +280,22 @@ async def bulk_write_logged(
 
 
 __all__ = ["bulk_write_logged", "create_logged", "delete_logged", "update_logged"]
+
+
+def _bulk_statements(
+    ctx: TableContext, prepared: list[RecordValues], upsert: bool
+) -> list[tuple[str, dict[str, object]]]:
+    """The chunked statements for ``prepared``; an upsert never renumbers a row."""
+    keys: set[str] = set()
+    for values in prepared:
+        keys.update(values)
+    ordered = order_bulk_keys(ctx.primary_key_column, keys)
+    if not upsert:
+        return build_bulk_statements(ctx, ordered, prepared, "")
+    # A numbered column is fixed when its row is made: a row the upsert finds
+    # already there keeps its number, and the one drawn for it goes unused.
+    numbered = {column.name for column in ctx.columns if column.sequence is not None}
+    updated = [key for key in ordered if key not in numbered]
+    return build_bulk_statements(
+        ctx, ordered, prepared, bulk_conflict_clause(ctx, updated)
+    )

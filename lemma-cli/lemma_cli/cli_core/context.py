@@ -13,7 +13,14 @@ from lemma_sdk.errors import (
 )
 
 from .io import list_items, to_plain
-from .state import CliState, console, fail, humanize_error, update_config
+from .state import (
+    CliState,
+    console,
+    err_console,
+    fail,
+    humanize_error,
+    update_config,
+)
 
 if TYPE_CHECKING:
     from lemma_sdk import Lemma
@@ -338,31 +345,125 @@ def pod_lookup_error(pod_id: str, state: CliState, exc: Exception | None = None)
     )
 
 
-def org_for(client: Lemma, state: CliState, explicit: str | None = None) -> str:
-    """Resolve the organization, deriving it from the selected pod when needed.
+def _runtime(state: CliState) -> dict[str, Any]:
+    runtime = state.config.setdefault("_runtime", {})
+    if not isinstance(runtime, dict):
+        runtime = {}
+        state.config["_runtime"] = runtime
+    return runtime
 
-    Precedence: ``--org`` / runtime / ``LEMMA_ORG_ID`` / config default
-    (via :func:`selected_org`), else a ``pods.get`` on the selected pod. Lets a
-    folder that only pins ``LEMMA_POD_ID`` still run org-scoped commands. The
-    resolved org is cached into runtime so later ``selected_org`` calls see it.
+
+#: Where `org_for` notes that ``_runtime["org"]`` came from the pod, not from
+#: ``--org``: the two must stay apart, or the second call in one invocation
+#: would read the pod's own org as a flag the user typed.
+_ORG_FROM_POD = "org_from_pod"
+#: Per-invocation memo of pod selector -> organization id. ``_runtime`` is
+#: in-memory only (``save_config`` drops ``_`` keys), so this never outlives
+#: the command.
+_POD_ORGS = "pod_orgs"
+
+
+def pod_org_id(
+    client: Lemma, state: CliState, pod: str | None = None, *, strict: bool = True
+) -> str | None:
+    """The organization the selected pod belongs to, or None with no pod.
+
+    One ``pods.get`` per pod per invocation. ``strict=False`` answers None for
+    a pod that cannot be read rather than failing, for callers that have an
+    organization to fall back on: a stale default pod must not break a command
+    that never needed it.
     """
-    org = selected_org(state, explicit, required=False)
+    selector = selected_pod(state, pod, required=False)
+    if not selector or not hasattr(client, "pods"):
+        return None
+    memo = _runtime(state).setdefault(_POD_ORGS, {})
+    if selector in memo:
+        return memo[selector]
+    try:
+        try:
+            UUID(selector)
+            info = to_plain(client.pods.get(selector))
+        except ValueError:
+            info = resolve_pod(client, state, selector)
+    except LemmaAPIError as exc:
+        if not strict:
+            return None
+        fail(pod_lookup_error(selector, state, exc))
+    org = (
+        info.get("organization_id") or info.get("org_id")
+        if isinstance(info, dict)
+        else None
+    )
+    memo[selector] = str(org) if org else None
+    return memo[selector]
+
+
+def _same_org(client: Lemma, selector: str, org_id: str) -> bool:
+    """Whether an ``--org`` value (id, slug or name) names ``org_id``."""
+    try:
+        return str(UUID(selector)) == str(UUID(org_id))
+    except ValueError:
+        pass
+    try:
+        found = resolve_org(client, selector)
+    except LemmaAPIError:
+        return False
+    return str(found.get("id")) == str(org_id)
+
+
+def org_for(
+    client: Lemma,
+    state: CliState,
+    explicit: str | None = None,
+    *,
+    pod: str | None = None,
+) -> str:
+    """The organization a command acts in, taken from its pod when it has one.
+
+    Precedence: ``explicit`` or ``--org``; else the selected pod's own
+    organization; else ``LEMMA_ORG_ID`` or the stored default. A pod lives in
+    exactly one organization, so for anything addressed through a pod, its org
+    is the right answer -- a stored default org that differs is a leftover
+    from another project, not a choice. ``--org`` still wins, because it was
+    typed for this command, but a mismatch is said out loud: an installation
+    name or member looked up in the wrong org fails with a "not found" that
+    hides the real cause.
+
+    The answer is cached into ``_runtime`` so later ``selected_org`` calls in
+    the same invocation see it.
+    """
+    runtime = _runtime(state)
+    flag = explicit or (runtime.get("org") if not runtime.get(_ORG_FROM_POD) else None)
+    pod_org = pod_org_id(
+        client, state, pod, strict=not (flag or selected_org(state, required=False))
+    )
+    if flag:
+        if pod_org and not _same_org(client, str(flag), pod_org):
+            err_console.print(
+                f"[yellow]warning[/yellow] --org {flag} is not the organization of "
+                f"the selected pod ({pod_org}); using --org as given."
+            )
+        return str(flag)
+    if pod_org:
+        runtime["org"] = pod_org
+        runtime[_ORG_FROM_POD] = True
+        return pod_org
+    org = selected_org(state, required=False)
     if org:
         return org
-    pod = selected_pod(state, required=False)
-    if pod:
-        try:
-            info = client.pods.get(pod).to_dict()
-        except LemmaAPIError as exc:
-            fail(pod_lookup_error(pod, state, exc))
-        org = info.get("organization_id") or info.get("org_id")
-        if org:
-            runtime = state.config.setdefault("_runtime", {})
-            if isinstance(runtime, dict):
-                runtime["org"] = str(org)
-            return str(org)
     fail(
         "No organization selected. Pass --org, set LEMMA_ORG_ID, or target a pod "
         "whose org can be resolved."
     )
     raise AssertionError("unreachable")  # see resolve_org: RET503 only
+
+
+def org_client(client: Lemma, state: CliState, pod: str | None = None) -> Lemma:
+    """``client`` scoped to the organization :func:`org_for` picks.
+
+    For org-level lookups made on a pod's behalf -- an installation named for
+    ``pod-add`` lives in the pod's organization, not the stored default's.
+    """
+    if not hasattr(client, "for_org"):
+        return client
+    return client.for_org(org_for(client, state, pod=pod))

@@ -452,8 +452,9 @@ class TestRedirectsAreGuarded:
         client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         executor = OpenApiHttpExecutor(client)
         # Raw hands the redirect back rather than following it, so the other
-        # origin is never contacted -- one request, and no second hop.
-        await executor.execute(
+        # origin is never contacted -- one request, and no second hop -- and
+        # says where it pointed, where it used to answer `{}`.
+        result = await executor.execute(
             connector_id="c",
             operation_name="op",
             execution={"mode": "raw"},
@@ -462,6 +463,111 @@ class TestRedirectsAreGuarded:
             connection_config={"server_url": "http://api.tenant.test"},
         )
         assert hops == 1
+        assert result == {
+            "status": 302,
+            "location": "http://elsewhere.test/x",
+            "headers": {"location": "http://elsewhere.test/x"},
+        }
+
+    @pytest.mark.asyncio
+    async def test_raw_passthrough_hands_back_only_what_a_redirect_says(
+        self, monkeypatch
+    ):
+        from app.core.config import settings
+
+        monkeypatch.setattr(settings, "connector_allow_private_network_targets", True)
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                301,
+                headers={
+                    "location": "http://api.tenant.test/y",
+                    "set-cookie": "session=secret",
+                    "content-type": "text/html",
+                },
+                content=b"<a href=/y>moved</a>",
+            )
+
+        executor = OpenApiHttpExecutor(
+            httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        )
+        result = await executor.execute(
+            connector_id="c",
+            operation_name="op",
+            execution={"mode": "raw"},
+            payload={"method": "GET", "path": "/x"},
+            third_party_credentials={},
+            connection_config={"server_url": "http://api.tenant.test"},
+        )
+        assert result["status"] == 301
+        assert result["location"] == "http://api.tenant.test/y"
+        assert "set-cookie" not in result["headers"]
+        assert result["headers"]["content-type"] == "text/html"
+
+    @pytest.mark.asyncio
+    async def test_raw_passthrough_follows_a_redirect_when_asked(self, monkeypatch):
+        from app.core.config import settings
+
+        monkeypatch.setattr(settings, "connector_allow_private_network_targets", True)
+        seen: list[tuple[str, str | None]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append((str(request.url), request.headers.get("authorization")))
+            if request.url.host == "api.tenant.test":
+                return httpx.Response(
+                    302, headers={"location": "http://files.tenant.test/a.tgz"}
+                )
+            return httpx.Response(
+                200,
+                headers={"content-type": "application/json"},
+                json={"downloaded": True},
+            )
+
+        executor = OpenApiHttpExecutor(
+            httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        )
+        result = await executor.execute(
+            connector_id="c",
+            operation_name="op",
+            execution={"mode": "raw"},
+            payload={"method": "GET", "path": "/x", "follow_redirects": True},
+            third_party_credentials={"access_token": "tok"},
+            connection_config={"server_url": "http://api.tenant.test"},
+        )
+        assert result == {"downloaded": True}
+        # Followed through the guard: the credential stays on its own origin.
+        assert seen == [
+            ("http://api.tenant.test/x", "Bearer tok"),
+            ("http://files.tenant.test/a.tgz", None),
+        ]
+
+    @pytest.mark.asyncio
+    async def test_a_followed_raw_redirect_is_still_checked_per_hop(self, monkeypatch):
+        from app.core.config import settings
+
+        monkeypatch.setattr(settings, "connector_allow_private_network_targets", True)
+        seen: list[str] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(str(request.url))
+            return httpx.Response(
+                302, headers={"location": "http://169.254.169.254/latest/meta-data/"}
+            )
+
+        executor = OpenApiHttpExecutor(
+            httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        )
+        with pytest.raises(OpenApiHttpExecutionError) as caught:
+            await executor.execute(
+                connector_id="c",
+                operation_name="op",
+                execution={"mode": "raw"},
+                payload={"method": "GET", "path": "/x", "follow_redirects": True},
+                third_party_credentials={},
+                connection_config={"server_url": "http://api.tenant.test"},
+            )
+        assert caught.value.details.get("reason") == "link_local_address"
+        assert not any("169.254" in url for url in seen)
 
 
 # --- form-encoded bodies, response envelopes, path-parameter defaults --------

@@ -3,7 +3,7 @@
   "tolerance": 50,
   "entrypoints": {
     "app.app": {
-      "modules": 5098,
+      "modules": 5163,
       "rss_mib": null
     }
   }

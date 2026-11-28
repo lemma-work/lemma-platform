@@ -72,6 +72,13 @@ the code headers:
 poll it). Use `API` for quick request/response and `JOB` for anything that may exceed
 the request timeout.
 
+A caller that cannot hold a request open for the whole run (a browser, a slow API
+function) starts it without waiting: `{"wait": false}` on the run endpoint answers
+202 with the run pending. In the SDKs: `functions.runs.start(name, input)` then
+`functions.runs.wait(name, run_id, timeout=...)` (TypeScript: `runs.start` /
+`runs.wait`). Python `functions.run` and `runs.wait` raise `FunctionRunFailed`
+(with the run's `error` and `logs`) when the run finished FAILED.
+
 `code.py` — the contract, in full:
 
 ```python
@@ -112,8 +119,16 @@ Rules:
   `ctx.user_email` and `ctx.user_name` (the **invoking** user — your delegated
   identity; all `None` when a contact's conversation called it, and `user_name` is
   also `None` for a person who gave no name, so greet by email then),
-  `ctx.contact_id` (that contact, else `None`), `ctx.config`, and `ctx.pod` (a ready
-  `Pod` client — see below). In the environment: `LEMMA_USER_NAME`.
+  `ctx.contact_id` (that contact, else `None`), `ctx.config`, `ctx.pod` (a ready
+  `Pod` client — see below), and `ctx.deadline` / `ctx.remaining_seconds()` (when the
+  run is stopped). In the environment: `LEMMA_USER_NAME`, `LEMMA_FUNCTION_DEADLINE`.
+- A few seconds before its deadline a run is cancelled — `CancelledError` in async
+  code, `TimeoutError` in sync code — and fails as timed out with what it printed so
+  far. Check `ctx.remaining_seconds()` in long loops and stop early instead.
+- Each run gets its own `TMPDIR` (also `tempfile.gettempdir()`), deleted when the run
+  ends. Anything worth keeping goes to pod files or a table.
+- A result is capped at 8 MiB of JSON; past that the run fails saying so. Return a
+  file path or record id for anything large.
 - Keep input/output models small and JSON-serializable. Return ids and compact
   summaries, not big record lists.
 - A function is only runnable once it reaches **`READY`**, which happens when it is
@@ -379,14 +394,21 @@ conv = pod.conversations.create_for_agent("triage-agent", title="Triage")
 pod.conversations.send(str(conv.id), "Classify ticket " + rid)
 # Tell the person this function runs as (needs pod:/:channel.notify_self):
 pod.channels.notify_me("Three meetings tomorrow; briefs are ready.")
+# Post in one group channel (needs channel:<channel id>:channel.post):
+pod.channels.post(digest_channel_id, "Today's digest is ready.")
 ```
+
+Both are said by the pod's agent on the run's person's behalf, share a limit of
+20 a minute, and are refused to a person-less run; see
+`authorization-model.md` ("Telling people something").
 
 ### Machines (`ctx.machines`)
 
 A function that needs a real computer — a build, a long script, Docker — runs it
-on a pod machine rather than in its own minimal sandbox. `ctx.machines` acts as
-the run, so it reaches only pod machines the function holds a `machine.use`
-grant on, never a person's own `me`:
+on a pod machine rather than in its own minimal sandbox. `ctx.machines` (the same
+object as `ctx.pod.machines`) acts as the run, so it reaches only pod machines the
+function holds a `machine.use` grant on, never a person's own `me` — a machine
+without that grant reads as not found, and the error says to grant it:
 
 ```python
 result = ctx.machines.run("pod:builder", "npm ci && npm test")
@@ -395,6 +417,24 @@ if result.exit_code != 0:
 ```
 
 Paths on a machine are under `/home/user` (projects in `/home/user/lemma`).
+
+For `git` and `gh` against GitHub, name the pod's GitHub connector; the
+credential is the function's (its person's account, or the organization's
+GitHub App) and is removed when the process ends:
+
+```python
+from lemma_sdk.resources.machines import GitCredentials
+
+ctx.machines.run(
+    "pod:builder",
+    "git clone https://github.com/acme/api && cd api && make test",
+    git_credentials=GitCredentials(connector="github", repositories=["acme/api"]),
+)
+```
+
+`access="read"` (the default) needs a `connector.read` grant; `"write"` needs
+`connector.use`. A connector that acts as the GitHub App needs `repositories`
+(one owner); one that runs as a person's account always needs `connector.use`.
 
 ### Decisions (classify, route, triage)
 

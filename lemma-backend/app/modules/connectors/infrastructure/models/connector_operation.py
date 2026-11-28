@@ -54,6 +54,11 @@ class ConnectorOperation(StringAuditBase):
     # Polymorphic execution descriptor consumed by the kind's executor. NULL for
     # `package`, whose operations are described by the vendored client itself.
     execution: Mapped[dict | None] = mapped_column(JSONB, default=None, nullable=True)
+    # `read`, `write` or `unknown` (`domain/operation_access.py`): what
+    # `connector.read` may run. Unknown fails closed.
+    access: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="unknown", server_default="unknown"
+    )
 
     connector: Mapped["Connector"] = relationship("Connector")
 

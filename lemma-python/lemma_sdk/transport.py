@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
+from attrs import evolve
 
 from .errors import (
     LemmaAPIError,
@@ -17,6 +18,7 @@ from .errors import (
     api_error,
 )
 from .openapi_client import AuthenticatedClient
+from .openapi_client.types import Unset
 
 MISSING = object()
 
@@ -175,6 +177,24 @@ class LemmaTransport:
         self._max_retries = max(0, max_retries)
         self._refresh_token = refresh_token
 
+    def _send(
+        self,
+        endpoint: Any,
+        path_args: tuple[Any, ...],
+        kwargs: dict[str, Any],
+        request_timeout: float | None,
+    ) -> Any:
+        if request_timeout is None or request_timeout <= self._timeout:
+            return endpoint.sync_detailed(*path_args, client=self.generated, **kwargs)
+        # A longer wait than the transport's own, for one request (a function
+        # run that holds the connection until it finishes). The shared client
+        # keeps its timeout; this one is built, used and closed here.
+        with evolve(
+            self.generated,
+            timeout=httpx.Timeout(self._timeout, read=request_timeout),
+        ) as client:
+            return endpoint.sync_detailed(*path_args, client=client, **kwargs)
+
     @property
     def timeout(self) -> float:
         """The configured per-request timeout, in seconds."""
@@ -242,6 +262,7 @@ class LemmaTransport:
         *path_args: Any,
         body: Any = MISSING,
         body_model: Any = None,
+        request_timeout: float | None = None,
         **kwargs: Any,
     ) -> Any:
         if body is not MISSING:
@@ -250,14 +271,13 @@ class LemmaTransport:
                 if body_model and isinstance(body, dict)
                 else body
             )
+        _settle_unset_body(endpoint, path_args, kwargs)
 
         attempt = 0
         refreshed = False
         while True:
             try:
-                response = endpoint.sync_detailed(
-                    *path_args, client=self.generated, **kwargs
-                )
+                response = self._send(endpoint, path_args, kwargs, request_timeout)
             except httpx.TimeoutException as exc:
                 raise LemmaTimeoutError(str(exc) or "Request timed out") from exc
             except httpx.TransportError as exc:
@@ -319,6 +339,8 @@ class LemmaTransport:
         download whose partial body the caller already holds.
         """
         request_kwargs = endpoint._get_kwargs(*path_args, **kwargs)
+        if isinstance(request_kwargs.get("json"), Unset):
+            request_kwargs.pop("json")
         client = self.generated.get_httpx_client()
         request = client.build_request(
             **request_kwargs, timeout=self._stream_timeout(read_timeout)
@@ -448,6 +470,36 @@ class LemmaTransport:
             if "application/json" in content_type:
                 return response.json()
             return response.text
+
+
+def _settle_unset_body(
+    endpoint: Any, path_args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> None:
+    """Send no body, rather than ``UNSET``, when an optional body was left out.
+
+    The generator writes ``_kwargs["json"] = body`` for an optional *nullable*
+    body, so an omitted one reaches httpx as the ``UNSET`` sentinel and fails to
+    serialise before any request is made (``workflows.create_run`` without
+    ``about`` was the reported case). ``None`` is the value those endpoints
+    already accept for "no body": httpx sends nothing, and the server reads a
+    missing body. Asking ``_get_kwargs`` decides it from what the module would
+    actually send, so an endpoint whose generated code already skips an unset
+    body is left alone.
+    """
+    body = kwargs.get("body", MISSING)
+    if body is not MISSING and not isinstance(body, Unset):
+        return
+    build = getattr(endpoint, "_get_kwargs", None)
+    if build is None:
+        return
+    try:
+        built = build(*path_args, **kwargs)
+    except TypeError:
+        # Not this endpoint's signature (a test double, or an argument the
+        # real call will reject on its own); the call reports that, not us.
+        return
+    if isinstance(built, dict) and isinstance(built.get("json"), Unset):
+        kwargs["body"] = None
 
 
 def _endpoint_method(endpoint: Any, *path_args: Any, **kwargs: Any) -> str | None:

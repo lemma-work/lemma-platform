@@ -43,7 +43,6 @@ import asyncio
 from datetime import datetime
 from uuid import UUID
 
-
 from app.core.log.log import get_logger
 from app.modules.workspace.domain.sandbox import SandboxKind
 from app.modules.workspace.providers.base import (
@@ -55,6 +54,7 @@ from app.modules.workspace.providers.base import (
     ProviderStorageKind,
 )
 from app.modules.workspace.providers.e2b_connections import SandboxConnections
+from app.modules.workspace.providers.e2b_disk import function_disk_drift
 from app.modules.workspace.providers.e2b_common import (
     budget_until,
     close_browser,
@@ -189,6 +189,8 @@ class E2BSandboxProvider(E2BOpsMixin):
             spec.sandbox_id, generation=spec.storage_generation
         )
         drift = () if existing is None else self._drift(existing, spec)
+        if existing is not None and not drift:  # a full disk: see `e2b_disk`
+            drift = await function_disk_drift(self._connect, existing, spec)
         if drift and spec.kind is SandboxKind.FUNCTION:
             # A function sandbox owns no durable disk -- it refetches an
             # immutable artifact from the gateway -- so replacing it to adopt

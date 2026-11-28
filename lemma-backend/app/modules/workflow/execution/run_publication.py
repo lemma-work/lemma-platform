@@ -27,6 +27,7 @@ from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.work import WorkWriter, facts
 from app.core.log.log import get_logger
 from app.core.observability.product_metrics import record_workflow_run
+from app.modules.function.contracts.failure_types import failure_type_of
 from app.modules.workflow.contracts.run_work import WorkflowRunFinished
 from app.modules.workflow.domain.events import WorkflowRunTerminalEvent
 from app.modules.workflow.domain.ports import FormQuestionPort
@@ -89,6 +90,14 @@ class RunPublication:
                 status=WorkflowRunStatus(run.status).value,
                 schedule_event_id=run.schedule_event_id,
                 error=run.error,
+                # A step's function error becomes the run's verbatim, so the
+                # kind can be read back from it; a schedule needs the kind to
+                # tell an overloaded runtime from a broken target.
+                error_type=(
+                    failure_type_of(run.error)
+                    if run.status == WorkflowRunStatus.FAILED
+                    else None
+                ),
             ),
             writer=self.work,
         )

@@ -166,7 +166,7 @@ class ScheduleService:
                 schedule_create.filter_output_schema,
             )
             await validated_time_schedule_config(
-                schedule_create.config, session=self.uow.session
+                schedule_create.config, uow=self.uow, pod_id=schedule_create.pod_id
             )
         elif schedule_create.schedule_type == ScheduleType.WEBHOOK:
             validate_webhook_source(schedule_create, self.webhook_sources)
@@ -401,7 +401,7 @@ class ScheduleService:
             existing,
             update_data,
             ctx=ctx,
-            session=self.uow.session,
+            uow=self.uow,
             require_datastore_update=self._require_table_watch,
         )
         if "name" in update_data and update_data["name"]:

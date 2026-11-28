@@ -26,6 +26,11 @@ def _server() -> FastMCP:
         """Greet someone."""
         return {"message": f"hello {name}"}
 
+    @mcp.tool(annotations={"readOnlyHint": True})
+    def lookup(key: str) -> dict:
+        """Look something up."""
+        return {"key": key}
+
     return mcp
 
 
@@ -90,8 +95,11 @@ async def test_mcp_execute_requires_server_url():
 async def test_mcp_discover_maps_tools_to_operations():
     ops = await discover_mcp(connection_config=CONN, client_factory=_factory)
     by_name = {o.name: o for o in ops}
-    assert set(by_name) == {"add", "greet"}
+    assert set(by_name) == {"add", "greet", "lookup"}
     assert by_name["add"].execution == {"kind": "mcp", "tool_name": "add"}
+    # The tool's own read-only hint is kept: it is what lets `connector.read`
+    # run it (`classify_operation_access`).
+    assert by_name["lookup"].execution["annotations"] == {"read_only_hint": True}
     assert by_name["add"].input_schema["type"] == "object"
     assert "a" in by_name["add"].input_schema.get("properties", {})
     assert by_name["greet"].description

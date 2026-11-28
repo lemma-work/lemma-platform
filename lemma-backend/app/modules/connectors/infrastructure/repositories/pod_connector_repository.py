@@ -226,6 +226,10 @@ class PodConnectorRepository:
                 resource_key=key,
             )
         row.mode = entity.mode.value
+        # Moved to another installation of the same connector
+        # (`pod_connector_repoint`); the waiting key is the connector's, so
+        # it is the same before and after.
+        row.auth_config_id = entity.auth_config_id
         row.shared_pod_account_id = entity.shared_pod_account_id
         row.required = entity.required
         row.purpose = entity.purpose

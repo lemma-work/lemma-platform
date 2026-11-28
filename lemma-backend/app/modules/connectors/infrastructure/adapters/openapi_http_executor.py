@@ -213,7 +213,10 @@ class OpenApiHttpExecutor:
             method, url, params, headers, req = self._build_raw(
                 execution, payload, base_url, auth_headers, auth_query, default_headers
             )
-            follow_redirects = False
+            # Opt-in: a redirect is otherwise handed back (`_redirect_result`)
+            # for the caller to decide about -- an archive download's signed
+            # URL, say. Followed, every hop is still validated.
+            follow_redirects = (payload or {}).get("follow_redirects") is True
         else:
             method, url, params, headers, req = self._build_openapi(
                 execution, payload, base_url, auth_headers, auth_query, default_headers
@@ -233,7 +236,8 @@ class OpenApiHttpExecutor:
         # control answering `302 -> 169.254.169.254` would otherwise walk
         # straight past the guard that only ran against the original URL --
         # every hop is re-validated, and the account's credentials are dropped
-        # if one leaves the original origin. Raw passthrough follows none.
+        # if one leaves the original origin. Raw passthrough follows none
+        # unless the call asks.
         timeout = (
             httpx.Timeout(
                 connect=5.0,
@@ -268,6 +272,8 @@ class OpenApiHttpExecutor:
                 details={"reason": exc.reason},
             ) from exc
 
+        if mode == "raw" and not follow_redirects and response.is_redirect:
+            return _redirect_result(response)
         return self._handle_response(
             response,
             operation_name,
@@ -445,3 +451,32 @@ class OpenApiHttpExecutor:
         if envelope:
             _raise_for_envelope(parsed, operation_name, envelope)
         return parsed
+
+
+#: Response headers a redirect handed back carries: where it points and what
+#: is there, never a cookie.
+_REDIRECT_HEADERS = (
+    "location",
+    "content-type",
+    "content-length",
+    "retry-after",
+    "etag",
+    "last-modified",
+)
+
+
+def _redirect_result(response: httpx.Response) -> dict[str, object]:
+    """A redirect the raw passthrough did not follow, as data.
+
+    It used to come back as ``{}`` -- an empty body -- which said nothing
+    about where the resource was. ``follow_redirects: true`` follows it.
+    """
+    return {
+        "status": response.status_code,
+        "location": response.headers.get("location"),
+        "headers": {
+            name: response.headers[name]
+            for name in _REDIRECT_HEADERS
+            if name in response.headers
+        },
+    }

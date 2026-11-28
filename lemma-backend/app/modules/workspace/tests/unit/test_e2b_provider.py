@@ -1481,3 +1481,89 @@ async def test_a_command_exit_is_classified_by_type_not_by_its_stderr(
     assert isinstance(classified, ProviderRejected)
     assert not isinstance(classified, SandboxUnavailable)
     assert classified.result is exc
+
+
+# ---------------------------------------------------------------------------
+# A function sandbox whose disk has filled is replaced, not resumed
+# ---------------------------------------------------------------------------
+
+_DF_HEADER = "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+
+
+def _paused_function(world: FakeE2B, spec: ProviderCreateSpec, sandbox_id) -> None:
+    from app.modules.workspace.testing.fake_e2b import FakeSandboxInfo
+
+    world.sandboxes["fn-sandbox"] = FakeSandboxInfo(
+        sandbox_id="fn-sandbox",
+        state="paused",
+        metadata={
+            META_SANDBOX_ID: str(sandbox_id),
+            META_PROFILE_DIGEST: spec.profile_digest,
+            META_TEMPLATE: "lemma-function",
+        },
+    )
+
+
+async def test_a_function_sandbox_with_a_full_disk_is_replaced(
+    provider: E2BSandboxProvider, world: FakeE2B
+) -> None:
+    """Paused with its memory and resumed, a function sandbox kept everything
+    every run left in /tmp until imports failed. It owns no durable disk, so a
+    full one costs a cold start rather than every run after it."""
+    sandbox_id = uuid4()
+    spec = _spec(sandbox_id, kind=SandboxKind.FUNCTION)
+    _paused_function(world, spec, sandbox_id)
+    world.command_stdout["df -P /tmp"] = _DF_HEADER + "/dev/root 1000 950 50 95% /\n"
+
+    instance = await provider.create(spec)
+
+    assert "df -P /tmp" in world.commands
+    assert world.killed == ["fn-sandbox"]
+    assert instance.storage_adopted is False
+
+
+async def test_a_function_sandbox_with_room_is_resumed(
+    provider: E2BSandboxProvider, world: FakeE2B
+) -> None:
+    sandbox_id = uuid4()
+    spec = _spec(sandbox_id, kind=SandboxKind.FUNCTION)
+    _paused_function(world, spec, sandbox_id)
+    world.command_stdout["df -P /tmp"] = _DF_HEADER + "/dev/root 1000 400 600 40% /\n"
+
+    instance = await provider.create(spec)
+
+    assert world.killed == []
+    assert instance.provider_id == "fn-sandbox"
+
+
+async def test_a_workspace_disk_is_never_probed_for_recycling(
+    provider: E2BSandboxProvider, world: FakeE2B
+) -> None:
+    """A workspace *is* its disk: however full, it is never replaced here."""
+    from app.modules.workspace.testing.fake_e2b import FakeSandboxInfo
+
+    sandbox_id = uuid4()
+    spec = _spec(sandbox_id)
+    world.sandboxes["ws"] = FakeSandboxInfo(
+        sandbox_id="ws",
+        state="paused",
+        metadata={
+            META_SANDBOX_ID: str(sandbox_id),
+            META_PROFILE_DIGEST: spec.profile_digest,
+            META_TEMPLATE: "lemma-workspace",
+        },
+    )
+    world.command_stdout["df -P /tmp"] = _DF_HEADER + "/dev/root 1000 999 1 99% /\n"
+
+    await provider.create(spec)
+
+    assert "df -P /tmp" not in world.commands
+    assert world.killed == []
+
+
+def test_df_output_is_read_as_used_over_used_plus_available() -> None:
+    from app.modules.workspace.providers.e2b_disk import disk_used_fraction
+
+    assert disk_used_fraction(_DF_HEADER + "/dev/root 100 90 10 90% /\n") == 0.9
+    assert disk_used_fraction("garbage") is None
+    assert disk_used_fraction(_DF_HEADER + "/dev/root 0 0 0 - /\n") is None

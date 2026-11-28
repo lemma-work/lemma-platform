@@ -156,3 +156,145 @@ async def test_granting_by_hand_opens_it_to_another_agent(factory) -> None:
         interval_seconds=2.0,
     )
     assert ran.success
+
+
+# -- a process's GitHub credential ---------------------------------------------
+
+
+async def _connect_github(db_session, factory, token: str) -> None:
+    """The pod's ``github`` connector, PER_MEMBER, and the person's account
+    on it, as the connect flow would have left them."""
+    from app.core.crypto import get_secret_cipher
+    from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
+    from app.modules.connectors.domain.account import AccountEntity
+    from app.modules.connectors.infrastructure.models.auth_config import AuthConfig
+    from app.modules.connectors.infrastructure.models.connector import Connector
+    from app.modules.connectors.infrastructure.repositories.account_repository import (
+        AccountRepository,
+    )
+
+    if await db_session.get(Connector, "github") is None:
+        db_session.add(
+            Connector(
+                id="github",
+                title="GitHub",
+                kinds=[{"kind": "http", "auth_scheme": "OAUTH2"}],
+                is_active=True,
+            )
+        )
+    install = AuthConfig(
+        organization_id=UUID(factory["org_id"]),
+        connector_id="github",
+        kind="http",
+        config_source="SYSTEM_DEFAULT",
+        status="ACTIVE",
+        name=f"github-{uuid4().hex[:8]}",
+    )
+    db_session.add(install)
+    await db_session.flush()
+    await AccountRepository(
+        SqlAlchemyUnitOfWork(db_session), encryption=get_secret_cipher()
+    ).create(
+        AccountEntity(
+            user_id=UUID(factory["user_id"]),
+            organization_id=install.organization_id,
+            auth_config_id=install.id,
+            connector_id="github",
+            is_default=True,
+            display_name="ada-gh",
+            credentials={"access_token": token},
+        )
+    )
+    await db_session.commit()
+    declared = await factory["client"].post(
+        f"/pods/{factory['pod_id']}/connectors",
+        json={
+            "slug": "github",
+            "auth_config_id": str(install.id),
+            "mode": "PER_MEMBER",
+        },
+    )
+    assert declared.status_code == status.HTTP_201_CREATED, declared.text
+
+
+async def _run_to_end(client, ref: str, body: dict) -> dict:
+    started = await eventually(
+        label="the pod machine starting the process",
+        probe=lambda: client.post(f"/machines/{ref}/processes", json=body),
+        done=lambda r: r.status_code != status.HTTP_503_SERVICE_UNAVAILABLE,
+        timeout_seconds=300,
+        interval_seconds=2.0,
+    )
+    assert started.status_code == status.HTTP_201_CREATED, started.text
+    process_id = started.json()["id"]
+    text, after = "", 0
+    while True:
+        page = await client.get(
+            f"/machines/{ref}/processes/{process_id}/output",
+            params={"after": after, "wait_seconds": 5},
+        )
+        assert page.status_code == status.HTTP_200_OK, page.text
+        body_out = page.json()
+        text += "".join(chunk["data"] for chunk in body_out["chunks"])
+        after = body_out["next_sequence"]
+        if body_out["state"] not in ("running", "starting", "reserved", "unknown"):
+            return {"id": process_id, "text": text, **body_out}
+
+
+async def test_a_process_uses_its_callers_github_account_and_leaves_nothing_behind(
+    factory, db_session, fixed_test_org, fixed_test_user
+) -> None:
+    factory = {
+        **factory,
+        "org_id": fixed_test_org["id"],
+        "user_id": fixed_test_user["id"],
+    }
+    await _connect_github(db_session, factory, "gho_e2e_process_token")
+    ref = f"pod:{factory['pod_id']}:qa"
+
+    used = await _run_to_end(
+        factory["client"],
+        ref,
+        {
+            "command": (
+                'printf "helper=%s\\n" "$(git config --get-all credential.helper | tail -1)"; '
+                'printf "user=%s\\n" "$(git config user.name)"; '
+                'grep -c gho_e2e_process_token "$GH_CONFIG_DIR/hosts.yml"; '
+                'echo "dir=$(dirname "$GIT_CONFIG_VALUE_0")"; '
+                "env | grep -c gho_e2e_process_token || true"
+            ),
+            "git_credentials": {"connector": "github", "access": "write"},
+        },
+    )
+
+    assert used["exit_code"] == 0, used["text"]
+    lines = used["text"].splitlines()
+    directory = next(line for line in lines if line.startswith("dir="))[4:]
+    assert directory.startswith("/tmp/lemma-proc/")
+    assert lines[0] == f"helper=store --file={directory}/git-credentials"
+    assert lines[1] == "user=ada-gh"
+    assert lines[2] == "1", "gh reads the token from its own hosts file"
+    assert lines[-1] == "0", "the token is in no environment variable"
+    gone = await _run_to_end(
+        factory["client"], ref, {"command": f"test -e {directory} || echo gone"}
+    )
+    assert gone["text"].strip() == "gone"
+
+
+async def test_a_credential_the_pod_cannot_give_starts_nothing(factory) -> None:
+    ref = f"pod:{factory['pod_id']}:qa"
+
+    refused = await factory["client"].post(
+        f"/machines/{ref}/processes",
+        json={
+            "command": "git ls-remote https://github.com/acme/api",
+            "git_credentials": {"connector": "github"},
+        },
+    )
+
+    assert refused.status_code == status.HTTP_404_NOT_FOUND, refused.text
+    assert refused.json()["code"] == "POD_CONNECTOR_NOT_FOUND"
+    listed = await factory["client"].get(f"/machines/{ref}/processes")
+    assert all(
+        "ls-remote" not in process["command"] for process in listed.json()["processes"]
+    )

@@ -96,3 +96,27 @@ class MachineMoving(DomainError):
 class MachineConflict(DomainError):
     def __init__(self, message: str, *, code: str = "MACHINE_CONFLICT") -> None:
         super().__init__(message, code=code, status_code=409)
+
+
+class MachineGitCredentialsRefused(DomainError):
+    """A process asked for a GitHub credential its caller cannot have here.
+
+    The pod connector's own refusal -- its code, status and connect link --
+    passed on as it was given, so a client renders the same remedy it would
+    for the connector's operations.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: str,
+        status_code: int,
+        connect_url: str | None = None,
+    ) -> None:
+        super().__init__(
+            f"No GitHub credential for this process: {message}",
+            code=code,
+            status_code=status_code,
+            details={"connect_url": connect_url} if connect_url else None,
+        )
