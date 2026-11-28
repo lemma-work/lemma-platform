@@ -71,8 +71,9 @@ def sync_detailed(
     the organization's GitHub App installations an APP connector can use. It declares no connector and
     adds no account. For a GitHub account the caller owns it asks GitHub where the account stands, as
     the account page does, and may bind the installation it reaches to the organization when GitHub says
-    the caller administers it and they may install apps here; for anyone else's account it binds
-    nothing.
+    the caller administers it and they may install apps here. For anyone else's account it binds no new
+    installation; it may record on the account one the organization already holds and the account's
+    token reaches.
 
     Args:
         pod_id (UUID):
@@ -111,8 +112,9 @@ def sync(
     the organization's GitHub App installations an APP connector can use. It declares no connector and
     adds no account. For a GitHub account the caller owns it asks GitHub where the account stands, as
     the account page does, and may bind the installation it reaches to the organization when GitHub says
-    the caller administers it and they may install apps here; for anyone else's account it binds
-    nothing.
+    the caller administers it and they may install apps here. For anyone else's account it binds no new
+    installation; it may record on the account one the organization already holds and the account's
+    token reaches.
 
     Args:
         pod_id (UUID):
@@ -146,8 +148,9 @@ async def asyncio_detailed(
     the organization's GitHub App installations an APP connector can use. It declares no connector and
     adds no account. For a GitHub account the caller owns it asks GitHub where the account stands, as
     the account page does, and may bind the installation it reaches to the organization when GitHub says
-    the caller administers it and they may install apps here; for anyone else's account it binds
-    nothing.
+    the caller administers it and they may install apps here. For anyone else's account it binds no new
+    installation; it may record on the account one the organization already holds and the account's
+    token reaches.
 
     Args:
         pod_id (UUID):
@@ -184,8 +187,9 @@ async def asyncio(
     the organization's GitHub App installations an APP connector can use. It declares no connector and
     adds no account. For a GitHub account the caller owns it asks GitHub where the account stands, as
     the account page does, and may bind the installation it reaches to the organization when GitHub says
-    the caller administers it and they may install apps here; for anyone else's account it binds
-    nothing.
+    the caller administers it and they may install apps here. For anyone else's account it binds no new
+    installation; it may record on the account one the organization already holds and the account's
+    token reaches.
 
     Args:
         pod_id (UUID):

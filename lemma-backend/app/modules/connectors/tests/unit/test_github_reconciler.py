@@ -251,7 +251,9 @@ async def test_a_wait_says_whose_act_it_waits_on(answers):
     assert refused.waiting_on is WaitingOn.LEMMA_ADMIN
 
 
-async def test_somebody_elses_read_binds_nothing_and_is_not_remembered(answers):
+async def test_somebody_elses_read_claims_nothing_new_and_is_not_remembered(
+    answers,
+):
     """A shared account read by somebody other than its owner: GitHub is asked
     as for the owner, but nothing is claimed on their page load, and the
     answer is not cached -- or the owner's own read would get it back instead
@@ -277,6 +279,31 @@ async def test_somebody_elses_read_binds_nothing_and_is_not_remembered(answers):
 
     assert owners.state is InstallState.READY
     assert bindings.claimed == [("158040062", True)]
+
+
+async def test_somebody_elses_read_records_an_installation_the_org_already_holds(
+    answers,
+):
+    """Review of #1260: what a read by somebody other than the owner may
+    write, exactly. The organization holds the installation already, on
+    somebody's proof; the shared account's own token reaches it; so the read
+    records it as the account's routing key -- the value the owner's read
+    would write -- and says ready, because it now is. It never claims on
+    anybody's proof, and caches nothing."""
+    setter, _ = answers
+    setter(InstallationOutcome(InstallState.READY, installation_id="158040062"))
+    account = _account()
+    bindings = _Bindings({"158040062": {account.organization_id}})
+    cache = _Cache()
+
+    said = await _reconciler(_Service(), cache, bindings=bindings).outcome(
+        account, bind=False
+    )
+
+    assert said.state is InstallState.READY
+    assert bindings.claimed == [("158040062", False)], "never on a proof"
+    assert account.external_ref == "158040062"
+    assert cache.values == {}
 
 
 @pytest.mark.parametrize(

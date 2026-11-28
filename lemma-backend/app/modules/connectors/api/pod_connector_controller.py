@@ -101,8 +101,10 @@ async def list_pod_connectors(
         "and adds no account. For a GitHub account the caller owns it asks "
         "GitHub where the account stands, as the account page does, and may "
         "bind the installation it reaches to the organization when GitHub "
-        "says the caller administers it and they may install apps here; for "
-        "anyone else's account it binds nothing."
+        "says the caller administers it and they may install apps here. For "
+        "anyone else's account it binds no new installation; it may record "
+        "on the account one the organization already holds and the "
+        "account's token reaches."
     ),
 )
 async def list_pod_connections(

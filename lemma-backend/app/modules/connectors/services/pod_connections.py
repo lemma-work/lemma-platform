@@ -162,8 +162,10 @@ class PodConnectionsReader:
         then sends people to a page that reaches no repository.
 
         ``owned``: the caller is the account's owner. Only then may the read
-        bind an installation for the organization, on the owner's proof:
-        anyone else's page load would claim it on the owner's behalf."""
+        bind a new installation to the organization, on the owner's proof:
+        anyone else's page load would claim it on the owner's behalf. Anyone's
+        read may still record on the account an installation the organization
+        already holds and the account's token reaches."""
         if (
             not github
             or self._github is None

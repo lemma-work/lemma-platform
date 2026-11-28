@@ -127,10 +127,13 @@ class GithubInstallationReconciler:
 
         `bind=False` is for somebody other than the account's owner reading
         it -- a shared account on the Connections page. GitHub is asked the
-        same, but an installation this organization does not hold yet is not
-        bound on their page load: it waits on its GitHub admin, the owner,
-        whose own read binds it. Nothing such a read says is remembered, so
-        it cannot stand in for the owner's.
+        same, but nothing is claimed on anybody's proof: an installation this
+        organization does not hold yet waits on its GitHub admin, the owner,
+        whose own read binds it. One the organization already holds, which
+        the account's own token reaches, is recorded as the account's routing
+        key -- the value the owner's read would write, and what makes the
+        account usable. Nothing such a read says is remembered, so it cannot
+        stand in for the owner's.
         """
         if not _is_github(account):
             return InstallationOutcome(InstallState.READY)
