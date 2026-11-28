@@ -49,6 +49,7 @@ from app.modules.connectors.tests.e2e.test_github_installation_binding_e2e impor
     github,  # fixture
     github_sees,  # fixture
 )
+from app.modules.test_support.e2e.waiters import eventually
 from app.modules.test_support.e2e_authz import auth_headers, invite_org_member
 
 pytestmark = pytest.mark.e2e
@@ -145,6 +146,85 @@ async def test_a_proven_claim_from_another_org_ends_the_unproven_binding(
         False,
         "github_installation_released",
     )
+
+
+async def test_a_binding_proven_while_another_org_claims_is_left_standing(
+    scenario, db_session, db_manager
+):
+    """Review of #1259: the claim reads which bindings elsewhere are unproven,
+    then releases them. The holder proves its own while that runs: its
+    transaction holds the row, the claim's release waits on it, and once the
+    proof commits the release must find the row proven and leave it be."""
+    import asyncio
+
+    from sqlalchemy import func, text, update
+
+    installation_id = _installation_id()
+    person, _, holder = await _org_of_someone_else(scenario, "h4-proves-late")
+    await scenario.create_org(name_prefix="H4 claimant")
+    claimant, org_id = scenario.owner_user, scenario.org_id
+    await _derived_binding(db_session, installation_id, holder, proven=False)
+    await _github_connector(db_session)
+    account = await _account_in(
+        db_session,
+        org_id=holder,
+        user_id=person["id"],
+        external_ref=installation_id,
+    )
+
+    async with (
+        db_manager.session_factory() as proving,
+        db_manager.session_factory() as claiming,
+    ):
+        await proving.execute(
+            update(ConnectorInstallation)
+            .where(
+                ConnectorInstallation.external_id == installation_id,
+                ConnectorInstallation.organization_id == UUID(holder),
+            )
+            .values(proven_at=func.now())
+        )
+
+        async def claim() -> None:
+            await claim_installation(
+                claiming,
+                installation_id=installation_id,
+                organization_id=UUID(org_id),
+                user_id=UUID(claimant["id"]),
+                administered=True,
+            )
+            await claiming.commit()
+
+        claimed = asyncio.create_task(claim())
+
+        # The claim has read the row as unproven and is waiting on its lock.
+        async def lock_waits() -> int:
+            waiting = await db_session.scalar(
+                text(
+                    "select count(*) from pg_stat_activity "
+                    "where wait_event_type = 'Lock' and datname = current_database()"
+                )
+            )
+            await db_session.rollback()
+            return int(waiting or 0)
+
+        await eventually(
+            label="the claim waits on the row the proof holds",
+            probe=lock_waits,
+            done=lambda waiting: waiting > 0 or claimed.done(),
+            timeout_seconds=10,
+        )
+        assert not claimed.done(), "the claim never reached the row the proof holds"
+        await proving.commit()
+        await claimed
+
+    assert await _bindings(db_session, installation_id) == {
+        UUID(holder): (True, None),
+        UUID(org_id): (True, UUID(claimant["id"])),
+    }
+    [kept] = await _accounts_on(db_session, holder)
+    assert str(kept.id) == str(account)
+    assert kept.external_ref == installation_id
 
 
 async def test_a_proven_claim_beside_a_proven_binding_binds_it_there_too(

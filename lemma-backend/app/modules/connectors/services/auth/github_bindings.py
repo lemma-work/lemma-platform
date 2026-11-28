@@ -366,7 +366,16 @@ async def _end_unproven_elsewhere(
         if not others:
             return
         for other in others:
-            await release_for_organization(session, installation_id, other)
+            # Proven by its own organization since the page was read, it is
+            # that organization's now: the release re-checks under the row's
+            # lock and leaves it be.
+            if (
+                await release_for_organization(
+                    session, installation_id, other, only_unproven=True
+                )
+                is None
+            ):
+                continue
             logger.warning(
                 "connectors.github_bindings.unproven_binding_ended.denied",
                 organization_id=str(other),
@@ -428,7 +437,11 @@ async def release_installation(session: AsyncSession, installation_id: str) -> i
 
 
 async def release_for_organization(
-    session: AsyncSession, installation_id: str, organization_id: UUID
+    session: AsyncSession,
+    installation_id: str,
+    organization_id: UUID,
+    *,
+    only_unproven: bool = False,
 ) -> tuple[UUID, ...] | None:
     """This organization lets go of an installation; the others keep theirs.
 
@@ -445,12 +458,19 @@ async def release_for_organization(
     otherwise bind it straight back on its next read, on the proof of the
     very person who let it go. Only an explicit claim takes it back.
 
-    ``None`` when the organization did not hold it; otherwise the accounts
-    that forgot it, for the caller to drop what it remembers of each.
+    ``only_unproven`` is another organization's proven claim ending a
+    binding nobody proved: the condition is part of the update, so a row its
+    own organization proved after the caller read it -- the update waits on
+    the row's lock, then re-checks -- is left standing.
+
+    ``None`` when the organization did not hold it (or, with
+    ``only_unproven``, holds it proven); otherwise the accounts that forgot
+    it, for the caller to drop what it remembers of each.
     """
+    still = (ConnectorInstallation.proven_at.is_(None),) if only_unproven else ()
     released = await session.execute(
         update(ConnectorInstallation)
-        .where(*_row(installation_id, organization_id), held())
+        .where(*_row(installation_id, organization_id), held(), *still)
         .values(
             proven_at=None,
             details=ConnectorInstallation.details.op("||", return_type=JSONB)(
