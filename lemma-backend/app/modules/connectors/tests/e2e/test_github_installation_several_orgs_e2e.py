@@ -25,6 +25,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from app.core.infrastructure.db.session_uow import active_uow
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.connectors.infrastructure.repositories.account_repository import (
     AccountRepository,
@@ -33,6 +34,7 @@ from app.modules.connectors.services.auth.github_bindings import (
     claim_installation,
     routable_external_ref,
 )
+from app.modules.schedule.contracts.retirement import deactivate_matching_schedules
 from app.modules.connectors.tests.e2e.test_github_installation_binding_e2e import (  # noqa: F401
     _account_in,
     _accounts_on,
@@ -320,6 +322,25 @@ async def test_an_org_lets_go_of_its_own_binding_and_the_other_keeps_its(
     again = await scenario.owner_client.delete(url)
     assert again.status_code == 404, again.text
     assert again.json()["code"] == "GITHUB_INSTALLATION_NOT_HELD"
+
+
+async def test_switching_one_orgs_schedules_off_keeps_the_requests_unit_of_work(
+    db_session,
+):
+    """Letting go runs inside a request whose unit of work commits it. Finding
+    which schedules are this organization's must not claim the session's
+    unit-of-work slot, or whatever the request defers to after its commit
+    would hang on an object nobody commits."""
+    request_uow = SqlAlchemyUnitOfWork(db_session)
+
+    await deactivate_matching_schedules(
+        db_session,
+        criteria={"source": "github", "installation_id": _installation_id()},
+        reason="github_installation_released",
+        organization_id=uuid4(),
+    )
+
+    assert active_uow(db_session) is request_uow
 
 
 async def test_letting_go_outlives_a_read_and_only_a_pick_takes_it_back(

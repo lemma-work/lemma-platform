@@ -37696,12 +37696,13 @@
         "x-lemma": {
           "invalidates": [
             "connector.github_installation",
-            "connector.account"
+            "connector.account",
+            "schedule"
           ],
           "kind": "mutation",
           "paginates": false,
           "resource": "connector.github_installation",
-          "result": "entity",
+          "result": "void",
           "verb": "release"
         }
       }

@@ -54,7 +54,9 @@ existing row stays valid. The new constraint's leading columns still serve
 lookups by installation. Holding the extra organizations in `details` instead
 would avoid the migration but lose the indexed `organization_id`, the
 per-organization `proven_at`, and `bound_by_user_id`, which every read
-filters or audits on. Downgrade keeps the oldest row per installation.
+filters or audits on. Downgrade drops released rows first, then keeps the
+oldest row per installation, so a let-go row never survives in place of a
+live one.
 
 **What reads the binding:**
 
@@ -70,17 +72,34 @@ filters or audits on. Downgrade keeps the oldest row per installation.
 **Claims.**
 
 - **Bound here:** nothing to do. A proven claim stamps an unproven row.
-- **Bound elsewhere, proven or not:** no longer a refusal and no longer a
-  takeover. A proven claim adds this organization's row. An unproven claim
-  waits on an admin, as for an unbound installation.
-- **Takeover is removed.** An organization holding an unproven, derived
-  binding keeps it, as it would against an unbound claimant today. APP mode
-  already ignores unproven rows. Its own next proven claim stamps it.
+- **Bound elsewhere, proven:** no longer a refusal. A proven claim adds this
+  organization's row beside it, and the other organization keeps its own.
+  An unproven claim waits on an admin, as for an unbound installation.
+- **Bound elsewhere, unproven:** a proven claim adds this organization's row
+  *and lets go of every other organization's unproven row*, exactly as if
+  that organization had let go itself (below): its accounts forget the
+  installation and its GitHub schedules are switched off. It can take the
+  installation back with its own proof. Without this, a binding nobody ever
+  proved (derived by migration 0063) would keep App tokens and webhooks for
+  good beside the real owner. Proven rows elsewhere are never touched.
+  (`test_github_unproven_binding_e2e.py`:
+  `test_a_proven_claim_from_another_org_ends_the_unproven_binding`,
+  `test_a_proven_claim_beside_a_proven_binding_binds_it_there_too`.)
 
 **Letting go.** `DELETE /organizations/{org}/connectors/github/installations/{id}`,
-with `org.installation.manage`, deletes this organization's row only. It
-clears `external_ref` on this organization's accounts that name the
-installation, so they re-resolve. Other organizations are untouched.
+with `org.installation.manage`, lets go of this organization's row only.
+The row is **kept**, marked released (`released_at` in its metadata) and
+unproven, so no read counts it as held. Deleting it would undo itself: the
+next read of an admin's account would bind the installation straight back
+on the same proof. It clears `external_ref` on this organization's accounts
+that name the installation, and switches off this organization's GitHub
+schedules on it with the reason `github_installation_released`. Taking it
+back needs a new pick and a new proof. Other organizations, their accounts
+and their schedules are untouched.
+(`test_github_installation_several_orgs_e2e.py`:
+`test_an_org_lets_go_of_its_own_binding_and_the_other_keeps_its`,
+`test_letting_go_outlives_a_read_and_only_a_pick_takes_it_back`,
+`test_only_someone_who_manages_installations_may_let_go`.)
 
 **What H4 still protects, with a test each:**
 
@@ -88,7 +107,8 @@ installation, so they re-resolve. Other organizations are untouched.
 - *Seeing is not owning:* a contractor with read on one repository sees the
   installation and fails `administers`, so no row.
 - *Squatting:* there is no first-come advantage left to squat on. A row needs
-  its own proof, and holding one gives no say over another organization's row.
+  its own proof. A proven row gives no say over another organization's proven
+  row; it ends only rows nobody proved, which never reached APP mode.
 - *Webhook leakage:* a delivery fires only schedules in bound organizations.
   Each one is entitled to the installation on its own proof. Nothing from one
   organization reaches another: runs carry only the delivery and their own
@@ -103,9 +123,10 @@ installation, so they re-resolve. Other organizations are untouched.
    any App on it.
 2. A binding outlives its claimant's admin role, as today. A periodic
    re-proof is possible later. It is not proposed here.
-3. Takeover goes away, so a squatted binding from before H4 is no longer
-   evicted by the real owner's claim. It never reaches APP mode, and the
-   accounts on it keep only what they had before H4.
+3. A proven claim lets go of every other organization's *unproven*
+   binding, so a squatted binding from before H4 ends when the real owner
+   proves control. Its organization can take it back only on its own proof.
+   Proven bindings are never ended by another organization's claim.
 
 ## Part 2: one state everywhere
 
