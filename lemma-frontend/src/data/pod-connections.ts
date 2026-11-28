@@ -332,6 +332,8 @@ export function connectionSaid(item: PodConnection, lemma: string, me: string): 
     name (empty when unknown) -- a shared account is somebody else's. */
 export function githubSaid(github: GithubStanding | null, lemma: string, whose: string | null = "you"): { line: string; status: RowStatus } {
     const on = github?.login || "that GitHub organization";
+    // Picking an installation takes the account, which only its owner has.
+    const picks = whose === "you" ? "" : " " + (whose ? whose : "The account's owner") + " picks it on their own Connections page.";
     switch (github?.wait) {
         case "install":
             return {
@@ -342,17 +344,17 @@ export function githubSaid(github: GithubStanding | null, lemma: string, whose: 
             if (github.choices.length === 1) {
                 const one = github.choices[0].login || "a GitHub account";
                 return {
-                    line: "Lemma's GitHub App is installed on " + one + ", and your organization here stopped using it. Use it again to reach its repositories.",
+                    line: "Lemma's GitHub App is installed on " + one + ", and your organization here stopped using it." + (picks || " Use it again to reach its repositories."),
                     status: { word: "Not in use", tone: "warn" },
                 };
             }
             return {
-                line: "Lemma's GitHub App is installed on " + github.choices.length + " GitHub accounts this account can reach. Pick the one " + lemma + " works in.",
+                line: "Lemma's GitHub App is installed on " + github.choices.length + " GitHub accounts this account can reach." + (picks || " Pick the one " + lemma + " works in."),
                 status: { word: "Pick one", tone: "warn" },
             };
         case "github_admin":
             return {
-                line: "Lemma's GitHub App is installed on " + on + ", but only an admin of " + on + " on GitHub can add it to your organization here. Once one has, it works for everyone.",
+                line: "Lemma's GitHub App is installed on " + on + ", but only someone who administers " + on + " on GitHub can add it to your organization here, by connecting GitHub themselves. Once they have, it works for everyone.",
                 status: { word: "Waiting on a GitHub admin", tone: "warn" },
             };
         case "github_permission":

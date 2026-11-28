@@ -528,7 +528,7 @@ test("a connected GitHub account that reaches nothing here is install, and says 
     assert.equal(waiting.me.standing, "install");
     assert.deepEqual(waiting.me.github, { wait: "github_admin", login: "octo", manageUrl: "https://github.com/organizations/octo/settings/installations/7", installUrl: "", choices: [] });
     assert.deepEqual(said({ wait: "github_admin", login: "octo" }).status, { word: "Waiting on a GitHub admin", tone: "warn" });
-    assert.match(said({ wait: "github_admin", login: "octo" }).line, /only an admin of octo on GitHub can add it/);
+    assert.match(said({ wait: "github_admin", login: "octo" }).line, /only someone who administers octo on GitHub can add it/, "a personal GitHub account has no admins");
     assert.match(said({ wait: "github_permission", login: "octo" }).line, /An owner of octo has to accept the GitHub App's new Members permission/);
     assert.deepEqual(said({ wait: "lemma_admin", login: "octo" }).status, { word: "Waiting on an owner", tone: "warn" });
     assert.deepEqual(said({ wait: "install", install_url: "https://github.com/apps/lemma/installations/new" }).status, { word: "App not installed", tone: "bad" });
@@ -542,6 +542,11 @@ test("a connected GitHub account that reaches nothing here is install, and says 
     const shared = (github: unknown) => connectionSaid(row(github, { mode: "SHARED", runs_as: { kind: "person", owner_user_id: "alice", owner_name: "Alice" } }), "Kit", "me");
     assert.match(shared({ wait: "install" }).line, /^Alice's account, for everyone\. The GitHub account is connected/);
     assert.match(shared({ wait: "lemma_admin", login: "octo" }).line, /Alice is an admin of octo on GitHub/, "the reader is not the admin of somebody else's account");
+    const two = { wait: "choose", choices: [{ installation_id: "1", login: "octo" }, { installation_id: "2", login: "me" }] };
+    assert.match(said(two).line, /Pick the one Kit works in\.$/);
+    assert.match(shared(two).line, /reach\. Alice picks it on their own Connections page\.$/, "only the owner can pick on their account");
+    assert.doesNotMatch(shared(two).line, /Pick the one/);
+    assert.match(shared({ wait: "choose", choices: [{ installation_id: "1", login: "octo" }] }).line, /stopped using it\. Alice picks it on their own Connections page\.$/);
     assert.equal(said({ wait: "later" }).status.word, "Not ready", "a reason this client doesn't know is still not ready");
     assert.equal(row({ wait: "install", install_url: "javascript:alert(1)" }).me.github?.installUrl, "", "only a GitHub link is offered as one");
     assert.equal(row(null, { me: { standing: "ready", github: { wait: "install" } } }).me.github, null, "only install carries a reason");
