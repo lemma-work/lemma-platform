@@ -146,12 +146,12 @@ MOVED_FROM_CORE = [
     (
         "lemma_anthropic_default_model",
         "LEMMA_ANTHROPIC_DEFAULT_MODEL",
-        "claude-sonnet-4-5",
+        "claude-sonnet-4-6",
     ),
     (
         "lemma_anthropic_model_names",
         "LEMMA_ANTHROPIC_MODEL_NAMES",
-        "claude-sonnet-4-5,claude-haiku-4-5",
+        "claude-sonnet-4-6,claude-haiku-4-5",
     ),
     ("lemma_default_model_type", "LEMMA_DEFAULT_MODEL_TYPE", "openai_compat"),
     ("lemma_llm_caching_enabled", "LEMMA_LLM_CACHING_ENABLED", True),
