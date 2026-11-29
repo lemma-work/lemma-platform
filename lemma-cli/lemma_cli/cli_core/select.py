@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import select
+import shutil
 import sys
 from dataclasses import dataclass, replace
 from typing import Any
@@ -107,8 +108,10 @@ def filter_items(items: list[dict[str, Any]], text: str) -> list[dict[str, Any]]
 
 #: How long to wait for the next byte of an escape sequence. A lone Esc press
 #: sends one byte; an arrow key sends its whole sequence at once, so this wait
-#: is only ever spent on a real Esc.
-_ESC_WAIT_SECONDS = 0.05
+#: is only ever spent on a real Esc. It is long enough for a slow link or a
+#: terminal multiplexer to deliver a split sequence, and short enough that
+#: Esc still feels immediate.
+_ESC_WAIT_SECONDS = 0.2
 
 #: Longest escape sequence read before giving up. Real key sequences are far
 #: shorter; the bound stops a stream of parameter bytes from looping forever.
@@ -250,6 +253,48 @@ def _initial_index(items: list[dict[str, Any]], current_id: str | None) -> int:
     return 0
 
 
+#: Lines the menu always spends besides item rows: the header, the filter line
+#: (kept free even when empty, so the window does not jump as you type) and the
+#: line the cursor rests on.
+_CHROME_LINES = 3
+
+
+def _visible_window(count: int, selected: int, height: int) -> tuple[int, int]:
+    """The ``[start, end)`` slice of ``count`` rows to draw in ``height`` lines,
+    kept around ``selected``."""
+    if count <= height:
+        return 0, count
+    start = min(max(selected - height // 2, 0), count - height)
+    return start, start + height
+
+
+def _selector_text(
+    items: list[dict[str, Any]],
+    *,
+    label: str,
+    selected: int,
+    filter_text: str,
+    terminal_lines: int,
+) -> str:
+    """The whole frame. Only the rows that fit are drawn, so the header and the
+    filter line never scroll off the top of a long list."""
+    lines = [f"Select {label} (type to filter, up/down, enter, esc to cancel)"]
+    if filter_text:
+        lines.append(f"Filter: {filter_text}")
+    if not items:
+        lines.append("  No matches")
+    start, end = _visible_window(
+        len(items), selected, max(1, terminal_lines - _CHROME_LINES)
+    )
+    for index in range(start, end):
+        prefix = ">" if index == selected else " "
+        line = f"{prefix} {item_label(items[index], str(index + 1))}"
+        if index == selected:
+            line = f"\033[7m{line}\033[0m"
+        lines.append(line)
+    return "".join(f"{line}\n" for line in lines)
+
+
 def _render_arrow_selector(
     items: list[dict[str, Any]],
     *,
@@ -259,15 +304,13 @@ def _render_arrow_selector(
 ) -> None:
     output = sys.stdout
     output.write("\033[2J\033[H")
-    output.write(f"Select {label} (type to filter, up/down, enter, esc to cancel)\n")
-    if filter_text:
-        output.write(f"Filter: {filter_text}\n")
-    if not items:
-        output.write("  No matches\n")
-    for index, item in enumerate(items):
-        prefix = ">" if index == selected else " "
-        line = f"{prefix} {item_label(item, str(index + 1))}"
-        if index == selected:
-            line = f"\033[7m{line}\033[0m"
-        output.write(f"{line}\n")
+    output.write(
+        _selector_text(
+            items,
+            label=label,
+            selected=selected,
+            filter_text=filter_text,
+            terminal_lines=shutil.get_terminal_size().lines,
+        )
+    )
     output.flush()

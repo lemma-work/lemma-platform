@@ -54,6 +54,60 @@ def test_filter_items_does_not_change_the_input():
     assert len(ITEMS) == 3
 
 
+@pytest.mark.parametrize(
+    ("count", "selected", "height", "expected"),
+    [
+        (5, 0, 10, (0, 5)),  # everything fits
+        (100, 0, 10, (0, 10)),  # top of the list
+        (100, 50, 10, (45, 55)),  # selection stays in the middle
+        (100, 99, 10, (90, 100)),  # bottom of the list
+        (100, 3, 10, (0, 10)),  # near the top, no window before the start
+    ],
+)
+def test_visible_window(count, selected, height, expected):
+    assert sel._visible_window(count, selected, height) == expected
+
+
+def _frame(items, *, selected=0, filter_text="", terminal_lines=24):
+    return sel._selector_text(
+        items,
+        label="pod",
+        selected=selected,
+        filter_text=filter_text,
+        terminal_lines=terminal_lines,
+    )
+
+
+MANY = [{"id": str(n), "name": f"pod-{n:03d}"} for n in range(100)]
+
+
+def test_long_list_keeps_header_and_filter_on_screen():
+    frame = _frame(MANY[:30], filter_text="pod", terminal_lines=10)
+    lines = frame.splitlines()
+    assert lines[0].startswith("Select pod")
+    assert lines[1] == "Filter: pod"
+    assert len(lines) + 1 <= 10  # the cursor rests on one more line
+
+
+def test_long_list_draws_the_selected_row():
+    frame = _frame(MANY, selected=60, terminal_lines=10)
+    assert "pod-060" in frame
+    assert "pod-000" not in frame
+
+
+def test_short_list_draws_every_row():
+    frame = _frame(ITEMS, terminal_lines=24)
+    assert all(name in frame for name in ("Alpha", "Beta", "Gamma Ray"))
+
+
+def test_tiny_terminal_still_draws_one_row():
+    assert "pod-000" in _frame(MANY, terminal_lines=1)
+
+
+def test_no_matches_line_is_drawn():
+    assert "No matches" in _frame([], filter_text="zzz")
+
+
 def test_initial_index_uses_current_id():
     assert sel._initial_index(ITEMS, "2") == 1
     assert sel._initial_index(ITEMS, "missing") == 0
