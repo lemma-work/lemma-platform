@@ -4,6 +4,7 @@ import os
 import sys
 
 import pytest
+from rich.cells import cell_len
 
 from lemma_cli.cli_core import select as sel
 
@@ -68,14 +69,22 @@ def test_visible_window(count, selected, height, expected):
     assert sel._visible_window(count, selected, height) == expected
 
 
-def _frame(items, *, selected=0, filter_text="", terminal_lines=24):
+def _frame(
+    items, *, selected=0, filter_text="", terminal_lines=24, terminal_columns=80
+):
     return sel._selector_text(
         items,
         label="pod",
         selected=selected,
         filter_text=filter_text,
         terminal_lines=terminal_lines,
+        terminal_columns=terminal_columns,
     )
+
+
+def _cells(line):
+    """A frame line's width on screen, without the highlight's escape codes."""
+    return cell_len(line.replace("\033[7m", "").replace("\033[0m", ""))
 
 
 MANY = [{"id": str(n), "name": f"pod-{n:03d}"} for n in range(100)]
@@ -98,6 +107,45 @@ def test_long_list_draws_the_selected_row():
 def test_short_list_draws_every_row():
     frame = _frame(ITEMS, terminal_lines=24)
     assert all(name in frame for name in ("Alpha", "Beta", "Gamma Ray"))
+
+
+TITLED = [
+    {
+        "id": f"5f0a1c1e-1111-4aaa-9bbb-{n:012d}",
+        "title": f"Quarterly revenue review {n}",
+    }
+    for n in range(32)
+]
+
+
+def test_narrow_terminal_cuts_rows_so_header_and_filter_stay_on_screen():
+    frame = _frame(
+        TITLED, selected=5, filter_text="rev", terminal_lines=12, terminal_columns=40
+    )
+    lines = frame.splitlines()
+    assert all(_cells(line) < 40 for line in lines)  # so no line wraps
+    assert lines[0].startswith("Select pod")
+    assert lines[1] == "Filter: rev"
+    assert len(lines) + 1 <= 12
+    assert lines[0].endswith("…")
+
+
+def test_narrow_terminal_keeps_the_highlight_on_the_cut_row():
+    lines = _frame(TITLED, selected=0, terminal_columns=40).splitlines()
+    assert lines[1].startswith("\033[7m> Quarterly revenue review 0")
+    assert lines[1].endswith("…\033[0m")
+
+
+def test_wide_characters_are_measured_in_cells():
+    items = [{"id": "1", "name": "数据分析团队的季度回顾会议记录"}]
+    lines = _frame(items, terminal_columns=20).splitlines()
+    assert all(_cells(line) < 20 for line in lines)
+
+
+def test_rows_that_fit_are_not_cut():
+    frame = _frame(ITEMS, terminal_columns=80)
+    assert "…" not in frame
+    assert "  Gamma Ray (gamma)\n" in frame
 
 
 def test_tiny_terminal_still_draws_one_row():
@@ -137,8 +185,9 @@ def test_backspace_removes_last_letter(key):
 
 
 def test_backspace_on_empty_filter_does_nothing():
-    state, done = sel._apply_key("\x7f", sel._MenuState(), 3)
-    assert (state.filter_text, done) == ("", None)
+    before = sel._MenuState(selected=2)
+    state, done = sel._apply_key("\x7f", before, 3)
+    assert (state, done) == (before, None)  # the highlight stays on row 2
 
 
 @pytest.mark.parametrize(

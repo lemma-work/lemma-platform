@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 
 import typer
+from rich.cells import cell_len, set_cell_size
 from rich.markup import escape
 
 from .state import console, fail
@@ -239,6 +240,8 @@ def _apply_key(
         step = _ARROW_STEPS[key]
         return replace(state, selected=(state.selected + step) % visible_count), None
     if key in {"\x7f", "\x08"}:
+        if not state.filter_text:
+            return state, None  # nothing to delete, so the highlight stays put
         return replace(state, filter_text=state.filter_text[:-1], selected=0), None
     if len(key) == 1 and key.isprintable():
         return replace(state, filter_text=state.filter_text + key, selected=0), None
@@ -254,8 +257,8 @@ def _initial_index(items: list[dict[str, Any]], current_id: str | None) -> int:
 
 
 #: Lines the menu always spends besides item rows: the header, the filter line
-#: (kept free even when empty, so the window does not jump as you type) and the
-#: line the cursor rests on.
+#: (counted even before anything is typed, so the number of rows drawn does not
+#: change when typing starts) and the line the cursor rests on.
 _CHROME_LINES = 3
 
 
@@ -275,24 +278,39 @@ def _selector_text(
     selected: int,
     filter_text: str,
     terminal_lines: int,
+    terminal_columns: int,
 ) -> str:
-    """The whole frame. Only the rows that fit are drawn, so the header and the
-    filter line never scroll off the top of a long list."""
+    """The whole frame. Only the rows that fit are drawn, and every line is cut
+    to the terminal's width so none wraps, so the header and the filter line
+    never scroll off the top of a long list."""
+    width = max(1, terminal_columns - 1)
     lines = [f"Select {label} (type to filter, up/down, enter, esc to cancel)"]
     if filter_text:
         lines.append(f"Filter: {filter_text}")
     if not items:
         lines.append("  No matches")
+    lines = [_fit(line, width) for line in lines]
     start, end = _visible_window(
         len(items), selected, max(1, terminal_lines - _CHROME_LINES)
     )
     for index in range(start, end):
         prefix = ">" if index == selected else " "
-        line = f"{prefix} {item_label(items[index], str(index + 1))}"
+        line = _fit(f"{prefix} {item_label(items[index], str(index + 1))}", width)
         if index == selected:
             line = f"\033[7m{line}\033[0m"
         lines.append(line)
     return "".join(f"{line}\n" for line in lines)
+
+
+def _fit(line: str, width: int) -> str:
+    """``line`` cut to ``width`` terminal cells, ending in an ellipsis if cut.
+
+    Measured in cells rather than characters, because a wide character (CJK,
+    most emoji) takes two cells.
+    """
+    if cell_len(line) <= width:
+        return line
+    return set_cell_size(line, width - 1) + "…"
 
 
 def _render_arrow_selector(
@@ -303,6 +321,7 @@ def _render_arrow_selector(
     filter_text: str = "",
 ) -> None:
     output = sys.stdout
+    size = shutil.get_terminal_size()
     output.write("\033[2J\033[H")
     output.write(
         _selector_text(
@@ -310,7 +329,8 @@ def _render_arrow_selector(
             label=label,
             selected=selected,
             filter_text=filter_text,
-            terminal_lines=shutil.get_terminal_size().lines,
+            terminal_lines=size.lines,
+            terminal_columns=size.columns,
         )
     )
     output.flush()
