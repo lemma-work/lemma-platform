@@ -18,6 +18,8 @@ neither the OpenAPI spec nor the SDKs; only the agent's search asks for it.
 
 from __future__ import annotations
 
+from typing import TypedDict
+
 from pydantic import Field
 
 from app.modules.connectors.api.schemas.connector_operation_schemas import (
@@ -29,10 +31,17 @@ from app.modules.connectors.api.schemas.connector_operation_schemas import (
 MAX_OPTIONAL_PARAMETERS = 12
 
 
+class ParameterOutline(TypedDict):
+    """The inputs an operation takes, as ``"name: type"`` lines."""
+
+    required: list[str]
+    optional: list[str]
+
+
 class OperationHit(OperationSummary):
     """A discovery hit with the inputs the operation takes."""
 
-    parameters: dict[str, list[str]] | None = Field(
+    parameters: ParameterOutline | None = Field(
         default=None,
         description="Input names with their JSON types, required and optional.",
     )
@@ -53,7 +62,7 @@ def _type_of(schema: object) -> str:
     return "any"
 
 
-def parameter_outline(input_schema: object) -> dict[str, list[str]] | None:
+def parameter_outline(input_schema: object) -> ParameterOutline | None:
     """``{"required": [...], "optional": [...]}`` as ``"name: type"`` lines,
     or None when the schema names no properties."""
     if not isinstance(input_schema, dict):
@@ -80,4 +89,4 @@ def parameter_outline(input_schema: object) -> dict[str, list[str]] | None:
     if len(optional) > MAX_OPTIONAL_PARAMETERS:
         left_out = len(optional) - MAX_OPTIONAL_PARAMETERS
         optional = [*optional[:MAX_OPTIONAL_PARAMETERS], f"+{left_out} more"]
-    return {"required": required, "optional": optional}
+    return ParameterOutline(required=required, optional=optional)
