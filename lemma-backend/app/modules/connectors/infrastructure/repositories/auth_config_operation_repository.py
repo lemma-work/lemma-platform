@@ -10,10 +10,11 @@ with nothing.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Sequence
 from uuid import UUID, uuid7
 
-from sqlalchemy import delete, func, or_, select
+from sqlalchemy import case, delete, desc, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.modules.connectors.domain.connector_operation import InstallOperationEntity
@@ -23,6 +24,20 @@ from app.modules.connectors.infrastructure.models.auth_config_operation import (
 from app.modules.connectors.infrastructure.models.connector_operation import (
     ConnectorOperation,
 )
+
+
+def _query_words(query: str | None) -> list[str]:
+    """A search query as the words it is matched by: identifiers split on
+    ``_ - /``, lowercased, one-letter words dropped.
+
+    A query made only of one-letter words (``%``, ``a``) is still a query: it
+    is matched as itself rather than dropped, which would list everything.
+    """
+    if not query or not query.strip():
+        return []
+    words = re.sub(r"[-_/\\]+", " ", query).lower().split()
+    kept = list(dict.fromkeys(word for word in words if len(word) >= 2))
+    return kept or [query.strip().lower()]
 
 
 class AuthConfigOperationRepository:
@@ -36,20 +51,59 @@ class AuthConfigOperationRepository:
         search_query: str | None = None,
         limit: int | None = None,
     ) -> Sequence[InstallOperationEntity]:
+        """The install's operations; with a query, those matching any of its
+        words, best first.
+
+        The query used to be matched as one substring, so only a phrase that
+        appeared verbatim in a name or description found anything. An agent
+        asks in words ("credit card accounts for a user"), not in the
+        server's identifiers (``get_credit_card_accounts_by_user``), and got
+        an empty list for most of what it asked -- while the catalog twin,
+        searching Composio and package operations, matched word by word.
+        Ranking is in SQL so `limit` keeps the best matches, not the first
+        names alphabetically.
+        """
         stmt = select(AuthConfigOperation).where(
             AuthConfigOperation.auth_config_id == auth_config_id
         )
-        if search_query:
-            pattern = f"%{search_query.strip().lower()}%"
-            stmt = stmt.where(
-                or_(
-                    func.lower(AuthConfigOperation.name).like(pattern),
-                    func.lower(func.coalesce(AuthConfigOperation.description, "")).like(
-                        pattern
-                    ),
+        words = _query_words(search_query)
+        if words:
+            name_text = func.replace(
+                func.lower(
+                    func.concat_ws(
+                        " ",
+                        AuthConfigOperation.name,
+                        AuthConfigOperation.provider_operation_name,
+                        AuthConfigOperation.display_name,
+                    )
+                ),
+                "_",
+                " ",
+            )
+            body_text = func.lower(
+                func.concat_ws(
+                    " ",
+                    AuthConfigOperation.description,
+                    AuthConfigOperation.search_document,
                 )
             )
-        stmt = stmt.order_by(AuthConfigOperation.name.asc())
+            in_name = [name_text.contains(word, autoescape=True) for word in words]
+            in_body = [body_text.contains(word, autoescape=True) for word in words]
+            score = sum(
+                (
+                    case((hit, weight), else_=0)
+                    for hits, weight in ((in_name, 2), (in_body, 1))
+                    for hit in hits
+                ),
+                start=case(
+                    (name_text.contains(" ".join(words), autoescape=True), 4), else_=0
+                ),
+            )
+            stmt = stmt.where(or_(*in_name, *in_body)).order_by(
+                desc(score), AuthConfigOperation.name.asc()
+            )
+        else:
+            stmt = stmt.order_by(AuthConfigOperation.name.asc())
         if limit is not None:
             stmt = stmt.limit(limit)
         result = await self.session.execute(stmt)

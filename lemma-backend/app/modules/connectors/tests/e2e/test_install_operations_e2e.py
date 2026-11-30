@@ -210,3 +210,66 @@ class TestTenantIsolation:
             .where(AuthConfigOperation.auth_config_id == install.id)
         )
         assert remaining.scalar() == 0
+
+
+def _tool(name: str, description: str) -> dict:
+    return {**_op(name), "display_name": None, "description": description}
+
+
+class TestSearchingAnInstall:
+    """An MCP server's tools are found by the words an agent asks in."""
+
+    @pytest.fixture
+    async def bank_tools(self, db_session, install):
+        repo = AuthConfigOperationRepository(db_session)
+        await repo.replace_for_auth_config(
+            auth_config_id=install.id,
+            organization_id=install.organization_id,
+            operations=[
+                _tool("get_user_information_by_name", "Look up a customer by name."),
+                _tool(
+                    "get_credit_card_accounts_by_user",
+                    "List the credit card accounts a customer holds.",
+                ),
+                _tool(
+                    "transfer_to_human_agents",
+                    "Hand the conversation to a person.",
+                ),
+            ],
+        )
+        await db_session.commit()
+        return repo
+
+    async def _search(self, repo, install, query, limit=None) -> list[str]:
+        found = await repo.list_by_auth_config(
+            install.id, search_query=query, limit=limit
+        )
+        return [op.name for op in found]
+
+    async def test_a_question_in_words_finds_the_tool(self, bank_tools, install):
+        names = await self._search(
+            bank_tools, install, "credit card accounts for a user"
+        )
+
+        assert names[0] == "get_credit_card_accounts_by_user"
+
+    async def test_the_limit_keeps_the_best_match(self, bank_tools, install):
+        # Alphabetically get_credit... precedes get_user..., so this guards
+        # the ranking rather than the ordering: "user name" matches both.
+        names = await self._search(bank_tools, install, "user by name", limit=1)
+
+        assert names == ["get_user_information_by_name"]
+
+    async def test_identifier_spelling_still_matches(self, bank_tools, install):
+        names = await self._search(bank_tools, install, "transfer-to-human")
+
+        assert names[0] == "transfer_to_human_agents"
+
+    async def test_words_nothing_mentions_find_nothing(self, bank_tools, install):
+        assert await self._search(bank_tools, install, "mortgage refinance") == []
+
+    async def test_a_percent_sign_is_a_character_not_a_wildcard(
+        self, bank_tools, install
+    ):
+        assert await self._search(bank_tools, install, "%%") == []
+        assert await self._search(bank_tools, install, "%") == []
