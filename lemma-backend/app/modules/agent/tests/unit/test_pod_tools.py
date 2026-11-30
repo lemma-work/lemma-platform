@@ -1065,3 +1065,53 @@ async def test_pod_edit_file_writes_nothing_while_the_file_keeps_changing(monkey
     assert result["success"] is False
     assert "kept changing" in result["error"]
     services.file.resolve_update_file.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_a_search_hit_carries_what_the_agent_reads_by(monkeypatch):
+    """Path, score and text, plus where the chunk sits in a longer file --
+    not the index row's ids, offsets and a metadata block repeating the path."""
+    hit = {
+        "file_id": str(uuid4()),
+        "path": "/kb/referrals.md",
+        "chunk_index": 1,
+        "content": "At most 2 bonuses in any rolling 7-day window.",
+        "score": 0.016,
+        "page_number": None,
+        "page_end": None,
+        "metadata": {
+            "path": "/kb/referrals.md",
+            "chunk_index": 1,
+            "total_chunks": 3,
+            "byte_start": 900,
+            "byte_end": 1400,
+            "owner_user_id": str(uuid4()),
+        },
+    }
+    single = {**hit, "chunk_index": 0, "metadata": {"total_chunks": 1}}
+    services = SimpleNamespace(
+        file=SimpleNamespace(
+            search_files=AsyncMock(return_value=[hit, single]),
+            count_files_missing_from_the_index=AsyncMock(return_value=(0, 0)),
+        ),
+        ctx=SimpleNamespace(pod_id=uuid4(), user_id=uuid4()),
+    )
+    _patch_services(monkeypatch, services)
+
+    result = await pod_files.pod_search_files(
+        _run_ctx(), SearchFilesRequest(query="referral cap")
+    )
+
+    assert result["results"] == [
+        {
+            "path": "/kb/referrals.md",
+            "score": 0.016,
+            "content": "At most 2 bonuses in any rolling 7-day window.",
+            "chunk": "2 of 3",
+        },
+        {
+            "path": "/kb/referrals.md",
+            "score": 0.016,
+            "content": "At most 2 bonuses in any rolling 7-day window.",
+        },
+    ]

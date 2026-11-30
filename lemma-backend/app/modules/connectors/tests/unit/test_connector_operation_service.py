@@ -937,3 +937,43 @@ async def test_a_marked_account_whose_grant_is_confirmed_gone_asks_for_a_reconne
     connector_service.get_account_credentials.assert_awaited_once_with(
         account.id, account.user_id, account.organization_id, force_refresh=True
     )
+
+
+async def test_a_detail_keeps_the_whole_description_a_summary_shortens():
+    """The rules a server writes into a tool description -- here, that
+    ``arguments`` is a JSON string -- sit past where a summary cuts. The
+    detail is what is read before running, so it must keep them."""
+    description = (
+        "Call an agent discoverable tool that you have previously unlocked. "
+        "Use this after unlocking a tool with unlock_discoverable_agent_tool. "
+        "Pass `arguments` as a JSON-encoded string, not an object."
+    )
+    operation_repository = _catalog_double(
+        [
+            ConnectorOperationEntity(
+                id="bank:call_discoverable_agent_tool",
+                connector_id="bank",
+                name="call_discoverable_agent_tool",
+                provider_operation_name="call_discoverable_agent_tool",
+                description=description,
+                input_schema={"type": "object"},
+                output_schema={"type": "object"},
+            )
+        ]
+    )
+    service = ConnectorOperationService(
+        connector_repository=AsyncMock(
+            get=AsyncMock(
+                return_value=ConnectorEntity(id="bank", auth_kind=ConnectorKind.HTTP)
+            )
+        ),
+        operation_repository=operation_repository,
+        operation_gateway=AsyncMock(),
+        pod_connector_resolver=AsyncMock(),
+    )
+
+    batch = await service.get_operation_details_batch("bank")
+    summary = service.operation_summary(batch.items[0])
+
+    assert batch.items[0].description == description
+    assert summary.description.endswith("...")

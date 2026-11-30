@@ -140,12 +140,14 @@ class ConnectorOperationService:
         )
 
     def _build_operation_detail(self, operation: Any) -> OperationDetail:
+        # The whole description, not the 120-character summary: a detail is
+        # what a caller reads before running the operation, and a server
+        # often puts the rules there -- that an argument is a JSON string,
+        # which tool must be unlocked first -- past where the summary cuts.
         return OperationDetail(
             name=operation.name,
-            description=self._operation_summary_description(
-                operation.name,
-                operation.description,
-            ),
+            description=(operation.description or "").strip()
+            or self._operation_summary_description(operation.name, None),
             input_schema=operation.input_schema or {},
             output_schema=operation.output_schema or {},
         )

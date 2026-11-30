@@ -9,6 +9,8 @@ is an answer -- live here where they can be read on their own.
 
 from __future__ import annotations
 
+from typing import Any
+
 from app.modules.agent.domain.value_objects import JsonObject, to_json_value
 from app.modules.agent.infrastructure.tools.pod.models import (
     PodReadFileRequest,
@@ -83,6 +85,32 @@ async def read_file_text(
     }
 
 
+def _hit_for_agent(hit: Any) -> Any:
+    """One search hit as the agent needs it: where, how well, what it says.
+
+    The index row came back whole -- its file id, byte offsets, owner, a
+    ``metadata`` block repeating the path and chunk index, and null page
+    fields on every markdown chunk. An agent reads a file by path, never by
+    those, and pays for them on every hit: on a 698-file knowledge base they
+    were about a third of each search's payload. What it does use is whether
+    the hit is part of a longer file, which is said once as ``chunk``.
+    """
+    if not isinstance(hit, dict):
+        return hit
+    compact: dict[str, Any] = {
+        "path": hit.get("path"),
+        "score": hit.get("score"),
+        "content": hit.get("content"),
+    }
+    total = (hit.get("metadata") or {}).get("total_chunks")
+    if isinstance(total, int) and total > 1:
+        compact["chunk"] = f"{int(hit.get('chunk_index') or 0) + 1} of {total}"
+    for field in ("page_number", "page_end"):
+        if hit.get(field) is not None:
+            compact[field] = hit[field]
+    return compact
+
+
 async def search_files(
     services: PodServices, request: SearchFilesRequest
 ) -> JsonObject:
@@ -95,7 +123,10 @@ async def search_files(
         search_method=request.method,
         scope_path=request.scope_path,
     )
-    payload: JsonObject = {"success": True, "results": to_json_value(results)}
+    payload: JsonObject = {
+        "success": True,
+        "results": [_hit_for_agent(hit) for hit in to_json_value(results)],
+    }
     if results:
         return payload
     # An empty result is two different answers wearing the same clothes:
