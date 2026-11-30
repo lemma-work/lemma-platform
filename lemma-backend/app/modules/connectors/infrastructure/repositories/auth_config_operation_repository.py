@@ -28,11 +28,16 @@ from app.modules.connectors.infrastructure.models.connector_operation import (
 
 def _query_words(query: str | None) -> list[str]:
     """A search query as the words it is matched by: identifiers split on
-    ``_ - /``, lowercased, one-letter words dropped."""
-    if not query:
+    ``_ - /``, lowercased, one-letter words dropped.
+
+    A query made only of one-letter words (``%``, ``a``) is still a query: it
+    is matched as itself rather than dropped, which would list everything.
+    """
+    if not query or not query.strip():
         return []
     words = re.sub(r"[-_/\\]+", " ", query).lower().split()
-    return list(dict.fromkeys(word for word in words if len(word) >= 2))
+    kept = list(dict.fromkeys(word for word in words if len(word) >= 2))
+    return kept or [query.strip().lower()]
 
 
 class AuthConfigOperationRepository:

@@ -272,3 +272,4 @@ class TestSearchingAnInstall:
         self, bank_tools, install
     ):
         assert await self._search(bank_tools, install, "%%") == []
+        assert await self._search(bank_tools, install, "%") == []
