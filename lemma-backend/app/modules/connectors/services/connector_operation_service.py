@@ -24,6 +24,10 @@ from app.modules.connectors.domain.ports import (
     ConnectorRepositoryPort,
     AppOperationGatewayPort,
 )
+from app.modules.connectors.services.operation_parameters import (
+    OperationHit,
+    parameter_outline,
+)
 from app.modules.connectors.services.operation_ranking import (
     operation_relevance_score,
 )
@@ -129,14 +133,22 @@ class ConnectorOperationService:
         operation: Any,
         *,
         query: str | None = None,
+        with_parameters: bool = False,
     ) -> OperationSummary:
-        return OperationSummary(
+        summary = OperationSummary(
             name=operation.name,
             description=self._operation_summary_description(
                 operation.name,
                 operation.description,
             ),
             relevance_score=operation_relevance_score(operation, query),
+        )
+        if not with_parameters:
+            return summary
+        # The agent's search: each hit names its inputs (operation_parameters).
+        return OperationHit(
+            **summary.model_dump(),
+            parameters=parameter_outline(operation.input_schema),
         )
 
     def _build_operation_detail(self, operation: Any) -> OperationDetail:
@@ -262,6 +274,7 @@ class ConnectorOperationService:
         limit: int | None = None,
         kind: str | None = None,
         auth_config_id: UUID | None = None,
+        with_parameters: bool = False,
     ) -> OperationDiscoverResponse:
         selected_operations = await self.list_operation_entities(
             connector_id,
@@ -288,7 +301,9 @@ class ConnectorOperationService:
             )
 
         items = [
-            self.operation_summary(operation, query=query)
+            self.operation_summary(
+                operation, query=query, with_parameters=with_parameters
+            )
             for operation in selected_operations
         ]
         return OperationDiscoverResponse(
@@ -435,13 +450,20 @@ class ConnectorOperationService:
         slug: str,
         query: str | None = None,
         limit: int | None = None,
+        with_parameters: bool = False,
     ) -> OperationDiscoverResponse:
         """The operations a pod connector offers, to someone who may run them
         -- or, named by an installation or catalog id the pod has no connector
         for, what it would offer: browsing declares nothing. An APP connector
         leaves out what GitHub opens only to a person."""
         return await pod_connector_operations(
-            self, ctx, pod_id=pod_id, slug=slug, query=query, limit=limit
+            self,
+            ctx,
+            pod_id=pod_id,
+            slug=slug,
+            query=query,
+            limit=limit,
+            with_parameters=with_parameters,
         )
 
     async def pod_connector_operation(

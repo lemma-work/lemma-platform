@@ -977,3 +977,47 @@ async def test_a_detail_keeps_the_whole_description_a_summary_shortens():
 
     assert batch.items[0].description == description
     assert summary.description.endswith("...")
+
+
+async def test_an_agent_search_hit_names_the_inputs_and_the_api_one_does_not():
+    """The agent's search says what an operation takes, so it need not guess
+    ``name`` for ``customer_name``; the REST listing keeps its shape."""
+    operation_repository = _catalog_double(
+        [
+            ConnectorOperationEntity(
+                id="bank:get_user_information_by_name",
+                connector_id="bank",
+                name="get_user_information_by_name",
+                provider_operation_name="get_user_information_by_name",
+                description="Look up a customer by name.",
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "customer_name": {"type": "string"},
+                        "include_closed": {"type": "boolean"},
+                    },
+                    "required": ["customer_name"],
+                },
+                output_schema={"type": "object"},
+            )
+        ]
+    )
+    service = ConnectorOperationService(
+        connector_repository=AsyncMock(
+            get=AsyncMock(
+                return_value=ConnectorEntity(id="bank", auth_kind=ConnectorKind.HTTP)
+            )
+        ),
+        operation_repository=operation_repository,
+        operation_gateway=AsyncMock(),
+        pod_connector_resolver=AsyncMock(),
+    )
+
+    for_agent = await service.discover_operations("bank", with_parameters=True)
+    for_api = await service.discover_operations("bank")
+
+    assert for_agent.items[0].model_dump()["parameters"] == {
+        "required": ["customer_name: string"],
+        "optional": ["include_closed: boolean"],
+    }
+    assert "parameters" not in for_api.items[0].model_dump()
