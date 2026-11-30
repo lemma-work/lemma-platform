@@ -9,9 +9,11 @@ is an answer -- live here where they can be read on their own.
 
 from __future__ import annotations
 
-from typing import Any
-
-from app.modules.agent.domain.value_objects import JsonObject, to_json_value
+from app.modules.agent.domain.value_objects import (
+    JsonObject,
+    JsonValue,
+    to_json_value,
+)
 from app.modules.agent.infrastructure.tools.pod.models import (
     PodReadFileRequest,
     SearchFilesRequest,
@@ -85,26 +87,32 @@ async def read_file_text(
     }
 
 
-def _hit_for_agent(hit: Any) -> Any:
+def _hit_for_agent(hit: JsonValue) -> JsonValue:
     """One search hit as the agent needs it: where, how well, what it says.
 
     The index row came back whole -- its file id, byte offsets, owner, a
     ``metadata`` block repeating the path and chunk index, and null page
     fields on every markdown chunk. An agent reads a file by path, never by
     those, and pays for them on every hit: on a 698-file knowledge base they
-    were about a third of each search's payload. What it does use is whether
-    the hit is part of a longer file, which is said once as ``chunk``.
+    were about a third of each search's payload. What it does use is where the
+    hit sits in a longer file: ``chunk`` ("2 of 3") when the index recorded
+    the file's chunk count, else the bare ``chunk_index``.
     """
     if not isinstance(hit, dict):
         return hit
-    compact: dict[str, Any] = {
+    compact: JsonObject = {
         "path": hit.get("path"),
         "score": hit.get("score"),
         "content": hit.get("content"),
     }
-    total = (hit.get("metadata") or {}).get("total_chunks")
-    if isinstance(total, int) and total > 1:
-        compact["chunk"] = f"{int(hit.get('chunk_index') or 0) + 1} of {total}"
+    metadata = hit.get("metadata")
+    total = metadata.get("total_chunks") if isinstance(metadata, dict) else None
+    index = hit.get("chunk_index")
+    if isinstance(total, int) and isinstance(index, int):
+        if total > 1:
+            compact["chunk"] = f"{index + 1} of {total}"
+    elif index is not None:
+        compact["chunk_index"] = index
     for field in ("page_number", "page_end"):
         if hit.get(field) is not None:
             compact[field] = hit[field]
@@ -123,9 +131,12 @@ async def search_files(
         search_method=request.method,
         scope_path=request.scope_path,
     )
+    hits = to_json_value(results)
     payload: JsonObject = {
         "success": True,
-        "results": [_hit_for_agent(hit) for hit in to_json_value(results)],
+        "results": [_hit_for_agent(hit) for hit in hits]
+        if isinstance(hits, list)
+        else hits,
     }
     if results:
         return payload

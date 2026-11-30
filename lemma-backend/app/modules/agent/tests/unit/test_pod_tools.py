@@ -21,6 +21,7 @@ from app.modules.agent.domain.value_objects import AgentToolset
 from app.modules.agent.domain.vision import AgentVisionMode
 from app.modules.agent.domain.context import ToolContext
 from app.modules.agent.infrastructure.tools.pod import pod_common
+from app.modules.agent.infrastructure.tools.pod.file_reads import search_files
 from app.modules.agent.infrastructure.tools.pod import pod_file_tools as pod_files
 from app.modules.agent.infrastructure.tools.pod import tools as pod_adapter
 from app.modules.agent.infrastructure.tools.pod.models import (
@@ -1068,7 +1069,7 @@ async def test_pod_edit_file_writes_nothing_while_the_file_keeps_changing(monkey
 
 
 @pytest.mark.asyncio
-async def test_a_search_hit_carries_what_the_agent_reads_by(monkeypatch):
+async def test_a_search_hit_carries_what_the_agent_reads_by():
     """Path, score and text, plus where the chunk sits in a longer file --
     not the index row's ids, offsets and a metadata block repeating the path."""
     hit = {
@@ -1088,30 +1089,22 @@ async def test_a_search_hit_carries_what_the_agent_reads_by(monkeypatch):
             "owner_user_id": str(uuid4()),
         },
     }
-    single = {**hit, "chunk_index": 0, "metadata": {"total_chunks": 1}}
+    whole = {**hit, "chunk_index": 0, "metadata": {"total_chunks": 1}}
+    uncounted = {**hit, "chunk_index": 4, "metadata": {}, "page_number": 2}
     services = SimpleNamespace(
         file=SimpleNamespace(
-            search_files=AsyncMock(return_value=[hit, single]),
+            search_files=AsyncMock(return_value=[hit, whole, uncounted]),
             count_files_missing_from_the_index=AsyncMock(return_value=(0, 0)),
         ),
         ctx=SimpleNamespace(pod_id=uuid4(), user_id=uuid4()),
     )
-    _patch_services(monkeypatch, services)
 
-    result = await pod_files.pod_search_files(
-        _run_ctx(), SearchFilesRequest(query="referral cap")
-    )
+    result = await search_files(services, SearchFilesRequest(query="referral cap"))
 
+    found = {"path": "/kb/referrals.md", "score": 0.016, "content": hit["content"]}
     assert result["results"] == [
-        {
-            "path": "/kb/referrals.md",
-            "score": 0.016,
-            "content": "At most 2 bonuses in any rolling 7-day window.",
-            "chunk": "2 of 3",
-        },
-        {
-            "path": "/kb/referrals.md",
-            "score": 0.016,
-            "content": "At most 2 bonuses in any rolling 7-day window.",
-        },
+        {**found, "chunk": "2 of 3"},
+        found,
+        # No chunk count recorded: the position survives as the bare index.
+        {**found, "chunk_index": 4, "page_number": 2},
     ]
