@@ -2,6 +2,9 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LemmaClient } from "../client.js";
+import type { GeneratedClientAdapter } from "../generated.js";
+import { FunctionsNamespace } from "../namespaces/functions.js";
+import { FunctionsService } from "../openapi_client/services/FunctionsService.js";
 import type { FunctionRun } from "../types.js";
 import { useFunctionRun, type UseFunctionRunResult } from "../react/index.js";
 import { functionRunPollDelay } from "../run-utils.js";
@@ -21,18 +24,20 @@ function functionRun(status: string, output: Record<string, unknown> | null = nu
   } as unknown as FunctionRun;
 }
 
-function fakeClient(created: FunctionRun, reads: FunctionRun[]) {
-  const create = vi.fn(async () => created);
-  const queue = [...reads];
-  const get = vi.fn(async () => queue.shift() ?? reads[reads.length - 1] ?? created);
+/** A client whose function runs are the SDK's own, over a stubbed service:
+ *  the hook starts a run and waits on it through `runs.start` / `runs.wait`. */
+function fakeClient(started: FunctionRun, read: () => FunctionRun) {
+  const adapter = { request: (op: () => unknown) => op() } as unknown as GeneratedClientAdapter;
+  const start = vi.spyOn(FunctionsService, "functionRun").mockResolvedValue(started as never);
+  const get = vi.spyOn(FunctionsService, "functionRunGet").mockImplementation((async () => read()) as never);
   const client = {
     podId: "pod-1",
     withPod() {
       return this;
     },
-    functions: { runs: { create, get, list: vi.fn() } },
+    functions: new FunctionsNamespace(adapter, () => "pod-1"),
   } as unknown as LemmaClient;
-  return { client, create, get };
+  return { client, start, get };
 }
 
 async function mount(client: LemmaClient) {
@@ -54,6 +59,7 @@ async function mount(client: LemmaClient) {
 }
 
 afterEach(async () => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   while (roots.length > 0) {
     const root = roots.pop();
@@ -65,7 +71,8 @@ afterEach(async () => {
 
 describe("running a function from an app", () => {
   it("takes an API function's finished run as the answer, without reading it back", async () => {
-    const { client, create, get } = fakeClient(functionRun("COMPLETED", { saved: true }), []);
+    const finished = functionRun("COMPLETED", { saved: true });
+    const { client, start, get } = fakeClient(finished, () => finished);
     const hook = await mount(client);
 
     await act(async () => {
@@ -75,7 +82,7 @@ describe("running a function from an app", () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     });
 
-    expect(create).toHaveBeenCalledTimes(1);
+    expect(start).toHaveBeenCalledTimes(1);
     expect(get).not.toHaveBeenCalled();
     expect(hook.current?.isFinished).toBe(true);
     expect(hook.current?.finalOutput).toEqual({ saved: true });
@@ -84,22 +91,14 @@ describe("running a function from an app", () => {
   it("sees a JOB that finishes within a second without waiting out a two-second poll", async () => {
     vi.useFakeTimers();
     const finishesAt = Date.now() + 600;
-    const get = vi.fn(async () =>
+    const { client } = fakeClient(functionRun("PENDING"), () =>
       Date.now() >= finishesAt ? functionRun("COMPLETED", { saved: true }) : functionRun("RUNNING"),
     );
-    const client = {
-      podId: "pod-1",
-      withPod() {
-        return this;
-      },
-      functions: { runs: { create: vi.fn(async () => functionRun("PENDING")), get, list: vi.fn() } },
-    } as unknown as LemmaClient;
     const hook = await mount(client);
 
+    let started: Promise<unknown> | undefined;
     await act(async () => {
-      await hook.current?.start({ amount: 3 });
-    });
-    await act(async () => {
+      started = hook.current?.start({ amount: 3 });
       await vi.advanceTimersByTimeAsync(0);
     });
     expect(hook.current?.isFinished).toBe(false);
@@ -107,6 +106,7 @@ describe("running a function from an app", () => {
     // Finished at 600 ms; looked at again at 750 ms, not at 2000 ms.
     await act(async () => {
       await vi.advanceTimersByTimeAsync(900);
+      await started;
     });
 
     expect(hook.current?.isFinished).toBe(true);

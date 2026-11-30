@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -11,6 +12,9 @@ import typer
 from lemma_cli.cli_core.app import app
 from lemma_cli.cli_core.commands import machine
 from lemma_cli.cli_core.commands.machine import split_machine_path
+
+#: Rich styles an option name in pieces when colour is forced (as on CI).
+_STYLING = re.compile(r"\x1b\[[0-9;]*m")
 
 
 class FakeStream:
@@ -265,7 +269,7 @@ def test_exec_refuses_its_own_option_after_the_ref(
     result = runner.invoke(app, ["machine", "exec", "me", *words])
 
     assert result.exit_code == 2
-    message = " ".join(result.stderr.split())
+    message = " ".join(_STYLING.sub("", result.stderr).split())
     assert flag in message
     assert "options go before the ref" in message
     assert machines.calls == []
