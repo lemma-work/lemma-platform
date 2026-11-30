@@ -84,17 +84,26 @@ def declared_conflict(
 ) -> str | None:
     """Why a bundled connector cannot stand on the pod's own of the same slug.
 
-    ``None`` when the two agree -- same catalog connector, same mode -- and the
-    pod's declaration is kept. Planning and applying both ask this one
+    ``None`` when the two agree -- same catalog connector, same mode, or the
+    organization's GitHub App on one side and an account on the other -- and
+    the pod's declaration is kept. Planning and applying both ask this one
     function, so an import the plan accepted is not refused at its step for a
     reason the plan never gave, nor the other way round.
+
+    The App beside an account is not a conflict. Either runs a plugin written
+    for the other: the App acts wherever GitHub lets it, and an agent's calls
+    on an account already go out as the App when GitHub allows, so the two
+    differ in who is behind a call GitHub reserves for a person, not in what
+    the plugin can do. Refusing it meant a Lemma with one plugin on the App could
+    install no plugin on an account, and the reverse. Shared against
+    per-member still conflicts: one mailbox where each person's own was meant.
     """
     if declared.connector != connector:
         return (
             f"This pod already has a connector '{slug}' for {declared.connector}, "
             f"not {connector}. Rename or remove it, then plan again."
         )
-    if declared.mode != mode:
+    if declared.mode != mode and not app_beside_account(declared.mode, mode):
         return (
             f"This pod already has a connector '{slug}' for {connector} that is "
             f"{_MODE_WORDS.get(declared.mode, declared.mode)}, and this bundle's "
@@ -102,6 +111,31 @@ def declared_conflict(
             "plan again."
         )
     return None
+
+
+def app_beside_account(declared_mode: str, mode: str) -> bool:
+    """One side is the organization's GitHub App and the other an account."""
+    return "APP" in (declared_mode, mode) and declared_mode != mode
+
+
+def declared_kept(slug: str, *, mode: str, declared: DeclaredConnector) -> str:
+    """What a plan says when the pod's own declaration of ``slug`` is kept."""
+    if not app_beside_account(declared.mode, mode):
+        return (
+            "This pod already declares it; the pod's own installation and "
+            "account are kept."
+        )
+    if declared.mode == "APP":
+        return (
+            f"This Lemma's '{slug}' runs as the organization's GitHub App, and "
+            "this plugin runs on it too. What GitHub lets only a person do "
+            "still needs that person's own GitHub."
+        )
+    return (
+        f"This Lemma's '{slug}' runs as "
+        f"{_MODE_WORDS.get(declared.mode, declared.mode)}, and this plugin runs "
+        "on it too."
+    )
 
 
 _MODE_WORDS = {
@@ -350,7 +384,9 @@ __all__ = [
     "ConnectorPlanStatus",
     "DeclaredConnector",
     "InstallationOption",
+    "app_beside_account",
     "declared_conflict",
+    "declared_kept",
     "resolve_connector_choices",
     "skipped_connectors",
     "waiting_for",

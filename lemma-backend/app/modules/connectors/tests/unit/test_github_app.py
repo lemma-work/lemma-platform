@@ -176,3 +176,92 @@ def test_the_cache_drops_a_token_before_it_expires():
         github_app._token_cache()._ttl_seconds
         == 3600 - github_app._TOKEN_EXPIRY_SKEW_SECONDS
     )
+
+
+async def test_a_sandbox_token_asks_for_code_and_pull_requests_and_nothing_else(
+    app_key,
+):
+    """A token put inside a sandbox is readable by every command that runs
+    there, so it carries only what git and gh need to clone, push and open a
+    pull request -- never administration, workflows, secrets or issues -- and
+    only the one repository when the conversation names it."""
+    import json
+
+    captured: list[httpx.Request] = []
+    async with _minting_client(captured) as client:
+        one = await github_app.sandbox_installation_token(
+            "158040062", repository="web", client=client
+        )
+        every = await github_app.sandbox_installation_token(
+            "158040062", repository=None, client=client
+        )
+
+    assert one.token == every.token == "ghs_installation_token"
+    assert [json.loads(request.content) for request in captured] == [
+        {
+            "permissions": {"contents": "write", "pull_requests": "write"},
+            "repositories": ["web"],
+        },
+        {"permissions": {"contents": "write", "pull_requests": "write"}},
+    ]
+
+
+async def test_a_sandbox_token_is_minted_for_it_and_never_shared(app_key):
+    """The operations' cached token reaches every permission the App has; the
+    sandbox's is its own, minted each time and never stored here."""
+    captured: list[httpx.Request] = []
+    async with _minting_client(captured) as client:
+        for _ in range(2):
+            await github_app.sandbox_installation_token(
+                "158040062", repository=None, client=client
+            )
+
+    assert len(captured) == 2
+
+
+async def test_the_bot_signs_as_github_names_it(monkeypatch):
+    """`{slug}[bot]`, with GitHub's numeric id for the noreply address that
+    shows commits as the App's."""
+    from app.modules.connectors.config import connector_settings
+
+    monkeypatch.setattr(connector_settings, "connector_github_app_slug", "lemma-dev")
+    asked: list[httpx.Request] = []
+
+    def users(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        return httpx.Response(200, json={"login": "lemma-dev[bot]", "id": 4242})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(users)) as client:
+        identity = await github_app.app_bot_identity("ghs_x", client=client)
+
+    assert identity == github_app.BotIdentity(login="lemma-dev[bot]", user_id="4242")
+    assert asked[0].url.raw_path == b"/users/lemma-dev%5Bbot%5D"
+    assert asked[0].headers["Authorization"] == "Bearer ghs_x"
+
+
+async def test_the_bot_still_signs_when_github_will_not_say_its_id(monkeypatch):
+    from app.modules.connectors.config import connector_settings
+
+    monkeypatch.setattr(connector_settings, "connector_github_app_slug", "lemma-dev")
+
+    def down(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(down)) as client:
+        identity = await github_app.app_bot_identity("ghs_x", client=client)
+
+    assert identity == github_app.BotIdentity(login="lemma-dev[bot]", user_id=None)
+
+
+async def test_without_the_apps_slug_the_bot_has_no_name_to_sign_with(monkeypatch):
+    from app.modules.connectors.config import connector_settings
+
+    monkeypatch.setattr(connector_settings, "connector_github_app_slug", None)
+
+    def never(request: httpx.Request) -> httpx.Response:  # pragma: no cover
+        raise AssertionError("nothing to ask GitHub about")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(never)) as client:
+        identity = await github_app.app_bot_identity("ghs_x", client=client)
+
+    assert identity == github_app.BotIdentity(login=None, user_id=None)

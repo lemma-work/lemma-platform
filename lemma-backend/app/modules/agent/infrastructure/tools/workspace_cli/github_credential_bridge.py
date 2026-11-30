@@ -49,6 +49,7 @@ from app.modules.agent.domain.context import ToolContext
 from app.modules.agent.infrastructure.tools.authority import tool_authorization_context
 from app.modules.agent.infrastructure.tools.workspace_cli.github_credential import (
     GithubRefusal,
+    MintAppToken,
     _GithubCredential,
     _ResolveConnector,
     github_credential_as,
@@ -400,8 +401,13 @@ async def _resolve_github_credential(
         [SqlAlchemyUnitOfWork, object, UUID], Awaitable[dict[str, object] | None]
     ]
     | None = None,
+    mint_app_token: MintAppToken | None = None,
 ) -> _GithubCredential | GithubRefusal | None:
     """The token of the account the pod's `github` connector resolves to.
+
+    Or, for a `github` running as the organization's GitHub App, the App's
+    own sandbox token, on the installation the conversation's repository is
+    on (``github_credential``).
 
     Resolved as the run's actor -- a named agent as its person intersected
     with its own grants, the assistant as the person -- through the same
@@ -431,6 +437,8 @@ async def _resolve_github_credential(
                 user_id=ctx.user_id,
                 resolve_connector=resolve_connector,
                 refresh_credentials=refresh_credentials,
+                repository=ctx.workspace_repo,
+                mint_app_token=mint_app_token,
             )
         finally:
             reset_current_context(token)

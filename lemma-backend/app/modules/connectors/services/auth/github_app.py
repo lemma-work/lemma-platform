@@ -26,6 +26,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
+from urllib.parse import quote
 
 import httpx
 import jwt
@@ -61,6 +62,22 @@ class GitHubAppUnavailable(Exception):
 class InstallationToken:
     token: str
     expires_at: datetime
+
+
+#: What a sandbox's `git`/`gh` may do as the App: clone and push code, and open
+#: and update pull requests. Not administration, workflows, secrets, issues or
+#: checks -- a token in a sandbox is readable by every command that runs there,
+#: a repository's own build scripts included. `metadata: read` comes with any
+#: installation token.
+SANDBOX_PERMISSIONS = {"contents": "write", "pull_requests": "write"}
+
+
+@dataclass(frozen=True, slots=True)
+class BotIdentity:
+    """How the App signs a commit: ``{slug}[bot]``, and GitHub's id for it."""
+
+    login: str | None
+    user_id: str | None
 
 
 @lru_cache(maxsize=1)
@@ -155,8 +172,76 @@ async def installation_token(
     return minted.token
 
 
+async def sandbox_installation_token(
+    installation_id: str,
+    *,
+    repository: str | None,
+    client: httpx.AsyncClient | None = None,
+) -> InstallationToken:
+    """A token for a sandbox's `git`/`gh` on one installation, and nothing more.
+
+    Minted for the sandbox and never cached: the operations' token
+    (``installation_token``) carries every permission the App was granted and
+    is shared by every call on the installation, so handing it to a shell
+    would put all of that in a file any command there can read. This one asks
+    GitHub for ``SANDBOX_PERMISSIONS`` alone and, when the conversation names
+    its repository, for that repository alone. It lives an hour, as GitHub
+    mints them; the bridge rewrites it before then.
+    """
+    body: dict[str, object] = {"permissions": dict(SANDBOX_PERMISSIONS)}
+    if repository:
+        body["repositories"] = [repository]
+    return await _mint(installation_id, client=client, body=body)
+
+
+async def app_bot_identity(
+    token: str, *, client: httpx.AsyncClient | None = None
+) -> BotIdentity:
+    """The App's commit identity, asked of GitHub with ``token``.
+
+    ``{slug}[bot]`` is the App's user on GitHub. Its numeric id goes in the
+    noreply address (``{id}+{slug}[bot]@users.noreply.github.com``), which is
+    what makes GitHub show a commit as the App's. Best effort: a GitHub that
+    does not answer still leaves the name to sign with.
+    """
+    slug = connector_settings.connector_github_app_slug
+    if not slug:
+        return BotIdentity(login=None, user_id=None)
+    login = f"{slug}[bot]"
+    try:
+        if client is not None:
+            response = await _ask_for_user(client, login, token)
+        else:
+            async with httpx.AsyncClient(timeout=_MINT_TIMEOUT_SECONDS) as owned:
+                response = await _ask_for_user(owned, login, token)
+    except httpx.HTTPError:
+        return BotIdentity(login=login, user_id=None)
+    if response.status_code != 200:
+        return BotIdentity(login=login, user_id=None)
+    identifier = response.json().get("id")
+    return BotIdentity(
+        login=login, user_id=str(identifier) if identifier is not None else None
+    )
+
+
+async def _ask_for_user(
+    client: httpx.AsyncClient, login: str, token: str
+) -> httpx.Response:
+    return await client.get(
+        f"{_GITHUB_API}/users/{quote(login, safe='')}",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+    )
+
+
 async def _mint(
-    installation_id: str, *, client: httpx.AsyncClient | None = None
+    installation_id: str,
+    *,
+    client: httpx.AsyncClient | None = None,
+    body: dict[str, object] | None = None,
 ) -> InstallationToken:
     owns_client = client is None
     client = client or httpx.AsyncClient(timeout=_MINT_TIMEOUT_SECONDS)
@@ -168,6 +253,7 @@ async def _mint(
                 "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
             },
+            json=body,
         )
     finally:
         if owns_client:

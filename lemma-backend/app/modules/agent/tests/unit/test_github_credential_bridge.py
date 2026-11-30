@@ -782,3 +782,168 @@ async def test_the_project_step_shows_the_credential_refusal_too(
     )
 
     assert notice == expected
+
+
+# --------------------------------------------------------------------------
+# A pod whose `github` runs as the organization's GitHub App (APP mode). There
+# is no account to lend, so the sandbox signs in as the App: a token minted
+# for the sandbox alone, on the installation the repository's owner has it on.
+
+_APP_EXPIRES = datetime(2030, 1, 1, tzinfo=timezone.utc)
+
+
+def _app_connector():
+    from app.modules.connectors.contracts.app_connectors import PodConnectorApp
+    from app.modules.connectors.domain.app_installation import AppInstallation
+
+    return PodConnectorApp(
+        pod_id=uuid4(),
+        slug="github",
+        auth_config_id=uuid4(),
+        connector_id="github",
+        organization_id=uuid4(),
+        installations=(AppInstallation("202", "acme", "Organization", "all", True),),
+    )
+
+
+class _AppResolved:
+    def __init__(self) -> None:
+        self.app = _app_connector()
+        self.calls: list[str] = []
+
+    async def __call__(self, uow, auth_ctx, *, pod_id, slug):
+        del uow, auth_ctx, pod_id
+        self.calls.append(slug)
+        return self.app
+
+
+class _AppMint:
+    def __init__(self, refuse: Exception | None = None) -> None:
+        self.asked: list[dict[str, object]] = []
+        self._refuse = refuse
+
+    async def __call__(self, app, *, owner, repository):
+        from app.modules.connectors.contracts.app_connectors import AppSandboxToken
+
+        self.asked.append({"app": app, "owner": owner, "repository": repository})
+        if self._refuse is not None:
+            raise self._refuse
+        return AppSandboxToken(
+            token="ghs_sandbox",
+            expires_at=_APP_EXPIRES,
+            installation_id="202",
+            login="lemma-dev[bot]",
+            user_id="4242",
+        )
+
+
+async def _resolve_as_app(ctx, mint, *, as_app=True):
+    connector = _AppResolved()
+    credential = await bridge._resolve_github_credential(
+        ctx,
+        uow_factory=_uow_factory(),
+        delegated_context=_fake_tool_authorization_context,
+        resolve_connector=connector,
+        refresh_credentials=_passthrough_refresh,
+        mint_app_token=mint,
+    )
+    return credential, connector
+
+
+@pytest.mark.asyncio
+async def test_an_app_connector_signs_the_sandbox_in_as_the_app():
+    mint = _AppMint()
+    ctx = ToolContext(
+        user_id=uuid4(),
+        pod_id=uuid4(),
+        conversation_id=uuid4(),
+        workspace_repo=ProjectRepo(owner="acme", repo="web"),
+    )
+
+    credential, connector = await _resolve_as_app(ctx, mint)
+
+    assert connector.calls == ["github"]
+    assert mint.asked == [{"app": connector.app, "owner": "acme", "repository": "web"}]
+    assert isinstance(credential, bridge._GithubCredential)
+    assert credential.access_token == "ghs_sandbox"
+    assert (credential.login, credential.user_id) == ("lemma-dev[bot]", "4242")
+    assert credential.installation_id == "202"
+    assert credential.expires_at == _APP_EXPIRES
+    assert credential.acts_as_app
+    assert credential.borrowed_pod_account_id is None
+    assert credential.email is None
+    assert '\temail = "4242+lemma-dev[bot]@users.noreply.github.com"' in (
+        bridge._session_gitconfig(credential, "/tmp/creds")
+    )
+
+
+@pytest.mark.asyncio
+async def test_with_no_repository_named_the_app_is_asked_for_its_one_installation():
+    mint = _AppMint()
+
+    await _resolve_as_app(_context(), mint)
+
+    assert [(one["owner"], one["repository"]) for one in mint.asked] == [(None, None)]
+
+
+@pytest.mark.asyncio
+async def test_an_app_on_several_github_organizations_says_why_git_cannot_sign_in():
+    from app.modules.connectors.domain.pod_connector_errors import (
+        AppInstallationAmbiguousError,
+    )
+
+    refused, _ = await _resolve_as_app(
+        _context(),
+        _AppMint(
+            refuse=AppInstallationAmbiguousError(slug="github", logins=["acme", "beta"])
+        ),
+    )
+
+    assert isinstance(refused, bridge.GithubRefusal)
+    assert refused.code == "APP_INSTALLATION_AMBIGUOUS"
+    assert "acme, beta" in refused.message
+    assert "workspace" in refused.message
+
+
+@pytest.mark.asyncio
+async def test_a_token_github_will_not_mint_is_a_refusal_not_an_error():
+    from app.modules.connectors.domain.app_identity import AppIdentityUnavailableError
+
+    refused, _ = await _resolve_as_app(
+        _context(),
+        _AppMint(
+            refuse=AppIdentityUnavailableError(
+                "GitHub refused with HTTP 422.", code="token_refused", slug="github"
+            )
+        ),
+    )
+
+    assert isinstance(refused, bridge.GithubRefusal)
+    assert refused.code == "APP_IDENTITY_UNAVAILABLE"
+
+
+@pytest.mark.asyncio
+async def test_a_caller_that_needs_a_persons_github_mints_nothing_for_the_app():
+    """The repository picker asks GitHub as a person (`/user/installations`);
+    an App token cannot answer that, so it is refused before one is minted."""
+    from app.modules.agent.infrastructure.tools.workspace_cli.github_credential import (
+        github_credential_as,
+    )
+
+    mint, connector = _AppMint(), _AppResolved()
+    ctx = _context()
+
+    refused = await github_credential_as(
+        SimpleNamespace(session=None),
+        await _fake_tool_authorization_context(None, ctx),
+        pod_id=ctx.pod_id,
+        user_id=ctx.user_id,
+        resolve_connector=connector,
+        refresh_credentials=_passthrough_refresh,
+        mint_app_token=mint,
+        as_app=False,
+    )
+
+    assert isinstance(refused, bridge.GithubRefusal)
+    assert refused.code == "APP_CONNECTOR_UNSUPPORTED"
+    assert mint.asked == []

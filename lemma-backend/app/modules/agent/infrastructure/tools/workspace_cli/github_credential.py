@@ -5,6 +5,13 @@ the answer into a workspace. Apart because it has a second caller -- a
 conversation opened in a repository asks it, as the person opening it, before
 anything is cloned, so the account the repository is checked against is the
 account the clone then uses.
+
+A pod whose `github` runs as the organization's GitHub App (APP mode) has no
+account to lend. Its sandbox signs in as the App: a token minted for the
+sandbox alone (``app_sandbox_token``), on the installation the conversation's
+repository owner has the App on, narrowed to code and pull requests and to
+that repository when there is one. Whoever may use the connector gets it,
+which is who may already act as the App through its operations.
 """
 
 from __future__ import annotations
@@ -17,11 +24,17 @@ from uuid import UUID
 
 from app.core.authorization.context import Context
 from app.core.domain.errors import DomainError
+from app.core.infrastructure.db.transaction_locks import connection_released
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
-from app.modules.connectors.contracts.pod_connectors import (
-    acting_person,
-    resolve_pod_connector,
+from app.modules.agent.domain.project_repo import ProjectRepo
+from app.modules.connectors.contracts.app_connectors import (
+    AppInstallationAmbiguousError,
+    AppSandboxToken,
+    PodConnectorApp,
+    app_sandbox_token,
+    resolve_pod_connector_or_app,
 )
+from app.modules.connectors.contracts.pod_connectors import acting_person
 
 #: The pod connector slug the sandbox's git and gh run through.
 _POD_CONNECTOR_SLUG = "github"
@@ -101,6 +114,13 @@ class _GithubCredential:
     borrowed_pod_account_id: UUID | None = None
     # The person it was lent to: whom the rule is re-run for on each use.
     borrower_user_id: UUID | None = None
+    # The token is the organization's GitHub App's, not a person's: an APP
+    # connector, which has no account.
+    acts_as_app: bool = False
+
+
+#: Mints the App's sandbox token for an APP connector (``app_sandbox_token``).
+MintAppToken = Callable[..., Awaitable[AppSandboxToken]]
 
 
 async def github_credential_as(
@@ -114,6 +134,9 @@ async def github_credential_as(
         [SqlAlchemyUnitOfWork, object, UUID], Awaitable[dict[str, object] | None]
     ]
     | None = None,
+    repository: ProjectRepo | None = None,
+    mint_app_token: MintAppToken | None = None,
+    as_app: bool = True,
 ) -> _GithubCredential | GithubRefusal | None:
     """The token this pod's sandbox would hold for whoever ``auth_ctx`` is.
 
@@ -123,9 +146,15 @@ async def github_credential_as(
     checked against the same account and the same sandbox rule as the clone
     that follows. Bound to ``auth_ctx`` by the caller, who owns the unit of
     work.
+
+    ``repository`` is the conversation's, when it has one: for an APP
+    connector it picks the installation and narrows the token to it.
+    ``as_app=False`` is for a caller that must ask GitHub as a person -- the
+    repository picker reads ``/user/installations`` -- and refuses an APP
+    connector before anything is minted.
     """
     if resolve_connector is None:
-        resolve_connector = resolve_pod_connector
+        resolve_connector = resolve_pod_connector_or_app
     if refresh_credentials is None:
         refresh_credentials = _refreshed_credentials
     try:
@@ -134,6 +163,28 @@ async def github_credential_as(
         )
     except DomainError as refused:
         return _refusal(refused)
+    if isinstance(resolved, PodConnectorApp):
+        if not as_app:
+            return _APP_NEEDS_A_PERSON
+        return await _app_credential(
+            uow, resolved, repository, mint_app_token or app_sandbox_token
+        )
+    return await _account_credential(
+        uow, auth_ctx, resolved, user_id=user_id, refresh=refresh_credentials
+    )
+
+
+async def _account_credential(
+    uow: SqlAlchemyUnitOfWork,
+    auth_ctx: Context,
+    resolved: _ResolvedConnector,
+    *,
+    user_id: UUID,
+    refresh: Callable[
+        [SqlAlchemyUnitOfWork, object, UUID], Awaitable[dict[str, object] | None]
+    ],
+) -> _GithubCredential | GithubRefusal | None:
+    """The token of the account the connector resolved to, if it may be lent."""
     borrowed = resolved.owner_user_id != acting_person(auth_ctx)
     if borrowed and not resolved.allow_sandbox_use:
         return GithubRefusal(
@@ -152,7 +203,7 @@ async def github_credential_as(
     # Refreshed if it is due, exactly like every connector operation: an
     # expired token written into the workspace is a dead one.
     try:
-        credentials = await refresh_credentials(uow, account, user_id)
+        credentials = await refresh(uow, account, user_id)
     except DomainError as refused:
         return _refusal(refused)
     access_token = (credentials or {}).get("access_token")
@@ -171,6 +222,58 @@ async def github_credential_as(
         installation_id=str(installation) if installation else None,
         borrowed_pod_account_id=resolved.pod_account_id if borrowed else None,
         borrower_user_id=acting_person(auth_ctx) if borrowed else None,
+    )
+
+
+_APP_NEEDS_A_PERSON = GithubRefusal(
+    code="APP_CONNECTOR_UNSUPPORTED",
+    message=(
+        "this pod's 'github' connector runs as the organization's GitHub App, "
+        "and choosing a repository to open a conversation in asks GitHub as a "
+        "person. Open the conversation without a repository and clone it "
+        "there, or ask a pod editor for a per-member 'github' connector."
+    ),
+)
+
+
+async def _app_credential(
+    uow: SqlAlchemyUnitOfWork,
+    app: PodConnectorApp,
+    repository: ProjectRepo | None,
+    mint: MintAppToken,
+) -> _GithubCredential | GithubRefusal:
+    """The App's sandbox token for an APP connector, or why there is none."""
+    try:
+        # Two calls to GitHub and no query: the connection goes back first.
+        async with connection_released(uow.session):
+            minted = await mint(
+                app,
+                owner=repository.owner if repository else None,
+                repository=repository.repo if repository else None,
+            )
+    except AppInstallationAmbiguousError as refused:
+        logins = ", ".join((refused.details or {}).get("logins") or [])
+        return GithubRefusal(
+            code=str(refused.code),
+            message=(
+                "this pod's 'github' connector runs as the organization's "
+                f"GitHub App, which is installed on {logins}, and this "
+                "workspace names no repository to tell which one git should "
+                "sign in to. Use the GitHub connector operations, naming the "
+                "repository."
+            ),
+            status_code=refused.status_code,
+        )
+    except DomainError as refused:
+        return _refusal(refused)
+    return _GithubCredential(
+        access_token=minted.token,
+        login=minted.login,
+        email=None,
+        user_id=minted.user_id,
+        expires_at=minted.expires_at,
+        installation_id=minted.installation_id,
+        acts_as_app=True,
     )
 
 

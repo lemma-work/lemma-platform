@@ -10,7 +10,9 @@ an APP connector and the usual ``PodConnectorAccount`` for any other.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
 from app.core.authorization.context import Context
@@ -80,6 +82,77 @@ def pick_app_installation(app: PodConnectorApp, *, owner: str | None) -> str:
     ).installation_id
 
 
+@dataclass(frozen=True, slots=True)
+class AppSandboxToken:
+    """The App's token for a sandbox's `git`/`gh`, and how it signs commits."""
+
+    token: str
+    expires_at: datetime
+    installation_id: str
+    #: ``{slug}[bot]``; None when the deployment does not name its App.
+    login: str | None
+    #: GitHub's numeric id for the bot, for the noreply commit address.
+    user_id: str | None
+
+
+async def _sandbox_mint(installation_id: str, *, repository: str | None):
+    from app.modules.connectors.services.auth.github_app import (
+        sandbox_installation_token,
+    )
+
+    return await sandbox_installation_token(installation_id, repository=repository)
+
+
+async def _bot_identity(token: str):
+    from app.modules.connectors.services.auth.github_app import app_bot_identity
+
+    return await app_bot_identity(token)
+
+
+async def app_sandbox_token(
+    app: PodConnectorApp,
+    *,
+    owner: str | None,
+    repository: str | None,
+    mint: Callable[..., Awaitable[object]] | None = None,
+    identify: Callable[[str], Awaitable[object]] | None = None,
+) -> AppSandboxToken:
+    """A token a sandbox's `git`/`gh` signs in to GitHub with, as the App.
+
+    The installation is picked as for any APP call -- the one on ``owner``, or
+    the only one there is -- so a personal GitHub account's installation is
+    never put in a sandbox, and several with no owner named is refused
+    (``APP_INSTALLATION_AMBIGUOUS``) rather than guessed. The token is minted
+    for the sandbox alone, narrowed to code and pull requests and to
+    ``repository`` when one is named (``sandbox_installation_token``).
+
+    The caller has resolved the connector for the person acting, which is
+    where ``connector.use`` was asked. Touches no database: call it with the
+    connection released.
+    """
+    from app.modules.connectors.domain.app_identity import (
+        TOKEN_REFUSED,
+        AppIdentityUnavailableError,
+    )
+    from app.modules.connectors.services.auth.github_app import GitHubAppUnavailable
+
+    installation_id = pick_app_installation(app, owner=owner)
+    try:
+        minted = await (mint or _sandbox_mint)(installation_id, repository=repository)
+    except GitHubAppUnavailable as refused:
+        raise AppIdentityUnavailableError(
+            str(refused), code=TOKEN_REFUSED, slug=app.slug
+        ) from None
+    identity = await (identify or _bot_identity)(minted.token)
+    return AppSandboxToken(
+        token=minted.token,
+        expires_at=minted.expires_at,
+        installation_id=installation_id,
+        login=identity.login,
+        user_id=identity.user_id,
+    )
+
+
 def _present_app(resolved: ResolvedAppConnector) -> PodConnectorApp:
     return PodConnectorApp(
         pod_id=resolved.pod_connector.pod_id,
@@ -146,7 +219,9 @@ __all__ = [
     "AppConnectorUnsupportedError",
     "AppInstallationAmbiguousError",
     "AppNotInstalledError",
+    "AppSandboxToken",
     "PodConnectorApp",
+    "app_sandbox_token",
     "pick_app_installation",
     "resolve_pod_connector_or_app",
     "requested_owner",
