@@ -45,6 +45,11 @@ def _parse_response(
 
         return response_200
 
+    if response.status_code == 202:
+        response_202 = FunctionRunResponse.from_dict(response.json())
+
+        return response_202
+
     if response.status_code == 422:
         response_422 = ErrorResponse.from_dict(response.json())
 
@@ -76,7 +81,8 @@ def sync_detailed(
 ) -> Response[ErrorResponse | FunctionRunResponse]:
     """Execute Function
 
-     Execute a function
+     Execute a function. By default the call waits for the run to finish. With `wait: false` it answers
+    202 with the queued run at once; read it back with Get Function Run until its status is final.
 
     Args:
         pod_id (UUID):
@@ -113,7 +119,8 @@ def sync(
 ) -> ErrorResponse | FunctionRunResponse | None:
     """Execute Function
 
-     Execute a function
+     Execute a function. By default the call waits for the run to finish. With `wait: false` it answers
+    202 with the queued run at once; read it back with Get Function Run until its status is final.
 
     Args:
         pod_id (UUID):
@@ -145,7 +152,8 @@ async def asyncio_detailed(
 ) -> Response[ErrorResponse | FunctionRunResponse]:
     """Execute Function
 
-     Execute a function
+     Execute a function. By default the call waits for the run to finish. With `wait: false` it answers
+    202 with the queued run at once; read it back with Get Function Run until its status is final.
 
     Args:
         pod_id (UUID):
@@ -180,7 +188,8 @@ async def asyncio(
 ) -> ErrorResponse | FunctionRunResponse | None:
     """Execute Function
 
-     Execute a function
+     Execute a function. By default the call waits for the run to finish. With `wait: false` it answers
+    202 with the queued run at once; read it back with Get Function Run until its status is final.
 
     Args:
         pod_id (UUID):

@@ -16,7 +16,7 @@ from __future__ import annotations
 import csv
 import io
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from lemma_pod_bundle import load_resource_payload
@@ -30,6 +30,8 @@ from app.modules.pod_bundle.domain.errors import (
     StepNotApplicableError,
 )
 from app.modules.pod_bundle.infrastructure.connector_grants import (
+    hold_waiting_grants,
+    lock_waiting_grants,
     resolve_connector_grants,
 )
 from app.modules.pod_bundle.domain.connector_plan import ConnectorChoice
@@ -39,12 +41,18 @@ from app.modules.pod_bundle.infrastructure.schedule_apply import apply_schedule
 from app.modules.pod_bundle.infrastructure.surface_apply import apply_surface
 from app.modules.pod_bundle.domain.state import PlanStep, StepAction, StepKind
 from app.modules.pod_bundle.infrastructure import kept_parts
+from app.modules.pod_bundle.infrastructure.table_columns import sync_existing_columns
+from app.modules.pod_bundle.infrastructure.grant_targets import (
+    apply_grants_holding_tables,
+)
 from app.modules.pod_bundle.infrastructure.grants import (
     GrantInput as _GrantInput,
-    apply_grants,
     grants_from_payload as _grants_from_payload,
     has_grants as _has_grants,
 )
+
+if TYPE_CHECKING:
+    from app.modules.connectors.contracts.bundles import WaitingConnectorGrant
 
 logger = get_logger(__name__)
 
@@ -145,19 +153,16 @@ class BundleApplier:
         if step.action is StepAction.CREATE:
             # Planned missing and here now: the import's own, or kept whole.
             self._created.claim(step, resumed=self._resumed)
-        # The table gains the bundle's columns it lacks, and no column is
-        # dropped, retyped or altered -- whatever the step says, since a plan
-        # made before this rule could still carry `destructive`.
-        existing_names = {c.name for c in existing.columns}
-        for column in columns:
-            if column.name not in existing_names:
-                await tables.add_table_column(
-                    self._uow,
-                    pod_id=self._pod_id,
-                    table_name=step.name,
-                    column=column,
-                    ctx=self._ctx,
-                )
+        # Only gains columns and ENUM options -- whatever the step says, since
+        # a plan made before this rule could still carry `destructive`.
+        await sync_existing_columns(
+            self._uow,
+            ctx=self._ctx,
+            pod_id=self._pod_id,
+            table_name=step.name,
+            current=existing.columns,
+            desired=columns,
+        )
 
     async def _apply_table_data(self, step: PlanStep) -> None:
         from app.modules.datastore.contracts.provisioning import (
@@ -404,7 +409,14 @@ class BundleApplier:
     ) -> None:
         """Replace the grantee's resource grants on the step's short UoW session,
         declaring first any connector they name that the pod does not, and
-        dropping those on one the import left out (see connector_grants.py)."""
+        holding those on one the import left out (see connector_grants.py)."""
+        waiting: list[WaitingConnectorGrant] = []
+        await lock_waiting_grants(
+            self._uow,
+            pod_id=self._pod_id,
+            grantee_type=grantee_type,
+            grantee_id=grantee_id,
+        )
         grants = await resolve_connector_grants(
             self._uow,
             self._ctx,
@@ -412,8 +424,10 @@ class BundleApplier:
             grants=grants,
             choices=self._connector_choices,
             warnings=self._warnings,
+            bundle_root=self._root,
+            waiting=waiting,
         )
-        await apply_grants(
+        await apply_grants_holding_tables(
             self._uow.session,
             ctx=self._ctx,
             pod_id=self._pod_id,
@@ -421,6 +435,16 @@ class BundleApplier:
             grantee_id=grantee_id,
             grants=grants,
             created_by_user_id=self._user_id,
+        )
+        await hold_waiting_grants(
+            self._uow,
+            self._ctx,
+            pod_id=self._pod_id,
+            grantee_type=grantee_type,
+            grantee_id=grantee_id,
+            waiting=waiting,
+            created_by_user_id=self._user_id,
+            warnings=self._warnings,
         )
 
     # --- schedules -------------------------------------------------------

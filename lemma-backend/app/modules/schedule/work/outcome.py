@@ -51,20 +51,28 @@ def started_by_schedule(fact: WorkflowRunFinished | WorkflowStartRefused) -> boo
     return bool(fact.schedule_event_id) and ":" in (fact.schedule_event_id or "")
 
 
-async def run_workflow_finished(ctx: FastContext, payload: WorkflowRunFinished) -> None:
-    """A workflow a schedule started reached a terminal state, in this transaction's wake."""
+def workflow_outcome(payload: WorkflowRunFinished) -> TargetOutcome:
+    """The schedule-side outcome a finished workflow run records."""
     from datetime import datetime, timezone
 
-    await run_target_outcome(
-        ctx,
-        TargetOutcome(
-            target_kind="WORKFLOW",
-            target_run_id=str(payload.run_id),
-            status=payload.status,
-            completed_at=datetime.now(timezone.utc),
-            error_type="WorkflowRunFailed" if payload.status == "FAILED" else None,
+    return TargetOutcome(
+        target_kind="WORKFLOW",
+        target_run_id=str(payload.run_id),
+        status=payload.status,
+        completed_at=datetime.now(timezone.utc),
+        # The fact names a failure that is not the workflow's own (a
+        # runtime with no free worker), which the breaker must not count.
+        error_type=(
+            (payload.error_type or "WorkflowRunFailed")
+            if payload.status == "FAILED"
+            else None
         ),
     )
+
+
+async def run_workflow_finished(ctx: FastContext, payload: WorkflowRunFinished) -> None:
+    """A workflow a schedule started reached a terminal state, in this transaction's wake."""
+    await run_target_outcome(ctx, workflow_outcome(payload))
 
 
 async def run_workflow_refused(ctx: FastContext, payload: WorkflowStartRefused) -> None:

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, replace
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 from uuid import UUID
 
 import httpx
@@ -28,6 +28,7 @@ from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.modules.connectors.api.schemas.connector_operation_schemas import (
     OperationExecutionResponse,
 )
+from app.modules.connectors.domain.app_identity import require_function_run
 from app.modules.connectors.domain.errors import (
     ConnectorDomainError,
     ConnectorReauthRequiredError,
@@ -54,6 +55,9 @@ from app.modules.connectors.services.connector_operation_service import (
 )
 from app.modules.connectors.services.installation_execution import (
     resolve_installation_execution,
+)
+from app.modules.connectors.services.pod_connector_operations import (
+    is_app_connector,
 )
 from app.modules.connectors.services.reauth_recovery import (
     clear_reauth_mark,
@@ -106,6 +110,7 @@ class ConnectorOperationUseCases:
         payload: dict[str, Any],
         user_id: UUID,
         request: Request,
+        act_as: Literal["user", "app"] = "user",
     ) -> OperationExecutionResponse:
         # Phase 1 (short scope): build + bind the pod Context -- which pins a
         # workload's token to its own pod -- then authorize, pick the account
@@ -115,12 +120,21 @@ class ConnectorOperationUseCases:
         async with pod_context_scope(
             self._uow_factory, request=request, user_id=user_id, pod_id=pod_id
         ) as scope:
-            resolved = await self._build(scope.uow).resolve_pod_connector_execution(
+            service = self._build(scope.uow)
+            # Only a function may *ask* to be the app (#1248) -- unless the
+            # connector is APP, where every call is the app whoever asks: its
+            # declaration is the consent, and `connector.use` is the gate.
+            if act_as == "app" and not await is_app_connector(
+                service.pod_connector_resolver, pod_id, slug
+            ):
+                require_function_run(scope.ctx)
+            resolved = await service.resolve_pod_connector_execution(
                 scope.ctx,
                 pod_id=pod_id,
                 slug=slug,
                 operation_name=operation_name,
                 payload=payload,
+                act_as="app_only" if act_as == "app" else "user",
             )
         return await self._run(
             resolved,

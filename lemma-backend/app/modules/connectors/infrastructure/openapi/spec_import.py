@@ -20,6 +20,9 @@ from collections.abc import Mapping
 from typing import Any
 
 from app.modules.connectors.domain.file_input import FILE_MARKER
+from app.modules.connectors.infrastructure.openapi.raw_passthrough import (
+    RAW_FOLLOW_REDIRECTS_SCHEMA,
+)
 from app.modules.connectors.infrastructure.openapi.spec_helpers import (
     build_parameter_entry,
     build_tool_name,
@@ -579,6 +582,7 @@ def build_raw_passthrough(
                 "description": "JSON body (object), or a file object ({pod_path}/{base64}) for uploads."
             },
             "output_path": _output_path_schema(),
+            "follow_redirects": RAW_FOLLOW_REDIRECTS_SCHEMA,
         },
         "required": ["method", "path"],
         "additionalProperties": False,

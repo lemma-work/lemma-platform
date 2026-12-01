@@ -70,6 +70,19 @@
             ],
             "title": "Email"
           },
+          "pod_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Lemma (pod) this account is connected for. You must be a member. The pod's per-member connector for the installation is reused or declared, and the account becomes your default there; either step failing never fails the connect.",
+            "title": "Pod Id"
+          },
           "preferences": {
             "anyOf": [
               {
@@ -1255,6 +1268,58 @@
             "description": "Another model from the agent's runtime profile, for this step only. Unset runs on the agent's model.",
             "title": "Model Name"
           },
+          "ref": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "expression": "#/components/schemas/ExpressionInputBinding",
+                    "literal": "#/components/schemas/LiteralInputBinding"
+                  },
+                  "propertyName": "type"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ExpressionInputBinding"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LiteralInputBinding"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where that worktree starts: a branch, a tag, a commit sha, or a pull request's head as `pull/<n>/head`. Unset is the repository's default branch. Needs `repository`.",
+            "title": "Ref"
+          },
+          "repository": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "expression": "#/components/schemas/ExpressionInputBinding",
+                    "literal": "#/components/schemas/LiteralInputBinding"
+                  },
+                  "propertyName": "type"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ExpressionInputBinding"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LiteralInputBinding"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The GitHub repository the agent works in, as `owner/name`. The run starts in a worktree of it, cloned through the pod's `github` connector as the run's person, as a webhook-started run does. Usually an expression, e.g. `start.payload.repository.full_name`.",
+            "title": "Repository"
+          },
           "timeout_seconds": {
             "anyOf": [
               {
@@ -1507,7 +1572,7 @@
                 "type": "null"
               }
             ],
-            "description": "Model tokens the run used, summed over its model calls; null when none were recorded against it. A run still working reads what it has used so far. Leaves out the conversation's title and the memory kept after the run, which land later. Tokens only: no cost."
+            "description": "Model tokens the run used, summed over its model calls; null when none were recorded against it. A run still working reads what it has used so far. Leaves out the conversation's title and the memory kept after the run, which land later. Tokens only: no cost (the conversation's usage route has it)."
           }
         },
         "required": [
@@ -5493,6 +5558,17 @@
             "title": "Required",
             "type": "boolean"
           },
+          "sequence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumberingOptions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Number new rows itself (TEXT or INTEGER); see its fields"
+          },
           "system": {
             "default": false,
             "description": "Whether the column is system-managed by the backend.",
@@ -5584,6 +5660,19 @@
             ],
             "description": "Connector ID to connect",
             "title": "Connector Id"
+          },
+          "pod_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The Lemma (pod) this connect is for. You must be a member. When the connect completes, the pod's per-member connector for the installation is reused or declared, and the new account becomes your default there. Either step failing never fails the connect.",
+            "title": "Pod Id"
           },
           "return_to": {
             "anyOf": [
@@ -5812,6 +5901,159 @@
         "title": "ConnectedClientsResponse",
         "type": "object"
       },
+      "ConnectionAccount": {
+        "description": "The caller's own account behind the connector here.",
+        "properties": {
+          "id": {
+            "description": "The organization account's id.",
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "pod_account_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pod Account Id"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "ConnectionAccount",
+        "type": "object"
+      },
+      "ConnectionCoverage": {
+        "description": "PER_MEMBER, for someone who may manage connectors: who has connected.",
+        "properties": {
+          "connected": {
+            "title": "Connected",
+            "type": "integer"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "connected",
+          "total"
+        ],
+        "title": "ConnectionCoverage",
+        "type": "object"
+      },
+      "ConnectionMe": {
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionAccount"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "existing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExistingAccount"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set with `use_existing`: the account to add."
+          },
+          "standing": {
+            "$ref": "#/components/schemas/ConnectionStanding"
+          }
+        },
+        "required": [
+          "standing"
+        ],
+        "title": "ConnectionMe",
+        "type": "object"
+      },
+      "ConnectionRunsAs": {
+        "description": "Who a call by the caller runs as, in words the page can show.",
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/RunsAsKind"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's account label (me), the shared account's (person), or the App's GitHub organization login(s), comma-separated (app).",
+            "title": "Label"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "owner_user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SHARED: who shared the account.",
+            "title": "Owner User Id"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "ConnectionRunsAs",
+        "type": "object"
+      },
+      "ConnectionStanding": {
+        "description": "What the caller can do about a connector right now.\n\nBy mode: PER_MEMBER is ``ready``, ``connect`` (no account of theirs on the\ninstallation anywhere), ``use_existing`` (one in the organization, not in\nthis pod yet) or ``reconnect``; SHARED and APP are ``ready`` or ``waiting``\n(no account shared; the App not installed); any mode is ``waiting`` when\nits installation is disabled, and ``not_allowed`` without ``connector.use``.",
+        "enum": [
+          "ready",
+          "connect",
+          "reconnect",
+          "use_existing",
+          "waiting",
+          "not_allowed"
+        ],
+        "title": "ConnectionStanding",
+        "type": "string"
+      },
       "ConnectorChoice": {
         "additionalProperties": false,
         "description": "What the importer chose for one bundled connector.\n\nLeave it all out to take the plan's default installation and share no\naccount. ``auth_config_id`` and ``create_installation`` are alternatives.",
@@ -5850,7 +6092,7 @@
           },
           "skip": {
             "default": false,
-            "description": "Leave this connector out: it is not declared, and grants on it are dropped. Only for one the bundle marks optional (`required: false`); one the plan says SKIPPED is left out unless you choose an installation or to create one.",
+            "description": "Leave this connector out: it is not declared. Grants on it are dropped when your organization has an installation of it; when it has none, they wait, and are granted once the pod has a connector of that kind the whole pod can use, in the bundle's mode. Only for one the bundle marks optional (`required: false`); one the plan says SKIPPED is left out unless you choose an installation or to create one.",
             "title": "Skip",
             "type": "boolean"
           }
@@ -6136,7 +6378,8 @@
           "mode": {
             "enum": [
               "PER_MEMBER",
-              "SHARED"
+              "SHARED",
+              "APP"
             ],
             "title": "Mode",
             "type": "string"
@@ -6690,6 +6933,190 @@
         "title": "ContactsCapUpdate",
         "type": "object"
       },
+      "ConversationChangedFile": {
+        "properties": {
+          "additions": {
+            "title": "Additions",
+            "type": "integer"
+          },
+          "binary": {
+            "description": "Git found no lines to count; additions and deletions are 0.",
+            "title": "Binary",
+            "type": "boolean"
+          },
+          "deletions": {
+            "title": "Deletions",
+            "type": "integer"
+          },
+          "old_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where a renamed file was, before it moved.",
+            "title": "Old Path"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "added",
+              "modified",
+              "deleted",
+              "renamed",
+              "untracked"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "status",
+          "additions",
+          "deletions",
+          "binary"
+        ],
+        "title": "ConversationChangedFile",
+        "type": "object"
+      },
+      "ConversationChangesResponse": {
+        "description": "What the conversation's checkout holds that its start point does not.",
+        "properties": {
+          "ahead": {
+            "default": 0,
+            "description": "Commits on the checkout since `base_sha`.",
+            "title": "Ahead",
+            "type": "integer"
+          },
+          "base_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The start point compared against: `origin/<ref>`, the ref itself for a tag or a commit, or the branch `origin/HEAD` names (as `origin/main`). Null when it could not be found in the checkout; the files are then its uncommitted work only.",
+            "title": "Base Ref"
+          },
+          "base_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The merge base of the checkout's HEAD with `base_ref`.",
+            "title": "Base Sha"
+          },
+          "branch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The checkout's branch; null when detached.",
+            "title": "Branch"
+          },
+          "files": {
+            "description": "Every file that differs from `base_sha` in the working tree -- committed, staged or not -- then the untracked files.",
+            "items": {
+              "$ref": "#/components/schemas/ConversationChangedFile"
+            },
+            "title": "Files",
+            "type": "array"
+          },
+          "head_sha": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Head Sha"
+          },
+          "patch": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The unified diff, when asked for with `patch=true`.",
+            "title": "Patch"
+          },
+          "state": {
+            "description": "`ready`: read now, and everything below is filled in. `no_repository`: the conversation was not opened in a repository. `not_checked_out`: it was, and its machine answered, but the conversation's directory holds no checkout -- cleared, or never made on this machine. `machine_unavailable`: the machine it works on is not running -- it is not started to answer, so a conversation with no run yet answers this -- or a run of the conversation may not use it now. `elsewhere`: its last run worked on its person's own Mac (a coding agent through Agent Host, or host execution), where the checkout is.",
+            "enum": [
+              "ready",
+              "no_repository",
+              "not_checked_out",
+              "machine_unavailable",
+              "elsewhere"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/ConversationChangesTotals"
+          },
+          "truncated": {
+            "default": false,
+            "description": "Something was cut to fit: the patch at `max_patch_bytes`, or the file list in a very large change.",
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "uncommitted": {
+            "default": false,
+            "description": "Edits not yet committed, or untracked files, are present.",
+            "title": "Uncommitted",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "state"
+        ],
+        "title": "ConversationChangesResponse",
+        "type": "object"
+      },
+      "ConversationChangesTotals": {
+        "properties": {
+          "additions": {
+            "default": 0,
+            "title": "Additions",
+            "type": "integer"
+          },
+          "deletions": {
+            "default": 0,
+            "title": "Deletions",
+            "type": "integer"
+          },
+          "files": {
+            "default": 0,
+            "title": "Files",
+            "type": "integer"
+          }
+        },
+        "title": "ConversationChangesTotals",
+        "type": "object"
+      },
       "ConversationListResponse": {
         "properties": {
           "items": {
@@ -7118,6 +7545,53 @@
         ],
         "title": "ConversationType",
         "type": "string"
+      },
+      "ConversationUsageResponse": {
+        "description": "What one conversation has cost its owner so far.",
+        "properties": {
+          "conversation_id": {
+            "format": "uuid",
+            "title": "Conversation Id",
+            "type": "string"
+          },
+          "has_more_runs": {
+            "description": "Whether older runs exist than `runs` lists; `totals` has them.",
+            "title": "Has More Runs",
+            "type": "boolean"
+          },
+          "run_count": {
+            "description": "Every run of the conversation.",
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "runs": {
+            "description": "The newest runs, newest first, each with its own usage.",
+            "items": {
+              "$ref": "#/components/schemas/RunUsageResponse"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "totals": {
+            "$ref": "#/components/schemas/LedgerTotals",
+            "description": "Summed over every run of the conversation, the title and the memory kept after a run included. A sub-agent's conversation is its own: list them with `parent_id` and read each one's usage."
+          },
+          "unreported_run_count": {
+            "description": "Runs with nothing recorded against them. Above zero, `totals` leaves those runs out: show the total as incomplete, not as everything spent.",
+            "title": "Unreported Run Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "conversation_id",
+          "totals",
+          "run_count",
+          "unreported_run_count",
+          "runs",
+          "has_more_runs"
+        ],
+        "title": "ConversationUsageResponse",
+        "type": "object"
       },
       "CreateAgentHostRuntimeProfileRequest": {
         "properties": {
@@ -7568,6 +8042,19 @@
             ],
             "title": "Parent Id"
           },
+          "ref": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where in `repository` the worktree starts: a branch, a tag, a commit, or a pull request's head as 'pull/<number>/head'. The conversation still works on a branch of its own (lemma/<slug>), made from this point; without it, from the default branch. Only with `repository`.",
+            "title": "Ref"
+          },
           "repository": {
             "anyOf": [
               {
@@ -7871,6 +8358,41 @@
         "title": "CreateGoogleGenAIRuntimeProfileRequest",
         "type": "object"
       },
+      "CreateHookRequest": {
+        "properties": {
+          "fields": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Column name to a dotted path into the posted JSON (`email`, `form_response.hidden.ref`, `answers.0.text`; `$` is the whole body). Leave it out to write the whole body to the table's `payload` JSON column. Either way `received_at` and `hook` are filled when the table has them.",
+            "title": "Fields"
+          },
+          "name": {
+            "description": "Lowercase letters, digits, '-' or '_'.",
+            "title": "Name",
+            "type": "string"
+          },
+          "table": {
+            "description": "The table each delivery adds a row to.",
+            "title": "Table",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "table"
+        ],
+        "title": "CreateHookRequest",
+        "type": "object"
+      },
       "CreateOpenAICompatibleRuntimeProfileRequest": {
         "properties": {
           "api_key": {
@@ -8108,7 +8630,7 @@
           },
           "config": {
             "additionalProperties": true,
-            "description": "Settings for the schedule's type: `cron`/`scheduled_at`/`timezone` for TIME, `source` for WEBHOOK, `table_name`/`operations`/`when` for DATASTORE. A TIME schedule's `cron` (5 fields) and a `scheduled_at` without an offset are read in `timezone`, an IANA name such as `Europe/Berlin`; **without `timezone` they are UTC**. The response's `next_fire_at` says when it will next fire. Any type may set `max_concurrent_runs`: at most that many of the schedule's runs in flight at once, from 1 to 1000; a fire that finds it full is skipped and recorded as skipped, not queued. DATASTORE may set `bulk_writes` and `import_writes` to `skip`, `each` or `batch`: what a bulk write or an import does to the trigger. Both default to `skip` (the changes are recorded as skipped, aggregated); the pod setting `triggers.bulk_writes_default` changes the default for `bulk_writes`. DATASTORE `rows: OWNER_READABLE` hands the trigger only rows its owner can read (their own on a per-person table, every row on a shared one), each run as the owner; making it needs only to read the table's rows, where the default `rows: ALL` needs `datastore.table.update`.",
+            "description": "Settings for the schedule's type: `cron`/`scheduled_at`/`timezone` for TIME, `source` for WEBHOOK, `table_name`/`operations`/`when` for DATASTORE. A TIME schedule's `cron` (5 fields) and a `scheduled_at` without an offset are read in `timezone`, an IANA name such as `Europe/Berlin`; **without `timezone` they are UTC**. The response's `next_fire_at` says when it will next fire. A TIME schedule may set `repository` to a GitHub repository as `owner/name`: its agent runs then start in a checkout of it on the default branch, as a webhook-triggered run does. It is cloned with the account the pod's `github` connector resolves to for the person the run is for: their own, or an account shared with the pod whose owner allows its use inside workspaces, in which case GitHub checks that owner's access, not the person's. A clone that fails (that account cannot reach the repository, say) does not stop the run: it starts in an empty directory and the agent is told why. Any type may set `max_concurrent_runs`: at most that many of the schedule's runs in flight at once, from 1 to 1000; a fire that finds it full is skipped and recorded as skipped, not queued. DATASTORE may set `bulk_writes` and `import_writes` to `skip`, `each` or `batch`: what a bulk write or an import does to the trigger. Both default to `skip` (the changes are recorded as skipped, aggregated); the pod setting `triggers.bulk_writes_default` changes the default for `bulk_writes`. DATASTORE `rows: OWNER_READABLE` hands the trigger only rows its owner can read (their own on a per-person table, every row on a shared one), each run as the owner; making it needs only to read the table's rows, where the default `rows: ALL` needs `datastore.table.update`.",
             "title": "Config",
             "type": "object"
           },
@@ -9817,9 +10339,41 @@
             ],
             "description": "Run a specific revision instead of the live one -- a revision number ('r12') or a hash prefix. Requires function.update: running a superseded build is an authoring action, not an execution one.",
             "title": "Revision"
+          },
+          "wait": {
+            "default": true,
+            "description": "Wait for the run to finish and answer with it (200). False queues the run and answers at once with it still pending (202): read it back with the run endpoint until its status is final. A JOB function is always queued, whatever this says.",
+            "title": "Wait",
+            "type": "boolean"
           }
         },
         "title": "ExecuteFunctionRequest",
+        "type": "object"
+      },
+      "ExistingAccount": {
+        "description": "The caller's organization account on the installation, not in the pod.",
+        "properties": {
+          "account_id": {
+            "format": "uuid",
+            "title": "Account Id",
+            "type": "string"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "required": [
+          "account_id"
+        ],
+        "title": "ExistingAccount",
         "type": "object"
       },
       "ExportProgressResponse": {
@@ -12694,6 +13248,93 @@
         "title": "GenerationSettings",
         "type": "object"
       },
+      "GitCredentialsRequest": {
+        "properties": {
+          "access": {
+            "default": "read",
+            "description": "`read` needs `connector.read` and, for a connector that acts as the organization's GitHub App, gets a token that can only read. `write` can also push and open pull requests. A connector that runs as a person's account always needs `connector.use`: its token cannot be narrowed. An App token lasts an hour and is not renewed while the process runs; a service gets a fresh one when it is started again.",
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Access",
+            "type": "string"
+          },
+          "connector": {
+            "description": "The pod connector whose GitHub account or App `git` and `gh` use, e.g. `github`. On a pod machine only a connector that acts as the organization's GitHub App is accepted: a person's account token would be readable by everyone who can use the machine.",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Connector",
+            "type": "string"
+          },
+          "repositories": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`owner/repo`, one owner. Required for a connector that acts as the GitHub App: its token reaches only these.",
+            "title": "Repositories"
+          }
+        },
+        "required": [
+          "connector"
+        ],
+        "title": "GitCredentialsRequest",
+        "type": "object"
+      },
+      "GithubBot": {
+        "description": "The organization's GitHub App installations an APP connector can use.",
+        "properties": {
+          "installations": {
+            "items": {
+              "$ref": "#/components/schemas/GithubBotInstallation"
+            },
+            "title": "Installations",
+            "type": "array"
+          }
+        },
+        "required": [
+          "installations"
+        ],
+        "title": "GithubBot",
+        "type": "object"
+      },
+      "GithubBotInstallation": {
+        "properties": {
+          "login": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login"
+          },
+          "repository_selection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repository Selection"
+          }
+        },
+        "title": "GithubBotInstallation",
+        "type": "object"
+      },
       "GoogleGenAIBackend": {
         "description": "Which host answers the Google Gen AI API, and so how it is signed in to.\n\n``GEMINI_API`` takes an API key. ``VERTEX_AI`` takes a service account --\na stored key file, or for the deployment's own profile, the identity the\nserver already runs as (Application Default Credentials).",
         "enum": [
@@ -13045,6 +13686,120 @@
         "title": "HomeSeenResponse",
         "type": "object"
       },
+      "HookResponse": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "description": "The member each row is added as.",
+            "format": "uuid",
+            "title": "Created By",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Column name to a dotted path into the posted JSON (`email`, `form_response.hidden.ref`, `answers.0.text`; `$` is the whole body). Leave it out to write the whole body to the table's `payload` JSON column. Either way `received_at` and `hook` are filled when the table has them.",
+            "title": "Fields"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the last refused delivery was refused, as its sender was told, or that a duplicate added no row. Cleared when a row next arrives.",
+            "title": "Last Error"
+          },
+          "last_error_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error At"
+          },
+          "last_received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When a delivery last added a row.",
+            "title": "Last Received At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "table": {
+            "title": "Table",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "table",
+          "enabled",
+          "fields",
+          "created_by",
+          "created_at",
+          "last_received_at",
+          "last_error",
+          "last_error_at"
+        ],
+        "title": "HookResponse",
+        "type": "object"
+      },
+      "HooksResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HookResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "HooksResponse",
+        "type": "object"
+      },
       "IconUploadRequest": {
         "properties": {
           "file": {
@@ -13326,6 +14081,18 @@
       },
       "ImportPlanResponse": {
         "properties": {
+          "bundle_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What this bundle is installed as (its pod.json name as a slug); null when it has no name, and the install is not recorded.",
+            "title": "Bundle Key"
+          },
           "bundle_name": {
             "anyOf": [
               {
@@ -13354,6 +14121,14 @@
             "title": "Has Destructive Steps",
             "type": "boolean"
           },
+          "not_updated": {
+            "description": "KIND:name of every part the plan keeps exactly as the pod has it: already here, and not this bundle's to rewrite.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Not Updated",
+            "type": "array"
+          },
           "outcome": {
             "anyOf": [
               {
@@ -13371,6 +14146,12 @@
             },
             "title": "Steps",
             "type": "array"
+          },
+          "upgrade": {
+            "default": false,
+            "description": "The pod already has this bundle installed. Functions and agents it made that nobody has changed since are planned UPDATE (code included), and parts the new version dropped are planned DELETE; a dropped table is deleted only when applied with confirm_destructive=true, and otherwise kept and detached.",
+            "title": "Upgrade",
+            "type": "boolean"
           },
           "variables": {
             "items": {
@@ -14027,6 +14808,293 @@
         "title": "InstalledAppSummary",
         "type": "object"
       },
+      "InstalledBundleListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InstalledBundleResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "InstalledBundleListResponse",
+        "type": "object"
+      },
+      "InstalledBundleResponse": {
+        "properties": {
+          "bundle_key": {
+            "description": "The bundle's pod.json name as a slug: what it is installed as.",
+            "title": "Bundle Key",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "installed_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed By"
+          },
+          "part_count": {
+            "title": "Part Count",
+            "type": "integer"
+          },
+          "parts": {
+            "description": "Empty in a listing.",
+            "items": {
+              "$ref": "#/components/schemas/InstalledPartResponse"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "bundle_key",
+          "created_at",
+          "updated_at",
+          "part_count"
+        ],
+        "title": "InstalledBundleResponse",
+        "type": "object"
+      },
+      "InstalledPartResponse": {
+        "properties": {
+          "content_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The part's fingerprint when it was recorded. A part whose fingerprint has changed since was edited, and an upgrade or uninstall keeps it.",
+            "title": "Content Hash"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "edited": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the part's fingerprint now differs from the recorded one (somebody changed it since), or the part of that name is another one, made again after the install. An upgrade keeps an edited part as it is rather than rewriting it. Null when the pod no longer has it.",
+            "title": "Edited"
+          },
+          "kind": {
+            "enum": [
+              "TABLE",
+              "FUNCTION",
+              "AGENT",
+              "WORKFLOW",
+              "SCHEDULE",
+              "APP",
+              "SURFACE"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "description": "created: the bundle made this part or wrote its content. adopted: it was already in the pod and the bundle left it as it was.",
+            "enum": [
+              "created",
+              "adopted"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "present": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the pod still has the part. Null in a parts listing that did not check.",
+            "title": "Present"
+          },
+          "resource_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource Id"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "origin",
+          "created_at"
+        ],
+        "title": "InstalledPartResponse",
+        "type": "object"
+      },
+      "IssuedHookResponse": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "created_by": {
+            "description": "The member each row is added as.",
+            "format": "uuid",
+            "title": "Created By",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Column name to a dotted path into the posted JSON (`email`, `form_response.hidden.ref`, `answers.0.text`; `$` is the whole body). Leave it out to write the whole body to the table's `payload` JSON column. Either way `received_at` and `hook` are filled when the table has them.",
+            "title": "Fields"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the last refused delivery was refused, as its sender was told, or that a duplicate added no row. Cleared when a row next arrives.",
+            "title": "Last Error"
+          },
+          "last_error_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error At"
+          },
+          "last_received_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When a delivery last added a row.",
+            "title": "Last Received At"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "secret": {
+            "description": "Shown now and never again.",
+            "title": "Secret",
+            "type": "string"
+          },
+          "table": {
+            "title": "Table",
+            "type": "string"
+          },
+          "url": {
+            "description": "The address to give the service. It carries the secret.",
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "table",
+          "enabled",
+          "fields",
+          "created_by",
+          "created_at",
+          "last_received_at",
+          "last_error",
+          "last_error_at",
+          "secret",
+          "url"
+        ],
+        "title": "IssuedHookResponse",
+        "type": "object"
+      },
       "Job": {
         "description": "What a person does, as the first-run question offers it.",
         "enum": [
@@ -14140,6 +15208,49 @@
         "type": "object"
       },
       "JsonValue": {},
+      "LedgerTotals": {
+        "description": "What a set of ledger rows cost, and the model tokens among them.",
+        "properties": {
+          "cache_write_tokens": {
+            "default": 0,
+            "description": "Input tokens written to the provider's prompt cache.",
+            "title": "Cache Write Tokens",
+            "type": "integer"
+          },
+          "cached_input_tokens": {
+            "default": 0,
+            "description": "Input tokens read from the provider's prompt cache.",
+            "title": "Cached Input Tokens",
+            "type": "integer"
+          },
+          "cost_usd": {
+            "default": 0,
+            "description": "What every recorded call cost, in US dollars, whichever provider profile paid for it. A call recorded without a price adds nothing.",
+            "title": "Cost Usd",
+            "type": "number"
+          },
+          "input_tokens": {
+            "default": 0,
+            "description": "Tokens sent to the model, cached ones included (cached_input_tokens says how many of these were cache reads).",
+            "title": "Input Tokens",
+            "type": "integer"
+          },
+          "model_calls": {
+            "default": 0,
+            "description": "Model calls recorded: one per request for a run Lemma answers itself; an Agent Host reports each turn's calls as one.",
+            "title": "Model Calls",
+            "type": "integer"
+          },
+          "output_tokens": {
+            "default": 0,
+            "description": "Tokens the model wrote.",
+            "title": "Output Tokens",
+            "type": "integer"
+          }
+        },
+        "title": "LedgerTotals",
+        "type": "object"
+      },
       "LineDelivery": {
         "description": "Where a line went outside Lemma, as everybody who reads it is shown.",
         "properties": {
@@ -16084,6 +17195,41 @@
         "title": "NotifyLevel",
         "type": "string"
       },
+      "NumberingOptions": {
+        "additionalProperties": false,
+        "description": "How a numbered column formats and scopes the numbers it hands out.",
+        "properties": {
+          "pad": {
+            "default": 0,
+            "description": "Zero-pad the number to at least this many digits: 5 gives '00042'. Zero pads nothing. TEXT columns only.",
+            "maximum": 19,
+            "minimum": 0,
+            "title": "Pad",
+            "type": "integer"
+          },
+          "prefix": {
+            "default": "",
+            "description": "Text put before every number, e.g. 'INV-'. TEXT columns only.",
+            "maxLength": 32,
+            "title": "Prefix",
+            "type": "string"
+          },
+          "scope_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Number each value of this other column separately (tickets per project). Rows with no value in it share one sequence of their own. A TEXT, ENUM, FILE_PATH, INTEGER, BOOLEAN, UUID or USER column.",
+            "title": "Scope Column"
+          }
+        },
+        "title": "NumberingOptions",
+        "type": "object"
+      },
       "OAuth2DefaultsResponseSchema": {
         "properties": {
           "access_token_path": {
@@ -16207,6 +17353,19 @@
       },
       "OpenTableRequest": {
         "properties": {
+          "answers_per_day": {
+            "anyOf": [
+              {
+                "minimum": 1,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many answers a day it takes, up to `answers_per_day_max`; null is the deployment's default. Omitted, it stays as it is.",
+            "title": "Answers Per Day"
+          },
           "audience": {
             "$ref": "#/components/schemas/PublicAudience"
           },
@@ -16457,21 +17616,6 @@
         ],
         "title": "OperationDiscoveryStatus",
         "type": "string"
-      },
-      "OperationExecutionRequest": {
-        "properties": {
-          "payload": {
-            "additionalProperties": true,
-            "description": "The operation's arguments. A file argument takes a reference -- `{\"pod_path\": \"/me/report.pdf\"}`, `{\"file_id\": \"...\"}`, `{\"url\": \"https://...\"}` or `{\"base64\": \"...\", \"filename\": \"...\"}` -- read with the caller's own access before the call is made. `output_path` chooses where a file result lands in the pod.",
-            "title": "Payload",
-            "type": "object"
-          }
-        },
-        "required": [
-          "payload"
-        ],
-        "title": "OperationExecutionRequest",
-        "type": "object"
       },
       "OperationExecutionResponse": {
         "properties": {
@@ -17924,6 +19068,75 @@
         "title": "OutreachResponse",
         "type": "object"
       },
+      "PartToForgetRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "TABLE",
+              "FUNCTION",
+              "AGENT",
+              "WORKFLOW",
+              "SCHEDULE",
+              "APP",
+              "SURFACE"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "PartToForgetRequest",
+        "type": "object"
+      },
+      "PartToRecordRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "TABLE",
+              "FUNCTION",
+              "AGENT",
+              "WORKFLOW",
+              "SCHEDULE",
+              "APP",
+              "SURFACE"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "created",
+              "adopted"
+            ],
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "origin"
+        ],
+        "title": "PartToRecordRequest",
+        "type": "object"
+      },
       "PartialApplyResponse": {
         "description": "What a stopped import already wrote to the pod, and how to continue it.\n\nApply is not transactional: each step commits in its own unit of work, so an\nimport that fails or is cancelled part-way leaves the pod changed and there\nis no rollback. `committed_steps` says which steps landed, but a bare list\nof integers does not tell anyone that the pod was modified at all, nor that\nre-applying resumes instead of duplicating. This does.",
         "properties": {
@@ -18864,6 +20077,145 @@
         "title": "PodConfig",
         "type": "object"
       },
+      "PodConnectionItem": {
+        "properties": {
+          "auth_config_id": {
+            "description": "The organization installation; what a connect request names.",
+            "format": "uuid",
+            "title": "Auth Config Id",
+            "type": "string"
+          },
+          "connector_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connector Id"
+          },
+          "coverage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionCoverage"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "installation_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installation Name"
+          },
+          "me": {
+            "$ref": "#/components/schemas/ConnectionMe"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/PodConnectorMode"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Purpose"
+          },
+          "required": {
+            "default": false,
+            "title": "Required",
+            "type": "boolean"
+          },
+          "runs_as": {
+            "$ref": "#/components/schemas/ConnectionRunsAs"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/PodConnectorStatus"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          }
+        },
+        "required": [
+          "slug",
+          "auth_config_id",
+          "mode",
+          "status",
+          "runs_as",
+          "me"
+        ],
+        "title": "PodConnectionItem",
+        "type": "object"
+      },
+      "PodConnectionsResponse": {
+        "properties": {
+          "github_bot": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GithubBot"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null when the organization has no GitHub App installation an APP connector can use: proven, and on a GitHub organization."
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PodConnectionItem"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "may_manage": {
+            "description": "The caller holds pod.connector.manage.",
+            "title": "May Manage",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "may_manage",
+          "items"
+        ],
+        "title": "PodConnectionsResponse",
+        "type": "object"
+      },
       "PodConnectorCoverage": {
         "description": "How many of the members who may use a connector can run it as their own.",
         "properties": {
@@ -18929,7 +20281,7 @@
           "mode": {
             "$ref": "#/components/schemas/PodConnectorMode",
             "default": "PER_MEMBER",
-            "description": "PER_MEMBER (the default): each call uses the acting member's own account. SHARED: every call uses the one account set as `shared_pod_account_id`."
+            "description": "PER_MEMBER (the default): each call uses the acting member's own account. SHARED: every call uses the one account set as `shared_pod_account_id`. APP (GitHub only): every call acts as the organization's GitHub App, on the installation the call's repository owner has it on -- nobody's account; anyone who may manage the pod's connectors may declare it."
           },
           "purpose": {
             "anyOf": [
@@ -19002,7 +20354,8 @@
       "PodConnectorMode": {
         "enum": [
           "PER_MEMBER",
-          "SHARED"
+          "SHARED",
+          "APP"
         ],
         "title": "PodConnectorMode",
         "type": "string"
@@ -19014,9 +20367,15 @@
             "title": "Auth Config Id",
             "type": "string"
           },
+          "can_read": {
+            "default": false,
+            "description": "Whether the caller may run at least its read-only operations: true wherever `can_use` is, and for a caller holding only `connector.read`, which is shown and may run only the operations labelled read.",
+            "title": "Can Read",
+            "type": "boolean"
+          },
           "can_use": {
             "default": false,
-            "description": "Whether the caller may run operations through it: what decides if connecting their own account would let them use it. False for a viewer, and for anyone a RESTRICTED connector leaves out.",
+            "description": "Whether the caller may run every operation through it: what decides if connecting their own account would let them use it. False for a viewer, for anyone a RESTRICTED connector leaves out, and for a caller holding only `connector.read` (see `can_read`).",
             "title": "Can Use",
             "type": "boolean"
           },
@@ -19169,15 +20528,29 @@
         "enum": [
           "READY",
           "NEEDS_ACCOUNT",
-          "UNAVAILABLE"
+          "UNAVAILABLE",
+          "NEEDS_INSTALLATION"
         ],
         "title": "PodConnectorStatus",
         "type": "string"
       },
       "PodConnectorUpdateRequest": {
         "additionalProperties": false,
-        "description": "Fields left out are unchanged; `shared_pod_account_id: null` clears it.\nIts slug and installation are fixed: a different one is a different\nconnector, which apps, agents and bundles already address.",
+        "description": "Fields left out are unchanged; `shared_pod_account_id: null` clears it.\n\nIts slug and connector are fixed: a different one is a different\nconnector, which apps, agents and bundles already address. Its\ninstallation can move to another installation of the same connector in\nthe pod's organization (`auth_config_id`), keeping every grant on it; a\nshared account from the old installation is let go, and the move is\nrefused while a schedule listens for events through the connector.",
         "properties": {
+          "auth_config_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Another installation of the same connector, in the pod's organization, for this connector to run through.",
+            "title": "Auth Config Id"
+          },
           "mode": {
             "anyOf": [
               {
@@ -19866,6 +21239,32 @@
           "roles"
         ],
         "title": "PodMemberUpdateRoleRequest",
+        "type": "object"
+      },
+      "PodOperationExecutionRequest": {
+        "description": "A pod connector call's body: its arguments, and who it presents as.",
+        "properties": {
+          "act_as": {
+            "default": "user",
+            "description": "Who the call presents as. `user` (the default) is the account's own person. `app` is the connector's app -- for GitHub, the Lemma App's bot -- and only a function run may ask for it: anyone else is refused with `APP_IDENTITY_FUNCTIONS_ONLY`. It is the app or nothing: an operation only a person may call, an account with no App installation, or a connector with no app is refused with `APP_IDENTITY_UNAVAILABLE` before anything is sent.",
+            "enum": [
+              "user",
+              "app"
+            ],
+            "title": "Act As",
+            "type": "string"
+          },
+          "payload": {
+            "additionalProperties": true,
+            "description": "The operation's arguments. A file argument takes a reference -- `{\"pod_path\": \"/me/report.pdf\"}`, `{\"file_id\": \"...\"}`, `{\"url\": \"https://...\"}` or `{\"base64\": \"...\", \"filename\": \"...\"}` -- read with the caller's own access before the call is made. `output_path` chooses where a file result lands in the pod.",
+            "title": "Payload",
+            "type": "object"
+          }
+        },
+        "required": [
+          "payload"
+        ],
+        "title": "PodOperationExecutionRequest",
         "type": "object"
       },
       "PodOutcome": {
@@ -21352,6 +22751,54 @@
         "title": "RecordAccessMode",
         "type": "string"
       },
+      "RecordInstallPartsRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "forget": {
+            "description": "Parts no longer the bundle's -- removed, or a table detached, by an upgrade done outside the server's import. Their records go, so a later uninstall does not act on them and no other bundle's part of the same name is counted as held by this one. A part not recorded is ignored.",
+            "items": {
+              "$ref": "#/components/schemas/PartToForgetRequest"
+            },
+            "maxItems": 2000,
+            "title": "Forget",
+            "type": "array"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/PartToRecordRequest"
+            },
+            "maxItems": 2000,
+            "title": "Parts",
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "title": "RecordInstallPartsRequest",
+        "type": "object"
+      },
       "RecordListResponse": {
         "description": "Schema for record list response.",
         "properties": {
@@ -21864,7 +23311,8 @@
           "connector_account",
           "web_login",
           "connector_auth_config",
-          "machine"
+          "machine",
+          "channel"
         ],
         "title": "ResourceType",
         "type": "string"
@@ -21881,6 +23329,19 @@
       },
       "RowRequest": {
         "properties": {
+          "altcha": {
+            "anyOf": [
+              {
+                "maxLength": 4096,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A solved `row` challenge. Every answer from somebody the pod has not confirmed needs its own; a confirmed contact sends none.",
+            "title": "Altcha"
+          },
           "table": {
             "maxLength": 255,
             "title": "Table",
@@ -21936,6 +23397,64 @@
         },
         "title": "RunTokenUsage",
         "type": "object"
+      },
+      "RunUsageResponse": {
+        "description": "One run of a conversation and what it cost.",
+        "properties": {
+          "agent_run_id": {
+            "format": "uuid",
+            "title": "Agent Run Id",
+            "type": "string"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/AgentRunStatus"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LedgerTotals"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the run cost and the tokens it used; null when nothing was recorded against it, which is not the same as nothing spent. A run on an Agent Host is recorded only if its harness reports usage, and only as each turn ends. A run still working reads what has been recorded so far."
+          }
+        },
+        "required": [
+          "agent_run_id",
+          "status",
+          "started_at"
+        ],
+        "title": "RunUsageResponse",
+        "type": "object"
+      },
+      "RunsAsKind": {
+        "enum": [
+          "me",
+          "person",
+          "app",
+          "nobody"
+        ],
+        "title": "RunsAsKind",
+        "type": "string"
       },
       "RuntimeModelCapability": {
         "enum": [
@@ -24047,6 +25566,17 @@
             "title": "Env",
             "type": "object"
           },
+          "git_credentials": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GitCredentialsRequest"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Let `git` and `gh` in this process use a pod connector's GitHub credential, as the caller. Held in a directory of the process's own and removed when it ends; a service restarted after a pause gets a fresh one."
+          },
           "restart_on_resume": {
             "default": false,
             "description": "With `service`: start it again after a pause.",
@@ -25864,6 +27394,23 @@
       },
       "TableOpeningResponse": {
         "properties": {
+          "answers_per_day": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many answers a day it takes, when the member set it; null is the deployment's default.",
+            "title": "Answers Per Day"
+          },
+          "answers_per_day_max": {
+            "description": "The most answers a day a form may be set to take here.",
+            "title": "Answers Per Day Max",
+            "type": "integer"
+          },
           "audience": {
             "anyOf": [
               {
@@ -25912,7 +27459,9 @@
           "contact_owned",
           "offered",
           "audience",
-          "columns"
+          "columns",
+          "answers_per_day",
+          "answers_per_day_max"
         ],
         "title": "TableOpeningResponse",
         "type": "object"
@@ -26517,6 +28066,128 @@
         "title": "TriggerSkipResponse",
         "type": "object"
       },
+      "UninstallBundleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "drop_data": {
+            "default": false,
+            "description": "Delete the bundle's tables and their rows. Without it a table is kept with its rows and detached from the bundle.",
+            "title": "Drop Data",
+            "type": "boolean"
+          },
+          "dry_run": {
+            "default": false,
+            "description": "Plan only: say what would happen, change nothing.",
+            "title": "Dry Run",
+            "type": "boolean"
+          }
+        },
+        "title": "UninstallBundleRequest",
+        "type": "object"
+      },
+      "UninstallBundleResponse": {
+        "properties": {
+          "bundle_key": {
+            "title": "Bundle Key",
+            "type": "string"
+          },
+          "completed": {
+            "description": "Every step landed and the install record is gone. False on a dry run, and when a step failed: the steps before it are done and no longer recorded, so asking again continues.",
+            "title": "Completed",
+            "type": "boolean"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/UninstallStepResponse"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bundle_key",
+          "dry_run",
+          "completed"
+        ],
+        "title": "UninstallBundleResponse",
+        "type": "object"
+      },
+      "UninstallStepResponse": {
+        "properties": {
+          "action": {
+            "enum": [
+              "DELETE",
+              "DETACH",
+              "KEEP"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "kind": {
+            "enum": [
+              "TABLE",
+              "FUNCTION",
+              "AGENT",
+              "WORKFLOW",
+              "SCHEDULE",
+              "APP",
+              "SURFACE"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "description": "PLANNED on a dry run. KEPT: a part planned for deletion that was changed (or made again under the same name) after the plan was made, so it was left as it is; `error` says so.",
+            "enum": [
+              "PLANNED",
+              "DONE",
+              "KEPT",
+              "FAILED"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "action",
+          "reason",
+          "status"
+        ],
+        "title": "UninstallStepResponse",
+        "type": "object"
+      },
       "UnreadResponse": {
         "properties": {
           "lines": {
@@ -27052,6 +28723,19 @@
             ],
             "title": "Description"
           },
+          "expected_revision_hash": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The revision_hash this edit was made against. When given and the function's live revision is different -- someone else saved in the meantime -- the update is refused with 409 and nothing changes. Omit to save unconditionally.",
+            "title": "Expected Revision Hash"
+          },
           "icon_url": {
             "anyOf": [
               {
@@ -27233,6 +28917,38 @@
           }
         },
         "title": "UpdateGoogleGenAIRuntimeProfileRequest",
+        "type": "object"
+      },
+      "UpdateHookRequest": {
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "fields": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Column name to a dotted path into the posted JSON (`email`, `form_response.hidden.ref`, `answers.0.text`; `$` is the whole body). Leave it out to write the whole body to the table's `payload` JSON column. Either way `received_at` and `hook` are filled when the table has them. Send null to go back to the whole body.",
+            "title": "Fields"
+          }
+        },
+        "title": "UpdateHookRequest",
         "type": "object"
       },
       "UpdateMemberRoleRequest": {
@@ -27462,7 +29178,7 @@
                 "type": "null"
               }
             ],
-            "description": "Replaces the whole config. Settings for the schedule's type: `cron`/`scheduled_at`/`timezone` for TIME, `source` for WEBHOOK, `table_name`/`operations`/`when` for DATASTORE. A TIME schedule's `cron` (5 fields) and a `scheduled_at` without an offset are read in `timezone`, an IANA name such as `Europe/Berlin`; **without `timezone` they are UTC**. The response's `next_fire_at` says when it will next fire. Any type may set `max_concurrent_runs`: at most that many of the schedule's runs in flight at once, from 1 to 1000; a fire that finds it full is skipped and recorded as skipped, not queued. DATASTORE may set `bulk_writes` and `import_writes` to `skip`, `each` or `batch`: what a bulk write or an import does to the trigger. Both default to `skip` (the changes are recorded as skipped, aggregated); the pod setting `triggers.bulk_writes_default` changes the default for `bulk_writes`. DATASTORE `rows: OWNER_READABLE` hands the trigger only rows its owner can read (their own on a per-person table, every row on a shared one), each run as the owner; making it needs only to read the table's rows, where the default `rows: ALL` needs `datastore.table.update`.",
+            "description": "Replaces the whole config. Settings for the schedule's type: `cron`/`scheduled_at`/`timezone` for TIME, `source` for WEBHOOK, `table_name`/`operations`/`when` for DATASTORE. A TIME schedule's `cron` (5 fields) and a `scheduled_at` without an offset are read in `timezone`, an IANA name such as `Europe/Berlin`; **without `timezone` they are UTC**. The response's `next_fire_at` says when it will next fire. A TIME schedule may set `repository` to a GitHub repository as `owner/name`: its agent runs then start in a checkout of it on the default branch, as a webhook-triggered run does. It is cloned with the account the pod's `github` connector resolves to for the person the run is for: their own, or an account shared with the pod whose owner allows its use inside workspaces, in which case GitHub checks that owner's access, not the person's. A clone that fails (that account cannot reach the repository, say) does not stop the run: it starts in an empty directory and the agent is told why. Any type may set `max_concurrent_runs`: at most that many of the schedule's runs in flight at once, from 1 to 1000; a fire that finds it full is skipped and recorded as skipped, not queued. DATASTORE may set `bulk_writes` and `import_writes` to `skip`, `each` or `batch`: what a bulk write or an import does to the trigger. Both default to `skip` (the changes are recorded as skipped, aggregated); the pod setting `triggers.bulk_writes_default` changes the default for `bulk_writes`. DATASTORE `rows: OWNER_READABLE` hands the trigger only rows its owner can read (their own on a per-person table, every row on a shared one), each run as the owner; making it needs only to read the table's rows, where the default `rows: ALL` needs `datastore.table.update`.",
             "title": "Config"
           },
           "filter_instruction": {
@@ -40678,6 +42394,272 @@
         }
       }
     },
+    "/pods/{pod_id}/bundle/installed": {
+      "get": {
+        "description": "The bundles installed in this pod, each with how many parts it brought.",
+        "operationId": "pod.bundle.installed.list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstalledBundleListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Installed Bundles",
+        "tags": [
+          "Pod Bundle"
+        ],
+        "x-lemma": {
+          "kind": "query",
+          "paginates": false,
+          "resource": "pod.bundle.installed",
+          "result": "collection",
+          "verb": "list"
+        }
+      }
+    },
+    "/pods/{pod_id}/bundle/installed/{bundle_key}": {
+      "get": {
+        "description": "One installed bundle and every part it brought: created by it, or adopted because the pod already had it, with each part's fingerprint when it was recorded, whether the pod still has it, and whether it was edited since (its fingerprint now differs).",
+        "operationId": "pod.bundle.installed.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bundle_key",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "title": "Bundle Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstalledBundleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Installed Bundle",
+        "tags": [
+          "Pod Bundle"
+        ],
+        "x-lemma": {
+          "kind": "query",
+          "paginates": false,
+          "resource": "pod.bundle.installed",
+          "result": "entity",
+          "verb": "get"
+        }
+      }
+    },
+    "/pods/{pod_id}/bundle/installed/{bundle_key}/parts": {
+      "put": {
+        "description": "Record parts a bundle brought into this pod, for an import done outside the server's import job. Idempotent and additive: a part already recorded is never removed. origin=created (the import made or wrote the part) records it with its fingerprint now; origin=adopted records it only when it is not recorded yet. The server resolves each part by name and fingerprints it; 400 names any part the pod lacks. `forget` drops the records of parts no longer the bundle's (removed or detached by an upgrade); only forgetting on a bundle not installed is 404.",
+        "operationId": "pod.bundle.installed.parts.record",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bundle_key",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "title": "Bundle Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordInstallPartsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstalledBundleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Installed Bundle Parts",
+        "tags": [
+          "Pod Bundle"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "pod.bundle.installed.parts"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "pod.bundle.installed.parts",
+          "result": "entity",
+          "verb": "record"
+        }
+      }
+    },
+    "/pods/{pod_id}/bundle/installed/{bundle_key}/uninstall": {
+      "post": {
+        "description": "Remove what this bundle made and nobody has changed since: workflows, agents, functions, and tables (with drop_data; otherwise a table is kept with its rows and detached). Kept, with the reason: parts the pod already had, parts changed since, parts another installed bundle also holds, and schedules, apps and surfaces. dry_run=true only plans. Stops at the first failure; asking again continues.",
+        "operationId": "pod.bundle.installed.uninstall",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bundle_key",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "title": "Bundle Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UninstallBundleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UninstallBundleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Uninstall Bundle",
+        "tags": [
+          "Pod Bundle"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "pod.bundle.installed"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "pod.bundle.installed",
+          "result": "entity",
+          "verb": "uninstall"
+        }
+      }
+    },
     "/pods/{pod_id}/bundle/installs": {
       "post": {
         "description": "Install several plugins -- bundles in folders of GitHub repositories -- into this pod, in the order named. Returns 202 with an install_id at once; the server fetches, plans and applies each with its install page's defaults, and keeps going when nobody polls. A plugin whose page would ask a question stops before anything is applied (NEEDS_ANSWER) and the next one goes ahead. Each plugin counts as one import against the daily import limit.",
@@ -43026,7 +45008,7 @@
         }
       },
       "post": {
-        "description": "Write in the channel. A reply goes where its thread is; otherwise to\nthe place named, or the one the channel last heard from -- unless it is a\nnote to members. Naming somebody who cannot see the channel is refused.",
+        "description": "Write in the channel. A reply goes where its thread is; otherwise to\nthe place named, or the one the channel last heard from -- unless it is a\nnote to members. Naming somebody who cannot see the channel is refused.\n\nNeeds `channel.post` on the channel, which a member holds with\n`channel.write`. An agent or function may be granted it on one group\nchannel (`resource_type` `channel`, `resource_name` the channel's id); its\nline is said by the agent (a function's by the pod's agent) for the person\nit runs as, who must be able to see the channel, and it counts against the\nsame per-minute limit as a notice (429).",
         "operationId": "channel.message.post",
         "parameters": [
           {
@@ -44870,6 +46852,57 @@
         }
       }
     },
+    "/pods/{pod_id}/connections": {
+      "get": {
+        "description": "One row per pod connector, judged for the caller: whose account a call by them runs as (`runs_as`), and what they can do about it (`me.standing`: ready, connect, use_existing, reconnect, waiting or not_allowed). `coverage` is filled for PER_MEMBER connectors when the caller may manage the pod's connectors; `github_bot` names the organization's GitHub App installations an APP connector can use. Read-only: it declares and adds nothing.",
+        "operationId": "pod.connection.list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PodConnectionsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "My Connections Here",
+        "tags": [
+          "Connectors"
+        ],
+        "x-lemma": {
+          "kind": "query",
+          "paginates": false,
+          "resource": "pod.connection",
+          "result": "collection",
+          "verb": "list"
+        }
+      }
+    },
     "/pods/{pod_id}/connector-accounts": {
       "get": {
         "operationId": "pod.connector_account.list",
@@ -44920,6 +46953,7 @@
         }
       },
       "post": {
+        "description": "Use one of your organization accounts in this pod. The pod's per-member connector for its installation is reused or declared, and the account becomes your default here when you have none. A pod app's page may add one only as PERSONAL, for your own calls: sharing it is yours to do in Lemma.",
         "operationId": "pod.connector_account.add",
         "parameters": [
           {
@@ -45110,7 +47144,7 @@
     },
     "/pods/{pod_id}/connector-accounts/{pod_account_id}/share-as": {
       "post": {
-        "description": "Owner only, and the caller must also manage the pod's connectors: share this pod account with the pod (if it is still yours alone) and run the SHARED connector `slug` as it -- pointing the existing one, or declaring it. Checked in full before anything changes, and done in one transaction: a refusal leaves the account as it was.",
+        "description": "Owner only, and the caller must also manage the pod's connectors: share this pod account with the pod (if it is still yours alone) and run the SHARED connector `slug` as it -- pointing the existing one, switching the pod's PER_MEMBER or APP connector of that slug on the same installation to SHARED, or declaring it. Checked in full before anything changes, and done in one transaction: a refusal leaves the account and the connector as they were.",
         "operationId": "pod.connector_account.share_as",
         "parameters": [
           {
@@ -45232,7 +47266,7 @@
         }
       },
       "post": {
-        "description": "Declare a connector by an organization installation (`auth_config_id`) or by a catalog connector (`connector_id`): its organization default, or Lemma's own app for it installed now when the organization has none and the caller may install connectors. `slug` defaults to the installation's name; `mode` to PER_MEMBER.",
+        "description": "Declare a connector by an organization installation (`auth_config_id`) or by a catalog connector (`connector_id`): its organization default, or Lemma's own app for it installed now when the organization has none and the caller may install connectors. `slug` defaults to the installation's name; `mode` to PER_MEMBER. `mode: APP` (GitHub only, no shared account, POD visibility) acts as the organization's GitHub App, nobody's account: it needs only `pod.connector.manage`, from an app's page too, and its slug defaults to `github`, else `github-bot`.",
         "operationId": "pod.connector.create",
         "parameters": [
           {
@@ -45773,7 +47807,7 @@
     },
     "/pods/{pod_id}/connectors/{slug}/operations/{operation_name}/execute": {
       "post": {
-        "description": "Run an operation through a pod connector. The account it runs as is decided by the connector: the caller's own for a PER_MEMBER connector, the shared one for a SHARED connector. Typed refusals: `CONNECTION_REQUIRED` and `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`.",
+        "description": "Run an operation through a pod connector. The account it runs as is decided by the connector: the caller's own for a PER_MEMBER connector, the shared one for a SHARED connector, the organization's GitHub App for an APP connector (whatever `act_as` says; the installation is picked by the payload's `owner`, `org`, or the owner half of `repository`). Typed refusals: `CONNECTION_REQUIRED` and `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with `act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and `APP_IDENTITY_UNAVAILABLE`; on APP, `APP_NOT_INSTALLED`, `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with `details.reason: user_only_operation`.",
         "operationId": "pod.connector.operation.execute",
         "parameters": [
           {
@@ -45809,7 +47843,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/OperationExecutionRequest"
+                "$ref": "#/components/schemas/PodOperationExecutionRequest"
               }
             }
           },
@@ -46988,6 +49022,93 @@
         }
       }
     },
+    "/pods/{pod_id}/conversations/{conversation_id}/changes": {
+      "get": {
+        "description": "What a conversation opened in a repository has changed in its checkout, live: every file that differs from where its branch left the start point (`origin/<ref>`, else `origin/HEAD`) -- commits not yet pushed, staged and unstaged edits -- and its untracked files, with line counts, and the patch with `patch=true`. Read-only: nothing is fetched and the repository is not written. A machine that is not running is not started (`machine_unavailable`); a conversation whose last run worked on its person's Mac answers `elsewhere`. A read that runs past its ceiling is a 504, `CONVERSATION_CHANGES_TIMED_OUT`. Only the conversation's owner may read it.",
+        "operationId": "agent.conversation.changes.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Include the unified diff.",
+            "in": "query",
+            "name": "patch",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Include the unified diff.",
+              "title": "Patch",
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "Cut the patch at this many bytes; `truncated` says so.",
+            "in": "query",
+            "name": "max_patch_bytes",
+            "required": false,
+            "schema": {
+              "default": 262144,
+              "description": "Cut the patch at this many bytes; `truncated` says so.",
+              "maximum": 1048576,
+              "minimum": 1024,
+              "title": "Max Patch Bytes",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationChangesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Conversation Changes",
+        "tags": [
+          "agent_conversations"
+        ],
+        "x-lemma": {
+          "kind": "query",
+          "paginates": false,
+          "resource": "agent.conversation.changes",
+          "result": "entity",
+          "verb": "get"
+        }
+      }
+    },
     "/pods/{pod_id}/conversations/{conversation_id}/messages": {
       "get": {
         "description": "List the latest persisted messages in chronological order. Pass next_page_token as page_token to fetch the next older page above the current page.",
@@ -47748,6 +49869,67 @@
           "resource": "agent.conversation",
           "result": "entity",
           "verb": "stream"
+        }
+      }
+    },
+    "/pods/{pod_id}/conversations/{conversation_id}/usage": {
+      "get": {
+        "description": "What a conversation has cost so far, in US dollars and model tokens: summed over every run, and run by run for the newest 200. Readable by whoever may read the conversation (its owner), and only from what was recorded against them: the same rows their own usage shows. A run with nothing recorded has null `usage` and is counted in `unreported_run_count`: an Agent Host run whose harness reports no usage, or one not reported yet. Sub-agent conversations are not included; read each one's own.",
+        "operationId": "agent.conversation.usage.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Conversation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationUsageResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Conversation Usage",
+        "tags": [
+          "agent_conversations"
+        ],
+        "x-lemma": {
+          "kind": "query",
+          "paginates": false,
+          "resource": "agent.conversation.usage",
+          "result": "entity",
+          "verb": "get"
         }
       }
     },
@@ -49027,6 +51209,365 @@
           "resource": "file",
           "result": "entity",
           "verb": "get_by_id"
+        }
+      }
+    },
+    "/pods/{pod_id}/datastore/hooks": {
+      "get": {
+        "description": "The pod's hooks on tables the caller can read.",
+        "operationId": "hook.list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HooksResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Hooks",
+        "tags": [
+          "hooks"
+        ],
+        "x-lemma": {
+          "kind": "query",
+          "paginates": false,
+          "resource": "hook",
+          "result": "collection",
+          "verb": "list"
+        }
+      },
+      "post": {
+        "description": "Make an address a service outside the pod -- a form tool, Zapier, Make -- can post JSON to. Each delivery adds a row to the table, as the member making the hook, who must be able to change the table. The response carries the secret and the address; neither is shown again.",
+        "operationId": "hook.create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateHookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedHookResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Make A Hook",
+        "tags": [
+          "hooks"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "hook"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "hook",
+          "result": "entity",
+          "verb": "create"
+        }
+      }
+    },
+    "/pods/{pod_id}/datastore/hooks/{name}": {
+      "delete": {
+        "operationId": "hook.delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete A Hook",
+        "tags": [
+          "hooks"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "hook"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "hook",
+          "result": "void",
+          "verb": "delete"
+        }
+      },
+      "get": {
+        "operationId": "hook.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get A Hook",
+        "tags": [
+          "hooks"
+        ],
+        "x-lemma": {
+          "kind": "query",
+          "paginates": false,
+          "resource": "hook",
+          "result": "entity",
+          "verb": "get"
+        }
+      },
+      "patch": {
+        "description": "Switch a hook on or off, or change what a delivery becomes.",
+        "operationId": "hook.update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateHookRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HookResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Change A Hook",
+        "tags": [
+          "hooks"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "hook"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "hook",
+          "result": "entity",
+          "verb": "update"
+        }
+      }
+    },
+    "/pods/{pod_id}/datastore/hooks/{name}/rotate": {
+      "post": {
+        "description": "The old address stops working at once. The response carries the new secret and address; neither is shown again.",
+        "operationId": "hook.rotate",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IssuedHookResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Give A Hook A New Secret",
+        "tags": [
+          "hooks"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "hook"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "hook",
+          "result": "entity",
+          "verb": "rotate"
         }
       }
     },
@@ -51682,7 +54223,7 @@
         }
       },
       "post": {
-        "description": "Execute a function",
+        "description": "Execute a function. By default the call waits for the run to finish. With `wait: false` it answers 202 with the queued run at once; read it back with Get Function Run until its status is final.",
         "operationId": "function.run",
         "parameters": [
           {
@@ -51725,6 +54266,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FunctionRunResponse"
+                }
+              }
+            },
+            "description": "The run is queued; it has not finished."
           },
           "422": {
             "content": {
@@ -58639,7 +61190,7 @@
     },
     "/public/web/{public_key}/challenge": {
       "get": {
-        "description": "A proof-of-work to solve before starting a session or asking for a code.\n\n``{\"enabled\": false}`` when the deployment has bot protection off.",
+        "description": "A proof-of-work to solve before starting a session, asking for a code,\nor sending an answer from somebody the pod has not confirmed (``row``).\n\n``{\"enabled\": false}`` when the deployment has bot protection off.",
         "operationId": "public.web.challenge.read",
         "parameters": [
           {
@@ -58657,7 +61208,11 @@
             "required": false,
             "schema": {
               "default": "session",
-              "pattern": "^(session|code)$",
+              "enum": [
+                "session",
+                "code",
+                "row"
+              ],
               "title": "Purpose",
               "type": "string"
             }

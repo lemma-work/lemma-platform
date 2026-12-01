@@ -28,6 +28,7 @@ from uuid import UUID
 
 from lemma_pod_bundle import load_resource_payload
 from lemma_pod_bundle.diff import _order_table_dirs_by_dependency
+from lemma_pod_bundle.installs import bundle_key, bundle_version
 from lemma_pod_bundle.jsonc import loads_jsonc
 from lemma_pod_bundle.layout import (
     FILES_MANIFEST,
@@ -57,8 +58,14 @@ from app.modules.pod_bundle.infrastructure.connector_planning import (
 from app.modules.pod_bundle.infrastructure import (
     account_checks,
     bundle_outcome,
+    install_planning,
     kept_parts,
     machine_bundle,
+)
+from app.modules.pod_bundle.infrastructure.grant_targets import (
+    EveryTargetExists,
+    GrantTargets,
+    plan_grant_targets,
 )
 from app.modules.pod_bundle.infrastructure.grants import has_grants
 from app.modules.pod_bundle.infrastructure.kept_parts import ExistingResources
@@ -234,11 +241,6 @@ def _create_or_keep(
     ]
 
 
-def _created(steps: Sequence[PlanStep]) -> set[str]:
-    """The names these steps create."""
-    return {step.name for step in steps if step.action is StepAction.CREATE}
-
-
 def _names_with_grants(bundle_root: Path, resource_type: str) -> list[str]:
     """Resources of this type whose manifest declares grants — the ones that
     need a deferred grants step after every referenced resource exists, when
@@ -266,6 +268,8 @@ class PlanBuilder:
         outcome: bundle_outcome.OwnedOutcome | None = None,
         created: Collection[str] = (),
         held: HeldGrants | None = None,
+        installs: install_planning.InstallLookup | None = None,
+        targets: GrantTargets | None = None,
     ):
         #: Less what this import made before, which a replan finishes.
         self._existing = kept_parts.TheirParts(existing, created)
@@ -280,6 +284,8 @@ class PlanBuilder:
         self._grants = grants or NoGrantConferral()
         #: What a kept function or agent already holds (``plan_kept_access``).
         self._held = held or NoHeldGrants()
+        self._installs = installs or install_planning.NoInstalls()
+        self._targets = targets or EveryTargetExists()  # ``grant_targets``
 
     async def build_plan(self, *, bundle_root: Path) -> ImportPlan:
         pod_manifest = self._read_pod_manifest(bundle_root)
@@ -348,6 +354,11 @@ class PlanBuilder:
         )
         steps += kept_parts.keep_existing_files(file_steps, present)
 
+        # --- an upgrade: rewrite what the install owns, remove what it dropped
+        key = bundle_key(pod_manifest)
+        upgrade = await install_planning.plan_upgrade(key, steps, self._installs)
+        warnings += upgrade.warnings
+
         # --- grants (after every referenced resource exists) ------------------
         # Deferred for functions as well as agents: a function granted a folder,
         # an app, or another function that the same bundle creates would
@@ -356,13 +367,14 @@ class PlanBuilder:
         grant_steps = kept_parts.grants_steps(
             StepKind.FUNCTION_GRANTS,
             _names_with_grants(bundle_root, "functions"),
-            _created(functions),
+            kept_parts.written_names(functions),
         ) + kept_parts.grants_steps(
             StepKind.AGENT_GRANTS,
             _names_with_grants(bundle_root, "agents"),
-            _created(agents),
+            kept_parts.written_names(agents),
         )
         steps += grant_steps
+        warnings += await plan_grant_targets(bundle_root, steps, self._targets)
         warnings += await plan_grant_conferral(bundle_root, steps, self._grants)
         warnings += await plan_kept_access(bundle_root, functions + agents, self._held)
 
@@ -376,6 +388,9 @@ class PlanBuilder:
 
         # --- table data (after tables exist) ---------------------------------
         steps += data_steps
+
+        # --- what an upgrade removes, once nothing new refers to it ----------
+        steps += upgrade.removals
 
         _check_step_count(steps)
         check_workflow_graphs(bundle_root, pod_manifest)
@@ -407,6 +422,10 @@ class PlanBuilder:
             warnings=warnings + notes,
             connectors=connectors,
             outcome=outcome,
+            bundle_key=key,
+            bundle_version=bundle_version(pod_manifest),
+            upgrade=upgrade.upgrade,
+            released_parts=upgrade.released,
         )
 
     async def _table_steps(

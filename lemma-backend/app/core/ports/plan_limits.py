@@ -1,5 +1,5 @@
 """What a deployment's plans allow: how many organizations, pods and members,
-and which machines.
+which machines, and how often a schedule may fire.
 
 Three modules enforce these -- `pod` when a pod is made, `identity` when an
 organization is made or someone joins or is invited, `workspace` when a machine
@@ -102,6 +102,17 @@ class PlanLimits(Protocol):
     ) -> MachinePolicy | None:
         """For ``user_id``'s own machines, or ``organization_id``'s pod
         machines when ``user_id`` is None. ``None`` is the deployment default."""
+        ...
+
+    async def schedule_minimum_interval_minutes(
+        self, *, organization_id: UUID
+    ) -> int | None:
+        """The shortest gap between a recurring TIME schedule's fires in
+        ``organization_id``'s pods. ``None`` is the deployment's own setting.
+
+        Optional for a provider: one written before this question existed is
+        read as answering ``None`` (see ``schedule.time_schedule_policy``).
+        """
         ...
 
 

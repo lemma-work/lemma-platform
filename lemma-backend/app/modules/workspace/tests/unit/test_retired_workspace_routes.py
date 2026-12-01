@@ -71,17 +71,13 @@ def test_none_of_them_is_in_the_public_spec(client) -> None:
     assert not [path for path in paths if path.startswith("/workspace/")]
 
 
-def test_mains_port_grant_paths_are_still_served() -> None:
-    """Main's grants point at `/public/workspace-ports` (and before that
-    `/workspace-ports`); both live until the date in `LEGACY_ALIASES`."""
+def test_port_grants_are_served_only_on_the_machine_ports_path() -> None:
+    """The `/public/workspace-ports` and `/workspace-ports` aliases served
+    grants minted before machines; a grant lives an hour, so they are gone."""
     paths = {
         getattr(route, "path", "") for route in port_proxy_controller.router.routes
     }
 
-    for prefix in (
-        "/public/machine-ports",
-        "/public/workspace-ports",
-        "/workspace-ports",
-    ):
-        assert f"{prefix}/{{token}}" in paths
-        assert f"{prefix}/{{token}}/{{path:path}}" in paths
+    assert "/public/machine-ports/{token}" in paths
+    assert "/public/machine-ports/{token}/{path:path}" in paths
+    assert not [path for path in paths if "workspace-ports" in path]

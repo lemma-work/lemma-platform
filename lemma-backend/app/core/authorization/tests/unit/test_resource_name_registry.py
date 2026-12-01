@@ -46,6 +46,8 @@ EXPECTED_TYPES = {
     ResourceType.CONNECTOR,
     ResourceType.CONNECTOR_ACCOUNT,
     ResourceType.MACHINE,
+    # A group channel, by id, for a `channel.post` grant.
+    ResourceType.CHANNEL,
 }
 
 
@@ -118,6 +120,7 @@ def test_a_module_may_declare_nothing(assembled: dict) -> None:
     assert set(declaring) == {
         "agent",
         "apps",
+        "channels",
         "connectors",
         "datastore",
         "function",

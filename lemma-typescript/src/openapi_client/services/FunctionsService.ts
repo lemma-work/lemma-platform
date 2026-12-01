@@ -355,7 +355,7 @@ export class FunctionsService {
     }
     /**
      * Execute Function
-     * Execute a function
+     * Execute a function. By default the call waits for the run to finish. With `wait: false` it answers 202 with the queued run at once; read it back with Get Function Run until its status is final.
      * @param podId
      * @param functionName
      * @param requestBody

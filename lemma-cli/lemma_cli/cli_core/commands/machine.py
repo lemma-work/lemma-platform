@@ -337,6 +337,44 @@ def _reject_misplaced_pod_flag(ref: str, command: list[str]) -> None:
                 "the command as one argument.",
                 param_hint="--pod",
             )
+def _exec_command_words(ctx: typer.Context, ref: str, command: list[str]) -> list[str]:
+    """The command as given, refusing one that starts with an option of exec's.
+
+    Everything after the ref is the command (``allow_interspersed_args`` is off
+    so ``exec me ls -la`` keeps ``-la``), which means ``exec me --time-limit 30
+    ls`` would silently run a program called ``--time-limit``. Refusing is the
+    honest answer: reparsing would guess, and a guess is wrong the day someone
+    runs a program whose first argument happens to look like ours. A leading
+    ``--`` says "this really is the command", so it is dropped and the rest
+    passes through untouched.
+    """
+    if command and command[0] == "--":
+        rest = command[1:]
+        if not rest:
+            raise typer.BadParameter(
+                "give the command after `--`.", param_hint="COMMAND"
+            )
+        return rest
+    first = command[0] if command else ""
+    flag = first.split("=", 1)[0]
+    # Read from the command itself, so an option added to exec later is
+    # covered without touching this list. Typer vendors its own click, so the
+    # options are told apart by their dash rather than by class.
+    own = {
+        name
+        for param in ctx.command.params
+        for name in (*param.opts, *param.secondary_opts)
+        if name.startswith("-")
+    }
+    if flag in own:
+        raise typer.BadParameter(
+            f"{flag} is an option of `lemma machine exec`, and options go before "
+            f"the ref: `lemma machine exec {flag} ... {ref} <command>`. To run a "
+            f"command that starts with {flag}, put `--` before it: "
+            f"`lemma machine exec {ref} -- {shlex.join(command)}`.",
+            param_hint="COMMAND",
+        )
+    return command
 
 
 def _parse_env(pairs: list[str] | None) -> dict[str, str]:
@@ -347,6 +385,30 @@ def _parse_env(pairs: list[str] | None) -> dict[str, str]:
             raise typer.BadParameter(f"{pair!r} is not KEY=VALUE", param_hint="--env")
         env[key] = value
     return env
+
+
+def _git_credentials(spec: str | None, repos: list[str] | None) -> Any:
+    """``--git-credentials github:write --repo acme/api`` as the SDK's request."""
+    if spec is None:
+        if repos:
+            raise typer.BadParameter(
+                "--repo names what a credential is for; add --git-credentials.",
+                param_hint="--repo",
+            )
+        return None
+    connector, _, access = spec.partition(":")
+    if not connector or access not in ("", "read", "write"):
+        raise typer.BadParameter(
+            f"{spec!r} is not CONNECTOR, CONNECTOR:read or CONNECTOR:write.",
+            param_hint="--git-credentials",
+        )
+    from lemma_sdk.resources.machines import GitCredentials
+
+    return GitCredentials(
+        connector=connector,
+        access="write" if access == "write" else "read",
+        repositories=list(repos) if repos else None,
+    )
 
 
 def _exit_code_of(stream: Any) -> int:
@@ -364,7 +426,9 @@ def _exit_code_of(stream: Any) -> int:
         "  lemma machine exec me ls -la\n"
         "  lemma machine exec pod:builder 'npm ci && npm test'\n"
         "  lemma machine exec --cwd /home/user/src me make\n"
-        "  lemma machine exec --pod research pod:qa make test\n\n"
+        "  lemma machine exec --pod research pod:qa make test\n"
+        "  lemma machine exec --git-credentials github --repo acme/api pod:builder \\\n"
+        "      git clone https://github.com/acme/api\n\n"
         "Options go before the ref: everything after it is the command."
     ),
 )
@@ -384,13 +448,30 @@ def exec_command(
         None, "--time-limit", help="Stop the command after this many seconds."
     ),
     pod: str | None = _pod_option(),
+    git_credentials: str | None = typer.Option(
+        None,
+        "--git-credentials",
+        help=(
+            "CONNECTOR[:read|:write]: let git and gh use this pod connector's "
+            "GitHub credential, as you. Read by default."
+        ),
+    ),
+    repos: list[str] | None = typer.Option(
+        None,
+        "--repo",
+        help=(
+            "owner/repo the credential is for; repeatable. Required when the "
+            "connector acts as the organization's GitHub App."
+        ),
+    ),
 ) -> None:
     """Run a command on a machine, stream its output, and exit with its code."""
     _check_pod_flag(ref, pod)
     _reject_misplaced_pod_flag(ref, command)
     state = state_from_ctx(ctx)
-    line = _command_line(command)
+    line = _command_line(_exec_command_words(ctx, ref, command))
     environment = _parse_env(env)
+    git = _git_credentials(git_credentials, repos)
     as_json = state.output == "json"
 
     def call(client: Lemma, _state: CliState) -> dict[str, object]:
@@ -400,6 +481,7 @@ def exec_command(
             cwd=cwd,
             env=environment or None,
             timeout_seconds=timeout,
+            **({"git_credentials": git} if git is not None else {}),
         )
         stdout: list[str] = []
         stderr: list[str] = []

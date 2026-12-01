@@ -27,6 +27,7 @@ _NAME_TO_MODULE = {
     "LemmaRateLimitError": "errors",
     "LemmaServerError": "errors",
     "LemmaTimeoutError": "errors",
+    "FunctionRunFailed": "errors",
     "Pod": "pod",
     "pod_file": "file_refs",
     "pod_file_by_id": "file_refs",
@@ -59,6 +60,7 @@ if TYPE_CHECKING:
         LemmaRateLimitError,
         LemmaServerError,
         LemmaTimeoutError,
+        FunctionRunFailed,
     )
     from .file_refs import pod_file, pod_file_by_id
     from .pod import Pod
@@ -91,6 +93,7 @@ def __dir__() -> list[str]:
 
 __all__ = [
     "FunctionInput",
+    "FunctionRunFailed",
     "FunctionContext",
     "FunctionOutput",
     "ConnectorPayload",

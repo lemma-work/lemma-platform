@@ -380,39 +380,11 @@ async def _plan_from_staging(worker_ctx, store, staging, state: ImportState) -> 
                 user_id=state.user_id, pod_id=state.pod_id
             )
             async with context_scope(ctx):
-                from app.modules.pod_bundle.infrastructure.account_checks import (
-                    ServiceAccountUsability,
-                )
-                from app.modules.pod_bundle.infrastructure.connector_grants import (
-                    ServiceConnectorDirectory,
-                )
-                from app.modules.pod_bundle.infrastructure.connector_planning import (
-                    ServiceConnectorLookup,
-                )
-                from app.modules.pod_bundle.infrastructure.grant_planning import (
-                    ServiceGrantConferral,
-                    ServiceHeldGrants,
-                )
-                from app.modules.pod_bundle.infrastructure.plan_builder import (
-                    PlanBuilder,
-                    ServiceExistingResources,
+                from app.modules.pod_bundle.infrastructure.plan_ports import (
+                    build_service_plan,
                 )
 
-                scope = {"uow": uow, "ctx": ctx, "pod_id": state.pod_id}
-                existing = ServiceExistingResources(**scope, user_id=state.user_id)
-                directory = ServiceConnectorDirectory(
-                    uow=uow, pod_id=state.pod_id, organization_id=ctx.organization_id
-                )
-                plan = await PlanBuilder(
-                    existing,
-                    directory,
-                    connectors=ServiceConnectorLookup(**scope, user_id=state.user_id),
-                    grants=ServiceGrantConferral(**scope),
-                    held=ServiceHeldGrants(**scope),
-                    accounts=ServiceAccountUsability(**scope),
-                    outcome=bundle_outcome.owned_for_plan(state, uow.session),
-                    created=state.created,  # a replan's: what it made, it finishes
-                ).build_plan(bundle_root=bundle_root)
+                plan = await build_service_plan(uow, ctx, state, bundle_root)
 
     await _raise_if_cancelled(store, import_id)
     state.plan = plan
@@ -594,8 +566,13 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
         BundleApplier,
         StepNotApplicableError,
     )
-    from app.modules.pod_bundle.domain.state import StepKind, StepStatus
+    from app.modules.pod_bundle.domain.state import StepAction, StepKind, StepStatus
+    from app.modules.pod_bundle.infrastructure.install_record import (
+        apply_removal,
+        record_import,
+    )
     from app.modules.pod_bundle.infrastructure.kept_parts import CreatedParts
+    from app.modules.pod_bundle.infrastructure.part_removal import ServicePartRemover
 
     state.remember_finished_creates()
     created = CreatedParts(state.created)  # live, checkpointed with each step
@@ -643,7 +620,18 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
                 state.current_step = step.index
                 await store.save_import(state)
                 try:
-                    if step.kind in {StepKind.APP, StepKind.FUNCTION}:
+                    if step.action is StepAction.DELETE:
+                        # Self-scoped, as the person: a part an upgrade drops.
+                        await apply_removal(
+                            step,
+                            remover=ServicePartRemover(
+                                uow_factory=worker_ctx.uow_factory,
+                                pod_id=pod_id,
+                                user_id=user_id,
+                            ),
+                            drop_data=state.confirm_destructive,
+                        )
+                    elif step.kind in {StepKind.APP, StepKind.FUNCTION}:
                         # Self-scoped: creates the app, builds it in a sandbox
                         # (no connection held), then deploys — managing its own short
                         # UoWs. Idempotent-by-name + dist sha256 dedup, so a replay
@@ -665,25 +653,9 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
                             created=created,
                             resumed=resumed,
                         )
-                        cancelled = await _cancellation_requested(store, import_id)
-                        if cancelled is not None:
-                            cancelled.created = state.created
-                            if step.index not in cancelled.committed_steps:
-                                cancelled.committed_steps.append(step.index)
-                            if cancelled.plan is not None:
-                                cancelled_step = next(
-                                    (
-                                        item
-                                        for item in cancelled.plan.steps
-                                        if item.index == step.index
-                                    ),
-                                    None,
-                                )
-                                if cancelled_step is not None:
-                                    cancelled_step.status = StepStatus.DONE
-                            await _finalize_import_cancellation(
-                                store, staging, cancelled
-                            )
+                        if await _cancelled_after_self_scoped_step(
+                            store, staging, state, step
+                        ):
                             return
                     else:
                         async with uow_scope(worker_ctx.uow_factory) as uow:
@@ -727,6 +699,11 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
                     step.status = StepStatus.FAILED
                     step.error = str(exc)
                     await _checkpoint(store, state, step)
+                    if state.plan.upgrade:
+                        # An upgrade stopped part-way has already rewritten and
+                        # removed parts: record those, and keep the failed and
+                        # unrun ones recorded, so the install is not left stale.
+                        await record_import(worker_ctx.uow_factory, state, partial=True)
                     await _fail_import(
                         store,
                         state,
@@ -748,6 +725,7 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
 
         await _raise_if_cancelled(store, import_id)
         await _record_recipe(worker_ctx, state)
+        await record_import(worker_ctx.uow_factory, state)
         await _raise_if_cancelled(store, import_id)
         state.status = ImportStatus.COMPLETED
         state.completed_at = _now()
@@ -791,6 +769,27 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
             import_id=import_id,
             exc_info=True,
         )
+
+
+async def _cancelled_after_self_scoped_step(
+    store, staging, state: ImportState, step
+) -> bool:
+    """Whether a cancel arrived while a self-scoped step ran; if so, finish the
+    cancellation with that step counted as landed, since it committed."""
+    from app.modules.pod_bundle.domain.state import StepStatus
+
+    cancelled = await _cancellation_requested(store, state.import_id)
+    if cancelled is None:
+        return False
+    cancelled.created = state.created
+    if step.index not in cancelled.committed_steps:
+        cancelled.committed_steps.append(step.index)
+    if cancelled.plan is not None:
+        for item in cancelled.plan.steps:
+            if item.index == step.index:
+                item.status = StepStatus.DONE
+    await _finalize_import_cancellation(store, staging, cancelled)
+    return True
 
 
 async def _checkpoint(store, state: ImportState, step) -> None:

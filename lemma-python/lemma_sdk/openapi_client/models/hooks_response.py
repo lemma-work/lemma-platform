@@ -7,35 +7,33 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
 if TYPE_CHECKING:
-    from ..models.operation_execution_request_payload import (
-        OperationExecutionRequestPayload,
-    )
+    from ..models.hook_response import HookResponse
 
 
-T = TypeVar("T", bound="OperationExecutionRequest")
+T = TypeVar("T", bound="HooksResponse")
 
 
 @_attrs_define
-class OperationExecutionRequest:
+class HooksResponse:
     """
     Attributes:
-        payload (OperationExecutionRequestPayload): The operation's arguments. A file argument takes a reference --
-            `{"pod_path": "/me/report.pdf"}`, `{"file_id": "..."}`, `{"url": "https://..."}` or `{"base64": "...",
-            "filename": "..."}` -- read with the caller's own access before the call is made. `output_path` chooses where a
-            file result lands in the pod.
+        items (list[HookResponse]):
     """
 
-    payload: OperationExecutionRequestPayload
+    items: list[HookResponse]
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        payload = self.payload.to_dict()
+        items = []
+        for items_item_data in self.items:
+            items_item = items_item_data.to_dict()
+            items.append(items_item)
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
-                "payload": payload,
+                "items": items,
             }
         )
 
@@ -43,19 +41,22 @@ class OperationExecutionRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
-        from ..models.operation_execution_request_payload import (
-            OperationExecutionRequestPayload,
-        )
+        from ..models.hook_response import HookResponse
 
         d = dict(src_dict)
-        payload = OperationExecutionRequestPayload.from_dict(d.pop("payload"))
+        items = []
+        _items = d.pop("items")
+        for items_item_data in _items:
+            items_item = HookResponse.from_dict(items_item_data)
 
-        operation_execution_request = cls(
-            payload=payload,
+            items.append(items_item)
+
+        hooks_response = cls(
+            items=items,
         )
 
-        operation_execution_request.additional_properties = d
-        return operation_execution_request
+        hooks_response.additional_properties = d
+        return hooks_response
 
     @property
     def additional_keys(self) -> list[str]:

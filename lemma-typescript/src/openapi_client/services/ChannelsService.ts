@@ -594,6 +594,13 @@ export class ChannelsService {
      * Write in the channel. A reply goes where its thread is; otherwise to
      * the place named, or the one the channel last heard from -- unless it is a
      * note to members. Naming somebody who cannot see the channel is refused.
+     *
+     * Needs `channel.post` on the channel, which a member holds with
+     * `channel.write`. An agent or function may be granted it on one group
+     * channel (`resource_type` `channel`, `resource_name` the channel's id); its
+     * line is said by the agent (a function's by the pod's agent) for the person
+     * it runs as, who must be able to see the channel, and it counts against the
+     * same per-minute limit as a notice (429).
      * @param podId
      * @param channelId
      * @param requestBody

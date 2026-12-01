@@ -213,7 +213,13 @@ class FilesystemManager:
     def _prepare_write_sync(
         self, path: str, expected_sha256: str | None, mode: int | None = None
     ) -> tuple[Path, Path, BinaryIO]:
+        new_parent = not Path(path).parent.exists()
         candidate = self._new_path(path)
+        if mode is not None and new_parent:
+            # A restricted file's directory, made here, is no more readable
+            # than the file: as Docker's tar entry makes it. Empty until the
+            # write below, so it is never open with anything in it.
+            os.chmod(candidate.parent, 0o700)
         self._refuse_protected(candidate)
         if expected_sha256 is not None:
             if (

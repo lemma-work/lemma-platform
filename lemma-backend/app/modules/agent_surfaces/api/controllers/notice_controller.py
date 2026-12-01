@@ -6,7 +6,9 @@ the pod's agent, said on the writer's behalf, in the recipient's channel. It
 is pushed to them like any line of theirs (``services.channel_deliveries``).
 
 A member sends at most ``NOTICES_PER_MINUTE`` a minute in a pod: a page that
-loops, or a script, cannot flood a colleague's channel and phone.
+loops, or a script, cannot flood a colleague's channel and phone. The budget
+(``channels.contracts.post_rate``) is shared with a granted workload's posts in
+a group channel.
 
 ``/members/me/notices`` is the same line to the caller themselves: the one
 way a named function or agent tells the person it runs as something -- a
@@ -18,7 +20,6 @@ request acts for, so a grant of it reaches that person and nobody else.
 
 from __future__ import annotations
 
-import time
 from typing import Annotated
 from uuid import UUID
 
@@ -30,20 +31,18 @@ from app.core.authorization.actor import WorkloadKind
 from app.core.authorization.dependencies import PodContextDep, require_action
 from app.core.authorization.function_run import NOBODY_USER_ID
 from app.core.authorization.permissions import Permissions
-from app.core.infrastructure.redis.client import get_redis
-from app.core.infrastructure.redis.counters import incr_with_ttl
-from app.core.log.log import get_logger
 from app.modules.agent_surfaces.composition import build_direct_messages
 from app.modules.agent_surfaces.domain.errors import AgentSurfaceValidationError
 from app.modules.agent_surfaces.services.direct_messages import DirectMessage
 from app.modules.channels.contracts import keyed_client_id
-
-logger = get_logger(__name__)
+from app.modules.channels.contracts.post_rate import (
+    NOTICES_PER_MINUTE,
+    within_notice_rate as _within_rate,
+)
 
 router = APIRouter(prefix="/pods/{pod_id}/members", tags=["Agent Surfaces"])
 
-#: How many notices one member may send in a pod each minute.
-NOTICES_PER_MINUTE = 20
+__all__ = ["NOTICES_PER_MINUTE", "router"]
 
 
 def _no_nul(value: str) -> str:
@@ -196,32 +195,3 @@ async def send_notice(
         ) from refused
     await uow.commit()
     return NoticeResponse(message_id=line.id, channel_id=line.channel_id)
-
-
-async def _within_rate(pod_id: UUID, user_id: UUID) -> None:
-    """Count one notice from this member this minute; 429 past the limit. A
-    count Redis cannot give lets the notice through: the cap is a guard
-    against floods, not a promise to anybody."""
-    minute = int(time.time() // 60)
-    try:
-        sent = await incr_with_ttl(
-            get_redis(), f"notices:rate:{pod_id}:{user_id}:{minute}", 120
-        )
-    except Exception:  # noqa: BLE001 -- best effort; logged with its traceback
-        logger.warning(
-            "agent_surfaces.notice.rate_count_unavailable.degraded",
-            pod_id=str(pod_id),
-            exc_info=True,
-        )
-        return
-    if sent > NOTICES_PER_MINUTE:
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS,
-            detail={
-                "code": "TOO_MANY_NOTICES",
-                "message": (
-                    f"At most {NOTICES_PER_MINUTE} notices a minute; try again shortly"
-                ),
-            },
-            headers={"Retry-After": str(max(1, (minute + 1) * 60 - int(time.time())))},
-        )

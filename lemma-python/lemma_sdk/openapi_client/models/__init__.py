@@ -166,6 +166,11 @@ _NAME_TO_MODULE = {
     'ConnectedAccountSummary': 'connected_account_summary',
     'ConnectedClientResponse': 'connected_client_response',
     'ConnectedClientsResponse': 'connected_clients_response',
+    'ConnectionAccount': 'connection_account',
+    'ConnectionCoverage': 'connection_coverage',
+    'ConnectionMe': 'connection_me',
+    'ConnectionRunsAs': 'connection_runs_as',
+    'ConnectionStanding': 'connection_standing',
     'ConnectorAuthConfigDeleteResponseConnectorAuthConfigDelete': 'connector_auth_config_delete_response_connector_auth_config_delete',
     'ConnectorChoice': 'connector_choice',
     'ConnectorDetailResponseSchema': 'connector_detail_response_schema',
@@ -194,6 +199,11 @@ _NAME_TO_MODULE = {
     'ContactUpdateRequest': 'contact_update_request',
     'ContactsCapResponse': 'contacts_cap_response',
     'ContactsCapUpdate': 'contacts_cap_update',
+    'ConversationChangedFile': 'conversation_changed_file',
+    'ConversationChangedFileStatus': 'conversation_changed_file_status',
+    'ConversationChangesResponse': 'conversation_changes_response',
+    'ConversationChangesResponseState': 'conversation_changes_response_state',
+    'ConversationChangesTotals': 'conversation_changes_totals',
     'ConversationListResponse': 'conversation_list_response',
     'ConversationReportRequest': 'conversation_report_request',
     'ConversationReportResponse': 'conversation_report_response',
@@ -203,6 +213,7 @@ _NAME_TO_MODULE = {
     'ConversationResponseMetadataType0': 'conversation_response_metadata_type_0',
     'ConversationStatus': 'conversation_status',
     'ConversationType': 'conversation_type',
+    'ConversationUsageResponse': 'conversation_usage_response',
     'CreateAgentHostRuntimeProfileRequest': 'create_agent_host_runtime_profile_request',
     'CreateAgentHostRuntimeProfileRequestConfigSelections': 'create_agent_host_runtime_profile_request_config_selections',
     'CreateAgentRequest': 'create_agent_request',
@@ -220,6 +231,8 @@ _NAME_TO_MODULE = {
     'CreateFunctionRequest': 'create_function_request',
     'CreateGoogleGenAIRuntimeProfileRequest': 'create_google_gen_ai_runtime_profile_request',
     'CreateGoogleGenAIRuntimeProfileRequestModelSettings': 'create_google_gen_ai_runtime_profile_request_model_settings',
+    'CreateHookRequest': 'create_hook_request',
+    'CreateHookRequestFieldsType0': 'create_hook_request_fields_type_0',
     'CreateOpenAICompatibleRuntimeProfileRequest': 'create_open_ai_compatible_runtime_profile_request',
     'CreateOpenAICompatibleRuntimeProfileRequestHeaders': 'create_open_ai_compatible_runtime_profile_request_headers',
     'CreateOpenAICompatibleRuntimeProfileRequestModelSettings': 'create_open_ai_compatible_runtime_profile_request_model_settings',
@@ -294,6 +307,7 @@ _NAME_TO_MODULE = {
     'EventWorkflowStartInput': 'event_workflow_start_input',
     'EventWorkflowStartOutput': 'event_workflow_start_output',
     'ExecuteFunctionRequest': 'execute_function_request',
+    'ExistingAccount': 'existing_account',
     'ExportProgressResponse': 'export_progress_response',
     'ExportStartRequest': 'export_start_request',
     'ExportStatus': 'export_status',
@@ -357,6 +371,10 @@ _NAME_TO_MODULE = {
     'FunctionSummaryResponse': 'function_summary_response',
     'FunctionType': 'function_type',
     'GenerationSettings': 'generation_settings',
+    'GitCredentialsRequest': 'git_credentials_request',
+    'GitCredentialsRequestAccess': 'git_credentials_request_access',
+    'GithubBot': 'github_bot',
+    'GithubBotInstallation': 'github_bot_installation',
     'GoogleGenAIBackend': 'google_gen_ai_backend',
     'GranteeRef': 'grantee_ref',
     'GranteeRefGranteeType': 'grantee_ref_grantee_type',
@@ -371,6 +389,9 @@ _NAME_TO_MODULE = {
     'HomePodResponse': 'home_pod_response',
     'HomeSeenRequest': 'home_seen_request',
     'HomeSeenResponse': 'home_seen_response',
+    'HookResponse': 'hook_response',
+    'HookResponseFieldsType0': 'hook_response_fields_type_0',
+    'HooksResponse': 'hooks_response',
     'IconUploadRequest': 'icon_upload_request',
     'IconUploadResponse': 'icon_upload_response',
     'IdentityKind': 'identity_kind',
@@ -398,10 +419,18 @@ _NAME_TO_MODULE = {
     'InstallationOperationExecutionRequestPayload': 'installation_operation_execution_request_payload',
     'InstallationOption': 'installation_option',
     'InstalledAppSummary': 'installed_app_summary',
+    'InstalledBundleListResponse': 'installed_bundle_list_response',
+    'InstalledBundleResponse': 'installed_bundle_response',
+    'InstalledPartResponse': 'installed_part_response',
+    'InstalledPartResponseKind': 'installed_part_response_kind',
+    'InstalledPartResponseOrigin': 'installed_part_response_origin',
+    'IssuedHookResponse': 'issued_hook_response',
+    'IssuedHookResponseFieldsType0': 'issued_hook_response_fields_type_0',
     'Job': 'job',
     'JoinablePodListResponse': 'joinable_pod_list_response',
     'JoinablePodResponse': 'joinable_pod_response',
     'JsonObject': 'json_object',
+    'LedgerTotals': 'ledger_totals',
     'LineDelivery': 'line_delivery',
     'LinePreview': 'line_preview',
     'LinkPart': 'link_part',
@@ -468,6 +497,7 @@ _NAME_TO_MODULE = {
     'NoticeRequest': 'notice_request',
     'NoticeResponse': 'notice_response',
     'NotifyLevel': 'notify_level',
+    'NumberingOptions': 'numbering_options',
     'OAuth2DefaultsResponseSchema': 'o_auth_2_defaults_response_schema',
     'OAuth2DefaultsResponseSchemaExtraParams': 'o_auth_2_defaults_response_schema_extra_params',
     'OpenCallRequest': 'open_call_request',
@@ -482,8 +512,6 @@ _NAME_TO_MODULE = {
     'OperationDiscoverResponse': 'operation_discover_response',
     'OperationDiscoverySchema': 'operation_discovery_schema',
     'OperationDiscoveryStatus': 'operation_discovery_status',
-    'OperationExecutionRequest': 'operation_execution_request',
-    'OperationExecutionRequestPayload': 'operation_execution_request_payload',
     'OperationExecutionResponse': 'operation_execution_response',
     'OperationSummary': 'operation_summary',
     'OrganizationAppListResponse': 'organization_app_list_response',
@@ -519,6 +547,11 @@ _NAME_TO_MODULE = {
     'OutreachLine': 'outreach_line',
     'OutreachRequest': 'outreach_request',
     'OutreachResponse': 'outreach_response',
+    'PartToForgetRequest': 'part_to_forget_request',
+    'PartToForgetRequestKind': 'part_to_forget_request_kind',
+    'PartToRecordRequest': 'part_to_record_request',
+    'PartToRecordRequestKind': 'part_to_record_request_kind',
+    'PartToRecordRequestOrigin': 'part_to_record_request_origin',
     'PartialApplyResponse': 'partial_apply_response',
     'PendingInteractionKind': 'pending_interaction_kind',
     'PendingInteractionListResponse': 'pending_interaction_list_response',
@@ -541,6 +574,8 @@ _NAME_TO_MODULE = {
     'PodAccountUpdateRequest': 'pod_account_update_request',
     'PodAccountVisibility': 'pod_account_visibility',
     'PodConfig': 'pod_config',
+    'PodConnectionItem': 'pod_connection_item',
+    'PodConnectionsResponse': 'pod_connections_response',
     'PodConnectorCoverage': 'pod_connector_coverage',
     'PodConnectorCreateRequest': 'pod_connector_create_request',
     'PodConnectorListResponse': 'pod_connector_list_response',
@@ -566,6 +601,9 @@ _NAME_TO_MODULE = {
     'PodMemberListResponse': 'pod_member_list_response',
     'PodMemberResponse': 'pod_member_response',
     'PodMemberUpdateRoleRequest': 'pod_member_update_role_request',
+    'PodOperationExecutionRequest': 'pod_operation_execution_request',
+    'PodOperationExecutionRequestActAs': 'pod_operation_execution_request_act_as',
+    'PodOperationExecutionRequestPayload': 'pod_operation_execution_request_payload',
     'PodOutcome': 'pod_outcome',
     'PodPermissionCatalogResponse': 'pod_permission_catalog_response',
     'PodPermissionResponse': 'pod_permission_response',
@@ -597,6 +635,7 @@ _NAME_TO_MODULE = {
     'PublicFileResponse': 'public_file_response',
     'PublicRowsResponse': 'public_rows_response',
     'PublicRowsResponseRowsItem': 'public_rows_response_rows_item',
+    'PublicWebChallengeReadPurpose': 'public_web_challenge_read_purpose',
     'PublicWebChallengeReadResponsePublicWebChallengeRead': 'public_web_challenge_read_response_public_web_challenge_read',
     'PublishMode': 'publish_mode',
     'PublishStartRequest': 'publish_start_request',
@@ -614,6 +653,7 @@ _NAME_TO_MODULE = {
     'RecordAccessMode': 'record_access_mode',
     'RecordCreateResponseRecordCreate': 'record_create_response_record_create',
     'RecordGetResponseRecordGet': 'record_get_response_record_get',
+    'RecordInstallPartsRequest': 'record_install_parts_request',
     'RecordListResponse': 'record_list_response',
     'RecordListResponseItemsItem': 'record_list_response_items_item',
     'RecordUpdateResponseRecordUpdate': 'record_update_response_record_update',
@@ -636,6 +676,8 @@ _NAME_TO_MODULE = {
     'RowRequest': 'row_request',
     'RowRequestValues': 'row_request_values',
     'RunTokenUsage': 'run_token_usage',
+    'RunUsageResponse': 'run_usage_response',
+    'RunsAsKind': 'runs_as_kind',
     'RuntimeModelCapability': 'runtime_model_capability',
     'RuntimeModelCatalogEntry': 'runtime_model_catalog_entry',
     'RuntimeModelCatalogEntryDefaultModelSettings': 'runtime_model_catalog_entry_default_model_settings',
@@ -783,6 +825,12 @@ _NAME_TO_MODULE = {
     'TriggerSkipListResponse': 'trigger_skip_list_response',
     'TriggerSkipReason': 'trigger_skip_reason',
     'TriggerSkipResponse': 'trigger_skip_response',
+    'UninstallBundleRequest': 'uninstall_bundle_request',
+    'UninstallBundleResponse': 'uninstall_bundle_response',
+    'UninstallStepResponse': 'uninstall_step_response',
+    'UninstallStepResponseAction': 'uninstall_step_response_action',
+    'UninstallStepResponseKind': 'uninstall_step_response_kind',
+    'UninstallStepResponseStatus': 'uninstall_step_response_status',
     'UnreadResponse': 'unread_response',
     'Update': 'update',
     'UpdateAgentHostRuntimeProfileRequest': 'update_agent_host_runtime_profile_request',
@@ -800,6 +848,8 @@ _NAME_TO_MODULE = {
     'UpdateFunctionRequest': 'update_function_request',
     'UpdateGoogleGenAIRuntimeProfileRequest': 'update_google_gen_ai_runtime_profile_request',
     'UpdateGoogleGenAIRuntimeProfileRequestModelSettingsType0': 'update_google_gen_ai_runtime_profile_request_model_settings_type_0',
+    'UpdateHookRequest': 'update_hook_request',
+    'UpdateHookRequestFieldsType0': 'update_hook_request_fields_type_0',
     'UpdateMemberRoleRequest': 'update_member_role_request',
     'UpdateOpenAICompatibleRuntimeProfileRequest': 'update_open_ai_compatible_runtime_profile_request',
     'UpdateOpenAICompatibleRuntimeProfileRequestModelSettingsType0': 'update_open_ai_compatible_runtime_profile_request_model_settings_type_0',
@@ -1043,6 +1093,11 @@ if TYPE_CHECKING:
     from .connected_account_summary import ConnectedAccountSummary
     from .connected_client_response import ConnectedClientResponse
     from .connected_clients_response import ConnectedClientsResponse
+    from .connection_account import ConnectionAccount
+    from .connection_coverage import ConnectionCoverage
+    from .connection_me import ConnectionMe
+    from .connection_runs_as import ConnectionRunsAs
+    from .connection_standing import ConnectionStanding
     from .connector_auth_config_delete_response_connector_auth_config_delete import ConnectorAuthConfigDeleteResponseConnectorAuthConfigDelete
     from .connector_choice import ConnectorChoice
     from .connector_detail_response_schema import ConnectorDetailResponseSchema
@@ -1071,6 +1126,11 @@ if TYPE_CHECKING:
     from .contact_update_request import ContactUpdateRequest
     from .contacts_cap_response import ContactsCapResponse
     from .contacts_cap_update import ContactsCapUpdate
+    from .conversation_changed_file import ConversationChangedFile
+    from .conversation_changed_file_status import ConversationChangedFileStatus
+    from .conversation_changes_response import ConversationChangesResponse
+    from .conversation_changes_response_state import ConversationChangesResponseState
+    from .conversation_changes_totals import ConversationChangesTotals
     from .conversation_list_response import ConversationListResponse
     from .conversation_report_request import ConversationReportRequest
     from .conversation_report_response import ConversationReportResponse
@@ -1080,6 +1140,7 @@ if TYPE_CHECKING:
     from .conversation_response_metadata_type_0 import ConversationResponseMetadataType0
     from .conversation_status import ConversationStatus
     from .conversation_type import ConversationType
+    from .conversation_usage_response import ConversationUsageResponse
     from .create_agent_host_runtime_profile_request import CreateAgentHostRuntimeProfileRequest
     from .create_agent_host_runtime_profile_request_config_selections import CreateAgentHostRuntimeProfileRequestConfigSelections
     from .create_agent_request import CreateAgentRequest
@@ -1097,6 +1158,8 @@ if TYPE_CHECKING:
     from .create_function_request import CreateFunctionRequest
     from .create_google_gen_ai_runtime_profile_request import CreateGoogleGenAIRuntimeProfileRequest
     from .create_google_gen_ai_runtime_profile_request_model_settings import CreateGoogleGenAIRuntimeProfileRequestModelSettings
+    from .create_hook_request import CreateHookRequest
+    from .create_hook_request_fields_type_0 import CreateHookRequestFieldsType0
     from .create_open_ai_compatible_runtime_profile_request import CreateOpenAICompatibleRuntimeProfileRequest
     from .create_open_ai_compatible_runtime_profile_request_headers import CreateOpenAICompatibleRuntimeProfileRequestHeaders
     from .create_open_ai_compatible_runtime_profile_request_model_settings import CreateOpenAICompatibleRuntimeProfileRequestModelSettings
@@ -1171,6 +1234,7 @@ if TYPE_CHECKING:
     from .event_workflow_start_input import EventWorkflowStartInput
     from .event_workflow_start_output import EventWorkflowStartOutput
     from .execute_function_request import ExecuteFunctionRequest
+    from .existing_account import ExistingAccount
     from .export_progress_response import ExportProgressResponse
     from .export_start_request import ExportStartRequest
     from .export_status import ExportStatus
@@ -1234,6 +1298,10 @@ if TYPE_CHECKING:
     from .function_summary_response import FunctionSummaryResponse
     from .function_type import FunctionType
     from .generation_settings import GenerationSettings
+    from .git_credentials_request import GitCredentialsRequest
+    from .git_credentials_request_access import GitCredentialsRequestAccess
+    from .github_bot import GithubBot
+    from .github_bot_installation import GithubBotInstallation
     from .google_gen_ai_backend import GoogleGenAIBackend
     from .grantee_ref import GranteeRef
     from .grantee_ref_grantee_type import GranteeRefGranteeType
@@ -1248,6 +1316,9 @@ if TYPE_CHECKING:
     from .home_pod_response import HomePodResponse
     from .home_seen_request import HomeSeenRequest
     from .home_seen_response import HomeSeenResponse
+    from .hook_response import HookResponse
+    from .hook_response_fields_type_0 import HookResponseFieldsType0
+    from .hooks_response import HooksResponse
     from .icon_upload_request import IconUploadRequest
     from .icon_upload_response import IconUploadResponse
     from .identity_kind import IdentityKind
@@ -1275,10 +1346,18 @@ if TYPE_CHECKING:
     from .installation_operation_execution_request_payload import InstallationOperationExecutionRequestPayload
     from .installation_option import InstallationOption
     from .installed_app_summary import InstalledAppSummary
+    from .installed_bundle_list_response import InstalledBundleListResponse
+    from .installed_bundle_response import InstalledBundleResponse
+    from .installed_part_response import InstalledPartResponse
+    from .installed_part_response_kind import InstalledPartResponseKind
+    from .installed_part_response_origin import InstalledPartResponseOrigin
+    from .issued_hook_response import IssuedHookResponse
+    from .issued_hook_response_fields_type_0 import IssuedHookResponseFieldsType0
     from .job import Job
     from .joinable_pod_list_response import JoinablePodListResponse
     from .joinable_pod_response import JoinablePodResponse
     from .json_object import JsonObject
+    from .ledger_totals import LedgerTotals
     from .line_delivery import LineDelivery
     from .line_preview import LinePreview
     from .link_part import LinkPart
@@ -1345,6 +1424,7 @@ if TYPE_CHECKING:
     from .notice_request import NoticeRequest
     from .notice_response import NoticeResponse
     from .notify_level import NotifyLevel
+    from .numbering_options import NumberingOptions
     from .o_auth_2_defaults_response_schema import OAuth2DefaultsResponseSchema
     from .o_auth_2_defaults_response_schema_extra_params import OAuth2DefaultsResponseSchemaExtraParams
     from .open_call_request import OpenCallRequest
@@ -1359,8 +1439,6 @@ if TYPE_CHECKING:
     from .operation_discover_response import OperationDiscoverResponse
     from .operation_discovery_schema import OperationDiscoverySchema
     from .operation_discovery_status import OperationDiscoveryStatus
-    from .operation_execution_request import OperationExecutionRequest
-    from .operation_execution_request_payload import OperationExecutionRequestPayload
     from .operation_execution_response import OperationExecutionResponse
     from .operation_summary import OperationSummary
     from .organization_app_list_response import OrganizationAppListResponse
@@ -1396,6 +1474,11 @@ if TYPE_CHECKING:
     from .outreach_line import OutreachLine
     from .outreach_request import OutreachRequest
     from .outreach_response import OutreachResponse
+    from .part_to_forget_request import PartToForgetRequest
+    from .part_to_forget_request_kind import PartToForgetRequestKind
+    from .part_to_record_request import PartToRecordRequest
+    from .part_to_record_request_kind import PartToRecordRequestKind
+    from .part_to_record_request_origin import PartToRecordRequestOrigin
     from .partial_apply_response import PartialApplyResponse
     from .pending_interaction_kind import PendingInteractionKind
     from .pending_interaction_list_response import PendingInteractionListResponse
@@ -1418,6 +1501,8 @@ if TYPE_CHECKING:
     from .pod_account_update_request import PodAccountUpdateRequest
     from .pod_account_visibility import PodAccountVisibility
     from .pod_config import PodConfig
+    from .pod_connection_item import PodConnectionItem
+    from .pod_connections_response import PodConnectionsResponse
     from .pod_connector_coverage import PodConnectorCoverage
     from .pod_connector_create_request import PodConnectorCreateRequest
     from .pod_connector_list_response import PodConnectorListResponse
@@ -1443,6 +1528,9 @@ if TYPE_CHECKING:
     from .pod_member_list_response import PodMemberListResponse
     from .pod_member_response import PodMemberResponse
     from .pod_member_update_role_request import PodMemberUpdateRoleRequest
+    from .pod_operation_execution_request import PodOperationExecutionRequest
+    from .pod_operation_execution_request_act_as import PodOperationExecutionRequestActAs
+    from .pod_operation_execution_request_payload import PodOperationExecutionRequestPayload
     from .pod_outcome import PodOutcome
     from .pod_permission_catalog_response import PodPermissionCatalogResponse
     from .pod_permission_response import PodPermissionResponse
@@ -1474,6 +1562,7 @@ if TYPE_CHECKING:
     from .public_file_response import PublicFileResponse
     from .public_rows_response import PublicRowsResponse
     from .public_rows_response_rows_item import PublicRowsResponseRowsItem
+    from .public_web_challenge_read_purpose import PublicWebChallengeReadPurpose
     from .public_web_challenge_read_response_public_web_challenge_read import PublicWebChallengeReadResponsePublicWebChallengeRead
     from .publish_mode import PublishMode
     from .publish_start_request import PublishStartRequest
@@ -1491,6 +1580,7 @@ if TYPE_CHECKING:
     from .record_access_mode import RecordAccessMode
     from .record_create_response_record_create import RecordCreateResponseRecordCreate
     from .record_get_response_record_get import RecordGetResponseRecordGet
+    from .record_install_parts_request import RecordInstallPartsRequest
     from .record_list_response import RecordListResponse
     from .record_list_response_items_item import RecordListResponseItemsItem
     from .record_update_response_record_update import RecordUpdateResponseRecordUpdate
@@ -1513,6 +1603,8 @@ if TYPE_CHECKING:
     from .row_request import RowRequest
     from .row_request_values import RowRequestValues
     from .run_token_usage import RunTokenUsage
+    from .run_usage_response import RunUsageResponse
+    from .runs_as_kind import RunsAsKind
     from .runtime_model_capability import RuntimeModelCapability
     from .runtime_model_catalog_entry import RuntimeModelCatalogEntry
     from .runtime_model_catalog_entry_default_model_settings import RuntimeModelCatalogEntryDefaultModelSettings
@@ -1660,6 +1752,12 @@ if TYPE_CHECKING:
     from .trigger_skip_list_response import TriggerSkipListResponse
     from .trigger_skip_reason import TriggerSkipReason
     from .trigger_skip_response import TriggerSkipResponse
+    from .uninstall_bundle_request import UninstallBundleRequest
+    from .uninstall_bundle_response import UninstallBundleResponse
+    from .uninstall_step_response import UninstallStepResponse
+    from .uninstall_step_response_action import UninstallStepResponseAction
+    from .uninstall_step_response_kind import UninstallStepResponseKind
+    from .uninstall_step_response_status import UninstallStepResponseStatus
     from .unread_response import UnreadResponse
     from .update import Update
     from .update_agent_host_runtime_profile_request import UpdateAgentHostRuntimeProfileRequest
@@ -1677,6 +1775,8 @@ if TYPE_CHECKING:
     from .update_function_request import UpdateFunctionRequest
     from .update_google_gen_ai_runtime_profile_request import UpdateGoogleGenAIRuntimeProfileRequest
     from .update_google_gen_ai_runtime_profile_request_model_settings_type_0 import UpdateGoogleGenAIRuntimeProfileRequestModelSettingsType0
+    from .update_hook_request import UpdateHookRequest
+    from .update_hook_request_fields_type_0 import UpdateHookRequestFieldsType0
     from .update_member_role_request import UpdateMemberRoleRequest
     from .update_open_ai_compatible_runtime_profile_request import UpdateOpenAICompatibleRuntimeProfileRequest
     from .update_open_ai_compatible_runtime_profile_request_model_settings_type_0 import UpdateOpenAICompatibleRuntimeProfileRequestModelSettingsType0
@@ -1933,6 +2033,11 @@ __all__ = [
     'ConnectedAccountSummary',
     'ConnectedClientResponse',
     'ConnectedClientsResponse',
+    'ConnectionAccount',
+    'ConnectionCoverage',
+    'ConnectionMe',
+    'ConnectionRunsAs',
+    'ConnectionStanding',
     'ConnectorAuthConfigDeleteResponseConnectorAuthConfigDelete',
     'ConnectorChoice',
     'ConnectorDetailResponseSchema',
@@ -1961,6 +2066,11 @@ __all__ = [
     'ContactUpdateRequest',
     'ContactsCapResponse',
     'ContactsCapUpdate',
+    'ConversationChangedFile',
+    'ConversationChangedFileStatus',
+    'ConversationChangesResponse',
+    'ConversationChangesResponseState',
+    'ConversationChangesTotals',
     'ConversationListResponse',
     'ConversationReportRequest',
     'ConversationReportResponse',
@@ -1970,6 +2080,7 @@ __all__ = [
     'ConversationResponseMetadataType0',
     'ConversationStatus',
     'ConversationType',
+    'ConversationUsageResponse',
     'CreateAgentHostRuntimeProfileRequest',
     'CreateAgentHostRuntimeProfileRequestConfigSelections',
     'CreateAgentRequest',
@@ -1987,6 +2098,8 @@ __all__ = [
     'CreateFunctionRequest',
     'CreateGoogleGenAIRuntimeProfileRequest',
     'CreateGoogleGenAIRuntimeProfileRequestModelSettings',
+    'CreateHookRequest',
+    'CreateHookRequestFieldsType0',
     'CreateOpenAICompatibleRuntimeProfileRequest',
     'CreateOpenAICompatibleRuntimeProfileRequestHeaders',
     'CreateOpenAICompatibleRuntimeProfileRequestModelSettings',
@@ -2061,6 +2174,7 @@ __all__ = [
     'EventWorkflowStartInput',
     'EventWorkflowStartOutput',
     'ExecuteFunctionRequest',
+    'ExistingAccount',
     'ExportProgressResponse',
     'ExportStartRequest',
     'ExportStatus',
@@ -2124,6 +2238,10 @@ __all__ = [
     'FunctionSummaryResponse',
     'FunctionType',
     'GenerationSettings',
+    'GitCredentialsRequest',
+    'GitCredentialsRequestAccess',
+    'GithubBot',
+    'GithubBotInstallation',
     'GoogleGenAIBackend',
     'GranteeRef',
     'GranteeRefGranteeType',
@@ -2138,6 +2256,9 @@ __all__ = [
     'HomePodResponse',
     'HomeSeenRequest',
     'HomeSeenResponse',
+    'HookResponse',
+    'HookResponseFieldsType0',
+    'HooksResponse',
     'IconUploadRequest',
     'IconUploadResponse',
     'IdentityKind',
@@ -2165,10 +2286,18 @@ __all__ = [
     'InstallationOperationExecutionRequestPayload',
     'InstallationOption',
     'InstalledAppSummary',
+    'InstalledBundleListResponse',
+    'InstalledBundleResponse',
+    'InstalledPartResponse',
+    'InstalledPartResponseKind',
+    'InstalledPartResponseOrigin',
+    'IssuedHookResponse',
+    'IssuedHookResponseFieldsType0',
     'Job',
     'JoinablePodListResponse',
     'JoinablePodResponse',
     'JsonObject',
+    'LedgerTotals',
     'LineDelivery',
     'LinePreview',
     'LinkPart',
@@ -2235,6 +2364,7 @@ __all__ = [
     'NoticeRequest',
     'NoticeResponse',
     'NotifyLevel',
+    'NumberingOptions',
     'OAuth2DefaultsResponseSchema',
     'OAuth2DefaultsResponseSchemaExtraParams',
     'OpenCallRequest',
@@ -2249,8 +2379,6 @@ __all__ = [
     'OperationDiscoverResponse',
     'OperationDiscoverySchema',
     'OperationDiscoveryStatus',
-    'OperationExecutionRequest',
-    'OperationExecutionRequestPayload',
     'OperationExecutionResponse',
     'OperationSummary',
     'OrganizationAppListResponse',
@@ -2286,6 +2414,11 @@ __all__ = [
     'OutreachLine',
     'OutreachRequest',
     'OutreachResponse',
+    'PartToForgetRequest',
+    'PartToForgetRequestKind',
+    'PartToRecordRequest',
+    'PartToRecordRequestKind',
+    'PartToRecordRequestOrigin',
     'PartialApplyResponse',
     'PendingInteractionKind',
     'PendingInteractionListResponse',
@@ -2308,6 +2441,8 @@ __all__ = [
     'PodAccountUpdateRequest',
     'PodAccountVisibility',
     'PodConfig',
+    'PodConnectionItem',
+    'PodConnectionsResponse',
     'PodConnectorCoverage',
     'PodConnectorCreateRequest',
     'PodConnectorListResponse',
@@ -2333,6 +2468,9 @@ __all__ = [
     'PodMemberListResponse',
     'PodMemberResponse',
     'PodMemberUpdateRoleRequest',
+    'PodOperationExecutionRequest',
+    'PodOperationExecutionRequestActAs',
+    'PodOperationExecutionRequestPayload',
     'PodOutcome',
     'PodPermissionCatalogResponse',
     'PodPermissionResponse',
@@ -2364,6 +2502,7 @@ __all__ = [
     'PublicFileResponse',
     'PublicRowsResponse',
     'PublicRowsResponseRowsItem',
+    'PublicWebChallengeReadPurpose',
     'PublicWebChallengeReadResponsePublicWebChallengeRead',
     'PublishMode',
     'PublishStartRequest',
@@ -2381,6 +2520,7 @@ __all__ = [
     'RecordAccessMode',
     'RecordCreateResponseRecordCreate',
     'RecordGetResponseRecordGet',
+    'RecordInstallPartsRequest',
     'RecordListResponse',
     'RecordListResponseItemsItem',
     'RecordUpdateResponseRecordUpdate',
@@ -2403,6 +2543,8 @@ __all__ = [
     'RowRequest',
     'RowRequestValues',
     'RunTokenUsage',
+    'RunUsageResponse',
+    'RunsAsKind',
     'RuntimeModelCapability',
     'RuntimeModelCatalogEntry',
     'RuntimeModelCatalogEntryDefaultModelSettings',
@@ -2550,6 +2692,12 @@ __all__ = [
     'TriggerSkipListResponse',
     'TriggerSkipReason',
     'TriggerSkipResponse',
+    'UninstallBundleRequest',
+    'UninstallBundleResponse',
+    'UninstallStepResponse',
+    'UninstallStepResponseAction',
+    'UninstallStepResponseKind',
+    'UninstallStepResponseStatus',
     'UnreadResponse',
     'Update',
     'UpdateAgentHostRuntimeProfileRequest',
@@ -2567,6 +2715,8 @@ __all__ = [
     'UpdateFunctionRequest',
     'UpdateGoogleGenAIRuntimeProfileRequest',
     'UpdateGoogleGenAIRuntimeProfileRequestModelSettingsType0',
+    'UpdateHookRequest',
+    'UpdateHookRequestFieldsType0',
     'UpdateMemberRoleRequest',
     'UpdateOpenAICompatibleRuntimeProfileRequest',
     'UpdateOpenAICompatibleRuntimeProfileRequestModelSettingsType0',

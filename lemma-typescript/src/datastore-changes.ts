@@ -254,6 +254,13 @@ export class LiveConnection {
     private ready = false;
     private attempt = 0;
     private authRefreshed = false;
+    /**
+     * The token a refresh after 4401 returned, presented on the next connect.
+     * `getAccessToken` alone may answer with the token the client was built
+     * with -- a token-mode client's is fixed -- and the reconnect would then
+     * be refused with the same token that was just renewed.
+     */
+    private renewedToken: string | null = null;
     private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     private idleTimer: ReturnType<typeof setTimeout> | null = null;
     private pingTimer: ReturnType<typeof setInterval> | null = null;
@@ -328,10 +335,14 @@ export class LiveConnection {
         this.connecting = true;
         let token: string | null = null;
         if (!this.useCookie) {
-            try {
-                token = await this.auth.getAccessToken();
-            } catch {
-                token = null; // fall back to cookie auth
+            token = this.renewedToken;
+            this.renewedToken = null;
+            if (!token) {
+                try {
+                    token = await this.auth.getAccessToken();
+                } catch {
+                    token = null; // fall back to cookie auth
+                }
             }
         }
         this.connecting = false;
@@ -537,7 +548,10 @@ export class LiveConnection {
             }
             this.authRefreshed = true;
             this.auth.refreshAccessToken().then(
-                () => this.scheduleReconnect(),
+                (token) => {
+                    this.renewedToken = token || null;
+                    this.scheduleReconnect();
+                },
                 (error: unknown) =>
                     this.failAll(
                         new Error(

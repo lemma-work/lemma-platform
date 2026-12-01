@@ -50,6 +50,21 @@ third line (`agent/contracts/run_audience.py`). Nobody else reaches `me`: not a
 function, not an app's page, not another person. An app's page acts as its
 viewer inside its own pod, and a person's own machine is not a pod resource.
 
+One read crosses that line, narrowly: a repository conversation's **changes**
+(`GET /pods/{pod_id}/conversations/{conversation_id}/changes`, for a Changes
+card). It is a conversation route, so only the conversation's owner may call
+it -- an app's page as its viewer, for the viewer's own conversations -- and
+it runs one fixed, read-only `git` command, built by the backend, in that
+conversation's checkout on the machine a run of it would use, decided by
+`resolve_agent_machine`. It does not start a sleeping machine
+(`agent_machines.read_if_awake` checks first; one that stops in the instant
+between that check and the read is started again) and accepts no command from
+the caller. The command switches off external diff drivers, text conversion
+and fsmonitor, but a clean filter named in the checkout's `.gitattributes`
+(git-lfs's, for one) still runs, as it does for the agent's own `git diff`. An
+app's script can therefore read its viewer's diff; it could already read most
+of it in the conversation's `edit_file` calls.
+
 A run reading what people outside the pod wrote — a group's strangers, or a
 row a contact wrote that started a schedule — is held on `me` exactly as on a
 pod machine: using it waits for its person's approval
@@ -106,6 +121,33 @@ organization, and has destructive actions approved first like any delegated
 token (`services/machine_process_credentials.py`). On `me`, where nobody else
 runs anything, a person's process keeps their own token. Work that must not
 share with another run, or person, belongs on a machine of its own.
+
+A process started over the API can also ask for a GitHub credential for its
+`git` and `gh` (`git_credentials`: a pod connector, `read` or `write`, and the
+repositories). It is decided as the caller, by the same rule as the agents'
+git bridge (`connectors/contracts/git_credentials.py`): a person's account
+needs `connector.use`, since its token cannot be narrowed, and somebody
+else's shared account goes on a machine only if its owner allows use inside
+sandboxes; a connector acting as the organization's GitHub App mints a token
+narrowed to the named repositories, with `contents: read` (needing only
+`connector.read`) or `contents` and `pull_requests: write`.
+
+A pod machine takes only the App's token. Everyone who may use it can read
+what is on it, and an account's token reaches every repository the account
+does and lives as long as the account is connected, so it is refused there
+(`GIT_CREDENTIALS_ACCOUNT_ON_POD_MACHINE`), as a person's own Lemma token is.
+A person's own machine may hold their account's token.
+
+The token is delivered (`deliver_secret`) into a `0700` directory of that
+process's own, `/tmp/lemma-proc-<process>`, as `0600` files its environment
+names; it is never in an environment variable and never stored. The
+process's trap removes it when it ends. What a `SIGKILL` or a pause leaves
+behind is removed when the machine's processes are next listed and when the
+machine starts or resumes, and each new credentialed process removes every
+directory whose token has expired. An App token lasts an hour and is not
+renewed in place: a service started again gets one decided afresh, as the
+same principal its first start was decided as, and longer git work should
+run as its own process.
 
 ```mermaid
 flowchart TD

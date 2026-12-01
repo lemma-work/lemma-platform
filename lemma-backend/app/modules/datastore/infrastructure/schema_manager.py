@@ -10,9 +10,7 @@ from app.modules.datastore.domain.datastore_entities import (
     DatastoreDataType,
     validate_computed_expression,
 )
-from app.modules.datastore.domain.errors import (
-    DatastoreValidationError,
-)
+from app.modules.datastore.domain.errors import DatastoreValidationError
 from app.modules.datastore.infrastructure.session import (
     close_datastore_engine,
     get_datastore_engine,
@@ -30,6 +28,7 @@ from app.modules.datastore.domain.column_changes import ColumnChange
 from app.modules.datastore.infrastructure.column_constraints import replace_column_check
 from app.modules.datastore.infrastructure.query_role import QueryRoleGrants
 from app.modules.datastore.infrastructure.record_indexes import (
+    create_numbered_indexes,
     ensure_record_index,
     rebuild_record_index,
     record_index_sql,
@@ -327,6 +326,7 @@ class SchemaManager:
                 )
                 if index_sql:
                     await conn.execute(text(index_sql))
+                await create_numbered_indexes(conn, schema_name, table_name, columns)
 
                 known_column_names = {c.name for c in columns}
                 known_column_names.update(added_columns)
@@ -405,6 +405,7 @@ class SchemaManager:
                         f'ALTER TABLE "{schema_name}"."{table_name}" ADD COLUMN {col_def}'
                     )
                 )
+                await create_numbered_indexes(conn, schema_name, table_name, [column])
         except DBAPIError as exc:
             raise self._map_db_error(
                 operation=f"add column '{column.name}'",

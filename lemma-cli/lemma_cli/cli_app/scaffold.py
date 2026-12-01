@@ -650,6 +650,8 @@ PERMISSION_PRESETS: dict[str, dict[str, list[str]]] = {
     # (SHARED) -- so a workload is never granted an account.
     "connector": {
         "use": ["connector.use"],
+        # Only the operations that change nothing upstream.
+        "read": ["connector.read"],
     },
     # Compose functions/agents as tools on an agent/function. Execute is
     # self-sufficient — granting it lets the parent both load and run the tool

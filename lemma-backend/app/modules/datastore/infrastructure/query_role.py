@@ -88,7 +88,13 @@ _READABLE_RELKINDS = "('r', 'p', 'v', 'm', 'f')"
 #: revoke: the log carries every write's row, including rows a per-user policy
 #: hides, and has no policy of its own. Named here rather than imported because
 #: the change log imports this module; a unit test holds the two together.
-WITHHELD_TABLES = ("reserved_changes", "reserved_change_subscribers")
+#: The numbered columns' counters (``record_sequences``) are withheld too: their
+#: scopes are row values, and they have no policy either.
+WITHHELD_TABLES = (
+    "reserved_changes",
+    "reserved_change_subscribers",
+    "reserved_sequences",
+)
 
 # "_" and a pod uuid's 32 hex digits: the part of a role name that must survive.
 _POD_SUFFIX_BYTES = 33

@@ -190,6 +190,10 @@ NO_REFS_CONSTRUCTED = frozenset(
         # matrix (viewer status, RESTRICTED grants, the run's own user) is
         # not the generic owner/visibility rule.
         ResourceType.MACHINE,
+        # Built by the channels module with its pod and visibility already
+        # set (``channel_resource``), so hydration is never asked: who may see
+        # a channel is the channels module's rule, not owner and visibility.
+        ResourceType.CHANNEL,
     }
 )
 
