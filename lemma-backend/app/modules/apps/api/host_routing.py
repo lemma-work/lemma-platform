@@ -56,9 +56,6 @@ _GLOBAL_PUBLIC_PREFIXES = (
     # host is rewritten to `/public/apps/...` and 404s as a missing asset of
     # that app.
     "/public/s/",
-    # The links' old path, until its date in `LEGACY_ALIASES`
-    # (app/core/auth_exemptions.py); goes with that alias.
-    "/s/",
 )
 
 # The app's own door onto the API, served from the app's own origin.

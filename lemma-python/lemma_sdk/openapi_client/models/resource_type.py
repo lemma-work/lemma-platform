@@ -4,6 +4,7 @@ from enum import Enum
 class ResourceType(str, Enum):
     AGENT = "agent"
     APP = "app"
+    CHANNEL = "channel"
     CONNECTOR = "connector"
     CONNECTOR_ACCOUNT = "connector_account"
     CONNECTOR_AUTH_CONFIG = "connector_auth_config"

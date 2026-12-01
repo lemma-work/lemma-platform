@@ -3,7 +3,9 @@ import type { HttpClient } from "../http.js";
 import type { OutcomeInput } from "../openapi_client/models/OutcomeInput.js";
 import type { PodCreateRequest } from "../openapi_client/models/PodCreateRequest.js";
 import type { PodUpdateRequest } from "../openapi_client/models/PodUpdateRequest.js";
+import type { RecordInstallPartsRequest } from "../openapi_client/models/RecordInstallPartsRequest.js";
 import type { StartLemmaRequest } from "../openapi_client/models/StartLemmaRequest.js";
+import type { UninstallBundleRequest } from "../openapi_client/models/UninstallBundleRequest.js";
 import { PodBundleService } from "../openapi_client/services/PodBundleService.js";
 import { PodsService } from "../openapi_client/services/PodsService.js";
 import { QueryService } from "../openapi_client/services/QueryService.js";
@@ -107,6 +109,35 @@ export class PodsNamespace {
   start(payload: StartLemmaRequest) {
     return this.client.request(() => PodBundleService.podStart(payload));
   }
+
+  /**
+   * The bundles installed in a pod, by key (the bundle's `pod.json` name as a
+   * slug), and the parts each brought: `created` by it or `adopted` because the
+   * pod already had them.
+   */
+  readonly bundleInstalls = {
+    list: (podId: string) =>
+      this.client.request(() => PodBundleService.podBundleInstalledList(podId)),
+    /** Each part says whether the pod still has it and was `edited` since. */
+    get: (podId: string, bundleKey: string) =>
+      this.client.request(() => PodBundleService.podBundleInstalledGet(podId, bundleKey)),
+    /**
+     * Record parts a client-side import brought (additive, idempotent), and
+     * `forget` the ones an upgrade removed or detached.
+     */
+    recordParts: (podId: string, bundleKey: string, payload: RecordInstallPartsRequest) =>
+      this.client.request(() =>
+        PodBundleService.podBundleInstalledPartsRecord(podId, bundleKey, payload),
+      ),
+    /**
+     * Remove what the bundle made and nobody has changed since; `dry_run`
+     * only plans, and a table goes only with `drop_data`.
+     */
+    uninstall: (podId: string, bundleKey: string, payload: UninstallBundleRequest = {}) =>
+      this.client.request(() =>
+        PodBundleService.podBundleInstalledUninstall(podId, bundleKey, payload),
+      ),
+  };
 
   /** What a pod owns, and where it stands against it. */
   readonly outcome = {

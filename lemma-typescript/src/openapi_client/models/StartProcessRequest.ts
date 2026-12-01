@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { GitCredentialsRequest } from './GitCredentialsRequest.js';
 import type { TerminalSizeModel } from './TerminalSizeModel.js';
 export type StartProcessRequest = {
     command: string;
@@ -10,6 +11,10 @@ export type StartProcessRequest = {
      */
     cwd?: (string | null);
     env?: Record<string, string>;
+    /**
+     * Let `git` and `gh` in this process use a pod connector's GitHub credential, as the caller. Held in a directory of the process's own and removed when it ends; a service restarted after a pause gets a fresh one.
+     */
+    git_credentials?: (GitCredentialsRequest | null);
     /**
      * With `service`: start it again after a pause.
      */

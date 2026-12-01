@@ -18,6 +18,7 @@ from sqlalchemy import case, delete, desc, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.modules.connectors.domain.connector_operation import InstallOperationEntity
+from app.modules.connectors.domain.operation_access import classify_operation_access
 from app.modules.connectors.infrastructure.models.auth_config_operation import (
     AuthConfigOperation,
 )
@@ -209,6 +210,8 @@ class AuthConfigOperationRepository:
                     "input_schema": op.get("input_schema"),
                     "output_schema": op.get("output_schema"),
                     "execution": op["execution"],
+                    "access": op.get("access")
+                    or classify_operation_access(None, op["execution"]),
                     "created_at": func.now(),
                     "updated_at": func.now(),
                 }
@@ -226,6 +229,7 @@ class AuthConfigOperationRepository:
                         "input_schema": statement.excluded.input_schema,
                         "output_schema": statement.excluded.output_schema,
                         "execution": statement.excluded.execution,
+                        "access": statement.excluded.access,
                         "updated_at": func.now(),
                     },
                 )

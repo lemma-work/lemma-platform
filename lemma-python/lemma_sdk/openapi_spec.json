@@ -5558,6 +5558,17 @@
             "title": "Required",
             "type": "boolean"
           },
+          "sequence": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NumberingOptions"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Number new rows itself (TEXT or INTEGER); see its fields"
+          },
           "system": {
             "default": false,
             "description": "Whether the column is system-managed by the backend.",
@@ -10328,6 +10339,12 @@
             ],
             "description": "Run a specific revision instead of the live one -- a revision number ('r12') or a hash prefix. Requires function.update: running a superseded build is an authoring action, not an execution one.",
             "title": "Revision"
+          },
+          "wait": {
+            "default": true,
+            "description": "Wait for the run to finish and answer with it (200). False queues the run and answers at once with it still pending (202): read it back with the run endpoint until its status is final. A JOB function is always queued, whatever this says.",
+            "title": "Wait",
+            "type": "boolean"
           }
         },
         "title": "ExecuteFunctionRequest",
@@ -13231,6 +13248,48 @@
         "title": "GenerationSettings",
         "type": "object"
       },
+      "GitCredentialsRequest": {
+        "properties": {
+          "access": {
+            "default": "read",
+            "description": "`read` needs `connector.read` and, for a connector that acts as the organization's GitHub App, gets a token that can only read. `write` can also push and open pull requests. A connector that runs as a person's account always needs `connector.use`: its token cannot be narrowed. An App token lasts an hour and is not renewed while the process runs; a service gets a fresh one when it is started again.",
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Access",
+            "type": "string"
+          },
+          "connector": {
+            "description": "The pod connector whose GitHub account or App `git` and `gh` use, e.g. `github`. On a pod machine only a connector that acts as the organization's GitHub App is accepted: a person's account token would be readable by everyone who can use the machine.",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Connector",
+            "type": "string"
+          },
+          "repositories": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "maxItems": 100,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`owner/repo`, one owner. Required for a connector that acts as the GitHub App: its token reaches only these.",
+            "title": "Repositories"
+          }
+        },
+        "required": [
+          "connector"
+        ],
+        "title": "GitCredentialsRequest",
+        "type": "object"
+      },
       "GithubBot": {
         "description": "The organization's GitHub App installations an APP connector can use.",
         "properties": {
@@ -14022,6 +14081,18 @@
       },
       "ImportPlanResponse": {
         "properties": {
+          "bundle_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What this bundle is installed as (its pod.json name as a slug); null when it has no name, and the install is not recorded.",
+            "title": "Bundle Key"
+          },
           "bundle_name": {
             "anyOf": [
               {
@@ -14050,6 +14121,14 @@
             "title": "Has Destructive Steps",
             "type": "boolean"
           },
+          "not_updated": {
+            "description": "KIND:name of every part the plan keeps exactly as the pod has it: already here, and not this bundle's to rewrite.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Not Updated",
+            "type": "array"
+          },
           "outcome": {
             "anyOf": [
               {
@@ -14067,6 +14146,12 @@
             },
             "title": "Steps",
             "type": "array"
+          },
+          "upgrade": {
+            "default": false,
+            "description": "The pod already has this bundle installed. Functions and agents it made that nobody has changed since are planned UPDATE (code included), and parts the new version dropped are planned DELETE; a dropped table is deleted only when applied with confirm_destructive=true, and otherwise kept and detached.",
+            "title": "Upgrade",
+            "type": "boolean"
           },
           "variables": {
             "items": {
@@ -14721,6 +14806,183 @@
           "kind"
         ],
         "title": "InstalledAppSummary",
+        "type": "object"
+      },
+      "InstalledBundleListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/InstalledBundleResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "InstalledBundleListResponse",
+        "type": "object"
+      },
+      "InstalledBundleResponse": {
+        "properties": {
+          "bundle_key": {
+            "description": "The bundle's pod.json name as a slug: what it is installed as.",
+            "title": "Bundle Key",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "installed_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Installed By"
+          },
+          "part_count": {
+            "title": "Part Count",
+            "type": "integer"
+          },
+          "parts": {
+            "description": "Empty in a listing.",
+            "items": {
+              "$ref": "#/components/schemas/InstalledPartResponse"
+            },
+            "title": "Parts",
+            "type": "array"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "bundle_key",
+          "created_at",
+          "updated_at",
+          "part_count"
+        ],
+        "title": "InstalledBundleResponse",
+        "type": "object"
+      },
+      "InstalledPartResponse": {
+        "properties": {
+          "content_hash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The part's fingerprint when it was recorded. A part whose fingerprint has changed since was edited, and an upgrade or uninstall keeps it.",
+            "title": "Content Hash"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "edited": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the part's fingerprint now differs from the recorded one (somebody changed it since), or the part of that name is another one, made again after the install. An upgrade keeps an edited part as it is rather than rewriting it. Null when the pod no longer has it.",
+            "title": "Edited"
+          },
+          "kind": {
+            "enum": [
+              "TABLE",
+              "FUNCTION",
+              "AGENT",
+              "WORKFLOW",
+              "SCHEDULE",
+              "APP",
+              "SURFACE"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "description": "created: the bundle made this part or wrote its content. adopted: it was already in the pod and the bundle left it as it was.",
+            "enum": [
+              "created",
+              "adopted"
+            ],
+            "title": "Origin",
+            "type": "string"
+          },
+          "present": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether the pod still has the part. Null in a parts listing that did not check.",
+            "title": "Present"
+          },
+          "resource_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resource Id"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "origin",
+          "created_at"
+        ],
+        "title": "InstalledPartResponse",
         "type": "object"
       },
       "IssuedHookResponse": {
@@ -16933,6 +17195,41 @@
         "title": "NotifyLevel",
         "type": "string"
       },
+      "NumberingOptions": {
+        "additionalProperties": false,
+        "description": "How a numbered column formats and scopes the numbers it hands out.",
+        "properties": {
+          "pad": {
+            "default": 0,
+            "description": "Zero-pad the number to at least this many digits: 5 gives '00042'. Zero pads nothing. TEXT columns only.",
+            "maximum": 19.0,
+            "minimum": 0.0,
+            "title": "Pad",
+            "type": "integer"
+          },
+          "prefix": {
+            "default": "",
+            "description": "Text put before every number, e.g. 'INV-'. TEXT columns only.",
+            "maxLength": 32,
+            "title": "Prefix",
+            "type": "string"
+          },
+          "scope_column": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Number each value of this other column separately (tickets per project). Rows with no value in it share one sequence of their own. A TEXT, ENUM, FILE_PATH, INTEGER, BOOLEAN, UUID or USER column.",
+            "title": "Scope Column"
+          }
+        },
+        "title": "NumberingOptions",
+        "type": "object"
+      },
       "OAuth2DefaultsResponseSchema": {
         "properties": {
           "access_token_path": {
@@ -18771,6 +19068,75 @@
         "title": "OutreachResponse",
         "type": "object"
       },
+      "PartToForgetRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "TABLE",
+              "FUNCTION",
+              "AGENT",
+              "WORKFLOW",
+              "SCHEDULE",
+              "APP",
+              "SURFACE"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name"
+        ],
+        "title": "PartToForgetRequest",
+        "type": "object"
+      },
+      "PartToRecordRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "enum": [
+              "TABLE",
+              "FUNCTION",
+              "AGENT",
+              "WORKFLOW",
+              "SCHEDULE",
+              "APP",
+              "SURFACE"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "origin": {
+            "enum": [
+              "created",
+              "adopted"
+            ],
+            "title": "Origin",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "origin"
+        ],
+        "title": "PartToRecordRequest",
+        "type": "object"
+      },
       "PartialApplyResponse": {
         "description": "What a stopped import already wrote to the pod, and how to continue it.\n\nApply is not transactional: each step commits in its own unit of work, so an\nimport that fails or is cancelled part-way leaves the pod changed and there\nis no rollback. `committed_steps` says which steps landed, but a bare list\nof integers does not tell anyone that the pod was modified at all, nor that\nre-applying resumes instead of duplicating. This does.",
         "properties": {
@@ -20001,9 +20367,15 @@
             "title": "Auth Config Id",
             "type": "string"
           },
+          "can_read": {
+            "default": false,
+            "description": "Whether the caller may run at least its read-only operations: true wherever `can_use` is, and for a caller holding only `connector.read`, which is shown and may run only the operations labelled read.",
+            "title": "Can Read",
+            "type": "boolean"
+          },
           "can_use": {
             "default": false,
-            "description": "Whether the caller may run operations through it: what decides if connecting their own account would let them use it. False for a viewer, and for anyone a RESTRICTED connector leaves out.",
+            "description": "Whether the caller may run every operation through it: what decides if connecting their own account would let them use it. False for a viewer, for anyone a RESTRICTED connector leaves out, and for a caller holding only `connector.read` (see `can_read`).",
             "title": "Can Use",
             "type": "boolean"
           },
@@ -20164,8 +20536,21 @@
       },
       "PodConnectorUpdateRequest": {
         "additionalProperties": false,
-        "description": "Fields left out are unchanged; `shared_pod_account_id: null` clears it.\nIts slug and installation are fixed: a different one is a different\nconnector, which apps, agents and bundles already address.",
+        "description": "Fields left out are unchanged; `shared_pod_account_id: null` clears it.\n\nIts slug and connector are fixed: a different one is a different\nconnector, which apps, agents and bundles already address. Its\ninstallation can move to another installation of the same connector in\nthe pod's organization (`auth_config_id`), keeping every grant on it; a\nshared account from the old installation is let go, and the move is\nrefused while a schedule listens for events through the connector.",
         "properties": {
+          "auth_config_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Another installation of the same connector, in the pod's organization, for this connector to run through.",
+            "title": "Auth Config Id"
+          },
           "mode": {
             "anyOf": [
               {
@@ -22366,6 +22751,54 @@
         "title": "RecordAccessMode",
         "type": "string"
       },
+      "RecordInstallPartsRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "digest": {
+            "anyOf": [
+              {
+                "maxLength": 128,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Digest"
+          },
+          "forget": {
+            "description": "Parts no longer the bundle's -- removed, or a table detached, by an upgrade done outside the server's import. Their records go, so a later uninstall does not act on them and no other bundle's part of the same name is counted as held by this one. A part not recorded is ignored.",
+            "items": {
+              "$ref": "#/components/schemas/PartToForgetRequest"
+            },
+            "maxItems": 2000,
+            "title": "Forget",
+            "type": "array"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/PartToRecordRequest"
+            },
+            "maxItems": 2000,
+            "title": "Parts",
+            "type": "array"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "title": "RecordInstallPartsRequest",
+        "type": "object"
+      },
       "RecordListResponse": {
         "description": "Schema for record list response.",
         "properties": {
@@ -22878,7 +23311,8 @@
           "connector_account",
           "web_login",
           "connector_auth_config",
-          "machine"
+          "machine",
+          "channel"
         ],
         "title": "ResourceType",
         "type": "string"
@@ -25165,6 +25599,17 @@
             },
             "title": "Env",
             "type": "object"
+          },
+          "git_credentials": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GitCredentialsRequest"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Let `git` and `gh` in this process use a pod connector's GitHub credential, as the caller. Held in a directory of the process's own and removed when it ends; a service restarted after a pause gets a fresh one."
           },
           "restart_on_resume": {
             "default": false,
@@ -27655,6 +28100,128 @@
         "title": "TriggerSkipResponse",
         "type": "object"
       },
+      "UninstallBundleRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "drop_data": {
+            "default": false,
+            "description": "Delete the bundle's tables and their rows. Without it a table is kept with its rows and detached from the bundle.",
+            "title": "Drop Data",
+            "type": "boolean"
+          },
+          "dry_run": {
+            "default": false,
+            "description": "Plan only: say what would happen, change nothing.",
+            "title": "Dry Run",
+            "type": "boolean"
+          }
+        },
+        "title": "UninstallBundleRequest",
+        "type": "object"
+      },
+      "UninstallBundleResponse": {
+        "properties": {
+          "bundle_key": {
+            "title": "Bundle Key",
+            "type": "string"
+          },
+          "completed": {
+            "description": "Every step landed and the install record is gone. False on a dry run, and when a step failed: the steps before it are done and no longer recorded, so asking again continues.",
+            "title": "Completed",
+            "type": "boolean"
+          },
+          "dry_run": {
+            "title": "Dry Run",
+            "type": "boolean"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/UninstallStepResponse"
+            },
+            "title": "Steps",
+            "type": "array"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "bundle_key",
+          "dry_run",
+          "completed"
+        ],
+        "title": "UninstallBundleResponse",
+        "type": "object"
+      },
+      "UninstallStepResponse": {
+        "properties": {
+          "action": {
+            "enum": [
+              "DELETE",
+              "DETACH",
+              "KEEP"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "kind": {
+            "enum": [
+              "TABLE",
+              "FUNCTION",
+              "AGENT",
+              "WORKFLOW",
+              "SCHEDULE",
+              "APP",
+              "SURFACE"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "reason": {
+            "title": "Reason",
+            "type": "string"
+          },
+          "status": {
+            "description": "PLANNED on a dry run. KEPT: a part planned for deletion that was changed (or made again under the same name) after the plan was made, so it was left as it is; `error` says so.",
+            "enum": [
+              "PLANNED",
+              "DONE",
+              "KEPT",
+              "FAILED"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "action",
+          "reason",
+          "status"
+        ],
+        "title": "UninstallStepResponse",
+        "type": "object"
+      },
       "UnreadResponse": {
         "properties": {
           "lines": {
@@ -28189,6 +28756,19 @@
               }
             ],
             "title": "Description"
+          },
+          "expected_revision_hash": {
+            "anyOf": [
+              {
+                "pattern": "^sha256:[0-9a-f]{64}$",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The revision_hash this edit was made against. When given and the function's live revision is different -- someone else saved in the meantime -- the update is refused with 409 and nothing changes. Omit to save unconditionally.",
+            "title": "Expected Revision Hash"
           },
           "icon_url": {
             "anyOf": [
@@ -41848,6 +42428,272 @@
         }
       }
     },
+    "/pods/{pod_id}/bundle/installed": {
+      "get": {
+        "description": "The bundles installed in this pod, each with how many parts it brought.",
+        "operationId": "pod.bundle.installed.list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstalledBundleListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Installed Bundles",
+        "tags": [
+          "Pod Bundle"
+        ],
+        "x-lemma": {
+          "kind": "query",
+          "paginates": false,
+          "resource": "pod.bundle.installed",
+          "result": "collection",
+          "verb": "list"
+        }
+      }
+    },
+    "/pods/{pod_id}/bundle/installed/{bundle_key}": {
+      "get": {
+        "description": "One installed bundle and every part it brought: created by it, or adopted because the pod already had it, with each part's fingerprint when it was recorded, whether the pod still has it, and whether it was edited since (its fingerprint now differs).",
+        "operationId": "pod.bundle.installed.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bundle_key",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "title": "Bundle Key",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstalledBundleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Installed Bundle",
+        "tags": [
+          "Pod Bundle"
+        ],
+        "x-lemma": {
+          "kind": "query",
+          "paginates": false,
+          "resource": "pod.bundle.installed",
+          "result": "entity",
+          "verb": "get"
+        }
+      }
+    },
+    "/pods/{pod_id}/bundle/installed/{bundle_key}/parts": {
+      "put": {
+        "description": "Record parts a bundle brought into this pod, for an import done outside the server's import job. Idempotent and additive: a part already recorded is never removed. origin=created (the import made or wrote the part) records it with its fingerprint now; origin=adopted records it only when it is not recorded yet. The server resolves each part by name and fingerprints it; 400 names any part the pod lacks. `forget` drops the records of parts no longer the bundle's (removed or detached by an upgrade); only forgetting on a bundle not installed is 404.",
+        "operationId": "pod.bundle.installed.parts.record",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bundle_key",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "title": "Bundle Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordInstallPartsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstalledBundleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Record Installed Bundle Parts",
+        "tags": [
+          "Pod Bundle"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "pod.bundle.installed.parts"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "pod.bundle.installed.parts",
+          "result": "entity",
+          "verb": "record"
+        }
+      }
+    },
+    "/pods/{pod_id}/bundle/installed/{bundle_key}/uninstall": {
+      "post": {
+        "description": "Remove what this bundle made and nobody has changed since: workflows, agents, functions, and tables (with drop_data; otherwise a table is kept with its rows and detached). Kept, with the reason: parts the pod already had, parts changed since, parts another installed bundle also holds, and schedules, apps and surfaces. dry_run=true only plans. Stops at the first failure; asking again continues.",
+        "operationId": "pod.bundle.installed.uninstall",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bundle_key",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "title": "Bundle Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UninstallBundleRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UninstallBundleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Uninstall Bundle",
+        "tags": [
+          "Pod Bundle"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "pod.bundle.installed"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "pod.bundle.installed",
+          "result": "entity",
+          "verb": "uninstall"
+        }
+      }
+    },
     "/pods/{pod_id}/bundle/installs": {
       "post": {
         "description": "Install several plugins -- bundles in folders of GitHub repositories -- into this pod, in the order named. Returns 202 with an install_id at once; the server fetches, plans and applies each with its install page's defaults, and keeps going when nobody polls. A plugin whose page would ask a question stops before anything is applied (NEEDS_ANSWER) and the next one goes ahead. Each plugin counts as one import against the daily import limit.",
@@ -44196,7 +45042,7 @@
         }
       },
       "post": {
-        "description": "Write in the channel. A reply goes where its thread is; otherwise to\nthe place named, or the one the channel last heard from -- unless it is a\nnote to members. Naming somebody who cannot see the channel is refused.",
+        "description": "Write in the channel. A reply goes where its thread is; otherwise to\nthe place named, or the one the channel last heard from -- unless it is a\nnote to members. Naming somebody who cannot see the channel is refused.\n\nNeeds `channel.post` on the channel, which a member holds with\n`channel.write`. An agent or function may be granted it on one group\nchannel (`resource_type` `channel`, `resource_name` the channel's id); its\nline is said by the agent (a function's by the pod's agent) for the person\nit runs as, who must be able to see the channel, and it counts against the\nsame per-minute limit as a notice (429).",
         "operationId": "channel.message.post",
         "parameters": [
           {
@@ -53411,7 +54257,7 @@
         }
       },
       "post": {
-        "description": "Execute a function",
+        "description": "Execute a function. By default the call waits for the run to finish. With `wait: false` it answers 202 with the queued run at once; read it back with Get Function Run until its status is final.",
         "operationId": "function.run",
         "parameters": [
           {
@@ -53454,6 +54300,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FunctionRunResponse"
+                }
+              }
+            },
+            "description": "The run is queued; it has not finished."
           },
           "422": {
             "content": {

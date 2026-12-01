@@ -361,6 +361,10 @@ class GitHubWebhookSource:
         """
         event = (verified.delivery.header(EVENT_HEADER) or "").strip().lower()
         action = verified.payload.get("action")
+        if event in ("installation", "installation_repositories"):
+            from app.modules.connectors.services.auth import github_app_events as e
+
+            e.warn_on_missing_events(verified.payload)  # every trigger subscribed?
         if event != "installation" or action not in {"deleted", "suspend"}:
             return
         installation_id = (verified.payload.get("installation") or {}).get("id")

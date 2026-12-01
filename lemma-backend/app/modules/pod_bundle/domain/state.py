@@ -74,6 +74,9 @@ class StepAction(str, Enum):
     CREATE = "CREATE"
     UPDATE = "UPDATE"
     SKIP = "SKIP"
+    #: An upgrade removing a part the bundle's earlier version installed and
+    #: its new version no longer names (``domain.install_parts``).
+    DELETE = "DELETE"
 
 
 class StepStatus(str, Enum):
@@ -196,6 +199,17 @@ class ImportPlan(BaseModel):
     #: when it owned nothing, its block is invalid (said in ``warnings``), or
     #: the import is a template's, whose start sets it.
     outcome: PlannedOutcome | None = None
+    #: The key this bundle is installed under (``lemma_pod_bundle.installs``);
+    #: ``None`` when it has no name, and nothing is recorded.
+    bundle_key: str | None = None
+    bundle_version: str | None = None
+    #: Whether the pod already has this bundle installed: parts that install
+    #: made and nobody changed are rewritten, and dropped ones removed.
+    upgrade: bool = False
+    #: ``KIND:name`` of each part the earlier version installed and this one
+    #: no longer names that stays in the pod (no DELETE step): forgotten by
+    #: the install once the apply lands, with the reason in ``warnings``.
+    released_parts: list[str] = Field(default_factory=list)
 
     @field_validator("description", mode="before")
     @classmethod
@@ -217,6 +231,15 @@ class ImportPlan(BaseModel):
             f"{step.kind.value.removesuffix('_GRANTS').lower()} '{step.name}': {item}"
             for step in self.steps
             for item in step.detail.get("refused") or []
+        ]
+
+    @property
+    def not_updated(self) -> list[str]:
+        """``KIND:name`` of each part the plan keeps exactly as the pod has it."""
+        return [
+            part_key(step.kind, step.name)
+            for step in self.steps
+            if step.action is StepAction.SKIP and step.kind in CREATING_KINDS
         ]
 
     @property

@@ -23,10 +23,8 @@ from app.modules.workspace.providers.e2b_output import _MAX_CHUNKS, E2BOutputBuf
 
 
 @pytest.fixture
-def buffer(monkeypatch) -> E2BOutputBuffer:
-    fake = fake_aioredis.FakeRedis()
-    monkeypatch.setattr(e2b_output, "get_redis", lambda **_kwargs: fake)
-    return E2BOutputBuffer()
+def buffer() -> E2BOutputBuffer:
+    return E2BOutputBuffer(redis=fake_aioredis.FakeRedis())
 
 
 async def _emit(

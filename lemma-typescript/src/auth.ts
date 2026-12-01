@@ -500,10 +500,20 @@ export class AuthManager {
   }
 
   /**
-   * In a framed app, a fresh token from the view after a 401 — the one it held
-   * may have outlived itself. False anywhere else, and when none came.
+   * A fresh token after a 401, where one can be had: from the view around a
+   * framed app, or from a `tokenSource` (an app dev server renewing the CLI's
+   * token, a phone app refreshing its session). The one held may have outlived
+   * itself. False anywhere else, and when none came.
    */
   async renewEmbeddedToken(): Promise<boolean> {
+    if (this.tokenSource) {
+      try {
+        await this.refreshAccessToken();
+        return true;
+      } catch {
+        return false;
+      }
+    }
     if (!this.embedded) return false;
     try {
       await this.embedded.renew();
@@ -696,7 +706,13 @@ export class AuthManager {
    */
   async refreshAccessToken(): Promise<string> {
     if (this.tokenSource) {
-      return this.tokenSource.renew();
+      // Requests send the renewed token from now on too. Keeping the one the
+      // client was built with renewed the live socket and left every request
+      // on a token the server had already refused.
+      const renewed = (await this.tokenSource.renew()).trim();
+      if (!renewed) throw new Error("Token unavailable");
+      this.injectedToken = renewed;
+      return renewed;
     }
     if (this.injectedToken) {
       return this.injectedToken;

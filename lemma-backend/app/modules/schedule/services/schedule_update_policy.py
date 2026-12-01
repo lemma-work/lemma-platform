@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 
 from app.core.authorization.context import Context
 from app.modules.schedule.domain.schedule import ScheduleEntity, ScheduleType
@@ -10,6 +11,9 @@ from app.modules.schedule.services.time_schedule_policy import (
     refuse_new_time_schedule_filter,
     validated_time_schedule_config,
 )
+
+if TYPE_CHECKING:
+    from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 
 
 DatastoreUpdateCheck = Callable[[ScheduleEntity, Context | None], Awaitable[None]]
@@ -28,11 +32,13 @@ async def validate_schedule_update_policies(
     ctx: Context | None,
     require_datastore_update: DatastoreUpdateCheck,
     session: object | None = None,
+    uow: SqlAlchemyUnitOfWork | None = None,
 ) -> None:
     """Refuse an update the schedule's type does not allow.
 
     ``session`` is forwarded so the TIME branch can hand the pooled connection
-    back across its cron walk; see `validated_time_schedule_config`.
+    back across its cron walk; see `validated_time_schedule_config`. ``uow``
+    lets the pod's plan set the frequency floor.
     """
     if existing.schedule_type == ScheduleType.TIME:
         refuse_new_time_schedule_filter(
@@ -42,7 +48,10 @@ async def validate_schedule_update_policies(
         "config" in update_data or update_data.get("is_active") is True
     ):
         await validated_time_schedule_config(
-            update_data.get("config", existing.config), session=session
+            update_data.get("config", existing.config),
+            session=session,
+            uow=uow,
+            pod_id=existing.pod_id,
         )
     if existing.schedule_type == ScheduleType.DATASTORE:
         await require_datastore_update(existing.model_copy(update=update_data), ctx)

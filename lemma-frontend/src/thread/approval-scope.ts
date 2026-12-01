@@ -37,7 +37,9 @@ const SCOPE: Record<string, string> = {
     "schedule.update": "change any schedule",
     "schedule.delete": "delete any schedule",
     "connector.use": "use any of this Lemma's connectors",
+    "connector.read": "read through any of this Lemma's connectors",
     "connector_account.use": "use any account shared with this Lemma",
+    "channel.post": "post in any group channel",
     "pod.delete": "delete this Lemma",
 };
 

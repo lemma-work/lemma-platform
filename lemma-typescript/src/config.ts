@@ -45,11 +45,11 @@ export interface LemmaConfig {
   token?: string;
   /**
    * Where a token-mode client gets a current token, for a caller whose token
-   * changes under it: a phone app that refreshes its own session. The live
-   * changes socket asks `current()` when it connects and `renew()` after the
-   * server refuses one, instead of reusing `token`, which stays the token the
-   * client was built with. Requests still send `token`; such a caller swaps
-   * the header in its own fetch.
+   * changes under it: a phone app that refreshes its own session, or an app's
+   * dev server renewing the CLI's token. The live changes socket asks
+   * `current()` when it connects and `renew()` after the server refuses one; a
+   * request refused with 401 asks `renew()` once and is sent again. From then
+   * on requests send the renewed token instead of `token`.
    */
   tokenSource?: TokenSource;
   app?: LemmaAppConfig;

@@ -461,6 +461,13 @@ class PodChannels(BoundResource):
         (``mention``, ``file``, ``link``) sent as they are. The same
         ``client_message_id``, or ``idempotency_key`` from the same caller, is
         the same line.
+
+        A member needs ``channel.write``. A function or agent needs
+        ``channel.post`` granted on that one group channel
+        (``{"resource_type": "channel", "resource_name": "<channel id>",
+        "permission_ids": ["channel.post"]}``); its line is said by the agent
+        (a function's by the pod's agent) for the person it runs as, and counts
+        against the same per-minute limit as a notice.
         """
         all_parts: list[dict[str, Any]] = [
             {"type": "mention", "kind": mention["kind"], "id": mention["id"]}

@@ -11,7 +11,11 @@ import type { SharedAccountSummary } from './SharedAccountSummary.js';
 export type PodConnectorResponse = {
     auth_config_id: string;
     /**
-     * Whether the caller may run operations through it: what decides if connecting their own account would let them use it. False for a viewer, and for anyone a RESTRICTED connector leaves out.
+     * Whether the caller may run at least its read-only operations: true wherever `can_use` is, and for a caller holding only `connector.read`, which is shown and may run only the operations labelled read.
+     */
+    can_read?: boolean;
+    /**
+     * Whether the caller may run every operation through it: what decides if connecting their own account would let them use it. False for a viewer, for anyone a RESTRICTED connector leaves out, and for a caller holding only `connector.read` (see `can_read`).
      */
     can_use?: boolean;
     connector_id?: (string | null);

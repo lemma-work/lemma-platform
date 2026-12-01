@@ -582,3 +582,26 @@ def test_the_record_says_what_was_presented_not_what_was_asked(
     (event,) = sink.events
     assert event.properties["identity"] == "user"
     assert "installation_id" not in event.properties
+
+
+class _ReaderCtx(_Ctx):
+    """Holds ``connector.read`` and not ``connector.use``."""
+
+    async def can(self, permission: str, _resource: object) -> bool:
+        return permission == "connector.read"
+
+
+async def test_a_reader_is_told_it_may_read_not_use() -> None:
+    from app.modules.connectors.services.pod_connector_use import usable_access
+
+    person = uuid4()
+    connector = _connector(PodConnectorMode.PER_MEMBER)
+    ready = PodConnectorStatus.READY
+    reader = _ReaderCtx(may_use=False, person=person)
+    assert await usable_access(reader, connector, ready, None) == "read"  # type: ignore[arg-type]
+    assert not await can_use(reader, connector, ready, None)  # type: ignore[arg-type]
+    member = _Ctx(may_use=True, person=person)
+    assert await usable_access(member, connector, ready, None) == "write"  # type: ignore[arg-type]
+    # Nobody behind the run: a per-member connector serves neither.
+    nobody = _ReaderCtx(may_use=False)
+    assert await usable_access(nobody, connector, ready, None) is None  # type: ignore[arg-type]

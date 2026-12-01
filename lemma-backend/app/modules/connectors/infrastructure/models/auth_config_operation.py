@@ -54,6 +54,11 @@ class AuthConfigOperation(UUIDAuditBase):
     # Always present here: a discovered operation is only reachable through its
     # kind's executor, which is driven entirely by this descriptor.
     execution: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    # `read`, `write` or `unknown` (`domain/operation_access.py`): what
+    # `connector.read` may run. Unknown fails closed.
+    access: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="unknown", server_default="unknown"
+    )
 
     auth_config: Mapped["AuthConfig"] = relationship("AuthConfig")
 

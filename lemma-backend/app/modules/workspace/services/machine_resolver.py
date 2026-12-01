@@ -102,11 +102,11 @@ class MachineResolver:
         parsed = ref if isinstance(ref, MachineRef) else _parse(ref)
         machine = await self._find(parsed, caller)
         if machine is None:
-            raise MachineNotFound(str(parsed))
+            raise MachineNotFound(str(parsed), hint=_workload_hint(caller))
         access, held = await self._decision(caller, machine)
         if held and access < need:
             raise MachineHeldForApproval(str(parsed))
-        _require(access, need, parsed)
+        _require(access, need, parsed, caller=caller)
         if machine.moving and need >= MachineAccess.USE:
             # Every route, tool and SDK call reaches a machine through here: a
             # write between the size move's pack and its destroy, or onto the
@@ -234,11 +234,31 @@ def _parse(ref: str) -> MachineRef:
         raise MachineNotFound(ref) from None
 
 
-def _require(access: MachineAccess, need: MachineAccess, ref: MachineRef) -> None:
+#: A function or agent sees a pod machine only through its own grant, and a
+#: refusal reads as not found -- so say the likelier cause.
+_WORKLOAD_NOT_FOUND_HINT = (
+    "If it exists, this {kind} may have no `machine.use` grant on it: grant one "
+    "in the {kind}'s permissions."
+)
+
+
+def _workload_hint(caller: MachineCaller | None) -> str | None:
+    if caller is None or caller.kind not in (CallerKind.AGENT, CallerKind.FUNCTION):
+        return None
+    return _WORKLOAD_NOT_FOUND_HINT.format(kind=caller.kind.value)
+
+
+def _require(
+    access: MachineAccess,
+    need: MachineAccess,
+    ref: MachineRef,
+    *,
+    caller: MachineCaller | None = None,
+) -> None:
     if access >= need:
         return
     if access is MachineAccess.NONE:
-        raise MachineNotFound(str(ref))
+        raise MachineNotFound(str(ref), hint=_workload_hint(caller))
     raise MachineAccessDenied(str(ref), _VERBS[need])
 
 

@@ -139,3 +139,31 @@ async def test_a_bundle_says_whether_its_assistant_runs_a_function(
 
     call = use_cases.create_function_for_import.await_args.kwargs
     assert call["entity"].assistant_invoke is offered
+
+
+async def test_an_upgrade_rewrites_the_function_it_owns_code_included(tmp_path) -> None:
+    """An UPDATE step -- planned only for a function the install made and
+    nobody has changed -- writes the bundle's code over the old revision."""
+    use_cases = SimpleNamespace(
+        upsert_function_for_import=AsyncMock(return_value=SimpleNamespace(id=uuid4())),
+        create_function_for_import=AsyncMock(),
+    )
+    created = CreatedParts()
+    step = PlanStep(
+        index=0, kind=StepKind.FUNCTION, name="triage", action=StepAction.UPDATE
+    )
+
+    await FunctionStepRunner(uow_factory=object(), use_cases=use_cases).run(
+        step,
+        pod_id=uuid4(),
+        user_id=uuid4(),
+        bundle_root=_bundle(tmp_path),
+        replacements={"description": "New"},
+        created=created,
+    )
+
+    call = use_cases.upsert_function_for_import.await_args.kwargs
+    assert call["update_entity"].code.startswith("def triage")
+    assert call["update_entity"].description == "New"
+    use_cases.create_function_for_import.assert_not_awaited()
+    assert created.made(StepKind.FUNCTION, "triage")

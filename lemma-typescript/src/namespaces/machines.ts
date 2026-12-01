@@ -96,6 +96,21 @@ export type MachineProcessEvent =
   | { type: "output"; sequence: number; channel: "stdout" | "stderr" | "pty"; data: string }
   | { type: "exit"; state: string; exit_code: number | null };
 
+/**
+ * Let `git` and `gh` in a process use a pod connector's GitHub credential, as
+ * the caller. `read` needs `connector.read`, and a connector acting as the
+ * organization's GitHub App then gives a token that can only read the
+ * `repositories` named (`owner/repo`, one owner; required for such a
+ * connector). A connector running as a person's account always needs
+ * `connector.use`. The credential lives in a directory of the process's own
+ * and is removed when it ends.
+ */
+export interface GitCredentials {
+  connector: string;
+  access?: "read" | "write";
+  repositories?: string[];
+}
+
 export interface ExecOptions {
   command: string;
   cwd?: string;
@@ -107,6 +122,7 @@ export interface ExecOptions {
   service?: string;
   restartOnResume?: boolean;
   runId?: string;
+  gitCredentials?: GitCredentials;
 }
 
 /** The shape of the `WebSocket` constructor this module needs. */
@@ -533,6 +549,7 @@ export class MachineProcessesApi {
         service: options.service,
         restart_on_resume: options.restartOnResume,
         run_id: options.runId,
+        git_credentials: options.gitCredentials,
       },
     });
   }
