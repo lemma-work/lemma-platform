@@ -123,12 +123,15 @@ async def _resume_one(uow_factory: UnitOfWorkFactory, machine: Machine) -> int:
             command=DOCKER_AFTER_RESUME,
             timeout_seconds=120,
         )
-    restarted = await MachineProcesses(
-        services=MachineServices(uow_factory)
-    ).restart_services(
+    processes = MachineProcesses(services=MachineServices(uow_factory))
+    restarted = await processes.restart_services(
         machine.id,
         may_restart=lambda definition: starter_may_restart(uow_factory, definition),
     )
+    # After the restarts, so theirs are running: what the pause ended past
+    # its trap left a GitHub token behind, and nothing else may start here
+    # for days to sweep it.
+    await processes.sweep_credentials(machine.id)
     if await LoginBackups(uow_factory).restore_if_lost(
         machine.id, acting_user=_acting_user(machine)
     ):

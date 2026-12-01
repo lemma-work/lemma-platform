@@ -7,7 +7,12 @@ put on an invoice. A *numbered* column is a TEXT or INTEGER column declared with
 the column's ``prefix`` and zero-padded to ``pad`` digits.
 
 * ``scope_column`` numbers each value of another column separately -- tickets
-  per project, ``1, 2, 3`` in each.
+  per project, ``1, 2, 3`` in each. Rows with no value in it (NULL) are one
+  more scope of their own, apart from rows whose value is the empty string.
+  The scope column cannot be removed while a column is numbered per it.
+* A number is unique within its scope: a unique index (``numbered_index_sql``)
+  backs the counter, so a value written by hand that repeats one already
+  stored is refused rather than kept twice.
 * A value written by hand is kept, and the counter moves past it, so the next
   number handed out never repeats it. It must have the column's shape:
   ``prefix`` followed by digits.
@@ -22,8 +27,10 @@ concurrent inserts never get the same one.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from hashlib import blake2b
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -61,7 +68,8 @@ class NumberingOptions(BaseModel):
         None,
         description=(
             "Number each value of this other column separately (tickets per "
-            "project). Rows with no value in it share one sequence."
+            "project). Rows with no value in it share one sequence of their "
+            "own. A TEXT, ENUM, FILE_PATH, INTEGER, BOOLEAN, UUID or USER column."
         ),
     )
 
@@ -85,6 +93,30 @@ def check_numbered_column(column: ColumnSchema) -> None:
         )
     if numbering.scope_column == column.name:
         raise ValueError("A numbered column cannot be its own scope_column")
+    if numbering.scope_column is not None and column.unique:
+        # Every scope starts at 1: unique across the table would refuse the
+        # second scope's first number. Unique per scope is built in.
+        raise ValueError(
+            "A numbered column with a scope_column cannot also be unique: its "
+            "numbers are unique per scope already"
+        )
+
+
+#: Column types a scope can be. Each has one text form per value, so the
+#: counter's scope key and the unique index agree on what one scope is: a
+#: NUMERIC ``1`` and ``1.0``, or two spellings of one timestamp, would be two
+#: counters but one scope to the index.
+SCOPE_TYPES = frozenset(
+    {
+        DatastoreDataType.TEXT,
+        DatastoreDataType.ENUM,
+        DatastoreDataType.FILE_PATH,
+        DatastoreDataType.INTEGER,
+        DatastoreDataType.BOOLEAN,
+        DatastoreDataType.UUID,
+        DatastoreDataType.USER,
+    }
+)
 
 
 def check_numbered_scopes(columns: Sequence[ColumnSchema]) -> None:
@@ -100,6 +132,101 @@ def check_numbered_scopes(columns: Sequence[ColumnSchema]) -> None:
                 f"Column '{column.name}' is numbered per '{scope}', which is not "
                 "a stored column of this table"
             )
+        if target.type not in SCOPE_TYPES:
+            raise DatastoreValidationError(
+                f"Column '{column.name}' is numbered per '{scope}', a "
+                f"{target.type.value} column; a scope must be one of "
+                + ", ".join(sorted(kind.value for kind in SCOPE_TYPES))
+            )
+
+
+def check_scope_removal(columns: Sequence[ColumnSchema], removed: str) -> None:
+    """Refuse removing a column another is numbered per.
+
+    Without it the counter would carry on under the empty scope and restart
+    every scope's numbering at 1 -- the numbers already stored would repeat.
+    """
+    for column in columns:
+        if column.sequence is not None and column.sequence.scope_column == removed:
+            raise DatastoreValidationError(
+                f"Column '{removed}' cannot be removed: column '{column.name}' is "
+                f"numbered per it. Remove '{column.name}' first.",
+                details={"errors": [{"field": removed, "reason": "numbered_scope"}]},
+            )
+
+
+#: The counter key of the one sequence an unscoped column has, which is also
+#: the one rows with no scope value (NULL) share. A scope value's key is
+#: ``SCOPE_VALUE_MARK`` followed by its text, so the empty string is a scope
+#: of its own rather than the same one as NULL.
+NO_SCOPE = ""
+SCOPE_VALUE_MARK = "="
+
+
+def scope_key(column: ColumnSchema, row: Mapping[str, object]) -> str:
+    """The counter a new row of ``column`` takes its number from."""
+    scope_column = column.sequence.scope_column if column.sequence else None
+    if scope_column is None:
+        return NO_SCOPE
+    value = row.get(scope_column)
+    if value is None:
+        return NO_SCOPE
+    return SCOPE_VALUE_MARK + _scope_text(value)
+
+
+def _scope_text(value: object) -> str:
+    """One text per scope value, as the database would compare them."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    text = str(value)
+    if isinstance(value, UUID) or len(text) < 32:
+        return text
+    # A UUID written as text has more than one spelling; the database stores
+    # one. Two scopes that only look alike here share a counter, which costs
+    # gaps, never a repeated number.
+    try:
+        return str(UUID(text))
+    except ValueError:
+        return text
+
+
+_INDEX_PREFIX = "uq_"
+_INDEX_SUFFIX = "_numbered"
+_INDEX_STEM_BUDGET = 63 - len(_INDEX_PREFIX) - len(_INDEX_SUFFIX) - 8 - 1
+
+
+def numbered_index_name(table_name: str, column_name: str) -> str:
+    """The unique index backing ``column_name``'s numbers, length-safe.
+
+    PostgreSQL truncates identifiers at 63 bytes silently; the digest of the
+    full pair keeps two long names from sharing one index name.
+    """
+    digest = blake2b(f"{table_name}.{column_name}".encode(), digest_size=4).hexdigest()
+    stem = table_name.encode()[:_INDEX_STEM_BUDGET].decode("utf-8", "ignore")
+    return f"{_INDEX_PREFIX}{stem}_{digest}{_INDEX_SUFFIX}"
+
+
+def is_numbered_index(name: str) -> bool:
+    return name.startswith(_INDEX_PREFIX) and name.endswith(_INDEX_SUFFIX)
+
+
+def numbered_index_sql(schema_name: str, table_name: str, column: ColumnSchema) -> str:
+    """``CREATE UNIQUE INDEX`` making ``column``'s numbers unique per scope.
+
+    Partial on the number being set: rows that were there before the column
+    was added have none, and are not duplicates of each other. ``NULLS NOT
+    DISTINCT`` makes the NULL scope one scope, as the counter treats it.
+    """
+    numbering = column.sequence
+    assert numbering is not None
+    keys = [f'"{column.name}"']
+    if numbering.scope_column is not None:
+        keys.insert(0, f'"{numbering.scope_column}"')
+    return (
+        f'CREATE UNIQUE INDEX "{numbered_index_name(table_name, column.name)}" '
+        f'ON "{schema_name}"."{table_name}" ({", ".join(keys)}) '
+        f'NULLS NOT DISTINCT WHERE "{column.name}" IS NOT NULL'
+    )
 
 
 def numbered_columns(columns: Sequence[ColumnSchema]) -> list[ColumnSchema]:
@@ -151,10 +278,18 @@ def _shape_error(
 
 __all__ = [
     "MAX_PAD",
+    "NO_SCOPE",
+    "SCOPE_TYPES",
+    "SCOPE_VALUE_MARK",
     "NumberingOptions",
     "check_numbered_column",
     "check_numbered_scopes",
+    "check_scope_removal",
     "format_number",
+    "is_numbered_index",
     "numbered_columns",
+    "numbered_index_name",
+    "numbered_index_sql",
     "parse_number",
+    "scope_key",
 ]

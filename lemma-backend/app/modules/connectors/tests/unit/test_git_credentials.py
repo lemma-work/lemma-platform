@@ -219,8 +219,18 @@ async def test_an_undeclared_connector_is_the_connectors_own_not_found():
     assert refused.code == "POD_CONNECTOR_NOT_FOUND"
 
 
-async def test_the_grant_is_minted_for_contents_at_its_access():
+@pytest.mark.parametrize(
+    ("access", "permissions"),
+    [
+        ("read", {"contents": "read"}),
+        # Pushing a branch is half of writing; `gh pr create` is the other.
+        ("write", {"contents": "write", "pull_requests": "write"}),
+    ],
+)
+async def test_the_grant_is_minted_for_contents_at_its_access(access, permissions):
     from datetime import UTC, datetime
+
+    from pydantic import SecretStr
 
     asked: dict[str, object] = {}
 
@@ -230,24 +240,27 @@ async def test_the_grant_is_minted_for_contents_at_its_access():
             repositories=repositories,
             permissions=permissions,
         )
-        return InstallationToken(token="ghs_narrow", expires_at=datetime.now(UTC))
+        return InstallationToken(
+            token=SecretStr("ghs_narrow"), expires_at=datetime.now(UTC)
+        )
 
     credential = await mint_app_git_credential(
         AppGitGrant(
             slug="github",
             installation_id="111",
             repositories=("site",),
-            access="read",
+            access=access,
         ),
         mint=mint,
     )
 
     assert isinstance(credential, GitCredential)
-    assert credential.access_token == "ghs_narrow" and credential.login is None
+    assert credential.access_token.get_secret_value() == "ghs_narrow"
+    assert credential.login is None
     assert asked == {
         "installation": "111",
         "repositories": ("site",),
-        "permissions": {"contents": "read"},
+        "permissions": permissions,
     }
 
 

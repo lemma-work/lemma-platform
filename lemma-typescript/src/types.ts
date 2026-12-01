@@ -103,11 +103,13 @@ export interface RunFunctionOptions {
    */
   revision?: string;
   /**
-   * How long the request may stay open, in ms. For `runs.create` it defaults
-   * to `FUNCTION_SYNC_RUN_TIMEOUT_MS`, long enough for an API function to start
-   * and finish; `runs.start` answers at once and uses the client's own timeout.
+   * How long `runs.create` / `run` waits for the run to finish, in ms; it
+   * then throws an `Error` named `TimeoutError` and the run goes on. Default:
+   * no limit. `runs.start` does not wait and ignores it.
    */
   timeoutMs?: number;
+  /** Stops `runs.create` / `run` waiting (with an `AbortError`); the run goes on. */
+  signal?: AbortSignal;
 }
 
 /** Options for `functions.runs.wait`. */

@@ -9,14 +9,21 @@ from pydantic import BaseModel, ConfigDict
 from .types import JsonObject
 
 
-#: The ``StreamReader`` limit a revision worker's stdout is read with. A worker
-#: answers each request with one JSON line, and asyncio's default limit of
-#: 64 KiB made any larger result -- or a run with that much log -- a
-#: ``LimitOverrunError`` instead of an answer.
-WORKER_FRAME_LIMIT_BYTES = 16 * 1024 * 1024
-#: The largest JSON result a function may return. Below the frame limit so a
-#: result at the cap still leaves room for the run's logs in the same line.
+#: The largest JSON result a function may return.
 MAX_OUTPUT_BYTES = 8 * 1024 * 1024
+#: The log a run carries back: stdout and stderr together, not each. The
+#: backend keeps 4 MiB of the two combined (``runtime_logs.LOG_LIMIT_BYTES``)
+#: plus a redaction margin of 64 KiB, so anything past that was carried, parsed
+#: and sent only to be thrown away.
+MAX_LOG_BYTES = 4 * 1024 * 1024 + 64 * 1024
+#: The largest reply frame a revision worker may send: a result at its cap,
+#: the logs at theirs, and room for the JSON around them. Each frame is told by
+#: its length before it is read (see ``worker_pool.read_frame``), so a reader
+#: holds no buffer this size until it reads a frame this size.
+WORKER_FRAME_LIMIT_BYTES = MAX_OUTPUT_BYTES + MAX_LOG_BYTES + 256 * 1024
+#: The error a run stopped at its deadline fails with, whether the worker
+#: stopped it (soft) or the server killed the worker (hard).
+DEADLINE_MESSAGE = "function was stopped at its deadline; partial output is in its logs"
 
 
 class RuntimeModel(BaseModel):

@@ -30,9 +30,13 @@ POD_UUID = "11111111-1111-1111-1111-111111111111"
 class FakeInstalls:
     """``pod.bundle_installs``, flattened (``pod_id`` first) like the fakes'."""
 
-    def __init__(self, installed=None, plan_steps=None, record_error=None):
+    def __init__(
+        self, installed=None, plan_steps=None, record_error=None, replan_steps=None
+    ):
         self.installed = installed
         self.plan_steps = plan_steps or []
+        #: The plan from the second dry run on: the pod changed meanwhile.
+        self.replan_steps = replan_steps
         self.record_error = record_error
         self.recorded: list[tuple[str, list[dict], str | None]] = []
         self.forgotten: list[tuple[str, list[dict]]] = []
@@ -57,9 +61,11 @@ class FakeInstalls:
 
     def uninstall(self, pod_id, key, *, drop_data=False, dry_run=False):
         self.uninstalls.append({"drop_data": drop_data, "dry_run": dry_run})
+        planned = self.plan_steps
+        if self.replan_steps is not None and len(self.uninstalls) > 1:
+            planned = self.replan_steps
         steps = [
-            dict(step, status="PLANNED" if dry_run else "DONE")
-            for step in self.plan_steps
+            dict(step, status="PLANNED" if dry_run else "DONE") for step in planned
         ]
         return {
             "bundle_key": key,
@@ -68,6 +74,18 @@ class FakeInstalls:
             "steps": steps,
             "warnings": [],
         }
+
+
+class Confirm:
+    """Says ``answer`` to the removal question, noting what it was shown."""
+
+    def __init__(self, answer: bool = True):
+        self.answer = answer
+        self.shown: list[list[str]] = []
+
+    def __call__(self, labels):
+        self.shown.append(list(labels))
+        return self.answer
 
 
 def _bundle(root: Path, *, version: str | None = "2.0.0") -> None:
@@ -209,13 +227,19 @@ def test_an_upgrade_removes_only_what_the_server_would_and_the_bundle_dropped(
 ):
     installs = FakeInstalls(installed=_PREVIOUS, plan_steps=_PLAN)
     deleted: list[tuple[str, str]] = []
+    confirm = Confirm()
     _bundle(tmp_path)
 
     result = import_pod_bundle(
-        _client(installs, deleted), pod_id="pod_1", source_dir=tmp_path
+        _client(installs, deleted),
+        pod_id="pod_1",
+        source_dir=tmp_path,
+        confirm_removal=confirm,
     )
 
-    assert installs.uninstalls == [{"drop_data": False, "dry_run": True}]
+    assert confirm.shown == [["function 'old_triage'"]]
+    # Planned, confirmed, then planned again right before removing.
+    assert installs.uninstalls == [{"drop_data": False, "dry_run": True}] * 2
     assert deleted == [("FUNCTION", "old_triage")], (
         "tickets is still in the bundle; the edited agent and the schedule stay"
     )
@@ -253,7 +277,9 @@ def test_a_part_whose_removal_failed_stays_recorded(tmp_path: Path):
     client.functions.delete = refuse
     _bundle(tmp_path)
 
-    result = import_pod_bundle(client, pod_id="pod_1", source_dir=tmp_path)
+    result = import_pod_bundle(
+        client, pod_id="pod_1", source_dir=tmp_path, confirm_removal=Confirm()
+    )
 
     [(_key, forgotten)] = installs.forgotten
     assert {"kind": "FUNCTION", "name": "old_triage"} not in forgotten
@@ -286,6 +312,7 @@ def test_drop_data_deletes_a_dropped_table_the_server_plans_to_delete(tmp_path: 
     ]
     installs = FakeInstalls(installed=_PREVIOUS, plan_steps=plan)
     deleted: list[tuple[str, str]] = []
+    confirm = Confirm()
     _bundle(tmp_path)
 
     result = import_pod_bundle(
@@ -293,9 +320,11 @@ def test_drop_data_deletes_a_dropped_table_the_server_plans_to_delete(tmp_path: 
         pod_id="pod_1",
         source_dir=tmp_path,
         drop_data=True,
+        confirm_removal=confirm,
     )
 
-    assert installs.uninstalls == [{"drop_data": True, "dry_run": True}]
+    assert installs.uninstalls == [{"drop_data": True, "dry_run": True}] * 2
+    assert "table 'old_log' and all its rows" in confirm.shown[0]
     assert ("TABLE", "old_log") in deleted
     assert ("TABLE", "tickets") not in deleted
     assert "TABLE:old_log" in result["upgrade"]["removed"]
@@ -318,6 +347,129 @@ def test_a_dry_run_previews_the_upgrade_and_changes_nothing(tmp_path: Path):
         ],
     }
     assert deleted == [] and installs.recorded == []
+
+
+def test_an_unconfirmed_upgrade_removes_and_forgets_nothing(tmp_path: Path):
+    """A bundle is known by its pod.json name alone: an unrelated bundle of the
+    same name must not delete the first one's parts unasked."""
+    installs = FakeInstalls(installed=_PREVIOUS, plan_steps=_PLAN)
+    deleted: list[tuple[str, str]] = []
+    _bundle(tmp_path)
+
+    declined = import_pod_bundle(
+        _client(installs, deleted),
+        pod_id="pod_1",
+        source_dir=tmp_path,
+        confirm_removal=Confirm(answer=False),
+    )
+    unasked = import_pod_bundle(
+        _client(installs, deleted), pod_id="pod_1", source_dir=tmp_path
+    )
+
+    assert deleted == [] and installs.forgotten == []
+    for result in (declined, unasked):
+        assert result["upgrade"]["removed"] == []
+        assert (
+            "FUNCTION:old_triage (removal not confirmed)" in (result["upgrade"]["kept"])
+        )
+        assert any("--yes" in note for note in result["warnings"])
+
+
+def test_a_part_edited_after_the_removal_was_confirmed_is_kept(tmp_path: Path):
+    replan = [
+        dict(step, action="KEEP", reason="the function was changed")
+        if step["name"] == "old_triage"
+        else step
+        for step in _PLAN
+    ]
+    installs = FakeInstalls(installed=_PREVIOUS, plan_steps=_PLAN, replan_steps=replan)
+    deleted: list[tuple[str, str]] = []
+    _bundle(tmp_path)
+
+    result = import_pod_bundle(
+        _client(installs, deleted),
+        pod_id="pod_1",
+        source_dir=tmp_path,
+        confirm_removal=Confirm(),
+    )
+
+    assert deleted == []
+    assert "FUNCTION:old_triage (the function was changed)" in result["upgrade"]["kept"]
+
+
+def test_a_part_planned_for_deletion_only_after_the_question_is_kept(tmp_path: Path):
+    replan = [
+        dict(step, action="DELETE") if step["name"] == "edited_agent" else step
+        for step in _PLAN
+    ]
+    installs = FakeInstalls(installed=_PREVIOUS, plan_steps=_PLAN, replan_steps=replan)
+    deleted: list[tuple[str, str]] = []
+    _bundle(tmp_path)
+
+    result = import_pod_bundle(
+        _client(installs, deleted),
+        pod_id="pod_1",
+        source_dir=tmp_path,
+        confirm_removal=Confirm(),
+    )
+
+    assert deleted == [("FUNCTION", "old_triage")]
+    assert (
+        "AGENT:edited_agent (not in the confirmed list)" in (result["upgrade"]["kept"])
+    )
+    [(_key, forgotten)] = installs.forgotten
+    assert {"kind": "AGENT", "name": "edited_agent"} not in forgotten
+
+
+def _existing_tickets_client(installs: FakeInstalls) -> FakeClient:
+    """A pod that already has a `tickets` table, without the bundle's column."""
+    client = _client(installs, [])
+    client.tables = SimpleNamespace(
+        list=lambda pod_id, limit=1000: {"items": [{"name": "tickets"}]},
+        get=lambda pod_id, name: {
+            "name": name,
+            "columns": [{"name": "body", "type": "TEXT"}],
+            "config": {},
+        },
+        update=lambda pod_id, name, payload: {"name": name},
+        add_column=lambda pod_id, name, request: None,
+        remove_column=lambda pod_id, name, column: None,
+    )
+    return client
+
+
+def test_the_pods_own_table_rewritten_by_an_import_stays_adopted(tmp_path: Path):
+    """Adding a column to a hand-built table does not make it the bundle's:
+    an uninstall --drop-data would otherwise drop it and all its rows."""
+    installs = FakeInstalls()
+    _bundle(tmp_path)
+
+    result = import_pod_bundle(
+        _existing_tickets_client(installs), pod_id="pod_1", source_dir=tmp_path
+    )
+
+    assert result["summary"]["tables"] == ["updated:tickets"]
+    assert installs.recorded[0][1] == [
+        {"kind": "TABLE", "name": "tickets", "origin": "adopted"}
+    ]
+
+
+def test_a_table_the_bundle_made_earlier_stays_the_bundles(tmp_path: Path):
+    installs = FakeInstalls(
+        installed={
+            "bundle_key": "support-inbox",
+            "parts": [{"kind": "TABLE", "name": "tickets", "origin": "created"}],
+        }
+    )
+    _bundle(tmp_path)
+
+    import_pod_bundle(
+        _existing_tickets_client(installs), pod_id="pod_1", source_dir=tmp_path
+    )
+
+    assert installs.recorded[0][1] == [
+        {"kind": "TABLE", "name": "tickets", "origin": "created"}
+    ]
 
 
 # -- commands --------------------------------------------------------------------
@@ -384,6 +536,16 @@ def test_uninstall_plans_then_removes_with_yes(installs):
         {"drop_data": True, "dry_run": False},
     ]
     assert "Uninstalled" in result.stdout
+
+
+def test_import_drop_data_without_yes_in_a_pipe_imports_nothing(installs, tmp_path):
+    _bundle(tmp_path)
+
+    result = runner.invoke(app, ["pods", "import", str(tmp_path), "--drop-data"])
+
+    assert result.exit_code != 0
+    assert "--yes" in result.output
+    assert installs.recorded == [] and installs.uninstalls == []
 
 
 def test_uninstall_without_yes_in_a_pipe_removes_nothing(installs):

@@ -137,7 +137,8 @@ async def test_minting_presents_the_jwt_and_returns_the_token(app_key):
     async with _minting_client(captured) as client:
         minted = await github_app._mint("158040062", client=client)
 
-    assert minted.token == "ghs_installation_token"
+    assert minted.token.get_secret_value() == "ghs_installation_token"
+    assert "ghs_installation_token" not in repr(minted)
     assert captured[0].url.path == "/app/installations/158040062/access_tokens"
     assert captured[0].headers["Authorization"].startswith("Bearer ey")
 
@@ -157,7 +158,8 @@ async def test_a_scoped_mint_names_its_repositories_and_permissions(app_key):
             client=client,
         )
 
-    assert minted.token == "ghs_installation_token"
+    assert minted.token.get_secret_value() == "ghs_installation_token"
+    assert "ghs_installation_token" not in repr(minted)
     assert json.loads(captured[0].content) == {
         "repositories": ["api", "web"],
         "permissions": {"contents": "read"},

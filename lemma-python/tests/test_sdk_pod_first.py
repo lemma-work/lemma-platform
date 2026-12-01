@@ -235,7 +235,11 @@ def test_pod_functions_run_binds_pod_and_returns_typed_run():
         UUID("22222222-2222-4222-8222-222222222222"),
         "triage_ticket",
     )
-    assert transport.calls[0]["body"] == {"input_data": {"ticket_id": "rec-1"}}
+    # Queued rather than held open in one request; the stub answers finished.
+    assert transport.calls[0]["body"] == {
+        "input_data": {"ticket_id": "rec-1"},
+        "wait": False,
+    }
 
 
 def test_pod_schedules_retry_run_binds_schedule_and_source_run():

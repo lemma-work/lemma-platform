@@ -114,6 +114,76 @@ describe("running a function from an app", () => {
   });
 });
 
+describe("starting runs from an app", () => {
+  it("lets the latest start win: the first run's wait stops and never touches the state", async () => {
+    vi.useFakeTimers();
+    const runA = { ...functionRun("PENDING"), id: "run-a" } as FunctionRun;
+    const runB = { ...functionRun("PENDING"), id: "run-b" } as FunctionRun;
+    const adapter = { request: (op: () => unknown) => op() } as unknown as GeneratedClientAdapter;
+    vi.spyOn(FunctionsService, "functionRun")
+      .mockResolvedValueOnce(runA as never)
+      .mockResolvedValueOnce(runB as never);
+    const reads: string[] = [];
+    vi.spyOn(FunctionsService, "functionRunGet").mockImplementation((async (_pod: string, _fn: string, id: string) => {
+      reads.push(id);
+      // A never finishes; B finishes on its first read.
+      return id === "run-a"
+        ? ({ ...functionRun("RUNNING"), id: "run-a" } as FunctionRun)
+        : ({ ...functionRun("COMPLETED", { from: "b" }), id: "run-b" } as FunctionRun);
+    }) as never);
+    const client = {
+      podId: "pod-1",
+      withPod() {
+        return this;
+      },
+      functions: new FunctionsNamespace(adapter, () => "pod-1"),
+    } as unknown as LemmaClient;
+    const hook = await mount(client);
+
+    let first: Promise<unknown> | undefined;
+    await act(async () => {
+      first = hook.current?.start({ n: 1 });
+      await vi.advanceTimersByTimeAsync(300);
+    });
+    await act(async () => {
+      await hook.current?.start({ n: 2 });
+    });
+    const readsOfA = reads.filter((id) => id === "run-a").length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(10_000);
+    });
+
+    // The first start settled with its run as last seen, unfinished.
+    await expect(first).resolves.toMatchObject({ id: "run-a", status: "RUNNING" });
+    expect(reads.filter((id) => id === "run-a").length).toBe(readsOfA);
+    expect(hook.current?.isFinished).toBe(true);
+    expect(hook.current?.finalOutput).toEqual({ from: "b" });
+  });
+
+  it("stops waiting when the component unmounts", async () => {
+    vi.useFakeTimers();
+    let reads = 0;
+    const { client } = fakeClient(functionRun("PENDING"), () => {
+      reads += 1;
+      return functionRun("RUNNING");
+    });
+    const hook = await mount(client);
+
+    let started: Promise<unknown> | undefined;
+    await act(async () => {
+      started = hook.current?.start({ amount: 3 });
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    const root = roots.pop();
+    await act(async () => root?.unmount());
+    const readsAtUnmount = reads;
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    await expect(started).resolves.toMatchObject({ status: "RUNNING" });
+    expect(reads).toBe(readsAtUnmount);
+  });
+});
+
 describe("functionRunPollDelay", () => {
   it("starts short and doubles up to the configured interval", () => {
     expect([0, 1, 2, 3, 4, 5].map((attempt) => functionRunPollDelay(attempt, 2000))).toEqual([

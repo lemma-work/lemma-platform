@@ -9,8 +9,9 @@ the two things that replace its protection:
 
 * **Retry with backoff.** The failed run is redriven -- a new run with the same
   event, under the run's own owner, marked as nobody's request -- and its start
-  is delayed, doubling each time, up to ``schedule_capacity_retry_limit``. The
-  chain of automatic redrives is the retry count, so it needs no column.
+  is delayed, doubling each time (plus jitter), up to
+  ``schedule_capacity_retry_limit``. The chain of automatic redrives is the
+  retry count, so it needs no column.
 * **Tell the operator.** A target that only ever overloads would otherwise
   retry forever in silence. Once the schedule's newest runs are all capacity
   failures, ``schedule.capacity.only_overloads`` is logged, once per streak.
@@ -18,6 +19,7 @@ the two things that replace its protection:
 
 from __future__ import annotations
 
+import random
 from datetime import timedelta
 from uuid import UUID
 
@@ -40,6 +42,9 @@ from app.modules.schedule.repositories.schedule_run_repository import (
 )
 
 logger = get_logger(__name__)
+
+# Spreads retries out, nothing more: not a secret, so not ``secrets``.
+_jitter = random.Random()  # noqa: S311
 
 
 async def capacity_retries_before(
@@ -101,10 +106,22 @@ async def capacity_streak(
     return streak
 
 
-def capacity_retry_delay(retries_so_far: int) -> timedelta:
-    """The wait before retry number ``retries_so_far + 1``: doubling from the base."""
-    base = schedule_settings.schedule_capacity_retry_base_seconds
-    return timedelta(seconds=base * (2**retries_so_far))
+#: How far past its doubled base a retry's wait may land, as a fraction of it.
+CAPACITY_RETRY_JITTER = 0.5
+
+
+def capacity_retry_delay(
+    retries_so_far: int, *, rng: random.Random | None = None
+) -> timedelta:
+    """The wait before retry number ``retries_so_far + 1``: doubling from the base, jittered.
+
+    An overload is a burst: every schedule it failed would otherwise come back
+    at the same instant and overload the runtime again. The jitter only ever
+    adds, so no retry comes back sooner than its doubled base.
+    """
+    base = schedule_settings.schedule_capacity_retry_base_seconds * (2**retries_so_far)
+    spread = (rng or _jitter).uniform(0.0, CAPACITY_RETRY_JITTER)
+    return timedelta(seconds=base * (1.0 + spread))
 
 
 async def after_capacity_failure(
@@ -182,6 +199,7 @@ async def _report_if_only_overloads(
 
 
 __all__ = [
+    "CAPACITY_RETRY_JITTER",
     "after_capacity_failure",
     "capacity_retries_before",
     "capacity_retry_delay",

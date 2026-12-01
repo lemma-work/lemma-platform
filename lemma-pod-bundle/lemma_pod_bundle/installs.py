@@ -24,9 +24,29 @@ OWNED_PART_KINDS: tuple[str, ...] = (
     "SURFACE",
 )
 
-#: ``created``: this import made the part or wrote its content.
-#: ``adopted``: the part was already there and the import left it as it was.
-PART_ORIGINS: tuple[str, ...] = ("created", "adopted")
+#: ``created``: the bundle brought the part -- this import made it, or an
+#: earlier import of the same bundle did.
+#: ``adopted``: the part was already in the pod, not the bundle's, whatever
+#: the import then wrote into it.
+CREATED = "created"
+ADOPTED = "adopted"
+PART_ORIGINS: tuple[str, ...] = (CREATED, ADOPTED)
+
+
+def part_origin(*, existed: bool, recorded_origin: str | None) -> str:
+    """How an import records a part it wrote or found, on either import path.
+
+    A part the pod did not have is the bundle's. A part it had is the bundle's
+    only when this bundle's install already records it as ``created``: the
+    pod's own part, or one another bundle brought, stays ``adopted`` however
+    much this import rewrote it, so neither an upgrade nor an uninstall of the
+    bundle ever deletes it. ``recorded_origin`` is what this bundle's install
+    records for the part; ``None`` when it records nothing.
+    """
+    if not existed:
+        return CREATED
+    return CREATED if recorded_origin == CREATED else ADOPTED
+
 
 BUNDLE_KEY_MAX_LENGTH = 100
 _NOT_SLUG = re.compile(r"[^a-z0-9]+")
@@ -52,9 +72,12 @@ def bundle_version(pod_manifest: Mapping[str, object]) -> str | None:
 
 
 __all__ = [
+    "ADOPTED",
     "BUNDLE_KEY_MAX_LENGTH",
+    "CREATED",
     "OWNED_PART_KINDS",
     "PART_ORIGINS",
     "bundle_key",
     "bundle_version",
+    "part_origin",
 ]

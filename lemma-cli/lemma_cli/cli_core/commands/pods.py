@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sys
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -1533,6 +1535,13 @@ def import_pod(
         help="On an upgrade, delete a table the new version no longer names, "
         "rows and all. Without it such a table is kept with its rows.",
     ),
+    yes: bool = typer.Option(
+        False,
+        "--yes",
+        "-y",
+        help="On an upgrade, remove the parts the new version no longer names "
+        "without asking. Not interactive and without it, they are kept.",
+    ),
 ) -> None:
     """Import a local bundle into the pod.
 
@@ -1551,9 +1560,13 @@ def import_pod(
     The import is recorded as an install of the bundle (its pod.json name).
     Importing a bundle that is already installed upgrades it: parts the earlier
     version brought and this one no longer names are removed, when the bundle
-    created them and nobody has changed them since. See `lemma pods installed`.
+    created them and nobody has changed them since -- listed and confirmed
+    first (`--yes` to skip the question). See `lemma pods installed`.
     """
     state = state_from_ctx(ctx)
+    if drop_data and not dry_run and not yes and not sys.stdin.isatty():
+        # As `pods uninstall --drop-data`: deleting rows is never done unasked.
+        fail("Refusing --drop-data without --yes in non-interactive mode.")
     from ...cli_app.pod_bundle import import_pod_bundle
     from .apps import target_app_env
 
@@ -1579,6 +1592,7 @@ def import_pod(
             create_installations=create_installations,
             app_env=target_app_env(s),
             drop_data=drop_data,
+            confirm_removal=_removal_confirmer(yes),
         ),
     )
     if result is not None:
@@ -1588,6 +1602,27 @@ def import_pod(
             _emit_import_result(result)
         if not result.get("ok", True):
             raise typer.Exit(code=1)
+
+
+def _removal_confirmer(yes: bool) -> Callable[[Sequence[str]], bool]:
+    """Asks before an upgrade deletes the parts its new version dropped. A
+    bundle is known by its pod.json name alone, so an unrelated bundle of the
+    same name would otherwise remove the first one's parts unasked."""
+
+    def confirm(labels: Sequence[str]) -> bool:
+        if yes:
+            return True
+        if not sys.stdin.isatty():
+            return False
+        console.print(
+            "[bold]This import upgrades an installed bundle.[/bold] The earlier "
+            "version installed these parts, and this one no longer names them:"
+        )
+        for label in labels:
+            console.print(f"  - {escape(label)}")
+        return typer.confirm(f"Delete these {len(labels)} part(s)?", default=False)
+
+    return confirm
 
 
 def _emit_import_result(result: dict[str, Any]) -> None:

@@ -30,6 +30,12 @@ export interface UseFunctionSessionResult {
   isPolling: boolean;
   error: Error | null;
   setRunId: (runId: string | null) => void;
+  /**
+   * Start a run and wait for it, updating the state as it goes. The latest
+   * start wins: a second start stops the first one's wait, and unmounting
+   * stops it too. A start cut short that way resolves with its run as last
+   * seen (unfinished) and no longer touches the state.
+   */
   start: (options?: {
     functionName?: string;
     input?: Record<string, unknown>;
@@ -80,8 +86,15 @@ export function useFunctionSession({
   // The id of a run `start` is waiting on itself; the effects leave it alone
   // rather than read it a second time.
   const waitingRunIdRef = useRef<string | null>(null);
+  // The latest `start`'s wait. A second `start` aborts the first one's, and
+  // so does unmounting: only the latest start's run reaches the state.
+  const startControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => { onRunRef.current = onRun; }, [onRun]);
+  useEffect(() => () => {
+    startControllerRef.current?.abort();
+    startControllerRef.current = null;
+  }, []);
   useEffect(() => { onErrorRef.current = onError; }, [onError]);
 
   const setRunId = useCallback((nextRunId: string | null) => {
@@ -154,6 +167,11 @@ export function useFunctionSession({
     connect?: boolean;
     revision?: string;
   } = {}): Promise<FunctionRun> => {
+    startControllerRef.current?.abort();
+    const controller = new AbortController();
+    startControllerRef.current = controller;
+    const current = () => !controller.signal.aborted;
+
     setError(null);
 
     const scopedClient = resolvePodClient(client, resolvePodId(client, podId));
@@ -165,8 +183,13 @@ export function useFunctionSession({
       input: options.input,
       revision: options.revision,
     });
+    let latest: FunctionRun = created;
 
     const observe = (next: FunctionRun) => {
+      latest = next;
+      // A later start, or unmounting, took over: this run no longer owns the
+      // state, and writing it would mix two runs together.
+      if (!current()) return;
       const nextStatus = normalizeRunStatus(next.status);
       if (isTerminalFunctionStatus(nextStatus)) {
         finishedRunIdRef.current = next.id;
@@ -176,6 +199,7 @@ export function useFunctionSession({
       onRunRef.current?.(next);
     };
 
+    if (!current()) return created;
     if (options.connect === false || isTerminalFunctionStatus(created.status)) {
       setRunIdState(created.id);
       observe(created);
@@ -190,12 +214,18 @@ export function useFunctionSession({
       return await scopedClient.functions.runs.wait(name, created.id, {
         maxPollIntervalMs: pollIntervalMs,
         onRun: observe,
+        signal: controller.signal,
       });
     } catch (waitError) {
       // A failed run is still the run the caller asked for, as it was when
       // this answered with the run itself.
       if (waitError instanceof FunctionRunFailedError) {
         return waitError.run as FunctionRun;
+      }
+      // Superseded or unmounted: not an error, and nothing left to report it
+      // to. The caller gets the run as it was last seen, unfinished.
+      if (!current()) {
+        return latest;
       }
       const normalized = normalizeError(waitError, "Failed while waiting for function run.");
       setError(normalized);
@@ -205,7 +235,12 @@ export function useFunctionSession({
       if (waitingRunIdRef.current === created.id) {
         waitingRunIdRef.current = null;
       }
-      setIsPolling(false);
+      if (current()) {
+        setIsPolling(false);
+      }
+      if (startControllerRef.current === controller) {
+        startControllerRef.current = null;
+      }
     }
   }, [client, functionName, podId, pollIntervalMs]);
 

@@ -130,12 +130,24 @@ needs `connector.use`, since its token cannot be narrowed, and somebody
 else's shared account goes on a machine only if its owner allows use inside
 sandboxes; a connector acting as the organization's GitHub App mints a token
 narrowed to the named repositories, with `contents: read` (needing only
-`connector.read`) or `contents: write`. The token is written into a
-directory of that process's own under `/tmp`, which its environment names
-and which is removed when it ends; it is never in an environment variable
-and never stored. A service started again after a pause gets one decided
-and minted afresh. Co-tenants can read it while it lives, like everything
-else on the machine.
+`connector.read`) or `contents` and `pull_requests: write`.
+
+A pod machine takes only the App's token. Everyone who may use it can read
+what is on it, and an account's token reaches every repository the account
+does and lives as long as the account is connected, so it is refused there
+(`GIT_CREDENTIALS_ACCOUNT_ON_POD_MACHINE`), as a person's own Lemma token is.
+A person's own machine may hold their account's token.
+
+The token is delivered (`deliver_secret`) into a `0700` directory of that
+process's own, `/tmp/lemma-proc-<process>`, as `0600` files its environment
+names; it is never in an environment variable and never stored. The
+process's trap removes it when it ends. What a `SIGKILL` or a pause leaves
+behind is removed when the machine's processes are next listed and when the
+machine starts or resumes, and each new credentialed process removes every
+directory whose token has expired. An App token lasts an hour and is not
+renewed in place: a service started again gets one decided afresh, as the
+same principal its first start was decided as, and longer git work should
+run as its own process.
 
 ```mermaid
 flowchart TD

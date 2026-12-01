@@ -8,6 +8,9 @@ export type UninstallStepResponse = {
     kind: UninstallStepResponse.kind;
     name: string;
     reason: string;
+    /**
+     * PLANNED on a dry run. KEPT: a part planned for deletion that was changed (or made again under the same name) after the plan was made, so it was left as it is; `error` says so.
+     */
     status: UninstallStepResponse.status;
 };
 export namespace UninstallStepResponse {
@@ -25,9 +28,13 @@ export namespace UninstallStepResponse {
         APP = 'APP',
         SURFACE = 'SURFACE',
     }
+    /**
+     * PLANNED on a dry run. KEPT: a part planned for deletion that was changed (or made again under the same name) after the plan was made, so it was left as it is; `error` says so.
+     */
     export enum status {
         PLANNED = 'PLANNED',
         DONE = 'DONE',
+        KEPT = 'KEPT',
         FAILED = 'FAILED',
     }
 }

@@ -29,6 +29,7 @@ from functools import lru_cache
 
 import httpx
 import jwt
+from pydantic import SecretStr
 
 from app.core.config import settings
 from app.core.crypto.factory import get_secret_cipher
@@ -59,7 +60,9 @@ class GitHubAppUnavailable(Exception):
 
 @dataclass(frozen=True, slots=True)
 class InstallationToken:
-    token: str
+    #: Revealed where it is used: a repr, a log line or a traceback prints it
+    #: masked.
+    token: SecretStr
     expires_at: datetime
 
 
@@ -144,7 +147,8 @@ async def installation_token(
             return plaintext
 
     minted = await _mint(installation_id, client=client)
-    encrypted = get_secret_cipher().encrypt_str(minted.token)
+    minted_text = minted.token.get_secret_value()
+    encrypted = get_secret_cipher().encrypt_str(minted_text)
     if encrypted:
         remaining = int(
             (minted.expires_at - datetime.now(timezone.utc)).total_seconds()
@@ -152,7 +156,7 @@ async def installation_token(
         )
         if remaining > 0:
             await cache.set_raw(installation_id, encrypted, ttl_seconds=remaining)
-    return minted.token
+    return minted_text
 
 
 async def scoped_installation_token(
@@ -216,7 +220,7 @@ async def _mint(
     if not token:
         raise GitHubAppUnavailable("GitHub returned no installation token.")
     return InstallationToken(
-        token=str(token),
+        token=SecretStr(str(token)),
         expires_at=_parse_expiry(payload.get("expires_at")),
     )
 

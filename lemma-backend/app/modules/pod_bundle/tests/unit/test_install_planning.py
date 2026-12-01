@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from uuid import uuid4
 
 from app.modules.pod_bundle.domain.install_parts import (
     PartOrigin,
@@ -16,6 +17,7 @@ from app.modules.pod_bundle.domain.state import (
 )
 from app.modules.pod_bundle.infrastructure.install_planning import (
     EDITED_KEPT,
+    EDITED_SINCE_INSTALL,
     plan_upgrade,
 )
 from app.modules.pod_bundle.infrastructure.part_fingerprints import Fingerprint
@@ -27,17 +29,20 @@ V2 = content_hash({"v": 2})
 
 
 class FakeInstalls:
-    def __init__(self, parts, *, current, held=None):
+    def __init__(self, parts, *, current, held=None, ids=None):
         self._parts = parts
         self._current = current
         self._held = held or {}
+        self._ids = ids or {}
 
     async def recorded(self, bundle_key):
         return self._parts if bundle_key == "shop" else None
 
     async def current(self, kind, name):
         found = self._current.get((kind, name))
-        return Fingerprint(resource_id=None, content_hash=found) if found else None
+        if not found:
+            return None
+        return Fingerprint(resource_id=self._ids.get((kind, name)), content_hash=found)
 
     async def held_elsewhere(self, bundle_key, kind, name):
         return self._held.get((kind, name), [])
@@ -142,3 +147,49 @@ async def test_the_plan_rewrites_an_owned_function_with_its_grants(tmp_path):
     assert actions[(StepKind.FUNCTION_GRANTS, "score")] is StepAction.CREATE
     assert actions[(StepKind.FUNCTION, "old")] is StepAction.DELETE
     assert plan.not_updated == []
+
+
+async def test_an_owned_table_edited_since_install_is_marked_on_its_update():
+    """The bundle's new columns still land, but the record must not take the
+    user's own column in as the bundle's: the step says it was edited."""
+    steps = [
+        PlanStep(index=0, kind=StepKind.TABLE, name="orders", action=StepAction.UPDATE),
+        PlanStep(index=1, kind=StepKind.TABLE, name="items", action=StepAction.UPDATE),
+    ]
+    installs = FakeInstalls(
+        [_created(StepKind.TABLE, "orders"), _created(StepKind.TABLE, "items")],
+        current={(StepKind.TABLE, "orders"): V2, (StepKind.TABLE, "items"): V1},
+    )
+
+    await plan_upgrade("shop", steps, installs)
+
+    assert steps[0].detail.get(EDITED_SINCE_INSTALL) is True
+    assert EDITED_SINCE_INSTALL not in steps[1].detail
+
+
+async def test_a_delete_step_carries_what_the_install_recorded():
+    part_id = uuid4()
+    installs = FakeInstalls(
+        [RecordedPart(StepKind.FUNCTION, "gone", PartOrigin.CREATED, V1, part_id)],
+        current={(StepKind.FUNCTION, "gone"): V1},
+        ids={(StepKind.FUNCTION, "gone"): part_id},
+    )
+
+    upgrade = await plan_upgrade("shop", [], installs)
+
+    [step] = upgrade.removals
+    assert step.detail["content_hash"] == V1
+    assert step.detail["resource_id"] == str(part_id)
+
+
+async def test_a_dropped_part_made_again_under_its_name_is_released_not_deleted():
+    installs = FakeInstalls(
+        [RecordedPart(StepKind.FUNCTION, "gone", PartOrigin.CREATED, V1, uuid4())],
+        current={(StepKind.FUNCTION, "gone"): V1},
+        ids={(StepKind.FUNCTION, "gone"): uuid4()},
+    )
+
+    upgrade = await plan_upgrade("shop", [], installs)
+
+    assert upgrade.removals == []
+    assert upgrade.released == ["FUNCTION:gone"]

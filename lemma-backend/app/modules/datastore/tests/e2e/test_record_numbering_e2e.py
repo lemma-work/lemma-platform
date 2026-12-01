@@ -188,3 +188,211 @@ async def test_a_scope_column_must_exist(pod_api: DatastoreApi):
         },
         expected_status=status.HTTP_400_BAD_REQUEST,
     )
+
+
+async def _invoices(pod_api: DatastoreApi) -> None:
+    await pod_api.create_table(
+        {
+            "name": "scoped_invoices",
+            "enable_rls": False,
+            "columns": [
+                {"name": "customer", "type": "TEXT"},
+                {"name": "number", "type": "TEXT", "sequence": {"prefix": "INV-"}},
+                {
+                    "name": "line",
+                    "type": "INTEGER",
+                    "sequence": {"scope_column": "customer"},
+                },
+            ],
+        }
+    )
+
+
+async def test_a_number_written_by_hand_that_is_taken_is_refused(
+    pod_api: DatastoreApi,
+):
+    await _invoices(pod_api)
+    first = await pod_api.create_record("scoped_invoices", {"customer": "acme"})
+    assert (first["number"], first["line"]) == ("INV-1", 1)
+
+    refused = await pod_api.request(
+        "POST",
+        f"/pods/{pod_api.pod_id}/datastore/tables/scoped_invoices/records",
+        json={"data": {"customer": "globex", "number": "INV-1"}},
+    )
+    assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.text
+    assert "sequence_duplicate" in refused.text
+    # Per scope: line 1 is acme's, so globex may have its own line 1 ...
+    globex = await pod_api.create_record(
+        "scoped_invoices", {"customer": "globex", "line": 1}
+    )
+    assert globex["line"] == 1
+    # ... but acme may not have a second.
+    await pod_api.create_record(
+        "scoped_invoices",
+        {"customer": "acme", "line": 1},
+        expected_status=status.HTTP_400_BAD_REQUEST,
+    )
+
+    # Two rows of one import asking for the same number: nothing is written.
+    response = await pod_api.request(
+        "POST",
+        f"/pods/{pod_api.pod_id}/datastore/tables/scoped_invoices/records/bulk/create",
+        json={
+            "records": [
+                {"customer": "initech", "number": "INV-50"},
+                {"customer": "initech", "number": "INV-50"},
+            ]
+        },
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.text
+    assert "sequence_duplicate" in response.text
+    assert len(await _rows(pod_api, "scoped_invoices")) == 2
+
+
+async def test_no_scope_and_an_empty_scope_are_counted_apart(pod_api: DatastoreApi):
+    await _invoices(pod_api)
+    none_1 = await pod_api.create_record("scoped_invoices", {})
+    empty_1 = await pod_api.create_record("scoped_invoices", {"customer": ""})
+    none_2 = await pod_api.create_record("scoped_invoices", {"customer": None})
+
+    assert (none_1["line"], none_2["line"]) == (1, 2)
+    assert empty_1["line"] == 1
+    # Rows with no scope are one scope to the unique index too.
+    await pod_api.create_record(
+        "scoped_invoices",
+        {"line": 2},
+        expected_status=status.HTTP_400_BAD_REQUEST,
+    )
+
+
+async def test_the_scope_column_cannot_be_removed_from_under_a_count(
+    pod_api: DatastoreApi,
+):
+    await _invoices(pod_api)
+    await pod_api.create_record("scoped_invoices", {"customer": "acme"})
+
+    await pod_api.remove_column(
+        "scoped_invoices",
+        "customer",
+        expected_status=status.HTTP_400_BAD_REQUEST,
+    )
+    columns = [
+        c["name"] for c in (await pod_api.get_table("scoped_invoices"))["columns"]
+    ]
+    assert "customer" in columns
+
+    await pod_api.remove_column("scoped_invoices", "line")
+    await pod_api.remove_column("scoped_invoices", "customer")
+
+
+async def test_an_added_numbered_column_is_unique_too(pod_api: DatastoreApi):
+    await pod_api.create_table(
+        {
+            "name": "late_numbers",
+            "enable_rls": False,
+            "columns": [{"name": "title", "type": "TEXT"}],
+        }
+    )
+    # Rows from before the column have no number, and are not duplicates.
+    await pod_api.bulk_create("late_numbers", [{"title": "a"}, {"title": "b"}])
+    await pod_api.add_column(
+        "late_numbers", {"name": "ref", "type": "INTEGER", "sequence": {}}
+    )
+
+    await pod_api.create_record("late_numbers", {"title": "c", "ref": 4})
+    await pod_api.create_record(
+        "late_numbers",
+        {"title": "d", "ref": 4},
+        expected_status=status.HTTP_400_BAD_REQUEST,
+    )
+
+
+async def test_a_failed_import_leaves_a_gap_rather_than_holding_the_counter(
+    pod_api: DatastoreApi,
+):
+    """A bulk write takes its block of numbers in a transaction of its own."""
+    await _invoices(pod_api)
+    await pod_api.create_record("scoped_invoices", {"customer": "acme"})
+    await pod_api.create_record("scoped_invoices", {"customer": "acme", "line": 9})
+
+    response = await pod_api.request(
+        "POST",
+        f"/pods/{pod_api.pod_id}/datastore/tables/scoped_invoices/records/bulk/create",
+        # The second row repeats acme's line 9, so the import fails.
+        json={"records": [{"customer": "acme"}, {"customer": "acme", "line": 9}]},
+    )
+    assert response.status_code == status.HTTP_400_BAD_REQUEST, response.text
+
+    after = await pod_api.create_record("scoped_invoices", {"customer": "acme"})
+    assert after["number"] == "INV-5"
+    assert after["line"] == 11
+
+
+async def test_moving_a_serial_forward_waits_for_inserts_in_flight(
+    pod_api: DatastoreApi,
+):
+    """A ``nextval`` racing the move can never be stepped back over.
+
+    An insert that has taken a value from the sequence but not committed holds
+    the table; the move waits for it, then sets the sequence only forward.
+    """
+    from uuid import UUID
+
+    from sqlalchemy import text
+
+    from app.modules.datastore.domain.datastore_entities import ColumnSchema
+    from app.modules.datastore.infrastructure.pod_schema_migrations import (
+        schema_name_for_pod,
+    )
+    from app.modules.datastore.infrastructure.record_sequences import (
+        advance_serials,
+    )
+    from app.modules.datastore.infrastructure.session import get_datastore_engine
+    from app.modules.datastore.services.table_context import TableContext
+
+    table = await pod_api.create_table(
+        {
+            "name": "racing_serials",
+            "enable_rls": False,
+            "primary_key_column": "id",
+            "columns": [
+                {"name": "id", "type": "SERIAL", "auto": True},
+                {"name": "label", "type": "TEXT"},
+            ],
+        }
+    )
+    schema = schema_name_for_pod(UUID(pod_api.pod_id))
+    ctx = TableContext(
+        pod_id=UUID(pod_api.pod_id),
+        table_id=UUID(table["id"]),
+        table_name="racing_serials",
+        schema_name=schema,
+        columns=[ColumnSchema.model_validate(c) for c in table["columns"]],
+        primary_key_column="id",
+        enable_rls=False,
+    )
+    relation = f'"{schema}"."racing_serials"'
+    engine = get_datastore_engine()
+
+    async with engine.connect() as writer:
+        transaction = await writer.begin()
+        for _ in range(30):
+            await writer.execute(
+                text(f"INSERT INTO {relation} (label) VALUES ('in flight')")
+            )
+        # 30 taken and not committed; a row written by hand as 50 must move
+        # the sequence to 50 -- but not by reading 0 and racing those 30.
+        move = asyncio.create_task(advance_serials(engine, ctx, [{"id": 50}]))
+        await asyncio.sleep(0.5)
+        assert not move.done(), "moved the sequence under an uncommitted nextval"
+        await transaction.commit()
+    await asyncio.wait_for(move, timeout=10)
+
+    fresh = await pod_api.create_record("racing_serials", {"label": "next"})
+    assert fresh["id"] == 51
+
+    # A value behind the sequence never moves it back.
+    await pod_api.create_record("racing_serials", {"id": 45, "label": "by hand"})
+    fresh = await pod_api.create_record("racing_serials", {"label": "after"})
+    assert fresh["id"] == 52

@@ -27,8 +27,9 @@ class InstalledPartResponse:
             already in the pod and the bundle left it as it was.
         content_hash (None | str | Unset): The part's fingerprint when it was recorded. A part whose fingerprint has
             changed since was edited, and an upgrade or uninstall keeps it.
-        edited (bool | None | Unset): Whether the part's fingerprint now differs from the recorded one: somebody changed
-            it since. An upgrade keeps an edited part as it is rather than rewriting it. Null when the pod no longer has it.
+        edited (bool | None | Unset): Whether the part's fingerprint now differs from the recorded one (somebody changed
+            it since), or the part of that name is another one, made again after the install. An upgrade keeps an edited
+            part as it is rather than rewriting it. Null when the pod no longer has it.
         present (bool | None | Unset): Whether the pod still has the part. Null in a parts listing that did not check.
         resource_id (None | Unset | UUID):
     """

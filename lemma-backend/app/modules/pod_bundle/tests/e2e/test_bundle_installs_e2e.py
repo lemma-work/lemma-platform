@@ -316,3 +316,90 @@ async def test_a_grant_on_a_function_nobody_has_refuses_the_apply(
     assert res.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, res.text
     assert res.json()["code"] == "POD_BUNDLE_GRANT_TARGET_MISSING"
     assert (await client.get(f"/pods/{pod_id}/agents/caller")).status_code == 404
+
+
+async def _make_ledger(client, pod_id: str) -> None:
+    made = await client.post(
+        f"/pods/{pod_id}/datastore/tables",
+        json={
+            "name": "ledger",
+            "primary_key_column": "id",
+            "columns": [{"name": "id", "type": "UUID", "required": True, "auto": True}],
+        },
+    )
+    assert made.status_code == status.HTTP_201_CREATED, made.text
+
+
+async def test_the_pods_own_part_stays_adopted_and_a_remade_one_is_not_the_bundles(
+    authenticated_client, test_pod
+):
+    """``created`` never turns a recorded ``adopted`` part into the bundle's;
+    a table deleted and made again under the same name -- same columns and
+    all -- reads as another part, and an uninstall keeps it."""
+    client = authenticated_client
+    pod_id = test_pod["id"]
+    await _make_ledger(client, pod_id)
+    url = f"/pods/{pod_id}/bundle/installed/books/parts"
+
+    adopted = await client.put(
+        url, json={"parts": [{"kind": "TABLE", "name": "ledger", "origin": "adopted"}]}
+    )
+    assert adopted.status_code == status.HTTP_200_OK, adopted.text
+    flipped = await client.put(
+        url, json={"parts": [{"kind": "TABLE", "name": "ledger", "origin": "created"}]}
+    )
+    assert flipped.json()["parts"][0]["origin"] == "adopted"
+
+    # Recorded as the bundle's under another key, then remade by hand.
+    other = f"/pods/{pod_id}/bundle/installed/journal/parts"
+    first = await client.put(
+        other,
+        json={"parts": [{"kind": "TABLE", "name": "ledger", "origin": "created"}]},
+    )
+    assert first.json()["parts"][0]["origin"] == "created"
+    await client.put(url, json={"forget": [{"kind": "TABLE", "name": "ledger"}]})
+    dropped = await client.delete(f"/pods/{pod_id}/datastore/tables/ledger")
+    assert dropped.status_code < 300, dropped.text
+    await _make_ledger(client, pod_id)
+
+    read = (await client.get(f"/pods/{pod_id}/bundle/installed/journal")).json()
+    assert read["parts"][0]["edited"] is True
+    plan = await client.post(
+        f"/pods/{pod_id}/bundle/installed/journal/uninstall",
+        json={"dry_run": True, "drop_data": True},
+    )
+    [step] = plan.json()["steps"]
+    assert step["action"] == "KEEP" and "made again" in step["reason"]
+
+
+async def test_an_upgrade_keeps_a_users_column_on_the_bundles_table_an_edit(
+    authenticated_client, test_pod, worker, tmp_path
+):
+    """The bundle's new ENUM option still lands on a table somebody added a
+    column to, but the record keeps the fingerprint the bundle installed: the
+    table stays edited, and a later uninstall --drop-data keeps it."""
+    client = authenticated_client
+    pod_id = test_pod["id"]
+    v1 = _bundle(tmp_path, stages=["new"], agents={}, notes=False)
+    import_id, _planned = await _plan(client, pod_id, v1)
+    await _apply(client, pod_id, import_id)
+    column = await client.post(
+        f"/pods/{pod_id}/datastore/tables/orders/columns",
+        json={"column": {"name": "memo", "type": "TEXT"}},
+    )
+    assert column.status_code < 300, column.text
+
+    v2 = _bundle(tmp_path, stages=["new", "won"], agents={}, notes=False)
+    import_id, planned = await _plan(client, pod_id, v2)
+    assert _steps(planned["plan"])[("TABLE", "orders")] == "UPDATE"
+    await _apply(client, pod_id, import_id)
+
+    read = (await client.get(f"/pods/{pod_id}/bundle/installed/shop")).json()
+    [orders] = [p for p in read["parts"] if p["name"] == "orders"]
+    assert orders["origin"] == "created" and orders["edited"] is True
+    done = await client.post(
+        f"/pods/{pod_id}/bundle/installed/shop/uninstall", json={"drop_data": True}
+    )
+    assert done.status_code == status.HTTP_200_OK, done.text
+    kept = await client.get(f"/pods/{pod_id}/datastore/tables/orders")
+    assert kept.status_code == status.HTTP_200_OK

@@ -70,9 +70,10 @@ class FunctionContext(BaseModel):
     #: The contact the run serves, when a contact's conversation called it.
     contact_id: UUID | None = None
     config: Any = None
-    #: When the run is stopped. A few seconds before it, the run is cancelled
-    #: (``CancelledError`` in async code, ``TimeoutError`` in sync code) so it
-    #: can still report what it logged. ``None`` on a runtime too old to say.
+    #: When the run is stopped: cancelled (``CancelledError`` in async code,
+    #: ``TimeoutError`` raised where it stands otherwise) so it can still report
+    #: what it logged. Finish, or save progress, before it. A run that keeps
+    #: going is killed a few seconds later. ``None`` on a runtime too old to say.
     deadline: datetime | None = None
     model_config = ConfigDict(arbitrary_types_allowed=True)
     _pod: Any = PrivateAttr(default=None)

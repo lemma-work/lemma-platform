@@ -10978,20 +10978,14 @@ var LemmaClient = (() => {
         return {};
       };
     }
-    /**
-     * Run one generated operation with auth, retries and a timeout. `timeoutMs`
-     * overrides the client's own for this call: a synchronous function run may
-     * rightly take longer than any ordinary request.
-     */
-    async request(operation, options = {}) {
-      var _a, _b;
-      const timeoutMs = (_a = options.timeoutMs) != null ? _a : this.timeoutMs;
+    async request(operation) {
+      var _a;
       await this.auth.ready();
       this.configure();
       let renewed = false;
       for (let attempt = 0; ; attempt++) {
         try {
-          return await this.runWithTimeout(operation, timeoutMs);
+          return await this.runWithTimeout(operation);
         } catch (error) {
           if (error instanceof ApiError2) {
             if (isSessionRejection(error.status, extractCode(error.body))) {
@@ -11004,7 +10998,7 @@ var LemmaClient = (() => {
             }
             const retryDelay = retryDelayForStatus(
               error.status,
-              (_b = error.request) == null ? void 0 : _b.method,
+              (_a = error.request) == null ? void 0 : _a.method,
               attempt,
               this.maxRetries,
               null
@@ -11032,9 +11026,9 @@ var LemmaClient = (() => {
      * NetworkError, matching HttpClient.fetchWithTimeout. Non-cancelable or
      * disabled-timeout cases fall through untouched.
      */
-    async runWithTimeout(operation, timeoutMs) {
+    async runWithTimeout(operation) {
       const op = operation();
-      if (timeoutMs <= 0 || !(op instanceof CancelablePromise)) {
+      if (this.timeoutMs <= 0 || !(op instanceof CancelablePromise)) {
         return op;
       }
       let timer;
@@ -11044,8 +11038,8 @@ var LemmaClient = (() => {
           new Promise((_, reject) => {
             timer = setTimeout(() => {
               op.cancel();
-              reject(new NetworkError(`Request timed out after ${timeoutMs}ms`));
-            }, timeoutMs);
+              reject(new NetworkError(`Request timed out after ${this.timeoutMs}ms`));
+            }, this.timeoutMs);
           })
         ]);
       } finally {
@@ -13809,7 +13803,6 @@ var LemmaClient = (() => {
   };
 
   // src/namespaces/functions.ts
-  var FUNCTION_SYNC_RUN_TIMEOUT_MS = (120 + 120 + 15) * 1e3;
   var FUNCTION_RUN_MAX_POLL_MS = 5e3;
   var FAILED_STATUSES = /* @__PURE__ */ new Set(["FAILED", "CANCELLED"]);
   var FunctionsNamespace = class {
@@ -13857,17 +13850,26 @@ var LemmaClient = (() => {
         promote: (name, revisionRef) => this.client.request(() => FunctionsService.functionRevisionPromote(this.podId(), name, revisionRef))
       });
       __publicField(this, "runs", {
-        /** Run and wait for the result in one request. An API function's run comes
-         *  back finished; a JOB's comes back queued. The request may stay open as
-         *  long as the run can take (`timeoutMs`, default
-         *  {@link FUNCTION_SYNC_RUN_TIMEOUT_MS}). */
-        create: (name, options = {}) => {
-          var _a;
-          return this.execute(name, options, true, (_a = options.timeoutMs) != null ? _a : FUNCTION_SYNC_RUN_TIMEOUT_MS);
+        /**
+         * Run a function and wait for its finished run. The run is queued and read
+         * back rather than held open in one request, which a proxy in front of the
+         * API cuts while the run goes on. Waits for every run, a JOB's included,
+         * up to `timeoutMs` (default: no limit). Throws `FunctionRunFailedError`
+         * -- carrying the run, its error and its logs -- when it finished FAILED or
+         * CANCELLED.
+         */
+        create: async (name, options = {}) => {
+          const started = await this.queue(name, options);
+          const status = normalizeRunStatus(started.status);
+          if (isTerminalFunctionStatus(status)) {
+            if (status && FAILED_STATUSES.has(status)) throw new FunctionRunFailedError(started);
+            return started;
+          }
+          return this.runs.wait(name, started.id, { timeoutMs: options.timeoutMs, signal: options.signal });
         },
         /** Queue a run and return at once, still pending -- for a run that may
          *  outlast the caller's connection. Follow it with `runs.wait`. */
-        start: (name, options = {}) => this.execute(name, options, false, options.timeoutMs),
+        start: (name, options = {}) => this.queue(name, options),
         /**
          * Read a run back until it finishes, and return it. Throws
          * `FunctionRunFailedError` when it finished FAILED or CANCELLED, and an
@@ -13875,17 +13877,19 @@ var LemmaClient = (() => {
          * first (the run goes on).
          */
         wait: async (name, runId, options = {}) => {
-          var _a, _b;
+          var _a, _b, _c, _d;
           const startedAt = Date.now();
           for (let attempt = 0; ; attempt++) {
+            (_a = options.signal) == null ? void 0 : _a.throwIfAborted();
             const run = await this.runs.get(name, runId);
-            (_a = options.onRun) == null ? void 0 : _a.call(options, run);
+            (_b = options.signal) == null ? void 0 : _b.throwIfAborted();
+            (_c = options.onRun) == null ? void 0 : _c.call(options, run);
             const status = normalizeRunStatus(run.status);
             if (isTerminalFunctionStatus(status)) {
               if (status && FAILED_STATUSES.has(status)) throw new FunctionRunFailedError(run);
               return run;
             }
-            let delay = functionRunPollDelay(attempt, (_b = options.maxPollIntervalMs) != null ? _b : FUNCTION_RUN_MAX_POLL_MS);
+            let delay = functionRunPollDelay(attempt, (_d = options.maxPollIntervalMs) != null ? _d : FUNCTION_RUN_MAX_POLL_MS);
             if (options.timeoutMs !== void 0) {
               const remaining = options.timeoutMs - (Date.now() - startedAt);
               if (remaining <= 0) {
@@ -13931,27 +13935,34 @@ var LemmaClient = (() => {
         () => FunctionsService.functionContactsUpdate(this.podId(), name, { contacts_invoke: enabled })
       );
     }
-    /** Run a function — convenience alias for `functions.runs.create`, matching the
-     *  Python SDK's `functions.run(name, input)` and the unified `.run` verb. */
+    /** Run a function and wait for its finished run — alias for
+     *  `functions.runs.create`, matching the Python SDK's `functions.run`. */
     run(name, options = {}) {
       return this.runs.create(name, options);
     }
-    execute(name, options, wait, timeoutMs) {
-      return this.client.request(() => {
-        const payload = {
-          input_data: options.input,
-          // Runs a specific built revision instead of the live one. Requires
-          // function.update -- running a superseded build is an authoring
-          // action, not an execution one.
-          revision: options.revision,
-          // Sent only when it changes something, so an older server that does
-          // not know the field still accepts the body.
-          ...wait ? {} : { wait: false }
-        };
-        return FunctionsService.functionRun(this.podId(), name, payload);
-      }, timeoutMs === void 0 ? {} : { timeoutMs });
+    /** Queue a run (`wait: false`) and return it as the server answered. */
+    async queue(name, options) {
+      const payload = {
+        input_data: options.input,
+        // Runs a specific built revision instead of the live one. Requires
+        // function.update -- running a superseded build is an authoring
+        // action, not an execution one.
+        revision: options.revision
+      };
+      try {
+        return await this.client.request(
+          () => FunctionsService.functionRun(this.podId(), name, { ...payload, wait: false })
+        );
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.statusCode !== 422 || !mentionsWait(error)) throw error;
+        return this.client.request(() => FunctionsService.functionRun(this.podId(), name, payload));
+      }
     }
   };
+  function mentionsWait(error) {
+    var _a;
+    return `${error.message} ${JSON.stringify((_a = error.details) != null ? _a : null)}`.includes("wait");
+  }
 
   // src/openapi_client/services/IconsService.ts
   var IconsService = class {

@@ -23,6 +23,7 @@ from app.modules.workspace.providers.base import (
     ProviderCreateSpec,
     ProviderFailed,
     ProviderGone,
+    ProviderInstance,
     ProviderRejected,
 )
 from app.modules.workspace.providers.e2b import (
@@ -73,6 +74,10 @@ def world() -> FakeE2B:
 
 @pytest.fixture
 def provider(world: FakeE2B, monkeypatch) -> E2BSandboxProvider:
+    return _provider(world, monkeypatch)
+
+
+def _provider(world: FakeE2B, monkeypatch, **seams) -> E2BSandboxProvider:
     instance = E2BSandboxProvider(
         E2BProviderConfig(
             api_key="test-key",
@@ -83,7 +88,8 @@ def provider(world: FakeE2B, monkeypatch) -> E2BSandboxProvider:
             # value, so the pair has to be named together or the assertions
             # would be checking the fixture against itself.
             metadata_namespace=DEFAULT_METADATA_NAMESPACE,
-        )
+        ),
+        **seams,
     )
     # Reading a file no longer goes through the SDK: it is an HTTP GET to
     # envd, so that the byte range asked for is the byte range transferred.
@@ -1488,6 +1494,13 @@ async def test_a_command_exit_is_classified_by_type_not_by_its_stderr(
 # ---------------------------------------------------------------------------
 
 _DF_HEADER = "Filesystem 1024-blocks Used Available Capacity Mounted on\n"
+_RUNS_PROBE = "find /tmp -maxdepth 1 -name 'lemma-run-*'"
+
+
+def _soon():
+    from datetime import datetime, timedelta, timezone
+
+    return datetime.now(timezone.utc) + timedelta(seconds=30)
 
 
 def _paused_function(world: FakeE2B, spec: ProviderCreateSpec, sandbox_id) -> None:
@@ -1514,12 +1527,92 @@ async def test_a_function_sandbox_with_a_full_disk_is_replaced(
     spec = _spec(sandbox_id, kind=SandboxKind.FUNCTION)
     _paused_function(world, spec, sandbox_id)
     world.command_stdout["df -P /tmp"] = _DF_HEADER + "/dev/root 1000 950 50 95% /\n"
+    world.command_stdout[_RUNS_PROBE] = ""
 
     instance = await provider.create(spec)
 
     assert "df -P /tmp" in world.commands
     assert world.killed == ["fn-sandbox"]
     assert instance.storage_adopted is False
+
+
+async def test_a_full_function_sandbox_with_a_run_in_progress_is_kept(
+    provider: E2BSandboxProvider, world: FakeE2B
+) -> None:
+    """Replacing it would kill the run; it is replaced once it is idle."""
+    sandbox_id = uuid4()
+    spec = _spec(sandbox_id, kind=SandboxKind.FUNCTION)
+    _paused_function(world, spec, sandbox_id)
+    world.command_stdout["df -P /tmp"] = _DF_HEADER + "/dev/root 1000 950 50 95% /\n"
+    run = uuid4()
+    world.command_stdout[_RUNS_PROBE] = (
+        f"/tmp/lemma-run-{run}-k2j3h4\n"
+        f"/tmp/lemma-run-log-{run}.stdout\n"
+        f"/tmp/lemma-run-log-{run}.stderr\n"
+    )
+
+    instance = await provider.create(spec)
+
+    assert world.killed == []
+    assert instance.provider_id == "fn-sandbox"
+
+
+async def test_a_resumed_or_reused_function_sandbox_is_checked_too(
+    world: FakeE2B, monkeypatch
+) -> None:
+    """The check `create` makes, for sandboxes that never reach `create`;
+    at most once an interval per sandbox."""
+    due = [True, False]
+
+    async def _due(_sandbox_id):
+        return due.pop(0)
+
+    provider = _provider(world, monkeypatch, disk_check_due=_due)
+    sandbox_id = uuid4()
+    spec = _spec(sandbox_id, kind=SandboxKind.FUNCTION)
+    _paused_function(world, spec, sandbox_id)
+    world.command_stdout["df -P /tmp"] = _DF_HEADER + "/dev/root 1000 950 50 95% /\n"
+    world.command_stdout[_RUNS_PROBE] = ""
+    existing = ProviderInstance(provider_id="fn-sandbox", name=spec.name)
+
+    first = await provider.needs_replacement(
+        existing, sandbox_id=sandbox_id, kind=SandboxKind.FUNCTION, deadline_at=_soon()
+    )
+    probes = world.commands.count("df -P /tmp")
+    second = await provider.needs_replacement(
+        existing, sandbox_id=sandbox_id, kind=SandboxKind.FUNCTION, deadline_at=_soon()
+    )
+
+    assert first is True
+    assert second is False
+    assert world.commands.count("df -P /tmp") == probes == 1
+    # It only answers; provisioning replaces it.
+    assert world.killed == []
+
+
+async def test_a_workspace_is_never_checked_on_reuse(
+    provider: E2BSandboxProvider, world: FakeE2B
+) -> None:
+    existing = ProviderInstance(provider_id="ws", name="ws")
+
+    replace = await provider.needs_replacement(
+        existing, sandbox_id=uuid4(), kind=SandboxKind.WORKSPACE, deadline_at=_soon()
+    )
+
+    assert replace is False
+    assert world.commands == []
+
+
+def test_runs_in_progress_are_counted_once_each() -> None:
+    from app.modules.workspace.providers.e2b_disk import runs_in_progress
+
+    a, b = uuid4(), uuid4()
+    listing = (
+        f"/tmp/lemma-run-{a}-x1\n/tmp/lemma-run-log-{a}.stdout\n"
+        f"/tmp/lemma-run-log-{b}.stderr\nran: something else\n"
+    )
+    assert runs_in_progress(listing) == 2
+    assert runs_in_progress("") == 0
 
 
 async def test_a_function_sandbox_with_room_is_resumed(

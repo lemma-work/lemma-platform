@@ -6,6 +6,7 @@ of these is a property of the protocol between the server and that process.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
@@ -15,8 +16,9 @@ from uuid import UUID, uuid4
 import pytest
 
 from sandbox_runtime.function import runner
-from sandbox_runtime.function.run_scratch import RUN_SCRATCH_PREFIX
+from sandbox_runtime.function.run_scratch import RUN_SCRATCH_PREFIX, run_scratch_root
 from sandbox_runtime.function.runtime_models import (
+    MAX_LOG_BYTES,
     MAX_OUTPUT_BYTES,
     FunctionArtifactManifest,
     RuntimeIdentity,
@@ -51,6 +53,19 @@ def _sync(ctx, data):
     time.sleep(60)
     return Output()
 
+def _stubborn(ctx, data):
+    print("started stubborn", flush=True)
+    while True:
+        try:
+            time.sleep(60)
+        except TimeoutError:
+            print("ignored the deadline", flush=True)
+
+async def _async_blocking(ctx, data):
+    print("started blocking", flush=True)
+    time.sleep(60)
+    return Output()
+
 async def _async(ctx, data):
     print("started async", flush=True)
     try:
@@ -71,6 +86,14 @@ def execute(ctx, data):
         return _sync(ctx, data)
     if data.mode == "async_hang":
         return _async(ctx, data)
+    if data.mode == "stubborn":
+        return _stubborn(ctx, data)
+    if data.mode == "both_logs":
+        sys.stdout.write("o" * data.size)
+        sys.stderr.write("e" * data.size)
+        return Output(text="ok")
+    if data.mode == "async_blocking":
+        return _async_blocking(ctx, data)
     if data.mode == "deadline":
         return Output(
             deadline=ctx.deadline.isoformat() if ctx.deadline else None,
@@ -183,8 +206,46 @@ def test_logs_are_cut_before_a_line_outgrows_the_reader() -> None:
     noisy = "\x01" * (4 * 1024 * 1024)
     line = _frame(WorkerResponse(ok=True, output_data={}, stdout=noisy, stderr=noisy))
 
-    assert len(line) < WORKER_FRAME_LIMIT_BYTES
+    assert len(line) <= WORKER_FRAME_LIMIT_BYTES
     assert WorkerResponse.model_validate_json(line).output_truncated
+
+
+@pytest.mark.asyncio
+async def test_stdout_and_stderr_share_one_log_budget(tmp_path: Path) -> None:
+    """The backend keeps MAX_LOG_BYTES of the two together; carrying more only
+    made every frame bigger."""
+    size = 3 * 1024 * 1024
+    response = await _run(tmp_path, {"mode": "both_logs", "size": size})
+
+    assert response.ok, response.error
+    assert response.stdout == "o" * size
+    assert len(response.stdout) + len(response.stderr) == MAX_LOG_BYTES
+    assert response.output_truncated
+
+
+@pytest.mark.asyncio
+async def test_a_large_frame_waits_for_a_slot_and_a_small_one_does_not() -> None:
+    from sandbox_runtime.function.worker_pool import LARGE_FRAME_BYTES, read_frame
+
+    def _reader(size: int) -> asyncio.StreamReader:
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"%d\n" % size + b"x" * size)
+        reader.feed_eof()
+        return reader
+
+    slots = asyncio.Semaphore(1)
+    await slots.acquire()
+
+    small = await read_frame(_reader(10), len, large_frames=slots)
+    large = asyncio.ensure_future(
+        read_frame(_reader(LARGE_FRAME_BYTES), len, large_frames=slots)
+    )
+    await asyncio.sleep(0.05)
+    assert small == 10
+    assert not large.done()
+
+    slots.release()
+    assert await large == LARGE_FRAME_BYTES
 
 
 # -- #11: the deadline reaches the code, and a run is cancelled before the kill
@@ -202,7 +263,9 @@ async def test_the_function_is_told_its_deadline(tmp_path: Path) -> None:
         datetime.fromisoformat(str(output["deadline"]))
     )
     remaining = float(str(output["remaining"]))
-    assert 20 < remaining <= 30
+    # Told the soft deadline it is cancelled at, a few seconds before the
+    # 30 s hard one, not the hard one.
+    assert 20 < remaining < 28
 
 
 @pytest.mark.asyncio
@@ -232,6 +295,46 @@ async def test_sync_code_is_interrupted_before_the_deadline_with_its_logs(
     assert response.error is not None
     assert response.error.name == "TimeoutError"
     assert "started sync" in response.stdout
+
+
+@pytest.mark.asyncio
+async def test_async_code_that_blocks_the_loop_is_still_stopped_with_its_logs(
+    tmp_path: Path,
+) -> None:
+    """A coroutine in ``time.sleep`` never sees the loop's cancel; it is
+    interrupted where it stands instead, before the hard deadline."""
+    started = time.monotonic()
+    response = await _run(tmp_path, {"mode": "async_blocking"}, seconds=4)
+
+    assert time.monotonic() - started < 4
+    assert not response.ok
+    assert response.error is not None
+    assert response.error.name == "TimeoutError"
+    assert "started blocking" in response.stdout
+
+
+@pytest.mark.asyncio
+async def test_code_that_swallows_the_deadline_is_killed_with_its_logs(
+    tmp_path: Path,
+) -> None:
+    """Interrupted again and again, then killed at the hard deadline -- and
+    what it printed is still the run's log, though the worker died with it."""
+    run_id = uuid4()
+    started = time.monotonic()
+    # Long enough that the soft cancel's lead (a tenth of it) fits re-alarms.
+    response = await _run(tmp_path, {"mode": "stubborn"}, seconds=10, run_id=run_id)
+
+    assert 9.5 < time.monotonic() - started < 14
+    assert not response.ok
+    assert response.error is not None
+    assert response.error.name == "TimeoutError"
+    assert "started stubborn" in response.stdout
+    # The alarm fires again after the first is swallowed.
+    assert response.stdout.count("ignored the deadline") >= 2
+    leftovers = [
+        path for path in run_scratch_root().iterdir() if str(run_id) in path.name
+    ]
+    assert leftovers == []
 
 
 # -- #16: a run's temporary files go with it -----------------------------------

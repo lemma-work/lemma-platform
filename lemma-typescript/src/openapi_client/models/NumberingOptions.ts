@@ -15,7 +15,7 @@ export type NumberingOptions = {
      */
     prefix?: string;
     /**
-     * Number each value of this other column separately (tickets per project). Rows with no value in it share one sequence.
+     * Number each value of this other column separately (tickets per project). Rows with no value in it share one sequence of their own. A TEXT, ENUM, FILE_PATH, INTEGER, BOOLEAN, UUID or USER column.
      */
     scope_column?: (string | null);
 };

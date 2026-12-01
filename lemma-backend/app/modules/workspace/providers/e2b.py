@@ -40,6 +40,7 @@ deadline. Errors here are classified and raised, not absorbed.
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 from uuid import UUID
 
@@ -54,7 +55,12 @@ from app.modules.workspace.providers.base import (
     ProviderStorageKind,
 )
 from app.modules.workspace.providers.e2b_connections import SandboxConnections
-from app.modules.workspace.providers.e2b_disk import function_disk_drift
+from app.modules.workspace.providers.e2b_listing import first_instance, listed_object
+from app.modules.workspace.providers.e2b_disk import (
+    disk_check_due,
+    function_disk_drift,
+    function_disk_full,
+)
 from app.modules.workspace.providers.e2b_common import (
     budget_until,
     close_browser,
@@ -66,7 +72,6 @@ from app.modules.workspace.providers.e2b_common import (
     generation_stamp,
     meta_template,
     sdk_errors,
-    superseded,
     wait_unlisted,
     every_page as _every_page,
 )
@@ -90,10 +95,16 @@ class E2BSandboxProvider(E2BOpsMixin):
     storage_kind = ProviderStorageKind.SANDBOX_NATIVE
 
     def __init__(
-        self, config: E2BProviderConfig, *, output: E2BOutputBuffer | None = None
+        self,
+        config: E2BProviderConfig,
+        *,
+        output: E2BOutputBuffer | None = None,
+        disk_check_due: Callable[[UUID], Awaitable[bool]] = disk_check_due,
     ) -> None:
         self._config = config
         self._output = output or E2BOutputBuffer()
+        #: The per-sandbox throttle on reading a reused function sandbox's disk.
+        self._disk_check_due = disk_check_due
         self._watchers: set[asyncio.Task[None]] = set()
         #: One live connection per sandbox. See `e2b_connections`.
         self._connections = SandboxConnections()
@@ -265,6 +276,28 @@ class E2BSandboxProvider(E2BOpsMixin):
             name=spec.name,
             running=True,
             storage_adopted=False,
+        )
+
+    async def needs_replacement(
+        self,
+        instance: ProviderInstance,
+        *,
+        sandbox_id: UUID,
+        kind: SandboxKind,
+        deadline_at: datetime,
+    ) -> bool:
+        """Whether a sandbox about to be resumed or reused should be replaced.
+
+        The full-disk check `create` makes, for the sandboxes that never reach
+        it. Throttled per sandbox: see `e2b_disk`. A yes is acted on by
+        provisioning, whose `create` reads the disk again and replaces it.
+        """
+        if kind is not SandboxKind.FUNCTION or not await self._disk_check_due(
+            sandbox_id
+        ):
+            return False
+        return await function_disk_full(
+            lambda: self._connect(instance.provider_id), sandbox_id
         )
 
     def _drift(
@@ -482,7 +515,6 @@ class E2BSandboxProvider(E2BOpsMixin):
         account and are not ours to reap.
         """
 
-        found: list[ProviderObject] = []
         # Every kind, because the docstring above says "every sandbox carrying
         # this platform's metadata" and this queried only workspaces -- so a
         # function sandbox the control plane had forgotten was invisible to the
@@ -503,33 +535,8 @@ class E2BSandboxProvider(E2BOpsMixin):
                     )
                 )
 
-        for info in pages:
-            metadata = info.metadata or {}
-            raw_id = metadata.get(meta_sandbox_id(self._config.metadata_namespace))
-            if not raw_id:
-                continue
-            try:
-                sandbox_id = UUID(raw_id)
-            except ValueError:
-                continue
-            epoch = None
-            raw_epoch = metadata.get(meta_epoch(self._config.metadata_namespace))
-            if raw_epoch:
-                try:
-                    epoch = int(raw_epoch)
-                except ValueError:
-                    epoch = None
-            found.append(
-                ProviderObject(
-                    provider_id=info.sandbox_id,
-                    name=info.sandbox_id,
-                    sandbox_id=sandbox_id,
-                    epoch=epoch,
-                    running=str(info.state).lower().endswith("running"),
-                    legacy=False,
-                )
-            )
-        return tuple(found)
+        found = (listed_object(info, namespace) for info in pages)
+        return tuple(item for item in found if item is not None)
 
     async def close(self) -> None:
         return None
@@ -555,28 +562,9 @@ class E2BSandboxProvider(E2BOpsMixin):
             matches = await _every_page(
                 self._sdk.list(query=self._query(metadata=metadata), **self._api())
             )
-
-        # Prefer a running sandbox when several match, so a duplicate left by
-        # an earlier failure does not shadow the one actually serving.
-        ordered = sorted(
-            matches,
-            key=lambda info: str(info.state).lower().endswith("running"),
-            reverse=True,
+        return first_instance(
+            matches, self._config.metadata_namespace, generation=generation
         )
-        namespace = self._config.metadata_namespace
-        for info in ordered:
-            metadata = getattr(info, "metadata", None) or {}
-            if superseded(metadata, namespace, generation):
-                continue
-            return ProviderInstance(
-                provider_id=info.sandbox_id,
-                name=info.sandbox_id,
-                volume_name=None,
-                running=str(info.state).lower().endswith("running"),
-                profile_digest=metadata.get(meta_profile_digest(namespace)),
-                template=metadata.get(meta_template(namespace)),
-            )
-        return None
 
     async def _connect(self, provider_id: str):
         """Reach a sandbox, resuming it if it is paused.

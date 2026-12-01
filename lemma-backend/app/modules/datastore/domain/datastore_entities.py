@@ -448,7 +448,10 @@ class DatastoreTableEntity(AggregateRoot):
                 f"Column '{column_name}' not found in table metadata"
             )
 
-        self.columns = [c for c in self.columns if c.name != column_name]
+        numbering.check_scope_removal(self.columns, column_name)
+        remaining = [c for c in self.columns if c.name != column_name]
+        numbering.check_numbered_scopes(remaining)
+        self.columns = remaining
         self.mark_column_removed(column_name, actor_id)
 
     def update_column(self, column: ColumnSchema, *, actor_id: UUID) -> None:

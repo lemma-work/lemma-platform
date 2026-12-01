@@ -6,8 +6,11 @@ its parts): ``created`` when the import made the part or wrote its content,
 it keeps the part's fingerprint (:func:`content_hash`) at that moment.
 
 That record is what makes removal safe. A part is removed only when this
-bundle made it, nobody has changed it since (its fingerprint still matches),
-and no other installed bundle records it too. Anything else is kept, and the
+bundle made it, it is still the very part recorded (same id: one deleted and
+made again under the same name is somebody else's), nobody has changed it
+since (its fingerprint still matches), and no other installed bundle records
+it too. The callers check the id and fingerprint once more right before they
+remove (:func:`still_as_recorded`), so a part edited after the plan is kept. Anything else is kept, and the
 plan says why. A table holds rows people wrote, so removing one drops it only
 when the person asks for its data to go too; otherwise it is detached: kept,
 and no longer the bundle's.
@@ -114,6 +117,9 @@ class PlannedRemoval:
     name: str
     action: RemovalAction
     reason: str
+    #: What the install recorded: checked again right before a DELETE runs.
+    content_hash: str | None = None
+    resource_id: UUID | None = None
 
 
 class UpgradeDisposition(str, Enum):
@@ -157,11 +163,37 @@ def unchanged(part: RecordedPart, current_hash: str | None) -> bool:
     return part.content_hash is not None and part.content_hash == current_hash
 
 
+def same_resource(recorded_id: UUID | None, current_id: UUID | None) -> bool:
+    """Whether the pod's part of this name is the one recorded. A record with
+    no id (or a part read without one) cannot tell, and does not refuse."""
+    return recorded_id is None or current_id is None or recorded_id == current_id
+
+
+def still_as_recorded(
+    *,
+    content_hash: str | None,
+    resource_id: UUID | None,
+    current_hash: str | None,
+    current_resource_id: UUID | None,
+) -> bool:
+    """Whether a part is, right now, the one a removal was planned for:
+    the same resource, with the fingerprint it was recorded with."""
+    return (
+        content_hash is not None
+        and content_hash == current_hash
+        and same_resource(resource_id, current_resource_id)
+    )
+
+
 def upgrade_disposition(
-    part: RecordedPart | None, current_hash: str | None
+    part: RecordedPart | None,
+    current_hash: str | None,
+    current_resource_id: UUID | None = None,
 ) -> UpgradeDisposition:
     """What an upgrade does with a part the pod has and the new bundle names."""
     if part is None or part.origin is not PartOrigin.CREATED:
+        return UpgradeDisposition.KEEP
+    if not same_resource(part.resource_id, current_resource_id):
         return UpgradeDisposition.KEEP
     if part.kind not in UPDATABLE_KINDS:
         return UpgradeDisposition.KEEP
@@ -177,14 +209,26 @@ def plan_removal(
     present: bool,
     held_by: Sequence[str],
     drop_data: bool,
+    current_resource_id: UUID | None = None,
 ) -> PlannedRemoval:
     """What removing one recorded part does.
 
     ``present``: whether the pod still has it. ``held_by``: the other installs
-    that record it, whose parts it still is."""
+    that record it, whose parts it still is. ``current_resource_id``: the id of
+    the pod's part of that name now.
+
+    A table holds rows people wrote, the bundle's seed rows or not, so it is
+    deleted only with ``drop_data``; otherwise it is detached."""
 
     def planned(action: RemovalAction, reason: str) -> PlannedRemoval:
-        return PlannedRemoval(part.kind, part.name, action, reason)
+        return PlannedRemoval(
+            part.kind,
+            part.name,
+            action,
+            reason,
+            content_hash=part.content_hash,
+            resource_id=part.resource_id,
+        )
 
     label = part.kind.value.lower()
     if not present:
@@ -193,6 +237,12 @@ def plan_removal(
         return planned(
             RemovalAction.KEEP,
             "was already in the pod when the bundle was installed",
+        )
+    if not same_resource(part.resource_id, current_resource_id):
+        return planned(
+            RemovalAction.KEEP,
+            f"the {label} of that name in the pod now is not the one the bundle "
+            "installed (it was deleted and made again since)",
         )
     if held_by:
         others = ", ".join(f"'{key}'" for key in sorted(held_by))
@@ -238,6 +288,8 @@ __all__ = [
     "content_hash",
     "plan_removal",
     "removal_order",
+    "same_resource",
+    "still_as_recorded",
     "unchanged",
     "upgrade_disposition",
 ]

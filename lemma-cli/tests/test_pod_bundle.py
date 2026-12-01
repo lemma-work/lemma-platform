@@ -4596,9 +4596,15 @@ _TRIAGE = (
 )
 
 
-def _function_pod(live_code: str, sent: list[dict]):
+def _function_pod(live_code: str, sent: list[dict], **live_fields):
     client = _bare_pod_client()
-    live = {"id": "fn-1", "name": "triage", "code": live_code, "revision_hash": "h1"}
+    live = {
+        "id": "fn-1",
+        "name": "triage",
+        "code": live_code,
+        "revision_hash": "h1",
+        **live_fields,
+    }
 
     def update_graph(pod_id, name, **payload):
         sent.append(payload)
@@ -4627,15 +4633,40 @@ def test_a_function_whose_code_changed_reports_its_new_revision(tmp_path: Path):
     )
 
     assert result["summary"]["functions"] == ["updated:triage (r7)"]
-    assert sent == [{"code": _TRIAGE}]
+    # Made against the revision read: a save in between is a 409, not lost.
+    assert sent == [{"code": _TRIAGE, "expected_revision_hash": "h1"}]
+    # The pod's own function, rewritten, is still not the bundle's to delete.
     assert result["parts"] == [
         {
             "kind": "FUNCTION",
             "name": "triage",
-            "origin": "created",
+            "origin": "adopted",
             "resource_id": "fn-1",
         }
     ]
+
+
+def test_a_function_config_tuned_in_the_pod_is_named_before_it_is_overwritten(
+    tmp_path: Path, capsys
+):
+    _function_bundle(tmp_path, _TRIAGE)
+    manifest = tmp_path / "functions" / "triage" / "triage.json"
+    manifest.write_text(
+        json.dumps(
+            {"name": "triage", "code": {"$file": "code.py"}, "config": {"limit": 5}}
+        ),
+        encoding="utf-8",
+    )
+    sent: list[dict] = []
+
+    import_pod_bundle(
+        _function_pod(_TRIAGE, sent, config={"limit": 50}),
+        pod_id="pod_1",
+        source_dir=tmp_path,
+    )
+
+    assert sent == [{"config": {"limit": 5}, "expected_revision_hash": "h1"}]
+    assert "config in the pod that differs" in _console_text(capsys)
 
 
 def test_a_function_already_at_the_bundles_code_is_unchanged(tmp_path: Path):

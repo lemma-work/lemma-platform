@@ -1,5 +1,7 @@
 """Ownership decisions: what an upgrade rewrites and an uninstall removes."""
 
+from uuid import uuid4
+
 from app.modules.pod_bundle.domain.install_parts import (
     PartOrigin,
     RecordedPart,
@@ -8,6 +10,7 @@ from app.modules.pod_bundle.domain.install_parts import (
     content_hash,
     plan_removal,
     removal_order,
+    still_as_recorded,
     upgrade_disposition,
 )
 from app.modules.pod_bundle.domain.state import StepKind
@@ -99,3 +102,59 @@ def test_a_fingerprint_ignores_identity_and_timestamps() -> None:
     second = {"id": "b", "updated_at": "2", "instruction": "x", "nested": [{"id": 2}]}
     assert content_hash(first) == content_hash(second)
     assert content_hash(first) != content_hash({**first, "instruction": "y"})
+
+
+def test_a_part_made_again_under_the_same_name_is_not_the_bundles() -> None:
+    """Same name, even the same columns, is not the same table: a user's
+    recreated one is kept, and never rewritten by an upgrade."""
+    installed, remade = uuid4(), uuid4()
+    part = RecordedPart(
+        kind=StepKind.TABLE,
+        name="leads",
+        origin=PartOrigin.CREATED,
+        content_hash=HASH,
+        resource_id=installed,
+    )
+
+    same = plan_removal(
+        part,
+        current_hash=HASH,
+        present=True,
+        held_by=[],
+        drop_data=True,
+        current_resource_id=installed,
+    )
+    other = plan_removal(
+        part,
+        current_hash=HASH,
+        present=True,
+        held_by=[],
+        drop_data=True,
+        current_resource_id=remade,
+    )
+
+    assert same.action is RemovalAction.DELETE
+    assert (same.content_hash, same.resource_id) == (HASH, installed)
+    assert other.action is RemovalAction.KEEP
+    assert "made again" in other.reason
+    function = RecordedPart(
+        StepKind.FUNCTION, "triage", PartOrigin.CREATED, HASH, installed
+    )
+    assert upgrade_disposition(function, HASH, remade) is UpgradeDisposition.KEEP
+
+
+def test_a_removal_runs_only_on_the_part_it_was_planned_for() -> None:
+    planned_id = uuid4()
+
+    def check(current_hash, current_id, *, recorded=HASH):
+        return still_as_recorded(
+            content_hash=recorded,
+            resource_id=planned_id,
+            current_hash=current_hash,
+            current_resource_id=current_id,
+        )
+
+    assert check(HASH, planned_id)
+    assert not check(EDITED, planned_id)
+    assert not check(HASH, uuid4())
+    assert not check(HASH, planned_id, recorded=None)

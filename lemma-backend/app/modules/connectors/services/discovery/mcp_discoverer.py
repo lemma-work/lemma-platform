@@ -72,8 +72,9 @@ async def discover_mcp(
         execution: dict[str, object] = {"kind": "mcp", "tool_name": tool_name}
         hints = tool_hints(getattr(tool, "annotations", None))
         if hints:
-            # What `classify_operation_access` reads to let `connector.read`
-            # run a tool that says it changes nothing.
+            # Kept for `classify_operation_access`, which reads them only to
+            # call a tool `write`: a server's word that a tool is read-only is
+            # untrusted, so it never lets `connector.read` run one.
             execution["annotations"] = hints
         operations.append(
             DiscoveredOperation(

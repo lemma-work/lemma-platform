@@ -9,7 +9,7 @@ export type InstalledPartResponse = {
     content_hash?: (string | null);
     created_at: string;
     /**
-     * Whether the part's fingerprint now differs from the recorded one: somebody changed it since. An upgrade keeps an edited part as it is rather than rewriting it. Null when the pod no longer has it.
+     * Whether the part's fingerprint now differs from the recorded one (somebody changed it since), or the part of that name is another one, made again after the install. An upgrade keeps an edited part as it is rather than rewriting it. Null when the pod no longer has it.
      */
     edited?: (boolean | null);
     kind: InstalledPartResponse.kind;

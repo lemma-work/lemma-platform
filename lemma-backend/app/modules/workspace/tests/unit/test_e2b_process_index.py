@@ -18,7 +18,7 @@ from fakeredis import aioredis as fake_aioredis
 from sandbox_runtime.protocol import ProcessOutputChannel, ProcessState
 
 from app.modules.workspace.process_output import has_stopped
-from app.modules.workspace.providers import e2b_ops, e2b_output, e2b_process_index
+from app.modules.workspace.providers import e2b_ops, e2b_process_index
 from app.modules.workspace.providers.base import ProviderFailed, ProviderInstance
 from app.modules.workspace.providers.e2b_ops import E2BOpsMixin
 from app.modules.workspace.providers.e2b_output import E2BOutputBuffer
@@ -28,16 +28,15 @@ _KEY = f"workspace:e2b:procs:v1:{_SANDBOX}"
 
 
 class _Ops(E2BOpsMixin):
-    def __init__(self) -> None:
-        self._output = E2BOutputBuffer()
+    def __init__(self, output: E2BOutputBuffer) -> None:
+        self._output = output
 
 
 @pytest.fixture
 def ops(monkeypatch) -> _Ops:
     fake = fake_aioredis.FakeRedis()
-    monkeypatch.setattr(e2b_output, "get_redis", lambda **_kwargs: fake)
     monkeypatch.setattr(e2b_ops.E2BOpsMixin, "_redis", staticmethod(lambda: fake))
-    return _Ops()
+    return _Ops(E2BOutputBuffer(redis=fake))
 
 
 def _instance() -> ProviderInstance:
@@ -162,8 +161,8 @@ class _Commands:
 class _OpsWithSandbox(_Ops):
     """E2B's own process table, the one thing a lost watch can still ask."""
 
-    def __init__(self, pids: list[int] | None) -> None:
-        super().__init__()
+    def __init__(self, output: E2BOutputBuffer, pids: list[int] | None) -> None:
+        super().__init__(output)
         self._sandbox = SimpleNamespace(commands=_Commands(pids))
 
     async def _connect(self, provider_id: str):
@@ -173,8 +172,7 @@ class _OpsWithSandbox(_Ops):
 
 def _with_sandbox(ops: _Ops, pids: list[int] | None) -> _OpsWithSandbox:
     """The same Redis as ``ops``, which the fixture has already pointed at."""
-    del ops
-    return _OpsWithSandbox(pids)
+    return _OpsWithSandbox(ops._output, pids)
 
 
 @pytest.mark.asyncio

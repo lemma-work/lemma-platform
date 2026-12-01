@@ -74,6 +74,24 @@ def equivalent_permission_ids(permission_id: str) -> set[str]:
     return candidates
 
 
+#: Named ``.read`` but run on the pod's credentials against somebody else's
+#: system: whatever an operation's label says, the call reaches upstream, so it
+#: is never treated as a look at the pod's own data -- not exempt from the
+#: outside-text approval, not readable because a row is Public, not a linked
+#: pod's to hold.
+CREDENTIALED_READS: frozenset[str] = frozenset({Permissions.CONNECTOR_READ})
+
+
+def is_pure_read(permission_id: str) -> bool:
+    """Whether ``permission_id`` only looks at what the pod already holds.
+
+    Every ``*.read`` but the credentialed ones. The question every read
+    exemption asks -- the outside-text gate, Public visibility, another pod's
+    reach -- so none of them can drift from the others.
+    """
+    return permission_id.endswith(".read") and permission_id not in CREDENTIALED_READS
+
+
 def pod_principal_may_hold(permission_id: str) -> bool:
     """Whether another pod may ever hold ``permission_id`` here.
 
@@ -82,12 +100,8 @@ def pod_principal_may_hold(permission_id: str) -> bool:
     who wrote to this pod did not write to the pods it is linked to -- and
     its channels carry what they said.
     """
-    if permission_id in (
-        Permissions.CONTACT_READ,
-        Permissions.CHANNEL_READ,
-        # Runs calls on this pod's credentials, whatever its name says: a
-        # linked pod reads this pod's things, not through its accounts.
-        Permissions.CONNECTOR_READ,
-    ):
+    if permission_id in (Permissions.CONTACT_READ, Permissions.CHANNEL_READ):
         return False
-    return permission_id.endswith(".read") or permission_id == Permissions.AGENT_EXECUTE
+    # `connector.read` is not a pure read: it runs calls on this pod's
+    # credentials, and a linked pod reads this pod's things, not its accounts.
+    return is_pure_read(permission_id) or permission_id == Permissions.AGENT_EXECUTE

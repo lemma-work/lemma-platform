@@ -97,8 +97,13 @@ Common names from other databases are accepted and stored as these:
   — it must be `prefix` + digits — and it is kept and the counter moves past
   it. The number is fixed once the row exists: an update that changes it is
   refused, and an upsert that hits an existing row keeps that row's number.
-  Add `unique: true` if two rows must never share one, even one written by
-  hand.
+  Numbers are unique within their scope already: a number written by hand
+  that another row in the scope has is refused (400, `sequence_duplicate`).
+  A bulk import takes its numbers up front, so a failed import leaves a gap.
+- `scope_column` must be a TEXT, ENUM, FILE_PATH, INTEGER, BOOLEAN, UUID or
+  USER column, and cannot be removed while a column is numbered per it. Rows
+  with no value in it share one counter of their own (apart from `""`).
+  Don't add `unique: true` to a scoped numbered column — each scope starts at 1.
 
 ## Sample Schemas
 

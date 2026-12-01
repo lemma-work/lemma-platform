@@ -926,19 +926,21 @@ def test_function_permissions_replace_dispatches_permissions_api(monkeypatch):
 def test_functions_run_dispatches_function_run_api(monkeypatch):
     captured: dict[str, object] = {}
 
-    class FakeFunctions:
-        def run(self, pod_id, function, *, input_data=None):
-            captured["pod_id"] = pod_id
+    class FakeRuns:
+        def start(self, function, inputs=None):
             captured["function"] = function
-            captured["input_data"] = input_data
-            return {"id": "run-1", "status": "SUCCEEDED"}
+            captured["input_data"] = inputs
+            return {"id": "run-1", "status": "COMPLETED"}
 
-    fake_client = SimpleNamespace(functions=FakeFunctions())
+    class FakeClient:
+        def pod(self, pod_id):
+            captured["pod_id"] = pod_id
+            return SimpleNamespace(functions=SimpleNamespace(runs=FakeRuns()))
 
     def fake_run_with_client(ctx, fn):
         return fn(
-            fake_client,
-            SimpleNamespace(config={"_runtime": {"pod": "pod-1"}}, output="pretty"),
+            FakeClient(),
+            SimpleNamespace(config={"_runtime": {"pod": POD_UUID}}, output="pretty"),
         )
 
     monkeypatch.setattr(functions, "run_with_client", fake_run_with_client)
@@ -958,7 +960,7 @@ def test_functions_run_dispatches_function_run_api(monkeypatch):
 
     assert result.exit_code == 0, result.stdout
     assert captured == {
-        "pod_id": "pod-1",
+        "pod_id": POD_UUID,
         "function": "adder",
         "input_data": {"x": 2},
     }

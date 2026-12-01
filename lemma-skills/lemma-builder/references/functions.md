@@ -74,10 +74,14 @@ the request timeout.
 
 A caller that cannot hold a request open for the whole run (a browser, a slow API
 function) starts it without waiting: `{"wait": false}` on the run endpoint answers
-202 with the run pending. In the SDKs: `functions.runs.start(name, input)` then
+202 with the run pending. The SDKs always run this way: `functions.run(name, input)`
+queues the run and reads it back until it finishes (a JOB's too; `timeout=` /
+`timeoutMs` to stop waiting), so no request is held open for the run. To queue
+without waiting, `functions.runs.start(name, input)`, then
 `functions.runs.wait(name, run_id, timeout=...)` (TypeScript: `runs.start` /
-`runs.wait`). Python `functions.run` and `runs.wait` raise `FunctionRunFailed`
-(with the run's `error` and `logs`) when the run finished FAILED.
+`runs.wait`). `functions.run` and `runs.wait` raise `FunctionRunFailed`
+(TypeScript: `FunctionRunFailedError`) with the run's `error` and `logs` when the
+run finished FAILED or CANCELLED; `lemma functions run` prints both and exits 1.
 
 `code.py` — the contract, in full:
 
@@ -433,8 +437,12 @@ ctx.machines.run(
 ```
 
 `access="read"` (the default) needs a `connector.read` grant; `"write"` needs
-`connector.use`. A connector that acts as the GitHub App needs `repositories`
-(one owner); one that runs as a person's account always needs `connector.use`.
+`connector.use` and can also open pull requests. A connector that acts as the
+GitHub App needs `repositories` (one owner); its token lasts an hour, so start
+git work as its own process rather than holding one open. A pod machine takes
+only the App: a connector that runs as a person's account is refused there
+(`GIT_CREDENTIALS_ACCOUNT_ON_POD_MACHINE`), and on the person's own machine it
+always needs `connector.use`.
 
 ### Decisions (classify, route, triage)
 

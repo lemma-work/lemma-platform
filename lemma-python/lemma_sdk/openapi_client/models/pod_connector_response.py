@@ -37,9 +37,12 @@ class PodConnectorResponse:
         status (PodConnectorStatus):
         updated_at (datetime.datetime):
         visibility (PodConnectorVisibility):
-        can_use (bool | Unset): Whether the caller may run operations through it: what decides if connecting their own
-            account would let them use it. False for a viewer, and for anyone a RESTRICTED connector leaves out. Default:
-            False.
+        can_read (bool | Unset): Whether the caller may run at least its read-only operations: true wherever `can_use`
+            is, and for a caller holding only `connector.read`, which is shown and may run only the operations labelled
+            read. Default: False.
+        can_use (bool | Unset): Whether the caller may run every operation through it: what decides if connecting their
+            own account would let them use it. False for a viewer, for anyone a RESTRICTED connector leaves out, and for a
+            caller holding only `connector.read` (see `can_read`). Default: False.
         connector_id (None | str | Unset):
         created_by_user_id (None | Unset | UUID):
         installation_name (None | str | Unset):
@@ -62,6 +65,7 @@ class PodConnectorResponse:
     status: PodConnectorStatus
     updated_at: datetime.datetime
     visibility: PodConnectorVisibility
+    can_read: bool | Unset = False
     can_use: bool | Unset = False
     connector_id: None | str | Unset = UNSET
     created_by_user_id: None | Unset | UUID = UNSET
@@ -96,6 +100,8 @@ class PodConnectorResponse:
         updated_at = self.updated_at.isoformat()
 
         visibility = self.visibility.value
+
+        can_read = self.can_read
 
         can_use = self.can_use
 
@@ -169,6 +175,8 @@ class PodConnectorResponse:
                 "visibility": visibility,
             }
         )
+        if can_read is not UNSET:
+            field_dict["can_read"] = can_read
         if can_use is not UNSET:
             field_dict["can_use"] = can_use
         if connector_id is not UNSET:
@@ -215,6 +223,8 @@ class PodConnectorResponse:
         updated_at = isoparse(d.pop("updated_at"))
 
         visibility = PodConnectorVisibility(d.pop("visibility"))
+
+        can_read = d.pop("can_read", UNSET)
 
         can_use = d.pop("can_use", UNSET)
 
@@ -335,6 +345,7 @@ class PodConnectorResponse:
             status=status,
             updated_at=updated_at,
             visibility=visibility,
+            can_read=can_read,
             can_use=can_use,
             connector_id=connector_id,
             created_by_user_id=created_by_user_id,

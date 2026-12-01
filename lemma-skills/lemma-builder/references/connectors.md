@@ -75,12 +75,17 @@ operation can present as two different callers — see below.
 auth configs. `pod.connector.manage` (POD_EDITOR, POD_ADMIN) declares pod
 connectors. `connector.use` on a pod connector runs it — POD_USER and above by
 default, and what you grant an agent or function. A POD_VIEWER runs nothing.
-`connector.read` (grant verb `read`) runs only the operations that change
-nothing upstream: OpenAPI `GET`/`HEAD`/`OPTIONS` operations, MCP tools that
-declare `readOnlyHint`, SQL queries, and `<connector>_http_request` with a safe
-method. Everything else — writes, and any operation nothing labels — needs
-`connector.use`, and a workload holding only `connector.read` is shown only the
-operations it could run. Either grant also lets a workload read that
+`connector.read` (grant verb `read`) runs only the fixed operations that
+change nothing upstream: OpenAPI `GET`/`HEAD`/`OPTIONS` operations, SQL
+`list_tables` / `describe_table`, and operations the catalog marks read-only.
+Never a read, whatever it asks for: `<connector>_http_request` (the caller picks
+the path, and an API like Slack's writes on a `GET`), a free-form SQL `query`
+(a function it calls can write), and an MCP tool on its own `readOnlyHint` (the
+server's word, which the MCP specification calls untrusted). Everything else —
+writes, and any operation nothing labels — needs `connector.use`, and a
+workload holding only `connector.read` is shown only the operations it could
+run. While an agent is reading what people outside the pod wrote, a read still
+waits for its person's approval, like any connector call. Either grant also lets a workload read that
 connector's declaration (`GET /pods/{pod}/connectors/{slug}`) without
 `pod.read`. See `authorization-model.md` §8.
 
@@ -517,8 +522,10 @@ pod.connectors.execute("gmail", "GMAIL_SEND_EMAIL", {
   `repos_download_tarball_archive` (or `_zipball_`) with `output_path`.
 - `<connector>_http_request` follows no redirect by default: a `3xx` comes back
   as `{"status", "location", "headers"}`. Pass `"follow_redirects": true` to
-  follow it; every hop is checked, and the credential is dropped when a hop
-  leaves the API's own host.
+  follow it; every hop is checked, and when a hop leaves the API's own host
+  every header the connector added (the credential, an installation's default
+  headers, your own) is dropped but `Accept` / `Content-Type` / `User-Agent`.
+  Method-override headers (`X-HTTP-Method-Override` and kin) are never sent.
 - Native Gmail installs have `send_message` / `create_draft`, which take `to`,
   `subject`, `text` and `attachments` and build the MIME themselves.
 

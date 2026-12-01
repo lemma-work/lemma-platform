@@ -1,8 +1,12 @@
 """Recording what an applied import installed: the server half of ownership.
 
-Run once every step of an import has landed. Each part the plan made or
-rewrote is recorded ``created`` with its fingerprint now; each it found and
-kept, ``adopted``; each the upgrade removed or let go, forgotten. The CLI's
+Run once every step of an import has landed, or once an upgrade stops at a
+failed step (``partial``). Each part the plan made is recorded ``created``
+with its fingerprint now; each it rewrote keeps the origin this install
+recorded for it (``lemma_pod_bundle.installs.part_origin``, the CLI's rule
+too), so the pod's own part never becomes the bundle's; each it found and kept,
+``adopted``; each the upgrade removed or let go, forgotten. A removal that did
+not run, or failed, stays recorded, so an uninstall can try it again. The CLI's
 client-side import records through ``PUT …/bundle/installed/{key}/parts``,
 which writes through the same :class:`InstallStore` merge rule.
 """
@@ -11,6 +15,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from lemma_pod_bundle.installs import part_origin
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.authorization.context import Context
@@ -24,6 +29,7 @@ from app.modules.pod_bundle.domain.errors import PartKeptError
 from app.modules.pod_bundle.domain.install_parts import (
     OWNED_KINDS,
     PartOrigin,
+    still_as_recorded,
 )
 from app.modules.pod_bundle.domain.state import (
     ImportPlan,
@@ -32,6 +38,9 @@ from app.modules.pod_bundle.domain.state import (
     StepAction,
     StepKind,
     StepStatus,
+)
+from app.modules.pod_bundle.infrastructure.install_planning import (
+    EDITED_SINCE_INSTALL,
 )
 from app.modules.pod_bundle.infrastructure.install_store import (
     InstallStore,
@@ -50,6 +59,11 @@ TABLE_DETACHED = (
     "confirm_destructive=true to delete it"
 )
 
+CHANGED_SINCE_PLAN = (
+    "changed after the upgrade was planned, so it is kept as it is and no "
+    "longer part of the bundle"
+)
+
 RECORD_FAILED = (
     "Everything was imported, but which parts this bundle installed could not "
     "be recorded, so a later upgrade or uninstall of it will treat them as the "
@@ -64,11 +78,26 @@ async def apply_removal(
 
     A table goes only when the person confirmed losing its rows; otherwise it
     is detached -- kept, and forgotten by the install once the import lands.
-    A part already gone counts as removed, so a resumed apply converges."""
+    A part already gone counts as removed, so a resumed apply converges. A
+    part that is no longer what the plan recorded -- edited since, or another
+    part made under the same name -- is kept: the plan was made on the part
+    as it was, and nobody was shown this one."""
     if step.kind is StepKind.TABLE and not drop_data:
         step.detail = {**step.detail, "detached": True}
         # Skipped, with the reason on the step: the table stays as it is.
         raise PartKeptError(TABLE_DETACHED)
+    current = await remover.current(step.kind, step.name)
+    if current is None:
+        return
+    expected_id = step.detail.get("resource_id")
+    expected_hash = step.detail.get("content_hash")
+    if not still_as_recorded(
+        content_hash=expected_hash if isinstance(expected_hash, str) else None,
+        resource_id=UUID(expected_id) if isinstance(expected_id, str) else None,
+        current_hash=current.content_hash,
+        current_resource_id=current.resource_id,
+    ):
+        raise PartKeptError(CHANGED_SINCE_PLAN)
     try:
         await remover.remove(step.kind, step.name)
     except DomainError as exc:
@@ -76,21 +105,38 @@ async def apply_removal(
             raise
 
 
-def _origin(step: PlanStep, owned: set[tuple[StepKind, str]]) -> PartOrigin | None:
+def _origin(
+    step: PlanStep, recorded: dict[tuple[StepKind, str], PartOrigin]
+) -> PartOrigin | None:
     """How a finished step's part is recorded; ``None`` when it is not."""
-    if step.action is StepAction.CREATE and step.status is StepStatus.DONE:
-        return PartOrigin.CREATED
-    if step.action is StepAction.UPDATE and step.status is StepStatus.DONE:
-        # A function or agent the install owned was rewritten from the bundle;
-        # a table it did not own only gained columns, which leaves it adopted.
-        return (
-            PartOrigin.CREATED
-            if (step.kind, step.name) in owned
-            else PartOrigin.ADOPTED
+    if step.status is StepStatus.DONE and step.action in (
+        StepAction.CREATE,
+        StepAction.UPDATE,
+    ):
+        if step.detail.get(EDITED_SINCE_INSTALL):
+            # The install's own table, edited since, gained the bundle's new
+            # columns: re-recording it now would pass the edit off as the
+            # bundle's. Its record keeps the fingerprint the bundle installed.
+            return None
+        previous = recorded.get((step.kind, step.name))
+        return PartOrigin(
+            part_origin(
+                existed=step.action is StepAction.UPDATE,
+                recorded_origin=previous.value if previous else None,
+            )
         )
     if step.status is StepStatus.SKIPPED:
+        # Adopted only fills a gap: a part the install already records keeps
+        # its origin and the fingerprint it was installed with.
         return PartOrigin.ADOPTED
     return None
+
+
+def _removal_landed(step: PlanStep) -> bool:
+    """Whether a DELETE step is done with its part: removed, or kept and let
+    go (a detached table, a part changed since the plan). One that failed or
+    never ran is still the bundle's."""
+    return step.status in (StepStatus.DONE, StepStatus.SKIPPED)
 
 
 async def record_plan(
@@ -100,26 +146,32 @@ async def record_plan(
     *,
     user_id: UUID,
     digest: str | None,
+    partial: bool = False,
 ) -> None:
-    """Record ``plan``'s parts under its bundle key (no key: nothing)."""
+    """Record ``plan``'s parts under its bundle key (no key: nothing).
+
+    ``partial``: the apply stopped at a failed step. What landed is recorded
+    all the same; the install keeps the version it had, since the new one is
+    only part-way in."""
     if plan.bundle_key is None:
         return
-    recorded = await store.recorded(plan.bundle_key) or []
-    owned = {part.key for part in recorded if part.origin is PartOrigin.CREATED}
+    recorded = {
+        part.key: part.origin for part in await store.recorded(plan.bundle_key) or []
+    }
     install_id = await store.ensure_install(
         plan.bundle_key,
-        version=plan.bundle_version,
-        digest=digest,
+        version=None if partial else plan.bundle_version,
+        digest=None if partial else digest,
         installed_by=user_id,
     )
     for step in plan.steps:
         if step.kind not in OWNED_KINDS:
             continue
         if step.action is StepAction.DELETE:
-            # Deleted, or a table detached: either way no longer the bundle's.
-            await store.forget_part(install_id, step.kind, step.name)
+            if _removal_landed(step):
+                await store.forget_part(install_id, step.kind, step.name)
             continue
-        origin = _origin(step, owned)
+        origin = _origin(step, recorded)
         if origin is None:
             continue
         current = await fingerprints.current(step.kind, step.name)
@@ -143,7 +195,7 @@ async def record_plan(
 
 
 async def _record_in(
-    uow: SqlAlchemyUnitOfWork, ctx: Context, state: ImportState
+    uow: SqlAlchemyUnitOfWork, ctx: Context, state: ImportState, *, partial: bool
 ) -> None:
     assert state.plan is not None
     await record_plan(
@@ -154,14 +206,18 @@ async def _record_in(
         state.plan,
         user_id=state.user_id,
         digest=state.source.bundle_sha256,
+        partial=partial,
     )
 
 
-async def record_import(uow_factory: UnitOfWorkFactory, state: ImportState) -> None:
+async def record_import(
+    uow_factory: UnitOfWorkFactory, state: ImportState, *, partial: bool = False
+) -> None:
     """Record what this applied import installed; a failure is a warning.
 
     Best-effort by design: the pod already holds everything, and failing the
-    import now would tell the person it did not land when it did."""
+    import now would tell the person it did not land when it did.
+    ``partial``: the apply stopped at a failed step (see :func:`record_plan`)."""
     if state.plan is None or state.plan.bundle_key is None:
         return
     try:
@@ -170,7 +226,7 @@ async def record_import(uow_factory: UnitOfWorkFactory, state: ImportState) -> N
                 user_id=state.user_id, pod_id=state.pod_id
             )
             async with context_scope(ctx):
-                await _record_in(uow, ctx, state)
+                await _record_in(uow, ctx, state, partial=partial)
                 await uow.commit()
     except SQLAlchemyError, DomainError:
         logger.warning(
@@ -183,6 +239,7 @@ async def record_import(uow_factory: UnitOfWorkFactory, state: ImportState) -> N
 
 
 __all__ = [
+    "CHANGED_SINCE_PLAN",
     "RECORD_FAILED",
     "TABLE_DETACHED",
     "apply_removal",

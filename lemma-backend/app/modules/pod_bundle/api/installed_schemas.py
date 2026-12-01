@@ -55,8 +55,10 @@ class InstalledPartResponse(BaseModel):
     edited: bool | None = Field(
         default=None,
         description=(
-            "Whether the part's fingerprint now differs from the recorded one: "
-            "somebody changed it since. An upgrade keeps an edited part as it is "
+            "Whether the part's fingerprint now differs from the recorded one "
+            "(somebody changed it since), or the part of that name is another "
+            "one, made again after the install. An upgrade keeps an edited part "
+            "as it is "
             "rather than rewriting it. Null when the pod no longer has it."
         ),
     )
@@ -180,7 +182,13 @@ class UninstallStepResponse(BaseModel):
     name: str
     action: Literal["DELETE", "DETACH", "KEEP"]
     reason: str
-    status: Literal["PLANNED", "DONE", "FAILED"]
+    status: Literal["PLANNED", "DONE", "KEPT", "FAILED"] = Field(
+        description=(
+            "PLANNED on a dry run. KEPT: a part planned for deletion that was "
+            "changed (or made again under the same name) after the plan was "
+            "made, so it was left as it is; `error` says so."
+        )
+    )
     error: str | None = None
 
     @classmethod

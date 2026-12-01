@@ -97,8 +97,8 @@ async def test_mcp_discover_maps_tools_to_operations():
     by_name = {o.name: o for o in ops}
     assert set(by_name) == {"add", "greet", "lookup"}
     assert by_name["add"].execution == {"kind": "mcp", "tool_name": "add"}
-    # The tool's own read-only hint is kept: it is what lets `connector.read`
-    # run it (`classify_operation_access`).
+    # The tool's own hints are kept, but only ever mark a tool `write`: a
+    # server's read-only claim is untrusted (`classify_operation_access`).
     assert by_name["lookup"].execution["annotations"] == {"read_only_hint": True}
     assert by_name["add"].input_schema["type"] == "object"
     assert "a" in by_name["add"].input_schema.get("properties", {})

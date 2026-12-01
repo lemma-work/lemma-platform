@@ -47,7 +47,7 @@ def sequence_backed(column: ColumnSchema) -> bool:
 
     A SERIAL column, or an auto INTEGER, which the schema manager also creates
     as SERIAL. A value written into one by hand is kept, and the sequence is
-    moved past it after the write (``record_sequences.advance_serials``).
+    moved past it before the write (``record_sequences.advance_serials``).
     """
     return column.type == DatastoreDataType.SERIAL or (
         column.type == DatastoreDataType.INTEGER and column.auto

@@ -54,8 +54,18 @@ _FUNCTION_FIELDS = {
     "assistant_invoke",
 }
 
-#: What a table is: its shape, not its rows or its settings.
-_TABLE_FIELDS = {"primary_key_column", "columns"}
+#: What a table is: its shape and who may read its rows -- row-level security,
+#: visibility and contact ownership. Not its rows: a table holds rows people
+#: wrote, so removing one drops it only when the person asks for its data to
+#: go too (``plan_removal``), edited or not.
+_TABLE_FIELDS = {
+    "primary_key_column",
+    "columns",
+    "enable_rls",
+    "visibility",
+    "contact_owned",
+    "contact_columns",
+}
 
 
 class ServicePartFingerprints:

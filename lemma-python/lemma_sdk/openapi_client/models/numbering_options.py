@@ -19,7 +19,8 @@ class NumberingOptions:
             columns only. Default: 0.
         prefix (str | Unset): Text put before every number, e.g. 'INV-'. TEXT columns only. Default: ''.
         scope_column (None | str | Unset): Number each value of this other column separately (tickets per project). Rows
-            with no value in it share one sequence.
+            with no value in it share one sequence of their own. A TEXT, ENUM, FILE_PATH, INTEGER, BOOLEAN, UUID or USER
+            column.
     """
 
     pad: int | Unset = 0

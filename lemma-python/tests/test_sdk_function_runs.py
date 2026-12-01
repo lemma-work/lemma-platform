@@ -13,6 +13,7 @@ from uuid import UUID
 import pytest
 
 from lemma_sdk import FunctionContext, FunctionRunFailed, LemmaTimeoutError, Pod
+from lemma_sdk.errors import LemmaAPIError
 from lemma_sdk.openapi_client.models.function_run_response import (
     FunctionRunResponse,
 )
@@ -65,9 +66,10 @@ def _pod(transport: _Transport) -> Pod:
     return pod
 
 
-def test_a_failed_run_raises_with_its_error_and_logs() -> None:
+def test_a_failed_run_raises_with_its_error_and_logs(monkeypatch) -> None:
+    monkeypatch.setattr(functions_mod.time, "sleep", lambda _s: None)
     failed = _run("FAILED", error="ValueError: bad input", logs="step 1\n")
-    pod = _pod(_Transport(failed))
+    pod = _pod(_Transport(_run("PENDING"), reads=[_run("RUNNING"), failed]))
 
     with pytest.raises(FunctionRunFailed) as raised:
         pod.functions.run("triage", {"x": 1})
@@ -79,14 +81,63 @@ def test_a_failed_run_raises_with_its_error_and_logs() -> None:
     assert raised.value.run is failed
 
 
-def test_a_completed_run_is_returned() -> None:
+def test_run_queues_and_reads_back_rather_than_holding_one_request(
+    monkeypatch,
+) -> None:
+    """A proxy cuts a request that outlives its limit while the run goes on,
+    so ``run`` never asks the server to hold the request for the whole run."""
+    slept: list[float] = []
+    monkeypatch.setattr(functions_mod.time, "sleep", slept.append)
+    transport = _Transport(
+        _run("PENDING"),
+        reads=[_run("RUNNING"), _run("COMPLETED", output_data={"ok": True})],
+    )
+
+    run = _pod(transport).functions.run("triage", {"x": 1})
+
+    assert str(run.id) == RUN
+    assert run.status.value == "COMPLETED"
+    assert transport.bodies[0]["wait"] is False
+    assert len(slept) == 1
+
+
+def test_a_run_answered_finished_is_returned_without_reading_back() -> None:
+    # A server from before `wait: false` runs the function in the request.
     transport = _Transport(_run("COMPLETED", output_data={"ok": True}))
 
     run = _pod(transport).functions.run("triage", {"x": 1})
 
     assert str(run.id) == RUN
-    # Nothing new is sent on a waiting call: an older server still accepts it.
-    assert "wait" not in transport.bodies[0]
+
+
+def test_a_server_that_refuses_wait_is_asked_again_without_it() -> None:
+    class _OldServer(_Transport):
+        def call(self, endpoint, *path_args, body=None, body_model=None, **kwargs):
+            if endpoint.__name__.endswith(".function_run") and "wait" in body:
+                self.bodies.append(dict(body))
+                raise LemmaAPIError(
+                    status_code=422,
+                    message="Validation error",
+                    details=[{"loc": ["body", "wait"], "type": "extra_forbidden"}],
+                )
+            return super().call(endpoint, *path_args, body=body, **kwargs)
+
+    transport = _OldServer(_run("COMPLETED"))
+
+    run = _pod(transport).functions.run("triage", {"x": 1})
+
+    assert str(run.id) == RUN
+    assert [("wait" in body) for body in transport.bodies] == [True, False]
+
+
+def test_run_gives_up_waiting_after_its_timeout(monkeypatch) -> None:
+    clock = iter([0.0, 0.0, 10.0, 20.0])
+    monkeypatch.setattr(functions_mod.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(functions_mod.time, "sleep", lambda _s: None)
+    transport = _Transport(_run("PENDING"), reads=[_run("RUNNING")] * 3)
+
+    with pytest.raises(LemmaTimeoutError):
+        _pod(transport).functions.run("triage", timeout=5)
 
 
 def test_start_queues_without_waiting_and_wait_polls_to_the_end(

@@ -21,11 +21,18 @@ Both ask here which credential that is, so the rule is one rule:
   when only reading is asked for -- whatever was asked, the token can push;
 - an APP connector (the organization's GitHub App) has no account. For a
   process it mints an installation token narrowed to the repositories named
-  and to ``contents: read`` or ``contents: write``; reading needs only
-  ``connector.read``. The agent bridge still refuses it
-  (``APP_CONNECTOR_UNSUPPORTED``): a conversation names no repositories.
+  and to ``contents: read``, or ``contents`` and ``pull_requests: write``
+  (so `gh pr create` works); reading needs only ``connector.read``. The
+  agent bridge still refuses it (``APP_CONNECTOR_UNSUPPORTED``): a
+  conversation names no repositories.
 
-This module decides and renders. Writing the files is each caller's, because
+Where a credential may go is the caller's rule, not this one's: a process on
+a pod machine takes only an App token (``workspace``'s
+``machine_git_credentials``), because an account's token cannot be narrowed
+and does not expire with the process.
+
+This module decides; ``git_credential_files`` renders what it decided (and is
+re-exported here). Writing the files is each caller's, because
 where they go -- a session directory, a process directory -- is theirs.
 """
 
@@ -37,6 +44,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal, Protocol
 from uuid import UUID
+
+from pydantic import SecretStr
 
 from app.core.authorization.context import Context
 from app.core.domain.errors import DomainError
@@ -56,13 +65,21 @@ from app.modules.connectors.contracts.pod_connectors import (
     resolve_pod_connector,
 )
 
+# Re-exported: rendering is part of this contract, kept on a page of its own.
+from app.modules.connectors.contracts.git_credential_files import (
+    GH_HOSTS_NAME,
+    gh_hosts,
+    git_config_value,
+    git_credential_store,
+    gitconfig,
+    noreply_email,
+)
+
 if TYPE_CHECKING:
     from app.modules.connectors.services.auth.github_app import InstallationToken
 
 #: The pod connector slug the sandbox's git and gh run through by default.
 GITHUB_POD_CONNECTOR_SLUG = "github"
-#: The file `gh` reads its token from, in its ``GH_CONFIG_DIR``.
-GH_HOSTS_NAME = "hosts.yml"
 
 GitAccess = Literal["read", "write"]
 
@@ -123,7 +140,11 @@ class GitCredentialRefusal:
 
 @dataclass(frozen=True, slots=True)
 class GitCredential:
-    access_token: str
+    #: Revealed only where it is written out (``git_credential_store``,
+    #: ``gh_hosts``); a ``SecretStr`` so the dataclass's repr, a log line or a
+    #: traceback's locals print it masked. A plain ``str`` is accepted and
+    #: wrapped, so a caller cannot hand in one that prints.
+    access_token: SecretStr
     # The account's GitHub login, resolved at connect time. None for an
     # account connected before profile enrichment existed, and for the App:
     # the credential still works, there is just no commit identity to set.
@@ -144,6 +165,11 @@ class GitCredential:
     borrower_user_id: UUID | None = None
     # Which connector the account is on, when the resolver said.
     connector_id: str | None = None
+
+    def __post_init__(self) -> None:
+        token: object = self.access_token
+        if not isinstance(token, SecretStr):
+            object.__setattr__(self, "access_token", SecretStr(str(token)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -218,7 +244,7 @@ async def github_credential_as(
     installation = getattr(account, "external_ref", None)
     connector_id = getattr(resolved, "connector_id", None)
     return GitCredential(
-        access_token=access_token,
+        access_token=SecretStr(access_token),
         login=getattr(account, "display_name", None),
         email=getattr(account, "email", None),
         user_id=_github_user_id(credentials),
@@ -381,8 +407,10 @@ async def mint_app_git_credential(
     mint: Callable[..., Awaitable[InstallationToken]] | None = None,
 ) -> GitCredential | GitCredentialRefusal:
     """The installation token ``grant`` decided on, narrowed to its
-    repositories and to ``contents`` at its access. Called with no unit of
-    work open: it is a call to GitHub."""
+    repositories and to ``contents`` at its access -- and, to write, to
+    ``pull_requests`` too: pushing a branch is half of what writing asks for,
+    and `gh pr create` is the other. Called with no unit of work open: it is
+    a call to GitHub."""
     from app.modules.connectors.services.auth.github_app import (
         GitHubAppUnavailable,
         scoped_installation_token,
@@ -392,7 +420,7 @@ async def mint_app_git_credential(
         minted = await (mint or scoped_installation_token)(
             grant.installation_id,
             repositories=grant.repositories,
-            permissions={"contents": grant.access},
+            permissions=app_token_permissions(grant.access),
         )
     except GitHubAppUnavailable as refused:
         return GitCredentialRefusal(
@@ -408,6 +436,13 @@ async def mint_app_git_credential(
         installation_id=grant.installation_id,
         connector_id="github",
     )
+
+
+def app_token_permissions(access: GitAccess) -> dict[str, str]:
+    """What an installation token for ``access`` may do, and nothing more."""
+    if access == "write":
+        return {"contents": "write", "pull_requests": "write"}
+    return {"contents": "read"}
 
 
 def _repositories(repositories: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
@@ -442,82 +477,6 @@ def refusal_of(refused: DomainError) -> GitCredentialRefusal:
         connect_url=connect_url if isinstance(connect_url, str) else None,
         status_code=refused.status_code,
     )
-
-
-# -- what goes on the machine ------------------------------------------------
-
-
-def git_credential_store(credential: GitCredential) -> str:
-    """The line git's ``store`` helper reads."""
-    return f"https://x-access-token:{credential.access_token}@github.com\n"
-
-
-def gh_hosts(credential: GitCredential) -> str:
-    """The same credential, in the file `gh` reads.
-
-    `gh` does not understand git's credential file. Exporting ``GH_TOKEN``
-    instead would put the raw token in the environment of every process
-    started there, so an ordinary `env` would print it into a log or a
-    transcript; a file keeps it where git's copy already is.
-    """
-    return (
-        "github.com:\n"
-        f"    oauth_token: {credential.access_token}\n"
-        f"    user: {credential.login or 'x-access-token'}\n"
-        "    git_protocol: https\n"
-    )
-
-
-def gitconfig(credential: GitCredential, credentials_path: str) -> str:
-    """A git config with the credential helper and the commit identity.
-
-    The empty helper first, because a helper is a list and every config file
-    read before this one adds to it -- an older bridge left one in the durable
-    ``~/.gitconfig`` pointing at a file another session may since have filled.
-    The empty value clears what came before, so this one is the only one.
-    No token in it.
-    """
-    lines = [
-        "[credential]",
-        '\thelper = ""',
-        f"\thelper = {git_config_value(f'store --file={credentials_path}')}",
-    ]
-    identity = []
-    if credential.login:
-        identity.append(f"\tname = {git_config_value(credential.login)}")
-    # GitHub withholds the address of an account that keeps it private: not
-    # an error, so fall back to its own noreply convention rather than leave
-    # the commit identity half-configured.
-    git_email = credential.email or noreply_email(credential)
-    if git_email:
-        identity.append(f"\temail = {git_config_value(git_email)}")
-    if identity:
-        lines += ["[user]", *identity]
-    return "\n".join(lines) + "\n"
-
-
-def git_config_value(value: str) -> str:
-    """A value quoted for a git config file, whatever it contains."""
-    escaped = (
-        value.replace("\\", "\\\\")
-        .replace('"', '\\"')
-        .replace("\n", "\\n")
-        .replace("\t", "\\t")
-    )
-    return f'"{escaped}"'
-
-
-def noreply_email(credential: GitCredential) -> str | None:
-    """GitHub's own address for an account that keeps its email private.
-
-    The numeric id is part of the address on purpose: the bare ``{login}@``
-    form stops associating commits with the account after a rename.
-    """
-    if not credential.login:
-        return None
-    if credential.user_id:
-        return f"{credential.user_id}+{credential.login}@users.noreply.github.com"
-    return f"{credential.login}@users.noreply.github.com"
 
 
 async def _refreshed_credentials(
@@ -568,6 +527,7 @@ __all__ = [
     "GitSourceLookups",
     "ResolveConnector",
     "ResolvedConnector",
+    "app_token_permissions",
     "gh_hosts",
     "git_config_value",
     "git_credential_source",

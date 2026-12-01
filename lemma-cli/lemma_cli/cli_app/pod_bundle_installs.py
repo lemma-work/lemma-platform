@@ -6,12 +6,24 @@ parts it noted (``import_pod_bundle``'s ``record_part``) are recorded under the
 bundle's key, the same key the server's import uses, so an upgrade or an
 uninstall finds the install whichever path made it.
 
+A part the pod already had is recorded ``adopted`` unless this bundle's
+install already records it ``created`` (``lemma_pod_bundle.installs.
+part_origin``, the server import's rule too): rewriting the pod's own table
+does not make it the bundle's to delete later.
+
 An import of a key already installed is an upgrade. Parts the previous version
 recorded and this one no longer names are removed by the server's own rules,
 read from its uninstall plan (a dry run), never decided here: the server alone
 can fingerprint a part, so only it can say whether somebody edited one since.
 Only the dropped parts the plan would DELETE are deleted; a table only with
 ``drop_data``, otherwise it stays with its rows.
+
+A bundle is known only by its ``pod.json`` name, so an unrelated bundle of the
+same name reads as an upgrade. The removals are therefore shown and confirmed
+first (``confirm``; ``--yes`` on the command), and nothing is removed without
+that yes. Once confirmed the plan is asked for again, right before removing,
+and only what it still deletes is deleted: a part edited while the person was
+reading the list is kept.
 
 Every dropped part the upgrade dealt with -- removed, detached, or kept by the
 plan -- is then forgotten by the install, as the server's own upgrade forgets
@@ -35,7 +47,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from lemma_pod_bundle.installs import bundle_version
+from lemma_pod_bundle.installs import bundle_version, part_origin
 from lemma_pod_bundle.jsonc import loads_jsonc
 from lemma_sdk.errors import LemmaAPIError, LemmaNotFoundError
 from lemma_sdk.pod import Pod
@@ -53,6 +65,9 @@ _REMOVABLE_DIRS: Mapping[str, str] = {
 }
 
 PartKey = tuple[str, str]
+
+#: Shown the labels of the parts an upgrade would delete; says whether to.
+ConfirmRemoval = Callable[[Sequence[str]], bool]
 
 
 @dataclass
@@ -113,11 +128,37 @@ def edited_parts(previous: Mapping[str, object] | None) -> list[PartKey]:
     return edited
 
 
+def recorded_origins(previous: Mapping[str, object] | None) -> dict[PartKey, str]:
+    """The origin the previous install records for each of its parts."""
+    origins: dict[PartKey, str] = {}
+    for item in _sequence(previous.get("parts")) if previous else ():
+        part = _mapping(item)
+        kind, name, origin = part.get("kind"), part.get("name"), part.get("origin")
+        if all(isinstance(value, str) for value in (kind, name, origin)):
+            origins[(str(kind), str(name))] = str(origin)
+    return origins
+
+
+def origin_of(
+    origins: Mapping[PartKey, str], kind: str, name: str, *, existed: bool
+) -> str:
+    """How this import records a part it wrote: see ``part_origin``."""
+    return part_origin(existed=existed, recorded_origin=origins.get((kind, name)))
+
+
 def overwrite_note(kind: str, name: str) -> str:
     """The warning for an edited part this import is about to overwrite."""
     return (
         f"{kind.lower()} '{name}' was changed in the pod since the bundle installed "
         "it; this import overwrites that change with the bundle's version."
+    )
+
+
+def config_overwrite_note(name: str) -> str:
+    """The warning for a function whose config in the pod the import replaces."""
+    return (
+        f"function '{name}' has a config in the pod that differs from the "
+        "bundle's; this import overwrites it with the bundle's config."
     )
 
 
@@ -204,6 +245,19 @@ def _dropped_steps(
     ]
 
 
+def _deletes(steps: Sequence[Mapping[str, object]]) -> list[PartKey]:
+    return [
+        (str(step.get("kind")), str(step.get("name")))
+        for step in steps
+        if step.get("action") == "DELETE"
+    ]
+
+
+def _removal_label(kind: str, name: str) -> str:
+    what = f"{kind.lower()} '{name}'"
+    return f"{what} and all its rows" if kind == "TABLE" else what
+
+
 def remove_dropped_parts(
     pod_sdk: Pod,
     key: str,
@@ -211,15 +265,36 @@ def remove_dropped_parts(
     current: Iterable[Mapping[str, object]],
     *,
     drop_data: bool,
+    confirm: ConfirmRemoval | None = None,
 ) -> UpgradeOutcome:
     """Remove what the previous version recorded and this one no longer names,
-    as far as the server's plan allows."""
+    as far as the server's plan allows and ``confirm`` agrees to. Without a
+    ``confirm`` (or with a no) nothing is removed and nothing is forgotten."""
     outcome = UpgradeOutcome()
     dropped = _part_keys(_sequence(previous.get("parts"))) - _part_keys(current)
     if not dropped:
         return outcome
     try:
         steps = _dropped_steps(pod_sdk, key, dropped, drop_data=drop_data)
+        confirmed = set(_deletes(steps))
+        if confirmed and not (
+            confirm is not None
+            and confirm([_removal_label(*part) for part in sorted(confirmed)])
+        ):
+            outcome.kept.extend(
+                f"{_label(*part)} (removal not confirmed)" for part in sorted(dropped)
+            )
+            outcome.warnings.append(
+                f"bundle '{key}' no longer names {len(confirmed)} part(s) an "
+                "earlier version installed; they were not removed because the "
+                "removal was not confirmed. Import again with --yes to remove "
+                f"them, or keep them and `lemma pods uninstall {key}` later."
+            )
+            return outcome
+        if confirmed:
+            # Asked again right before removing: a part edited while the list
+            # was on screen is no longer one the plan deletes.
+            steps = _dropped_steps(pod_sdk, key, dropped, drop_data=drop_data)
     except Exception as exc:  # noqa: BLE001 — the import itself landed
         outcome.warnings.append(
             f"could not plan removing {len(dropped)} part(s) bundle '{key}' no "
@@ -239,7 +314,12 @@ def remove_dropped_parts(
                 f"table '{name}' is no longer in bundle '{key}': kept with its rows. "
                 "Import again with --drop-data to delete it."
             )
-        elif action != "DELETE" or delete is None:
+        elif action != "DELETE" or delete is None or (kind, name) not in confirmed:
+            # Not confirmed: newly planned for deletion since the list was
+            # shown. Kept, and still recorded, for a later run to decide.
+            if action == "DELETE":
+                failed.add((kind, name))
+                reason = "not in the confirmed list"
             outcome.kept.append(f"{label} ({reason})" if reason else label)
         else:
             try:
@@ -266,7 +346,8 @@ def _forget_dealt_with(
     outcome: UpgradeOutcome,
 ) -> None:
     """Forget the dropped parts this upgrade dealt with. One whose removal
-    failed stays recorded, so an uninstall can try it again."""
+    failed, or was not confirmed, stays recorded, so a later upgrade or an
+    uninstall can try it again."""
     forget = [
         {"kind": kind, "name": name}
         for kind, name in (
@@ -327,12 +408,16 @@ def preview_dropped_parts(
 
 
 __all__ = [
+    "ConfirmRemoval",
     "UpgradeOutcome",
+    "config_overwrite_note",
     "edited_parts",
     "manifest_version",
+    "origin_of",
     "overwrite_note",
     "preview_dropped_parts",
     "previous_install",
     "record_install",
+    "recorded_origins",
     "remove_dropped_parts",
 ]

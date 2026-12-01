@@ -1,8 +1,9 @@
 """The ``read`` / ``write`` / ``unknown`` label ``connector.read`` keys on.
 
-Conservative on purpose: ``read`` only where the operation itself says it
-changes nothing, ``unknown`` where nothing says, and the raw passthrough
-decided by the method each call names.
+Conservative on purpose: ``read`` only where a fixed operation cannot change
+anything, ``unknown`` where nothing says, and never ``read`` for what a caller
+or a third-party server shapes -- the raw passthrough, a free-form SQL query,
+an MCP tool's own read-only hint.
 """
 
 from __future__ import annotations
@@ -39,15 +40,26 @@ _RAW = {"kind": "http", "mode": "raw", "server_url": "https://api.example.com"}
         ("http", {"kind": "http", "mode": "openapi", "method": "POST"}, "write"),
         ("http", {"kind": "http", "mode": "openapi", "method": "DELETE"}, "write"),
         ("http", {"kind": "http", "mode": "openapi"}, "unknown"),
-        # The passthrough is decided per call; GraphQL fixes POST, so writes.
-        ("http", _RAW, "unknown"),
+        # The caller shapes a raw request: never a read, even curated one.
+        ("http", _RAW, "write"),
+        ("http", {**_RAW, "method": "GET"}, "write"),
+        ("http", {**_RAW, "access": "read"}, "write"),
         ("http", {**_RAW, "method": "POST", "path": "/graphql"}, "write"),
-        ("sql", {"kind": "sql", "op": "query"}, "read"),
+        # A free-form statement can call a function that writes.
+        ("sql", {"kind": "sql", "op": "query"}, "write"),
+        ("sql", {"kind": "sql", "op": "list_tables"}, "read"),
+        ("sql", {"kind": "sql", "op": "describe_table"}, "read"),
         ("mcp", {"kind": "mcp", "tool_name": "t"}, "unknown"),
+        # The server's own read-only hint is untrusted.
         (
             "mcp",
             {"kind": "mcp", "annotations": {"read_only_hint": True}},
-            "read",
+            "unknown",
+        ),
+        (
+            "mcp",
+            {"kind": "mcp", "annotations": {"destructive_hint": True}},
+            "write",
         ),
         (
             "mcp",
@@ -71,13 +83,34 @@ def test_an_operation_is_labelled_by_what_it_says(kind, execution, expected):
     assert classify_operation_access(kind, execution) == expected
 
 
+@pytest.mark.parametrize("method", ["GET", "head", "POST", None])
+@pytest.mark.parametrize("stored", ["read", "unknown", "write"])
+def test_the_raw_passthrough_is_a_write_whatever_the_call_names(method, stored):
+    """Slack's Web API posts a message on a GET: the method a caller picks
+    says nothing about what the path it also picks does."""
+    payload = {"method": method, "path": "/chat.postMessage"} if method else {}
+    assert call_access(stored, _RAW, payload) == "write"
+
+
 @pytest.mark.parametrize(
-    ("method", "expected"),
-    [("GET", "read"), ("head", "read"), ("POST", "write"), (None, "write")],
+    "execution",
+    [
+        {"kind": "mcp", "tool_name": "t", "annotations": {"read_only_hint": True}},
+        {"kind": "sql", "op": "query"},
+    ],
 )
-def test_the_raw_passthrough_is_decided_by_each_calls_method(method, expected):
-    payload = {"method": method, "path": "/x"} if method else {"path": "/x"}
-    assert call_access("unknown", _RAW, payload) == expected
+def test_a_read_label_stored_under_an_older_rule_does_not_widen_a_reader(execution):
+    assert call_access("read", execution, {}) == "unknown"
+    assert not listable_for_reader("read", execution)
+
+
+def test_an_operator_may_still_curate_an_mcp_tool_or_a_query_as_a_read():
+    for execution in (
+        {"kind": "mcp", "tool_name": "t", "access": "read"},
+        {"kind": "sql", "op": "query", "access": "read"},
+    ):
+        assert classify_operation_access(None, execution) == "read"
+        assert call_access("read", execution, {}) == "read"
 
 
 def test_a_stored_label_answers_for_everything_else():
@@ -88,16 +121,17 @@ def test_a_stored_label_answers_for_everything_else():
     assert call_access(None, execution, {}) == "unknown"
 
 
-def test_a_reader_is_shown_reads_and_the_passthrough():
+def test_a_reader_is_shown_only_what_it_could_run():
     assert listable_for_reader("read", {"kind": "http", "method": "GET"})
-    assert listable_for_reader("unknown", _RAW)
+    assert not listable_for_reader("unknown", _RAW)
+    assert not listable_for_reader("read", _RAW)
     assert not listable_for_reader("write", {"kind": "http", "method": "POST"})
     assert not listable_for_reader("unknown", {"kind": "mcp"})
 
 
-def test_the_generated_passthrough_is_decided_per_call_and_can_follow():
+def test_the_generated_passthrough_is_a_write_and_can_follow():
     raw = build_raw_passthrough("github", server_url="https://api.github.com")
-    assert classify_operation_access("http", raw.execution) == "unknown"
+    assert classify_operation_access("http", raw.execution) == "write"
     follow = raw.input_schema["properties"]["follow_redirects"]
     assert follow["type"] == "boolean" and follow["default"] is False
 
@@ -126,8 +160,8 @@ def test_a_new_operation_is_labelled_and_a_stored_one_keeps_its_label():
         name="lookup",
         execution={"kind": "mcp", "annotations": {"read_only_hint": True}},
     )
-    assert install.access == "read"
-    assert ResolvedOperation.from_install(install).access == "read"
+    assert install.access == "unknown"
+    assert ResolvedOperation.from_install(install).access == "unknown"
 
 
 def test_discovery_keeps_the_hints_a_tool_sends():

@@ -34,6 +34,7 @@ from app.modules.datastore.infrastructure.record_sequences import (
     ensure_sequences_table,
     has_numbered_columns,
     number_rows,
+    reserve_numbers,
 )
 from app.modules.datastore.infrastructure.record_optimistic_lock import (
     apply_expected_updated_at,
@@ -80,6 +81,7 @@ async def create_logged(
     if numbered:
         await ensure_sequences_table(get_datastore_engine(), ctx.schema_name)
     try:
+        await advance_serials(get_datastore_engine(), ctx, [values])
         async with repo.schema_manager.session_factory() as session:
             if (principal := ctx.row_principal(user_id)) is not None:
                 await repo.schema_manager.set_rls_context(session, principal)
@@ -100,7 +102,6 @@ async def create_logged(
             )
             statement, params = changes.wrap(sql, dict(values), op="I")
             row = (await session.execute(text(statement), params)).fetchone()
-            await advance_serials(session, ctx, [values])
             if row is None and conflict:
                 row = (
                     await session.execute(
@@ -250,27 +251,26 @@ async def bulk_write_logged(
         converted = convert_record(ctx.columns, dict(record), skip_auto=False)
         prepared.append(repo._serialize_record_values(ctx, converted, user_id))
     numbered = has_numbered_columns(ctx)
-    # Built before the transaction when nothing in them waits on it; a table
-    # with numbered columns builds them once its rows are numbered, inside.
-    statements = None if numbered else _bulk_statements(ctx, prepared, upsert)
     await changes.prepare()
-    if numbered:
-        await ensure_sequences_table(get_datastore_engine(), ctx.schema_name)
     try:
+        engine = get_datastore_engine()
+        if numbered:
+            await ensure_sequences_table(engine, ctx.schema_name)
+            # Its own transaction, committed now: an import does not hold the
+            # counter while it writes (``record_sequences``).
+            await reserve_numbers(engine, ctx, prepared)
+        await advance_serials(engine, ctx, prepared)
+        statements = _bulk_statements(ctx, prepared, upsert)
         async with repo.schema_manager.session_factory() as session:
             if (principal := ctx.row_principal(user_id)) is not None:
                 await repo.schema_manager.set_rls_context(session, principal)
             await changes.begin(session)
-            if statements is None:
-                await number_rows(session, ctx, prepared)
-                statements = _bulk_statements(ctx, prepared, upsert)
             written = 0
             for sql, params in statements:
                 statement, bound = changes.wrap(
                     sql, params, op=None if upsert else "I", returning="count"
                 )
                 written += changes.count(await session.execute(text(statement), bound))
-            await advance_serials(session, ctx, prepared)
             await changes.wake_handoff(session)
             await session.commit()
     except DBAPIError as exc:

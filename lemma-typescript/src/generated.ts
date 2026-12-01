@@ -63,20 +63,14 @@ export class GeneratedClientAdapter {
     };
   }
 
-  /**
-   * Run one generated operation with auth, retries and a timeout. `timeoutMs`
-   * overrides the client's own for this call: a synchronous function run may
-   * rightly take longer than any ordinary request.
-   */
-  async request<T>(operation: () => PromiseLike<T>, options: { timeoutMs?: number } = {}): Promise<T> {
-    const timeoutMs = options.timeoutMs ?? this.timeoutMs;
+  async request<T>(operation: () => PromiseLike<T>): Promise<T> {
     await this.auth.ready();
     this.configure();
     let renewed = false;
 
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.runWithTimeout(operation, timeoutMs);
+        return await this.runWithTimeout(operation);
       } catch (error) {
         if (error instanceof GeneratedApiError) {
           if (isSessionRejection(error.status, extractCode(error.body))) {
@@ -130,9 +124,9 @@ export class GeneratedClientAdapter {
    * NetworkError, matching HttpClient.fetchWithTimeout. Non-cancelable or
    * disabled-timeout cases fall through untouched.
    */
-  private async runWithTimeout<T>(operation: () => PromiseLike<T>, timeoutMs: number): Promise<T> {
+  private async runWithTimeout<T>(operation: () => PromiseLike<T>): Promise<T> {
     const op = operation();
-    if (timeoutMs <= 0 || !(op instanceof CancelablePromise)) {
+    if (this.timeoutMs <= 0 || !(op instanceof CancelablePromise)) {
       return op as Promise<T>;
     }
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -142,8 +136,8 @@ export class GeneratedClientAdapter {
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => {
             op.cancel();
-            reject(new NetworkError(`Request timed out after ${timeoutMs}ms`));
-          }, timeoutMs);
+            reject(new NetworkError(`Request timed out after ${this.timeoutMs}ms`));
+          }, this.timeoutMs);
         }),
       ]);
     } finally {

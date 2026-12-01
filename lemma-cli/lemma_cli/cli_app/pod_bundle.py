@@ -119,12 +119,16 @@ from lemma_sdk import Lemma
 from .pod_bundle_home_app import bundle_home_app, carry_home_app, plan_home_app
 from .pod_bundle_outcome import bundle_outcome, carry_outcome, plan_outcome
 from .pod_bundle_installs import (
+    ConfirmRemoval,
+    config_overwrite_note,
     manifest_version,
+    origin_of,
     preview_dropped_parts,
     edited_parts,
     overwrite_note,
     previous_install,
     record_install,
+    recorded_origins,
     remove_dropped_parts,
 )
 from .pod_bundle_machines import check_machines_against_policy
@@ -2767,8 +2771,10 @@ class ImportedPart:
     """One part an import put into the pod, as an install records it.
 
     ``kind`` is the import plan's step kind (``OWNED_PART_KINDS``). ``origin``
-    is ``created`` when this import made the part or wrote its content, and
-    ``adopted`` when the part was there already and was left as it was. The
+    is ``created`` when the bundle brought the part -- this import made it, or
+    this bundle's install already records it as made -- and ``adopted`` when
+    the pod had it of its own, however much this import rewrote it
+    (``part_origin``). The
     server resolves the id and fingerprints the content itself when the parts
     are recorded, so a hash taken here could only disagree with it.
     """
@@ -2845,6 +2851,9 @@ _FUNCTION_DERIVED_FIELDS = frozenset(
 def _function_update_payload(
     payload: Mapping[str, Any], live: Mapping[str, Any]
 ) -> dict[str, Any]:
+    # `expected_revision_hash` is added by the caller once a change is known:
+    # the server refuses the update with 409 when someone saved since `live`
+    # was read, instead of overwriting their revision.
     """The fields of ``payload`` that differ from the live function.
 
     ``config`` is sent like any other field. It used to be stripped here, a
@@ -2915,7 +2924,13 @@ def import_pod_bundle(
     create_installations: bool = False,
     app_env: dict[str, str] | None = None,
     drop_data: bool = False,
+    confirm_removal: ConfirmRemoval | None = None,
 ) -> dict[str, Any]:
+    """Import ``source_dir`` into the pod.
+
+    ``confirm_removal`` is shown the parts an upgrade would delete (parts the
+    earlier version installed and this one dropped) and says whether to; left
+    out, none is deleted."""
     if not source_dir.exists():
         raise ValueError(f"Source directory does not exist: {source_dir}")
     pod_sdk = client.pod(pod_id)
@@ -2938,6 +2953,7 @@ def import_pod_bundle(
                 create_installations=create_installations,
                 app_env=app_env,
                 drop_data=drop_data,
+                confirm_removal=confirm_removal,
             )
             result["source_dir"] = str(source_dir)
             return result
@@ -3034,6 +3050,7 @@ def import_pod_bundle(
         console.print(
             f"[yellow]warning[/yellow] {overwrite_note(edited_kind, edited_name)}"
         )
+    origins = recorded_origins(previous)
 
     # By default an import leaves the target pod's own name/description/icon
     # alone — importing resources into an existing pod should never silently
@@ -3172,7 +3189,11 @@ def import_pod_bundle(
         # import kept was not updated; its `options-kept:` lines say so.
         if changed or not diff.options_kept:
             summary["tables"].append(f"updated:{table_name}")
-        record_part("TABLE", table_name, origin="created" if changed else "adopted")
+        record_part(
+            "TABLE",
+            table_name,
+            origin=origin_of(origins, "TABLE", table_name, existed=True),
+        )
         _progress_done("table", table_name, "updated" if changed else "kept")
 
     # Resolve ${name} variables (and the legacy $POD_MEMBER token) lazily and
@@ -3259,6 +3280,12 @@ def import_pod_bundle(
             _progress_start("function", function_name, "updating")
             live = to_plain(pod_sdk.functions.get(function_name))
             update_payload = _function_update_payload(payload, live)
+            if "config" in update_payload and live.get("config"):
+                console.print(
+                    f"[yellow]warning[/yellow] {config_overwrite_note(function_name)}"
+                )
+            if update_payload and live.get("revision_hash"):
+                update_payload["expected_revision_hash"] = live["revision_hash"]
             after = live
             if update_payload:
                 after = to_plain(
@@ -3273,14 +3300,21 @@ def import_pod_bundle(
                     )
                 )
             entry = _function_update_entry(
-                pod_sdk, function_name, live, after, update_payload
+                pod_sdk,
+                function_name,
+                live,
+                after,
+                {
+                    key: value
+                    for key, value in update_payload.items()
+                    if key != "expected_revision_hash"
+                },
             )
             summary["functions"].append(entry)
-            updated = entry.startswith("updated:")
             record_part(
                 "FUNCTION",
                 function_name,
-                origin="created" if updated else "adopted",
+                origin=origin_of(origins, "FUNCTION", function_name, existed=True),
                 resource_id=live.get("id"),
             )
             _progress_done("function", function_name, entry.partition(":")[0])
@@ -3334,7 +3368,9 @@ def import_pod_bundle(
                 )
             summary["agents"].append(f"updated:{agent_name}")
             record_part(
-                "AGENT", agent_name, origin="created" if update_payload else "adopted"
+                "AGENT",
+                agent_name,
+                origin=origin_of(origins, "AGENT", agent_name, existed=True),
             )
             _progress_done("agent", agent_name, "updated")
         else:
@@ -3390,7 +3426,11 @@ def import_pod_bundle(
             )
             summary["apps"].append(f"{action}:{app_name}")
             _progress_done("app", app_name, "created")
-        record_part("APP", app_name, origin="created")
+        record_part(
+            "APP",
+            app_name,
+            origin=origin_of(origins, "APP", app_name, existed=app_exists),
+        )
 
         source_subdir = resource_dir / "source"
         html_file = resource_dir / "html.html"
@@ -3475,7 +3515,13 @@ def import_pod_bundle(
             graph_payload["start"] = graph_start
         pod_sdk.workflows.update_graph(workflow_name, graph_payload)
         summary["workflows"].append(f"{action}:{workflow_name}")
-        record_part("WORKFLOW", workflow_name, origin="created")
+        record_part(
+            "WORKFLOW",
+            workflow_name,
+            origin=origin_of(
+                origins, "WORKFLOW", workflow_name, existed=action == "updated"
+            ),
+        )
         _progress_done("workflow", workflow_name, action)
 
     schedule_dirs = _resource_dirs(source_dir, "schedules")
@@ -3529,7 +3575,11 @@ def import_pod_bundle(
                 ),
             )
             summary["schedules"].append(f"updated:{schedule_name}")
-            record_part("SCHEDULE", schedule_name, origin="created")
+            record_part(
+                "SCHEDULE",
+                schedule_name,
+                origin=origin_of(origins, "SCHEDULE", schedule_name, existed=True),
+            )
             _progress_done("schedule", schedule_name, "updated")
         else:
             _progress_start("schedule", schedule_name, "creating")
@@ -3577,7 +3627,11 @@ def import_pod_bundle(
             console.print(f"[yellow]warning[/yellow] {account_warning}")
         pod_sdk.surfaces.upsert(surface_key, {**body, "platform": platform})
         summary["surfaces"].append(f"{action}:{surface_name}")
-        record_part("SURFACE", surface_key, origin="created")
+        record_part(
+            "SURFACE",
+            surface_key,
+            origin=origin_of(origins, "SURFACE", surface_key, existed=exists),
+        )
         _progress_done("surface", surface_name, action)
 
     summary["files"].extend(
@@ -3663,7 +3717,12 @@ def import_pod_bundle(
             late_notes.append(record_note)
         if previous is not None:
             outcome = remove_dropped_parts(
-                pod_sdk, key, previous, part_dicts, drop_data=drop_data
+                pod_sdk,
+                key,
+                previous,
+                part_dicts,
+                drop_data=drop_data,
+                confirm=confirm_removal,
             )
             upgrade = outcome.as_dict()
             late_notes.extend(outcome.warnings)

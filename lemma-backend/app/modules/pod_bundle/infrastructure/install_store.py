@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from uuid import UUID
 
 from lemma_pod_bundle.limits import MAX_IMPORT_PLAN_STEPS
-from sqlalchemy import delete, func, select
+from sqlalchemy import and_, case, delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -209,7 +209,11 @@ class InstallStore:
         """Record one part, by the merge rule of the API (``RecordInstallParts``).
 
         ``created`` overwrites: the import wrote this content, so this is now
-        what "unchanged" means. ``adopted`` only fills a gap: a part already
+        what "unchanged" means -- except the origin of a part recorded
+        ``adopted``, which stays adopted while it is the same resource: the
+        pod's own part never becomes the bundle's to delete, whichever import
+        path rewrote it (one deleted and made again by the import is new, and
+        is the bundle's). ``adopted`` only fills a gap: a part already
         recorded keeps its origin and fingerprint, so re-importing over an
         edit cannot pass the edit off as the bundle's."""
         values = {
@@ -224,10 +228,17 @@ class InstallStore:
         }
         statement = insert(PodBundleInstallPart).values(**values)
         if write.origin is PartOrigin.CREATED:
+            stays_adopted = and_(
+                PodBundleInstallPart.origin == PartOrigin.ADOPTED.value,
+                PodBundleInstallPart.resource_id == statement.excluded.resource_id,
+            )
             statement = statement.on_conflict_do_update(
                 constraint="uq_pod_bundle_install_parts_part",
                 set_={
-                    "origin": write.origin.value,
+                    "origin": case(
+                        (stays_adopted, PartOrigin.ADOPTED.value),
+                        else_=write.origin.value,
+                    ),
                     "content_hash": write.content_hash,
                     "resource_id": write.resource_id,
                 },

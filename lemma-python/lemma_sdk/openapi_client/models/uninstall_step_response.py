@@ -22,7 +22,8 @@ class UninstallStepResponse:
         kind (UninstallStepResponseKind):
         name (str):
         reason (str):
-        status (UninstallStepResponseStatus):
+        status (UninstallStepResponseStatus): PLANNED on a dry run. KEPT: a part planned for deletion that was changed
+            (or made again under the same name) after the plan was made, so it was left as it is; `error` says so.
         error (None | str | Unset):
     """
 

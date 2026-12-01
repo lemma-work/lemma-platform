@@ -36,6 +36,18 @@ logger = get_logger(__name__)
 # Redirect hops an OpenAPI-described call may follow. Each one is re-validated
 # against the URL guard, so this bounds the work rather than the risk.
 _MAX_REDIRECTS = 3
+#: Headers that ask a server to treat a request as another method. An
+#: operation's access label is read off its method, and a `GET` carrying
+#: `X-HTTP-Method-Override: DELETE` is a delete to a server that honours it --
+#: so no connector call may send one, whoever supplied it.
+METHOD_OVERRIDE_HEADERS = frozenset(
+    {"x-http-method-override", "x-http-method", "x-method-override"}
+)
+#: What a request may still carry to another origin after a redirect: how the
+#: body is encoded and what comes back. Everything else a connector supplied --
+#: the account's auth, a tenant's `default_headers` (`X-Api-Key` among them),
+#: a caller's own headers -- is the original host's, never the new one's.
+_CROSS_ORIGIN_HEADERS = frozenset({"accept", "content-type", "user-agent"})
 _DEFAULT_USER_AGENT = "lemma-connectors"
 
 
@@ -166,6 +178,14 @@ def _raise_for_envelope(
     )
 
 
+def _without_method_override(headers: Mapping[str, str]) -> dict[str, str]:
+    return {
+        name: value
+        for name, value in headers.items()
+        if name.lower() not in METHOD_OVERRIDE_HEADERS
+    }
+
+
 class OpenApiHttpExecutor:
     """Executes a connector operation described by an ``execution`` descriptor.
 
@@ -223,6 +243,7 @@ class OpenApiHttpExecutor:
             )
             follow_redirects = True
 
+        headers = _without_method_override(headers)
         want_binary = bool((execution.get("response") or {}).get("binary"))
         logger.debug(
             "connectors.openapi_http_executor.calling_http_operation.observed",
@@ -235,8 +256,8 @@ class OpenApiHttpExecutor:
         # tenant supplies `server_url` for an `http` install, so a host they
         # control answering `302 -> 169.254.169.254` would otherwise walk
         # straight past the guard that only ran against the original URL --
-        # every hop is re-validated, and the account's credentials are dropped
-        # if one leaves the original origin. Raw passthrough follows none
+        # every hop is re-validated, and every header the connector supplied
+        # but the body's encoding is dropped if one leaves the original origin. Raw passthrough follows none
         # unless the call asks.
         timeout = (
             httpx.Timeout(
@@ -258,7 +279,11 @@ class OpenApiHttpExecutor:
                 url,
                 params=params,
                 headers=headers,
-                credential_header_names=auth_headers.keys(),
+                credential_header_names=[
+                    name
+                    for name in headers
+                    if name.lower() not in _CROSS_ORIGIN_HEADERS
+                ],
                 credential_param_names=auth_query.keys(),
                 follow_redirects=follow_redirects,
                 max_redirects=_MAX_REDIRECTS,

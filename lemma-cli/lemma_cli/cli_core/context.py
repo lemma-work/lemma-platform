@@ -303,15 +303,34 @@ def selected_org_id(
 def resolve_pod(
     client: Lemma, state: CliState, selector: str, org: str | None = None
 ) -> dict[str, Any]:
+    pod, problem = _find_pod(client, state, selector, org)
+    if pod is None:
+        fail(problem)
+    return pod
+
+
+def _find_pod(
+    client: Lemma, state: CliState, selector: str, org: str | None = None
+) -> tuple[dict[str, Any] | None, str]:
+    """The pod ``selector`` names, or None and why it was not found.
+
+    Reports rather than failing, so a caller with something to fall back on
+    (``pod_org_id(strict=False)``) can carry on without an error printed for a
+    pod it never needed.
+    """
     try:
-        return client.pods.get(selector).to_dict()
+        return client.pods.get(selector).to_dict(), ""
     except LemmaNotFoundError, LemmaPermissionError:
         pass  # see resolve_org: only "not there / not yours" scans by slug
 
     org_id = selected_org_id(client, state, org, required=False)
     if not org_id:
-        fail(
-            "Pod lookup by slug needs an organization. Run `lemma orgs`, pass --org, or set LEMMA_ORG_ID."
+        return (
+            None,
+            (
+                "Pod lookup by slug needs an organization. Run `lemma orgs`, "
+                "pass --org, or set LEMMA_ORG_ID."
+            ),
         )
     # for_org is a view of this client -- same endpoint, credential and
     # connection pool. Constructing a second Lemma here opened a second pool
@@ -323,9 +342,10 @@ def resolve_pod(
     )
     for pod in pods:
         if _matches(pod, selector):
-            return pod
-    fail(pod_lookup_error(selector, state) + _searched_clause(len(pods), truncated))
-    raise AssertionError("unreachable")  # see resolve_org: RET503 only
+            return pod, ""
+    return None, pod_lookup_error(selector, state) + _searched_clause(
+        len(pods), truncated
+    )
 
 
 def pod_lookup_error(pod_id: str, state: CliState, exc: Exception | None = None) -> str:
@@ -384,7 +404,13 @@ def pod_org_id(
             UUID(selector)
             info = to_plain(client.pods.get(selector))
         except ValueError:
-            info = resolve_pod(client, state, selector)
+            # A name that matches no pod (a stale default) is reported, not
+            # failed on here: a lenient caller falls back to its organization.
+            info, problem = _find_pod(client, state, selector)
+            if info is None:
+                if not strict:
+                    return None
+                fail(problem)
     except LemmaAPIError as exc:
         if not strict:
             return None

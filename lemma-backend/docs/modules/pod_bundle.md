@@ -38,7 +38,7 @@ CANCELLED if it was cancelling, in the dead transaction.
 | Table | Meaning |
 | --- | --- |
 | `pod_bundle_installs` | One row per bundle installed in a pod, keyed by the bundle's `pod.json` name as a slug (`lemma_pod_bundle.installs.bundle_key`), with its version, digest and installer. A table rather than the import job's snapshot, which is deleted with the job: upgrade and uninstall need to know what a bundle brought for as long as it is installed |
-| `pod_bundle_install_parts` | One row per part a bundle created (`created`) or found already there (`adopted`), with the part's content fingerprint when recorded. Upgrade removes a part the new version dropped, and uninstall removes a part, only when the bundle created it, its fingerprint is unchanged, and no other install records it. A table is deleted only on request; otherwise it is kept with its rows |
+| `pod_bundle_install_parts` | One row per part a bundle created (`created`) or found already there (`adopted`), with the part's content fingerprint when recorded. Upgrade removes a part the new version dropped, and uninstall removes a part, only when the bundle created it, it is still the same resource (not one made again under its name), its fingerprint is unchanged -- checked again right before the removal runs -- and no other install records it. A part the pod already had stays `adopted` however an import rewrote it. A table's fingerprint covers its columns and row-level security, visibility and contact ownership; it is deleted only on request, otherwise kept with its rows. An upgrade that stops at a failed step still records what it did, keeping the parts it did not remove |
 
 ## Job state
 

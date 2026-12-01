@@ -1,17 +1,28 @@
 """Numbers a record write hands out or must step past, in the write's transaction.
 
-Two jobs, both run by ``record_logged_writes`` inside the session that inserts
-the rows, so a rolled-back insert takes its numbers back with it:
+Two jobs, both run by ``record_logged_writes`` around the write:
 
 * **Numbered columns** (``domain.numbered_columns``): every new row without a
   value gets the next number for its scope from ``reserved_sequences``, one
-  ``INSERT ... ON CONFLICT DO UPDATE ... RETURNING`` per scope; a value written
-  by hand moves the counter past itself. The counter row stays locked until the
-  insert commits, so concurrent inserts in a scope queue rather than collide.
-* **SERIAL columns**: a value written by hand into a column a database
-  sequence fills (an explicit primary key, an imported id) left the sequence
-  behind it, and the next insert without a value collided with it. After such
-  a write the sequence is moved to the largest value written, if it is behind.
+  ``INSERT ... ON CONFLICT DO UPDATE ... RETURNING`` per scope -- a bulk write
+  takes a whole block of numbers in that one statement; a value written by
+  hand moves the counter past itself. Concurrent writers in a scope queue on
+  its counter row rather than collide, and the unique index the column carries
+  refuses a number written by hand that is already taken.
+
+  *How long the counter row is held* is the trade-off. A single-row create
+  numbers inside its own transaction (``number_rows``), as late as it can --
+  the statement before its insert -- so a rolled-back create hands its number
+  back and numbers stay gapless; the row is held only for that short
+  transaction's insert and commit. A bulk write (``reserve_numbers``) takes its
+  block in a transaction of its own and commits it at once, so a long import
+  never holds the counter and every other writer waits a statement, not the
+  import; the price is that a failed import leaves a gap in the numbers.
+* **SERIAL columns** (``advance_serials``): a value written by hand into a
+  column a database sequence fills (an explicit primary key, an imported id)
+  left the sequence behind it, and the next insert without a value collided
+  with it. Before such a write the sequence is moved to the largest value
+  written, if it is behind -- only ever forward, see there.
 
 ``reserved_sequences`` lives in the pod's own schema, beside the change log,
 and is created the first time a table with a numbered column is written to --
@@ -25,15 +36,15 @@ from collections.abc import Sequence
 
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError, ProgrammingError
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, AsyncSession
 
 from app.core.bounded import BoundedSet
 from app.modules.datastore.domain.data_types import DatastoreDataType
-from app.modules.datastore.domain.datastore_entities import ColumnSchema
 from app.modules.datastore.domain.numbered_columns import (
     format_number,
     numbered_columns,
     parse_number,
+    scope_key,
 )
 from app.modules.datastore.infrastructure.query_role import (
     POD_SCHEMA_RE,
@@ -97,16 +108,29 @@ async def ensure_sequences_table(engine: AsyncEngine, schema: str) -> None:
     _ready.add(schema)
 
 
-def _scope_of(row: RecordValues, column: ColumnSchema) -> str:
-    scope_column = column.sequence.scope_column if column.sequence else None
-    if scope_column is None:
-        return ""
-    value = row.get(scope_column)
-    return "" if value is None else str(value)
+#: How long moving a SERIAL sequence forward waits for the table's in-flight
+#: writers before giving up. The wait is for transactions that are already
+#: inserting; one that cannot finish in this long is not worth queueing behind.
+SERIAL_LOCK_TIMEOUT = "10s"
+
+
+async def reserve_numbers(
+    engine: AsyncEngine, ctx: TableContext, rows: Sequence[RecordValues]
+) -> None:
+    """``number_rows`` in a transaction of its own, committed before the write.
+
+    For bulk writes: the counter rows are held for the few statements that
+    advance them, not for the whole import. Numbers a failed write took are
+    not handed back.
+    """
+    async with engine.begin() as conn:
+        await number_rows(conn, ctx, rows)
 
 
 async def number_rows(
-    session: AsyncSession, ctx: TableContext, rows: Sequence[RecordValues]
+    session: AsyncSession | AsyncConnection,
+    ctx: TableContext,
+    rows: Sequence[RecordValues],
 ) -> None:
     """Fill every numbered column the rows left empty; step past the ones given.
 
@@ -121,7 +145,7 @@ async def number_rows(
         given: dict[str, int] = {}
         missing: dict[str, list[RecordValues]] = {}
         for row in rows:
-            scope = _scope_of(row, column)
+            scope = scope_key(column, row)
             value = row.get(column.name)
             if value is None:
                 missing.setdefault(scope, []).append(row)
@@ -166,17 +190,25 @@ async def number_rows(
 
 
 async def advance_serials(
-    session: AsyncSession, ctx: TableContext, rows: Sequence[RecordValues]
+    engine: AsyncEngine, ctx: TableContext, rows: Sequence[RecordValues]
 ) -> None:
     """Move each SERIAL column's sequence past the largest value written by hand.
 
-    Only ever forward. ``setval`` is not transactional and has no "only if
-    greater" form, so a ``nextval`` landing between the check and the set
-    could be stepped back over; that needs a hand-written value and a
-    generated one racing in the same table, and is far narrower than the
-    collision every later insert met before.
+    Run before the write, in a transaction of its own. Only ever forward, and
+    atomic against the table's own inserts: ``setval`` has no "only if greater"
+    form, so a ``nextval`` landing between reading the sequence and setting it
+    would be stepped back over, and later inserts would collide with the rows
+    it numbered. The table is locked against inserts (``SHARE ROW EXCLUSIVE``
+    conflicts with the ``ROW EXCLUSIVE`` every insert takes before it calls
+    ``nextval``) for the read and the set, and only when the sequence is
+    behind: a sequence already past the value is never moved back, so that
+    check needs no lock. The lock is released at once by the commit; holding
+    it in the write's own transaction would block every insert until it ends.
+
+    Moving the sequence before the write means a write that then fails leaves
+    a gap, never a collision.
     """
-    qualified = f'"{ctx.schema_name}"."{ctx.table_name}"'
+    targets: list[tuple[str, int]] = []
     for column in ctx.columns:
         if not sequence_backed(column):
             continue
@@ -186,17 +218,49 @@ async def advance_serials(
             if isinstance(value := row.get(column.name), int)
             and not isinstance(value, bool)
         ]
-        if not written:
-            continue
-        await session.execute(
+        if written:
+            targets.append((column.name, max(written)))
+    if not targets:
+        return
+    qualified = f'"{ctx.schema_name}"."{ctx.table_name}"'
+    async with engine.begin() as conn:
+        locked = False
+        for column_name, highest in targets:
+            sequence = await conn.scalar(
+                text("SELECT pg_get_serial_sequence(:tbl, :col)"),
+                {"tbl": qualified, "col": column_name},
+            )
+            if sequence is None or not await _sequence_behind(conn, sequence, highest):
+                continue
+            if not locked:
+                await conn.execute(
+                    text(f"SET LOCAL lock_timeout = '{SERIAL_LOCK_TIMEOUT}'")
+                )
+                await conn.execute(
+                    text(f"LOCK TABLE {qualified} IN SHARE ROW EXCLUSIVE MODE")
+                )
+                locked = True
+            # Read again under the lock: another writer may have moved it.
+            await conn.execute(
+                text(
+                    "SELECT setval(CAST(:seq AS regclass), :n) "
+                    "WHERE :n > COALESCE("
+                    "pg_sequence_last_value(CAST(:seq AS regclass)), 0)"
+                ),
+                {"seq": sequence, "n": highest},
+            )
+
+
+async def _sequence_behind(conn: AsyncConnection, sequence: str, value: int) -> bool:
+    return bool(
+        await conn.scalar(
             text(
-                "SELECT setval(s.seq, :n) FROM "
-                "(SELECT CAST(pg_get_serial_sequence(:tbl, :col) AS regclass) "
-                "AS seq) s WHERE s.seq IS NOT NULL "
-                "AND :n > COALESCE(pg_sequence_last_value(s.seq), 0)"
+                "SELECT :n > COALESCE("
+                "pg_sequence_last_value(CAST(:seq AS regclass)), 0)"
             ),
-            {"tbl": qualified, "col": column.name, "n": max(written)},
+            {"seq": sequence, "n": value},
         )
+    )
 
 
 __all__ = [
@@ -205,5 +269,6 @@ __all__ = [
     "ensure_sequences_table",
     "has_numbered_columns",
     "number_rows",
+    "reserve_numbers",
     "sequences_table",
 ]

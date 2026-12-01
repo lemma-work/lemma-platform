@@ -1,6 +1,6 @@
 import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
-import { execSync } from 'node:child_process'
+import { exec } from 'node:child_process'
 import type { IncomingMessage } from 'node:http'
 
 // Dev-only auth: resolve the current Lemma access token from the CLI and seed it
@@ -16,16 +16,52 @@ import type { IncomingMessage } from 'node:http'
 const DEV_TOKEN_PATH = '/__lemma/dev-token'
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]', '::1'])
 
-function resolveDevToken(command: string): string {
-  try {
-    return execSync(command, {
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'ignore'],
-    }).trim()
-  } catch {
-    // Not logged in / CLI unavailable: no token.
-    return ''
+// How long one CLI answer serves later requests. A page load and the client's
+// renewal after a refused request arrive together; so do the refusals of every
+// request in flight when a token expires. Short, so a renewal after expiry
+// still reaches the CLI.
+const DEV_TOKEN_REUSE_MS = 2_000
+const DEV_TOKEN_COMMAND_TIMEOUT_MS = 15_000
+
+// The token, from at most one CLI call at a time: concurrent requests share the
+// call in flight, and an answer is reused for DEV_TOKEN_REUSE_MS. Async, so the
+// dev server keeps serving while the CLI runs.
+function devTokenSource(
+  command: string,
+  run: (command: string) => Promise<string> = runCommand,
+): () => Promise<string> {
+  let pending: Promise<string> | null = null
+  let token = ''
+  let resolvedAt = 0
+  return () => {
+    if (pending) return pending
+    if (token && Date.now() - resolvedAt < DEV_TOKEN_REUSE_MS) {
+      return Promise.resolve(token)
+    }
+    pending = run(command)
+      .then(
+        (out) => out.trim(),
+        // Not logged in / CLI unavailable: no token.
+        () => '',
+      )
+      .then((next) => {
+        token = next
+        resolvedAt = Date.now()
+        pending = null
+        return next
+      })
+    return pending
   }
+}
+
+function runCommand(command: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    exec(
+      command,
+      { encoding: 'utf8', timeout: DEV_TOKEN_COMMAND_TIMEOUT_MS },
+      (error, stdout) => (error ? reject(error) : resolve(stdout)),
+    )
+  })
 }
 
 // Only this dev server's own page may read the token. The Host must be a
@@ -46,12 +82,13 @@ function isOwnRequest(req: IncomingMessage, port: number | undefined): boolean {
 
 function lemmaDevAuth(env: Record<string, string>): Plugin {
   const command = env.VITE_LEMMA_DEV_TOKEN_CMD ?? 'lemma auth print-token'
+  const resolveDevToken = devTokenSource(command)
   return {
     name: 'lemma-dev-auth',
     apply: 'serve',
     configureServer(server) {
       if (!command.trim()) return
-      server.middlewares.use(DEV_TOKEN_PATH, (req, res) => {
+      server.middlewares.use(DEV_TOKEN_PATH, async (req, res) => {
         const address = server.httpServer?.address()
         const port = typeof address === 'object' && address ? address.port : undefined
         if (req.method !== 'GET' || !isOwnRequest(req, port)) {
@@ -59,7 +96,7 @@ function lemmaDevAuth(env: Record<string, string>): Plugin {
           res.end()
           return
         }
-        const token = resolveDevToken(command)
+        const token = await resolveDevToken()
         res.setHeader('Cache-Control', 'no-store')
         if (!token) {
           res.statusCode = 503
@@ -70,9 +107,9 @@ function lemmaDevAuth(env: Record<string, string>): Plugin {
         res.end(token)
       })
     },
-    transformIndexHtml() {
+    async transformIndexHtml() {
       if (!command.trim()) return
-      const token = resolveDevToken(command)
+      const token = await resolveDevToken()
       // No token: leave the page unauthenticated so the app's normal auth
       // redirect still applies.
       if (!token) return

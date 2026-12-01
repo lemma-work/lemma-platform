@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from typing import Literal
+from uuid import UUID
 
 from fastapi import Request
 from pydantic import BaseModel, Field
@@ -16,7 +17,7 @@ from pydantic import BaseModel, Field
 from app.core.authorization.context import Context
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.connectors.contracts.git_credentials import GitCredential
-from app.modules.workspace.domain.machine import Machine
+from app.modules.workspace.domain.machine import Machine, MachineVisibility
 from app.modules.workspace.domain.machine_access import CallerKind
 from app.modules.workspace.domain.machine_errors import (
     MachineAccessDenied,
@@ -24,6 +25,7 @@ from app.modules.workspace.domain.machine_errors import (
 )
 from app.modules.workspace.services.machine_git_credentials import (
     GitCredentialsSpec,
+    GitPrincipal,
     UowFactory,
     resolve_git_credential,
 )
@@ -34,15 +36,23 @@ class GitCredentialsRequest(BaseModel):
     connector: str = Field(
         min_length=1,
         max_length=64,
-        description="The pod connector whose GitHub account or App `git` and `gh` use, e.g. `github`.",
+        description=(
+            "The pod connector whose GitHub account or App `git` and `gh` use, "
+            "e.g. `github`. On a pod machine only a connector that acts as the "
+            "organization's GitHub App is accepted: a person's account token "
+            "would be readable by everyone who can use the machine."
+        ),
     )
     access: Literal["read", "write"] = Field(
         default="read",
         description=(
             "`read` needs `connector.read` and, for a connector that acts as "
             "the organization's GitHub App, gets a token that can only read. "
-            "A connector that runs as a person's account always needs "
-            "`connector.use`: its token cannot be narrowed."
+            "`write` can also push and open pull requests. A connector that "
+            "runs as a person's account always needs `connector.use`: its "
+            "token cannot be narrowed. An App token lasts an hour and is not "
+            "renewed while the process runs; a service gets a fresh one when "
+            "it is started again."
         ),
     )
     repositories: list[str] | None = Field(
@@ -84,6 +94,11 @@ async def git_credential_for(
         access=asked.access,
         pod_id=pod_id,
         repositories=tuple(asked.repositories or ()),
+        # Anything others may use is shared: a pod machine, or a connected
+        # one its owner shared into a pod.
+        pod_machine=machine.pod_id is not None
+        or machine.visibility is MachineVisibility.POD,
+        principal=_principal(request, caller.user_id),
     )
 
     async def context_for(uow: SqlAlchemyUnitOfWork) -> Context:
@@ -101,6 +116,25 @@ async def git_credential_for(
         uow_factory, spec, context_for=context_for, machine_id=machine.id
     )
     return spec, credential
+
+
+def _principal(request: Request, user_id: UUID | None) -> GitPrincipal | None:
+    """Who ``resolve_pod_context`` decides this request as, kept so a
+    restart decides the same way. None for a function run's own token, which
+    a restart cannot be minted as."""
+    if user_id is None or getattr(request.state, "function_run_claims", None):
+        return None
+    delegation = getattr(request.state, "delegation_claims", None)
+    if delegation is None:
+        return GitPrincipal(user_id=user_id)
+    return GitPrincipal(
+        user_id=user_id,
+        workload_type=str(delegation.actor_type.value),
+        workload_id=delegation.actor_id,
+        workload_name=delegation.actor_name,
+        scope=tuple(delegation.scope),
+        session_id=delegation.session_id,
+    )
 
 
 def claims_with_git(

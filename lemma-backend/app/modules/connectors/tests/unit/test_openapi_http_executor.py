@@ -412,6 +412,50 @@ class TestRedirectsAreGuarded:
         assert not any("super-secret" in str(v) for v in received[1].values())
 
     @pytest.mark.asyncio
+    async def test_no_connector_header_follows_a_redirect_to_another_origin(
+        self, monkeypatch
+    ):
+        """A tenant's `default_headers` can carry a secret (`X-Api-Key`) the
+        account's auth never names: an open redirect on the API host must not
+        hand it, nor a caller's own headers, to the new host."""
+        from app.core.config import settings
+
+        monkeypatch.setattr(settings, "connector_allow_private_network_targets", True)
+        received: list[httpx.Headers] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            received.append(request.headers)
+            if request.url.host == "elsewhere.test":
+                return httpx.Response(200, json={"ok": True})
+            return httpx.Response(302, headers={"location": "http://elsewhere.test/x"})
+
+        executor = OpenApiHttpExecutor(
+            httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        )
+        await executor.execute(
+            connector_id="c",
+            operation_name="op",
+            execution={"mode": "raw"},
+            payload={
+                "method": "GET",
+                "path": "/x",
+                "follow_redirects": True,
+                "headers": {"X-Caller": "caller-secret", "Accept": "text/plain"},
+            },
+            third_party_credentials={},
+            connection_config={
+                "server_url": "http://api.tenant.test",
+                "default_headers": {"X-Api-Key": "tenant-secret"},
+            },
+        )
+        assert received[0]["x-api-key"] == "tenant-secret"
+        assert received[0]["x-caller"] == "caller-secret"
+        assert "x-api-key" not in received[1]
+        assert "x-caller" not in received[1]
+        # How to read the answer still travels.
+        assert received[1]["accept"] == "text/plain"
+
+    @pytest.mark.asyncio
     async def test_a_redirect_loop_is_cut_off(self, monkeypatch):
         from app.core.config import settings
 
@@ -782,3 +826,40 @@ async def test_a_supplied_path_parameter_beats_its_default(monkeypatch):
     )
 
     assert seen["url"].endswith("/users/someone%40example.com/profile")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "override", ["X-HTTP-Method-Override", "x-http-method", "X-Method-Override"]
+)
+async def test_no_call_sends_a_method_override(monkeypatch, override):
+    """A `GET` a server reads as a `DELETE` would make the method -- and the
+    access label read off it -- a lie."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, json={})
+
+    await _run(
+        monkeypatch,
+        {"mode": "raw", "server_url": "https://api.github.com"},
+        {"method": "GET", "path": "/x", "headers": {override: "DELETE"}},
+        handler,
+    )
+    await _run(
+        monkeypatch,
+        {
+            "mode": "openapi",
+            "method": "GET",
+            "path": "/x",
+            "server_url": "https://api.github.com",
+            "header_params": [override],
+            "default_headers": {override: "PATCH"},
+        },
+        {override: "DELETE"},
+        handler,
+    )
+    assert len(seen) == 2
+    for request in seen:
+        assert override.lower() not in {name.lower() for name in request.headers}

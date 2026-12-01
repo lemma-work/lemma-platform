@@ -20,12 +20,14 @@ from app.core.authorization.context import Context
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.pod_bundle.domain.install_parts import (
     OWNED_KINDS,
+    PartOrigin,
     PlannedRemoval,
     RecordedPart,
     RemovalAction,
     UpgradeDisposition,
     plan_removal,
     removal_order,
+    still_as_recorded,
     upgrade_disposition,
 )
 from app.modules.pod_bundle.domain.state import (
@@ -44,6 +46,11 @@ from app.modules.pod_bundle.infrastructure.part_fingerprints import (
 EDITED_KEPT = (
     "changed after the bundle installed it, so it is kept as it is and not updated"
 )
+
+#: On an UPDATE step (a table gaining the bundle's new columns) whose part the
+#: install made and somebody changed since: the record keeps the fingerprint
+#: the bundle installed, so the change still reads as an edit afterwards.
+EDITED_SINCE_INSTALL = "edited_since_install"
 
 
 class InstallLookup(Protocol):
@@ -147,15 +154,30 @@ async def _rewrite_owned(
     lookup: InstallLookup,
     result: UpgradePlan,
 ) -> None:
-    """Rewrite each kept step whose part the install owns, unchanged."""
+    """Rewrite each kept step whose part the install owns, unchanged; mark
+    each UPDATE of an owned part somebody edited since."""
     by_key = {part.key: part for part in recorded}
     for step in steps:
         part = by_key.get((step.kind, step.name))
-        if part is None or step.action is not StepAction.SKIP:
+        if part is None or part.origin is not PartOrigin.CREATED:
+            continue
+        if step.action is StepAction.UPDATE:
+            current = await lookup.current(step.kind, step.name)
+            if current is None or not still_as_recorded(
+                content_hash=part.content_hash,
+                resource_id=part.resource_id,
+                current_hash=current.content_hash,
+                current_resource_id=current.resource_id,
+            ):
+                step.detail = {**step.detail, EDITED_SINCE_INSTALL: True}
+            continue
+        if step.action is not StepAction.SKIP:
             continue
         current = await lookup.current(step.kind, step.name)
         disposition = upgrade_disposition(
-            part, current.content_hash if current else None
+            part,
+            current.content_hash if current else None,
+            current.resource_id if current else None,
         )
         if disposition is UpgradeDisposition.UPDATE:
             _rewrite(step)
@@ -183,6 +205,7 @@ async def _plan_dropped(
             held_by=await lookup.held_elsewhere(bundle_key, part.kind, part.name),
             # A table's rows go only if the apply confirms it (``applier``).
             drop_data=True,
+            current_resource_id=current.resource_id if current else None,
         )
         if removal.action is RemovalAction.DELETE:
             removals.append(removal)
@@ -197,7 +220,13 @@ async def _plan_dropped(
 
 
 def _delete_step(removal: PlannedRemoval) -> PlanStep:
-    detail: dict[str, object] = {"reason": removal.reason}
+    # What the install recorded, for the apply to check once more right before
+    # it removes the part (``install_record.apply_removal``).
+    detail: dict[str, object] = {
+        "reason": removal.reason,
+        "content_hash": removal.content_hash,
+        "resource_id": str(removal.resource_id) if removal.resource_id else None,
+    }
     if removal.kind is StepKind.TABLE:
         detail["drops_rows_only_if_confirmed"] = True
     return PlanStep(
@@ -211,6 +240,7 @@ def _delete_step(removal: PlannedRemoval) -> PlanStep:
 
 __all__ = [
     "EDITED_KEPT",
+    "EDITED_SINCE_INSTALL",
     "InstallLookup",
     "NoInstalls",
     "ServiceInstallLookup",

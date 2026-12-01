@@ -17,6 +17,7 @@ from app.modules.connectors.domain.pod_connector import (
     PodConnectorVisibility,
 )
 from app.modules.connectors.domain.auth_config import AuthConfigEntity
+from app.modules.connectors.domain.operation_access import ConnectorAccess
 from app.modules.connectors.domain.pod_connector_errors import (
     PodConnectorConflictError,
     PodConnectorValidationError,
@@ -32,30 +33,48 @@ from app.modules.connectors.services.pod_connector_resolution import (
 )
 
 
+async def usable_access(
+    ctx: Context,
+    connector: PodConnectorEntity,
+    status: PodConnectorStatus,
+    shared: PodAccountEntity | None,
+) -> ConnectorAccess | None:
+    """What a call by ``ctx`` could run, once its own account is in place:
+    every operation (``write``), only the read-only ones (``read``, a
+    ``connector.read`` holder), or nothing.
+
+    Nothing for a disabled installation, a shared connector with no account
+    or one restricted away from the caller, and a per-member connector asked
+    by a run with nobody behind it -- every one a call that would fail,
+    whatever the grant says. An APP connector has no account half: the grant
+    and an installation that counts are the whole of it."""
+    if status is not PodConnectorStatus.READY:
+        return None
+    ref = ResourceRef.connector(connector.pod_id, connector.id)
+    held: ConnectorAccess
+    if await ctx.can(Permissions.CONNECTOR_USE, ref):
+        held = "write"
+    elif await ctx.can(Permissions.CONNECTOR_READ, ref):
+        held = "read"
+    else:
+        return None
+    if connector.mode is PodConnectorMode.APP:
+        return held
+    if connector.mode is PodConnectorMode.PER_MEMBER:
+        return held if acting_person(ctx) is not None else None
+    if shared is not None and await may_use_shared_account(ctx, shared):
+        return held
+    return None
+
+
 async def can_use(
     ctx: Context,
     connector: PodConnectorEntity,
     status: PodConnectorStatus,
     shared: PodAccountEntity | None,
 ) -> bool:
-    """Whether a call by ``ctx`` would run, once its own account is in
-    place: the grant alone said yes for a disabled installation, a shared
-    connector with no account or one restricted away from the caller, and
-    a per-member connector asked by a run with nobody behind it -- every
-    one a call that then failed. An APP connector has no account half:
-    ``connector.use`` and an installation that counts are the whole of it."""
-    if status is not PodConnectorStatus.READY:
-        return False
-    if not await ctx.can(
-        Permissions.CONNECTOR_USE,
-        ResourceRef.connector(connector.pod_id, connector.id),
-    ):
-        return False
-    if connector.mode is PodConnectorMode.APP:
-        return True
-    if connector.mode is PodConnectorMode.PER_MEMBER:
-        return acting_person(ctx) is not None
-    return shared is not None and await may_use_shared_account(ctx, shared)
+    """Whether a call by ``ctx`` could run every operation (``usable_access``)."""
+    return await usable_access(ctx, connector, status, shared) == "write"
 
 
 def require_valid_mode(
@@ -157,4 +176,10 @@ async def slug_to_declare(
     return requested
 
 
-__all__ = ["can_use", "require_one_bot", "require_valid_mode", "slug_to_declare"]
+__all__ = [
+    "can_use",
+    "require_one_bot",
+    "require_valid_mode",
+    "slug_to_declare",
+    "usable_access",
+]

@@ -680,7 +680,7 @@ async def test_the_written_token_is_the_refreshed_one() -> None:
     credential = await _resolve(_context(), _Resolved(), _refresh)
 
     assert credential is not None
-    assert credential.access_token == "gho_refreshed"
+    assert credential.access_token.get_secret_value() == "gho_refreshed"
 
 
 @pytest.mark.asyncio

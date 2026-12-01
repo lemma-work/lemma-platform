@@ -299,7 +299,7 @@ Who may do what:
 | `org.installation.manage` | ORG_OWNER, ORG_EDITOR | installing, changing, disabling installations |
 | `pod.connector.manage` | POD_EDITOR, POD_ADMIN | declaring pod connectors, choosing a SHARED one's account among accounts already shared, removing a pod account |
 | `connector.use` | POD_USER+ (POD-visible connector); grantable to agents, functions, roles, members | running operations through a pod connector |
-| `connector.read` | whoever holds `connector.use` (implied); grantable like it | running only operations labelled `read` (safe HTTP methods, read-only MCP tools, SQL); an unlabelled operation needs `connector.use` |
+| `connector.read` | whoever holds `connector.use` (implied); grantable like it | running only operations labelled `read` (fixed safe-method HTTP operations, SQL catalog reads, catalog-curated reads — never the raw `_http_request`, a free-form SQL query, or an MCP tool on its own hint); an unlabelled operation needs `connector.use`. Not exempt from the outside-text approval |
 | `connector_account.use` | the owner; POD_USER+ when POD-visible; grantees when RESTRICTED | the account half of a SHARED call |
 | `connector_account.share` | **the account's owner only** — no role, never conferrable | widening a pod account's visibility |
 

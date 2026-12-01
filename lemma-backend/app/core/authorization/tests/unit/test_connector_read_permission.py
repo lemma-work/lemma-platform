@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from types import SimpleNamespace
+from uuid import uuid4
 
 import pytest
 
@@ -65,3 +66,32 @@ def test_a_grant_on_a_table_may_not():
     )
     with pytest.raises(DomainError):
         validate_pod_resource_grant_permissions([grant])
+
+
+def test_it_is_not_a_pure_read():
+    """Every read exemption -- the outside-text approval, Public visibility,
+    another pod's reach -- asks ``is_pure_read``: a call on the pod's
+    credentials upstream is not a look at what the pod holds."""
+    from app.core.authorization.permission_implications import is_pure_read
+
+    assert not is_pure_read(Permissions.CONNECTOR_READ)
+    assert is_pure_read(Permissions.DATASTORE_RECORD_READ)
+    assert not is_pure_read(Permissions.CONNECTOR_USE)
+
+
+@pytest.mark.asyncio
+async def test_a_public_connector_is_not_readable_by_anybody():
+    from app.core.authorization.authorizer import Authorizer
+    from app.core.authorization.context import ResourceRef, ResourceVisibility
+
+    authorizer = Authorizer(session=None)  # type: ignore[arg-type]
+    connector = ResourceRef(
+        resource_type=ResourceType.CONNECTOR,
+        resource_id=uuid4(),
+        pod_id=uuid4(),
+        visibility=ResourceVisibility.PUBLIC,
+    )
+    assert not await authorizer._is_public_read(  # noqa: SLF001
+        Permissions.CONNECTOR_READ, connector
+    )
+    assert not Authorizer._is_read_permission(Permissions.CONNECTOR_READ)  # noqa: SLF001

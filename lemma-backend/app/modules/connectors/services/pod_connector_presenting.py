@@ -37,7 +37,7 @@ from app.modules.connectors.infrastructure.repositories.pod_connector_repository
 from app.modules.connectors.services.auth.github_app_installations import (
     checked_bound_app_installations,
 )
-from app.modules.connectors.services.pod_connector_use import can_use
+from app.modules.connectors.services.pod_connector_use import usable_access
 
 
 class PresentingParts(Protocol):
@@ -75,8 +75,9 @@ async def status_of(
 async def present_connector(
     parts: PresentingParts, connector: PodConnectorEntity, ctx: Context
 ) -> PodConnectorResponse:
-    """The connector as ``ctx`` sees it, ``can_use`` included: the one
-    check the "connect yours" banner needs, asked of the caller alone."""
+    """The connector as ``ctx`` sees it, ``can_use`` and ``can_read``
+    included: the check the "connect yours" banner needs, asked of the caller
+    alone."""
     auth_config = await parts.auth_configs.get(connector.auth_config_id)
     shared = (
         await parts.pod_accounts.get(connector.shared_pod_account_id)
@@ -93,12 +94,14 @@ async def present_connector(
             email=account.email if account else None,
         )
     status = await status_of(parts, connector, auth_config, shared)
+    usable = await usable_access(ctx, connector, status, shared)
     return PodConnectorResponse(
         **connector.model_dump(),
         installation_name=auth_config.name if auth_config else None,
         connector_id=auth_config.connector_id if auth_config else None,
         shared_account=summary,
-        can_use=await can_use(ctx, connector, status, shared),
+        can_use=usable == "write",
+        can_read=usable is not None,
         status=status,
     )
 

@@ -4,11 +4,11 @@
 /* eslint-disable */
 export type GitCredentialsRequest = {
     /**
-     * `read` needs `connector.read` and, for a connector that acts as the organization's GitHub App, gets a token that can only read. A connector that runs as a person's account always needs `connector.use`: its token cannot be narrowed.
+     * `read` needs `connector.read` and, for a connector that acts as the organization's GitHub App, gets a token that can only read. `write` can also push and open pull requests. A connector that runs as a person's account always needs `connector.use`: its token cannot be narrowed. An App token lasts an hour and is not renewed while the process runs; a service gets a fresh one when it is started again.
      */
     access?: GitCredentialsRequest.access;
     /**
-     * The pod connector whose GitHub account or App `git` and `gh` use, e.g. `github`.
+     * The pod connector whose GitHub account or App `git` and `gh` use, e.g. `github`. On a pod machine only a connector that acts as the organization's GitHub App is accepted: a person's account token would be readable by everyone who can use the machine.
      */
     connector: string;
     /**
@@ -18,7 +18,7 @@ export type GitCredentialsRequest = {
 };
 export namespace GitCredentialsRequest {
     /**
-     * `read` needs `connector.read` and, for a connector that acts as the organization's GitHub App, gets a token that can only read. A connector that runs as a person's account always needs `connector.use`: its token cannot be narrowed.
+     * `read` needs `connector.read` and, for a connector that acts as the organization's GitHub App, gets a token that can only read. `write` can also push and open pull requests. A connector that runs as a person's account always needs `connector.use`: its token cannot be narrowed. An App token lasts an hour and is not renewed while the process runs; a service gets a fresh one when it is started again.
      */
     export enum access {
         READ = 'read',

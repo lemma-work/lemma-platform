@@ -1,11 +1,13 @@
 """``connector.read``, reading a pod connector, and moving one, over HTTP.
 
-An agent granted ``connector.read`` runs the operations labelled ``read`` and
-the raw passthrough's safe methods, and is refused everything else with the
-``connector.use`` refusal a grant card offers -- an unlabelled operation
-included. It is shown only what it could run, and it can read the connector it
-was granted without ``pod.read``, never its sharer's email. An editor can move
-a connector to another installation of the same connector, and its grants
+An agent granted ``connector.read`` runs the operations labelled ``read``, and
+is refused everything else with the ``connector.use`` refusal a grant card
+offers -- an unlabelled operation included, and the raw passthrough whatever
+method it names. It is shown only what it could run, in the listing and the
+detail alike, the connector says so (``can_read`` without ``can_use``), and it
+can read the connector it was granted without ``pod.read``, never its sharer's
+email. An editor can move a connector to another installation of the same
+connector -- the same server, for an install that names one -- and its grants
 stay, but not while a schedule listens through it.
 """
 
@@ -95,15 +97,13 @@ async def test_a_reader_runs_only_what_reads(scenario, db_session):
     read = await _run(world, "crm", "list_things", headers)
     assert read.status_code == 200, read.text
     assert read.json()["result"] == {"ran_as": "alice-key"}
-    raw_get = await _run(
-        world, "crm", "http_request", headers, {"method": "GET", "path": "/t"}
-    )
-    assert raw_get.status_code == 200, raw_get.text
 
     for operation, payload in (
         ("create_thing", None),
         ("echo", None),
         ("http_request", {"method": "DELETE", "path": "/t/1"}),
+        # The caller names the path: Slack's Web API posts on a GET.
+        ("http_request", {"method": "GET", "path": "/chat.postMessage"}),
     ):
         refused = await _run(world, "crm", operation, headers, payload)
         assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.text
@@ -124,13 +124,51 @@ async def test_a_reader_is_shown_only_what_it_could_run(scenario, db_session):
     )
     assert listed.status_code == 200, listed.text
     names = sorted(item["name"] for item in listed.json()["items"])
-    assert names == ["http_request", "list_things"]
+    assert names == ["list_things"]
+
+    def detail(operation: str):
+        return scenario.async_client.get(
+            f"/pods/{world.pod_id}/connectors/crm/operations/{operation}",
+            headers=headers,
+        )
+
+    assert (await detail("list_things")).status_code == 200
+    for hidden in ("create_thing", "http_request", "echo"):
+        refused = await detail(hidden)
+        assert refused.status_code == status.HTTP_404_NOT_FOUND, refused.text
 
     # A member holding `connector.use` still sees every one.
     everything = await world.call(
         "GET", f"/pods/{world.pod_id}/connectors/crm/operations", world.alice
     )
     assert len(everything.json()["items"]) == 4
+    assert (
+        await world.call(
+            "GET",
+            f"/pods/{world.pod_id}/connectors/crm/operations/create_thing",
+            world.alice,
+        )
+    ).status_code == 200
+
+
+async def test_a_reader_is_told_it_may_read_and_not_use(scenario, db_session):
+    world = await _world(scenario, db_session)
+    await _connect(db_session, world, world.alice, "alice-key")
+    assert (await world.declare("crm", "PER_MEMBER")).status_code == 201
+    headers = await _reader_agent(scenario, world, "crm")
+
+    as_reader = await scenario.async_client.get(
+        f"/pods/{world.pod_id}/connectors/crm", headers=headers
+    )
+    assert as_reader.status_code == 200, as_reader.text
+    assert as_reader.json()["can_use"] is False
+    assert as_reader.json()["can_read"] is True
+
+    as_member = await world.call(
+        "GET", f"/pods/{world.pod_id}/connectors/crm", world.alice
+    )
+    assert as_member.json()["can_use"] is True
+    assert as_member.json()["can_read"] is True
 
 
 async def test_a_workload_reads_the_connector_it_was_granted(scenario, db_session):
@@ -186,7 +224,12 @@ async def test_a_workload_reads_the_connector_it_was_granted(scenario, db_sessio
 
 
 async def _second_install(
-    db_session, world: World, *, connector_id: str, status_: str = "ACTIVE"
+    db_session,
+    world: World,
+    *,
+    connector_id: str,
+    status_: str = "ACTIVE",
+    config: dict[str, str] | None = None,
 ) -> str:
     install = AuthConfig(
         organization_id=UUID(world.scenario.org_id),
@@ -195,6 +238,7 @@ async def _second_install(
         config_source="SYSTEM_DEFAULT",
         status=status_,
         name=f"{connector_id}-{uuid4().hex[:6]}",
+        config=config,
     )
     db_session.add(install)
     await db_session.commit()
@@ -276,6 +320,14 @@ async def test_a_connector_moves_only_to_a_usable_installation_of_itself(
     disabled = await _second_install(
         db_session, world, connector_id=connector_id, status_="DISABLED"
     )
+    # The same connector id, but an install of it that talks to another
+    # server: a generic id is shared by every such install.
+    other_server = await _second_install(
+        db_session,
+        world,
+        connector_id=connector_id,
+        config={"server_url": "https://api.somebody-else.test"},
+    )
 
     def patch_to(auth_config_id: str):
         return world.call(
@@ -288,6 +340,9 @@ async def test_a_connector_moves_only_to_a_usable_installation_of_itself(
     mismatched = await patch_to(elsewhere)
     assert mismatched.status_code == status.HTTP_400_BAD_REQUEST, mismatched.text
     assert mismatched.json()["details"]["reason"] == "connector_mismatch"
+    elsewhere_server = await patch_to(other_server)
+    assert elsewhere_server.status_code == status.HTTP_400_BAD_REQUEST
+    assert elsewhere_server.json()["details"]["reason"] == "connector_mismatch"
     assert (await patch_to(disabled)).status_code == status.HTTP_409_CONFLICT
     assert (await patch_to(str(uuid4()))).status_code == status.HTTP_404_NOT_FOUND
     # A member who may not manage the pod's connectors moves nothing.

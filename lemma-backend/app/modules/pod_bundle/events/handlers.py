@@ -699,6 +699,11 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
                     step.status = StepStatus.FAILED
                     step.error = str(exc)
                     await _checkpoint(store, state, step)
+                    if state.plan.upgrade:
+                        # An upgrade stopped part-way has already rewritten and
+                        # removed parts: record those, and keep the failed and
+                        # unrun ones recorded, so the install is not left stale.
+                        await record_import(worker_ctx.uow_factory, state, partial=True)
                     await _fail_import(
                         store,
                         state,

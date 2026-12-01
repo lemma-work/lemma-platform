@@ -8,7 +8,6 @@ from datetime import datetime, timezone
 from typing import Any
 
 import httpx
-from attrs import evolve
 
 from .errors import (
     LemmaAPIError,
@@ -177,24 +176,6 @@ class LemmaTransport:
         self._max_retries = max(0, max_retries)
         self._refresh_token = refresh_token
 
-    def _send(
-        self,
-        endpoint: Any,
-        path_args: tuple[Any, ...],
-        kwargs: dict[str, Any],
-        request_timeout: float | None,
-    ) -> Any:
-        if request_timeout is None or request_timeout <= self._timeout:
-            return endpoint.sync_detailed(*path_args, client=self.generated, **kwargs)
-        # A longer wait than the transport's own, for one request (a function
-        # run that holds the connection until it finishes). The shared client
-        # keeps its timeout; this one is built, used and closed here.
-        with evolve(
-            self.generated,
-            timeout=httpx.Timeout(self._timeout, read=request_timeout),
-        ) as client:
-            return endpoint.sync_detailed(*path_args, client=client, **kwargs)
-
     @property
     def timeout(self) -> float:
         """The configured per-request timeout, in seconds."""
@@ -262,7 +243,6 @@ class LemmaTransport:
         *path_args: Any,
         body: Any = MISSING,
         body_model: Any = None,
-        request_timeout: float | None = None,
         **kwargs: Any,
     ) -> Any:
         if body is not MISSING:
@@ -277,7 +257,9 @@ class LemmaTransport:
         refreshed = False
         while True:
             try:
-                response = self._send(endpoint, path_args, kwargs, request_timeout)
+                response = endpoint.sync_detailed(
+                    *path_args, client=self.generated, **kwargs
+                )
             except httpx.TimeoutException as exc:
                 raise LemmaTimeoutError(str(exc) or "Request timed out") from exc
             except httpx.TransportError as exc:

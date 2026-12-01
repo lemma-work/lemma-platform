@@ -39,11 +39,12 @@ def _upgrade_connector_operation_access() -> None:
     ``connector.read`` runs only the operations labelled ``read``; the others
     need ``connector.use``, so a missing label fails closed. The backfill sets
     what the stored descriptor already says, as ``classify_operation_access``
-    does on every later write: an OpenAPI method (GET/HEAD/OPTIONS read, other
-    methods write), a SQL operation (the executor runs only a SELECT) and a
-    curated ``execution.access``. The raw passthrough (no fixed method) stays
-    ``unknown`` and is decided per call; MCP tools stay ``unknown`` until their next discovery
-    stores the tool's own annotations.
+    does on every later write: a raw passthrough is ``write`` (its caller
+    shapes the request), a curated ``execution.access`` wins otherwise, an
+    OpenAPI method (GET/HEAD/OPTIONS read, other methods write), and SQL's
+    built-in catalog reads (``list_tables``, ``describe_table``) read while a
+    free-form ``query`` is ``write`` (a function it calls can change things).
+    MCP tools stay ``unknown``: their own read-only hints are untrusted.
     """
     for table in _ACCESS_TABLES:
         op.add_column(
@@ -68,9 +69,13 @@ def _upgrade_connector_operation_access() -> None:
         op.execute(
             f"""
             UPDATE {table} SET access = CASE
+                WHEN execution->>'mode' = 'raw' THEN 'write'
                 WHEN lower(execution->>'access') IN ('read', 'write')
                     THEN lower(execution->>'access')
-                WHEN {kind[table]} = 'sql' THEN 'read'
+                WHEN {kind[table]} = 'sql'
+                    AND execution->>'op' IN ('list_tables', 'describe_table')
+                    THEN 'read'
+                WHEN {kind[table]} = 'sql' THEN 'write'
                 WHEN {kind[table]} = 'http'
                     AND upper(execution->>'method') IN ('GET', 'HEAD', 'OPTIONS')
                     THEN 'read'

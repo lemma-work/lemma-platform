@@ -5,7 +5,8 @@ bundle's parts; the server's own import records them itself
 (``install_record``). Uninstalling plans every recorded part's removal
 (``domain.install_parts``), and unless it is a dry run carries it out as the
 person, one part at a time, forgetting each as it goes so an interrupted
-uninstall can be asked again and continue.
+uninstall can be asked again and continue. Each part is read once more right
+before it is removed: one edited (or made again) since the plan is kept.
 """
 
 from __future__ import annotations
@@ -31,7 +32,7 @@ from app.modules.pod_bundle.domain.install_parts import (
     RemovalAction,
     plan_removal,
     removal_order,
-    unchanged,
+    still_as_recorded,
 )
 from app.modules.pod_bundle.domain.state import StepKind
 from app.modules.pod_bundle.infrastructure.install_store import (
@@ -63,9 +64,13 @@ class PartView:
     row: PartRow
     #: Whether the pod still has it.
     present: bool
-    #: Whether its fingerprint differs from the recorded one; ``None`` when
+    #: Whether it is no longer as recorded: another fingerprint, or another
+    #: part made under the same name. ``None`` when
     #: the pod no longer has it.
     edited: bool | None
+
+
+CHANGED_SINCE_PLAN = "changed after the uninstall was planned, so it is kept as it is"
 
 
 @dataclass
@@ -196,6 +201,15 @@ class InstalledBundleUseCases:
         handled: list[RemovalStep] = []
         for step in steps:
             if step.removal.action is RemovalAction.DELETE:
+                if not await _still_planned(remover, step.removal):
+                    step.status = "KEPT"
+                    step.error = CHANGED_SINCE_PLAN
+                    outcome.warnings.append(
+                        f"{step.removal.kind.value.capitalize()} "
+                        f"'{step.removal.name}' stays: {CHANGED_SINCE_PLAN}."
+                    )
+                    handled.append(step)
+                    continue
                 try:
                     await remover.remove(step.removal.kind, step.removal.name)
                 except DomainError as exc:
@@ -236,6 +250,7 @@ class InstalledBundleUseCases:
                             bundle_key, part.kind, part.name
                         ),
                         drop_data=drop_data,
+                        current_resource_id=current.resource_id if current else None,
                     )
                 )
         return [RemovalStep(removal=item) for item in removal_order(removals)]
@@ -262,6 +277,18 @@ class InstalledBundleUseCases:
                         install.id, step.removal.kind, step.removal.name
                     )
             await scope.uow.commit()
+
+
+async def _still_planned(remover: PartRemover, removal: PlannedRemoval) -> bool:
+    """Whether the part is still the one the plan would delete. Gone already
+    counts: the remover treats a missing part as removed."""
+    current = await remover.current(removal.kind, removal.name)
+    return current is None or still_as_recorded(
+        content_hash=removal.content_hash,
+        resource_id=removal.resource_id,
+        current_hash=current.content_hash,
+        current_resource_id=current.resource_id,
+    )
 
 
 async def _install_with_parts(
@@ -291,7 +318,12 @@ async def _install_with_views(
                 edited=(
                     None
                     if current is None
-                    else not unchanged(row.part, current.content_hash)
+                    else not still_as_recorded(
+                        content_hash=row.part.content_hash,
+                        resource_id=row.part.resource_id,
+                        current_hash=current.content_hash,
+                        current_resource_id=current.resource_id,
+                    )
                 ),
             )
         )

@@ -3,15 +3,25 @@
 ``connector.read`` lets a workload run the operations of a pod connector that
 change nothing upstream; ``connector.use`` (which implies it) runs all of them.
 That split is only as good as the label on each operation, so the label is
-conservative: an operation is ``read`` only when its own description says so
--- an HTTP method that cannot change anything, an MCP tool that declares
-itself read-only, a SQL connector whose executor refuses anything but a
-SELECT -- or when the catalog curates it (``execution["access"]``). Everything
-else is ``write`` when it plainly writes and ``unknown`` when nothing says,
-and both need ``connector.use``: an unlabelled operation fails closed.
+conservative: an operation is ``read`` only when it is fixed -- a curated
+operation whose path and method the caller cannot change -- and that fixed
+shape cannot write: an OpenAPI operation with a safe HTTP method, a SQL
+operation whose statement is built in (``list_tables``, ``describe_table``),
+or one the catalog curates (``execution["access"]``). Everything else is
+``write`` when it plainly can write and ``unknown`` when nothing says, and
+both need ``connector.use``: an unlabelled operation fails closed.
 
-The raw passthrough (``<connector>_http_request``) is stored ``unknown`` and
-decided per call, from the method in its payload.
+Never ``read``, whatever else says so:
+
+* the raw passthrough (``<connector>_http_request``, any ``mode: raw``): the
+  caller names the path, query, headers and body, and an RPC-style API such
+  as Slack's writes on a ``GET``;
+* a free-form SQL ``query``: the read-only transaction and the single-SELECT
+  parse stop a statement, not a function it calls (``pg_terminate_backend``,
+  ``dblink_exec``);
+* an MCP tool by its own ``readOnlyHint`` -- the specification calls the hints
+  untrusted unless the server is, and the server is somebody else's. A
+  ``destructiveHint`` or ``readOnlyHint: false`` still marks it ``write``.
 """
 
 from __future__ import annotations
@@ -40,26 +50,25 @@ def _text(value: object) -> str:
 
 
 def is_raw_passthrough(execution: Mapping[str, object] | None) -> bool:
-    """The generic ``<connector>_http_request`` operation, whose method is the
-    caller's and so whose access is decided per call. A raw operation that
-    fixes its own method (GitHub's GraphQL endpoint) is labelled by it."""
-    if not execution or _text(execution.get("mode")) != "raw":
-        return False
-    return not _text(execution.get("method"))
+    """A raw operation: the caller names the request's path, query, headers
+    and body, so nothing about it is fixed enough to call a read."""
+    return bool(execution) and _text((execution or {}).get("mode")) == "raw"
+
+
+#: SQL operations whose statement is built in and only reads the catalog.
+_FIXED_SQL_READS = frozenset({"list_tables", "describe_table"})
 
 
 def _mcp_access(execution: Mapping[str, object]) -> OperationAccess:
-    """An MCP tool's own annotations, as discovery stored them. A tool that
-    says nothing is ``unknown``: the hints are optional and, absent, the MCP
-    specification says to assume the tool may write."""
+    """An MCP tool's own annotations, as discovery stored them: enough to call
+    a tool ``write``, never to call it ``read`` (the hints are the server's
+    word, and the specification says not to trust them)."""
     hints = execution.get("annotations")
     if not isinstance(hints, Mapping):
         return UNKNOWN
-    if hints.get("destructive_hint") is True:
+    if hints.get("destructive_hint") is True or hints.get("read_only_hint") is False:
         return WRITE
-    if hints.get("read_only_hint") is True:
-        return READ
-    return WRITE if "read_only_hint" in hints else UNKNOWN
+    return UNKNOWN
 
 
 def classify_operation_access(
@@ -68,13 +77,15 @@ def classify_operation_access(
     """The label an operation is stored with, from its kind and descriptor."""
     if not execution:
         return UNKNOWN
+    if is_raw_passthrough(execution):
+        # Before the curated label: no catalog entry can make a request the
+        # caller shapes into a fixed one.
+        return WRITE
     curated = _text(execution.get("access")).lower()
     if curated in (READ, WRITE):
         return cast(OperationAccess, curated)
     effective_kind = _text(kind) or _text(execution.get("kind"))
     if effective_kind == "http":
-        if is_raw_passthrough(execution):
-            return UNKNOWN
         method = _text(execution.get("method")).upper()
         if not method:
             return UNKNOWN
@@ -82,8 +93,7 @@ def classify_operation_access(
     if effective_kind == "mcp":
         return _mcp_access(execution)
     if effective_kind == "sql":
-        # The SQL executor runs nothing but a parsed, single SELECT.
-        return READ
+        return READ if _text(execution.get("op")) in _FIXED_SQL_READS else WRITE
     return UNKNOWN
 
 
@@ -103,27 +113,47 @@ def with_access_label(data: object) -> object:
     }
 
 
+def _never_read(execution: Mapping[str, object] | None) -> bool:
+    """A descriptor no stored label can make a read: what
+    ``classify_operation_access`` refuses to call one, asked again per call
+    so a label stored under an older rule cannot widen ``connector.read``."""
+    if not execution:
+        return False
+    if is_raw_passthrough(execution):
+        return True
+    if _text(execution.get("access")).lower() == READ:
+        return False
+    kind = _text(execution.get("kind"))
+    if kind == "mcp":
+        return True
+    return kind == "sql" and _text(execution.get("op")) not in _FIXED_SQL_READS
+
+
 def call_access(
     stored: str | None,
     execution: Mapping[str, object] | None,
     payload: Mapping[str, object] | None,
 ) -> OperationAccess:
-    """What one call does: the stored label, or for the raw passthrough the
-    method this call names. A stored value nobody recognises is ``unknown``."""
+    """What one call does: the stored label, unless the descriptor is one that
+    is never a read. ``payload`` is not consulted: a call's own method or
+    headers never make it a read. A stored value nobody recognises is
+    ``unknown``."""
+    del payload
     if is_raw_passthrough(execution):
-        method = _text((payload or {}).get("method")).upper()
-        return READ if method in SAFE_HTTP_METHODS else WRITE
-    if stored in OPERATION_ACCESS_VALUES:
-        return cast(OperationAccess, stored)
-    return UNKNOWN
+        return WRITE
+    if stored not in OPERATION_ACCESS_VALUES:
+        return UNKNOWN
+    if stored == READ and _never_read(execution):
+        return UNKNOWN
+    return cast(OperationAccess, stored)
 
 
 def listable_for_reader(
     stored: str | None, execution: Mapping[str, object] | None
 ) -> bool:
     """Whether a caller holding only ``connector.read`` is shown the
-    operation: the ones it could run, and the raw passthrough for its GETs."""
-    return stored == READ or is_raw_passthrough(execution)
+    operation: exactly the ones it could run."""
+    return call_access(stored, execution, None) == READ
 
 
 __all__ = [

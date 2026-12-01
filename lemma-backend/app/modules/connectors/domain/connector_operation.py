@@ -127,8 +127,9 @@ class ResolvedOperation(BaseModel):
     output_schema: Optional[dict[str, Any]] = None
     execution: Optional[dict[str, Any]] = None
     source: Literal["catalog", "install"] = "catalog"
-    #: The stored label; the raw passthrough's is decided per call
-    #: (``operation_access.call_access``).
+    #: The stored label, which ``operation_access.call_access`` reads with the
+    #: descriptor: a raw passthrough, an MCP tool or a free-form SQL query is
+    #: never a read, whatever was stored.
     access: OperationAccess = "unknown"
 
     @property
