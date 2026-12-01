@@ -160,6 +160,7 @@ async def pod_connector_operations(
     slug: str,
     query: str | None,
     limit: int | None,
+    with_parameters: bool = False,
 ) -> OperationDiscoverResponse:
     target = await browse(service, ctx, pod_id, slug)
     reader = target.access == "read"
@@ -170,6 +171,7 @@ async def pod_connector_operations(
             limit=limit,
             kind=target.kind,
             auth_config_id=target.auth_config_id,
+            with_parameters=with_parameters,
         )
     listed = await service.list_operation_entities(
         target.connector_id,
@@ -205,7 +207,9 @@ async def pod_connector_operations(
         )
     )
     items = [
-        service.operation_summary(operation, query=query)
+        service.operation_summary(
+            operation, query=query, with_parameters=with_parameters
+        )
         for operation in (offered if limit is None else offered[:limit])
     ]
     return OperationDiscoverResponse(
