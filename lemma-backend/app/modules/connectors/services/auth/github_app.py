@@ -58,6 +58,24 @@ class GitHubAppUnavailable(Exception):
     """
 
 
+class GitHubTokenRefused(GitHubAppUnavailable):
+    """GitHub answered a mint with something other than a token.
+
+    Carries the status and GitHub's own ``message``, because the two refusals
+    a narrowed mint meets -- a repository outside the installation, a
+    permission the App was never granted -- are both a 422 and only the message
+    tells them apart.
+    """
+
+    def __init__(self, status: int, upstream_message: str | None) -> None:
+        self.status = status
+        self.upstream_message = upstream_message
+        said = f" GitHub said: {upstream_message}" if upstream_message else ""
+        super().__init__(
+            f"GitHub refused an installation token with HTTP {status}.{said}"
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class InstallationToken:
     token: str
@@ -191,7 +209,23 @@ async def sandbox_installation_token(
     body: dict[str, object] = {"permissions": dict(SANDBOX_PERMISSIONS)}
     if repository:
         body["repositories"] = [repository]
-    return await _mint(installation_id, client=client, body=body)
+    try:
+        return await _mint(installation_id, client=client, body=body)
+    except GitHubTokenRefused as refused:
+        if refused.status != 422:
+            raise
+        # The narrowing is what GitHub refused. Say which of the two it can be,
+        # so a person knows whether to add the repository to the installation
+        # or accept the App's new permissions, rather than reading "422".
+        where = f"'{repository}' is not" if repository else "the repositories are not"
+        raise GitHubTokenRefused(
+            refused.status,
+            (refused.upstream_message or "no reason given")
+            + f" Either {where} among those the App's installation may reach,"
+            " or the installation has not granted the App write access to"
+            " code and pull requests (an organization owner accepts that on"
+            " GitHub, under the installation's settings).",
+        ) from None
 
 
 async def app_bot_identity(
@@ -201,40 +235,63 @@ async def app_bot_identity(
 
     ``{slug}[bot]`` is the App's user on GitHub. Its numeric id goes in the
     noreply address (``{id}+{slug}[bot]@users.noreply.github.com``), which is
-    what makes GitHub show a commit as the App's. Best effort: a GitHub that
-    does not answer still leaves the name to sign with.
+    what makes GitHub show a commit as the App's. The slug comes from the
+    deployment's setting, or from GitHub (``GET /app``) when that is unset: an
+    App works without the setting, and a sandbox with no name to sign with
+    fails every ``git commit``. Best effort: a GitHub that does not answer for
+    the id still leaves the name to sign with.
     """
-    slug = connector_settings.connector_github_app_slug
+    if client is not None:
+        return await _bot_identity_with(client, token)
+    async with httpx.AsyncClient(timeout=_MINT_TIMEOUT_SECONDS) as owned:
+        return await _bot_identity_with(owned, token)
+
+
+async def _bot_identity_with(client: httpx.AsyncClient, token: str) -> BotIdentity:
+    slug = connector_settings.connector_github_app_slug or await _asked_slug(client)
     if not slug:
         return BotIdentity(login=None, user_id=None)
     login = f"{slug}[bot]"
-    try:
-        if client is not None:
-            response = await _ask_for_user(client, login, token)
-        else:
-            async with httpx.AsyncClient(timeout=_MINT_TIMEOUT_SECONDS) as owned:
-                response = await _ask_for_user(owned, login, token)
-    except httpx.HTTPError:
-        return BotIdentity(login=login, user_id=None)
-    if response.status_code != 200:
-        return BotIdentity(login=login, user_id=None)
-    identifier = response.json().get("id")
+    answer = await _ask(client, f"/users/{quote(login, safe='')}", token)
+    identifier = answer.get("id") if answer else None
     return BotIdentity(
         login=login, user_id=str(identifier) if identifier is not None else None
     )
 
 
-async def _ask_for_user(
-    client: httpx.AsyncClient, login: str, token: str
-) -> httpx.Response:
-    return await client.get(
-        f"{_GITHUB_API}/users/{quote(login, safe='')}",
-        headers={
-            "Authorization": f"Bearer {token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        },
-    )
+async def _asked_slug(client: httpx.AsyncClient) -> str | None:
+    """The App's slug, as GitHub names it to the App itself."""
+    try:
+        assertion = app_jwt()
+    except GitHubAppUnavailable:
+        return None
+    answer = await _ask(client, "/app", assertion)
+    slug = answer.get("slug") if answer else None
+    return str(slug) if slug else None
+
+
+async def _ask(
+    client: httpx.AsyncClient, path: str, bearer: str
+) -> dict[str, object] | None:
+    """GitHub's JSON answer to a GET, or None when it gives none."""
+    try:
+        response = await client.get(
+            f"{_GITHUB_API}{path}",
+            headers={
+                "Authorization": f"Bearer {bearer}",
+                "Accept": "application/vnd.github+json",
+                "X-GitHub-Api-Version": "2022-11-28",
+            },
+        )
+    except httpx.HTTPError:
+        return None
+    if response.status_code != 200:
+        return None
+    try:
+        payload = response.json()
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
 
 
 async def _mint(
@@ -267,9 +324,7 @@ async def _mint(
             "connectors.github_app.installation_token_refused",
             upstream_status=response.status_code,
         )
-        raise GitHubAppUnavailable(
-            f"GitHub refused an installation token with HTTP {response.status_code}."
-        )
+        raise GitHubTokenRefused(response.status_code, _upstream_message(response))
 
     payload = response.json()
     token = payload.get("token")
@@ -279,6 +334,16 @@ async def _mint(
         token=str(token),
         expires_at=_parse_expiry(payload.get("expires_at")),
     )
+
+
+def _upstream_message(response: httpx.Response) -> str | None:
+    """GitHub's ``message`` on a refusal, kept short."""
+    try:
+        payload = response.json()
+    except ValueError:
+        return None
+    message = payload.get("message") if isinstance(payload, dict) else None
+    return str(message)[:300] if message else None
 
 
 def _parse_expiry(value: object) -> datetime:
