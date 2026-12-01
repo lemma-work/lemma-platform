@@ -63,7 +63,11 @@ def _stubborn(ctx, data):
 
 async def _async_blocking(ctx, data):
     print("started blocking", flush=True)
-    time.sleep(60)
+    try:
+        time.sleep(60)
+    except TimeoutError:
+        print("interrupted in place", flush=True)
+        raise
     return Output()
 
 async def _async(ctx, data):
@@ -302,11 +306,12 @@ async def test_async_code_that_blocks_the_loop_is_still_stopped_with_its_logs(
     tmp_path: Path,
 ) -> None:
     """A coroutine in ``time.sleep`` never sees the loop's cancel; it is
-    interrupted where it stands instead, before the hard deadline."""
-    started = time.monotonic()
+    interrupted where it stands instead, before the hard deadline. Only the
+    soft interrupt lets it print: a hard kill ends the worker mid-sleep, so
+    the line is the proof, not a wall-clock bound a slow runner can miss."""
     response = await _run(tmp_path, {"mode": "async_blocking"}, seconds=4)
 
-    assert time.monotonic() - started < 4
+    assert "interrupted in place" in response.stdout
     assert not response.ok
     assert response.error is not None
     assert response.error.name == "TimeoutError"

@@ -19,7 +19,6 @@ from app.modules.connectors.domain.errors import (
     ConnectorNotFoundError,
     OperationNotFoundError,
 )
-from app.modules.connectors.domain.operation_access import listable_for_reader
 from app.modules.connectors.domain.ports import (
     ConnectorOperationRepositoryPort,
     ConnectorRepositoryPort,
@@ -43,7 +42,7 @@ from app.modules.connectors.services.pod_connector_resolution import (
 )
 from app.modules.connectors.services.pod_connector_operations import (
     app_refusals_translated,
-    browse,
+    pod_connector_operation,
     pod_connector_operations,
     resolve_pod_connector_execution,
     with_app_installation,
@@ -321,10 +320,7 @@ class ConnectorOperationService:
         operation_name: str,
         kind: str | None = None,
         auth_config_id: UUID | None = None,
-        reader: bool = False,
     ) -> OperationDetail:
-        """``reader``: the caller holds only ``connector.read``, and an
-        operation it could not run is not there for it -- as in its listing."""
         await self._get_connector(connector_id)
         operation = await find_install_or_catalog_operation(
             catalog_repository=self.operation_repository,
@@ -334,13 +330,7 @@ class ConnectorOperationService:
             operation_name=operation_name,
             auth_config_id=auth_config_id,
         )
-        if not operation or (
-            reader
-            and not listable_for_reader(
-                getattr(operation, "access", None),
-                getattr(operation, "execution", None),
-            )
-        ):
+        if not operation:
             raise OperationNotFoundError(operation_name)
         return self._build_operation_detail(operation)
 
@@ -479,13 +469,8 @@ class ConnectorOperationService:
     async def pod_connector_operation(
         self, ctx: Context, *, pod_id: UUID, slug: str, operation_name: str
     ) -> OperationDetail:
-        target = await browse(self, ctx, pod_id, slug)
-        return await self.get_operation_details(
-            target.connector_id,
-            operation_name,
-            kind=target.kind,
-            auth_config_id=target.auth_config_id,
-            reader=target.access == "read",
+        return await pod_connector_operation(
+            self, ctx, pod_id=pod_id, slug=slug, operation_name=operation_name
         )
 
     async def resolve_pod_connector_execution(

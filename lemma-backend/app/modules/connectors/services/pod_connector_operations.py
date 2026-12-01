@@ -22,6 +22,7 @@ from uuid import UUID
 
 from app.core.authorization.context import Context
 from app.modules.connectors.api.schemas.connector_operation_schemas import (
+    OperationDetail,
     OperationDiscoverResponse,
 )
 from app.modules.connectors.domain.app_identity import (
@@ -38,6 +39,7 @@ from app.modules.connectors.domain.connector import kind_to_provider
 from app.modules.connectors.domain.errors import (
     ConnectorNotFoundError,
     ConnectorReauthRequiredError,
+    OperationNotFoundError,
 )
 from app.modules.connectors.domain.execution_plan import ResolvedConnectorExecution
 from app.modules.connectors.domain.operation_access import (
@@ -66,6 +68,7 @@ from app.modules.connectors.services.installation_reach import (
 )
 from app.modules.connectors.services.operation_visibility import (
     count_operations_for_install,
+    find_install_or_catalog_operation,
     offered_by_mode,
 )
 from app.modules.connectors.services.pod_connector_resolution import (
@@ -149,6 +152,38 @@ async def browse(
         auth_config.id,
         connector.mode,
         access=await held_access(ctx, connector) or "read",
+    )
+
+
+async def pod_connector_operation(
+    service: ConnectorOperationService,
+    ctx: Context,
+    *,
+    pod_id: UUID,
+    slug: str,
+    operation_name: str,
+) -> OperationDetail:
+    """One operation through a pod connector. A caller holding only
+    ``connector.read`` is not shown one it could not run, as in its listing."""
+    target = await browse(service, ctx, pod_id, slug)
+    if target.access == "read":
+        operation = await find_install_or_catalog_operation(
+            catalog_repository=service.operation_repository,
+            install_repository=service.auth_config_operation_repository,
+            connector_id=target.connector_id,
+            kind=target.kind,
+            operation_name=operation_name,
+            auth_config_id=target.auth_config_id,
+        )
+        if operation is not None and not listable_for_reader(
+            getattr(operation, "access", None), getattr(operation, "execution", None)
+        ):
+            raise OperationNotFoundError(operation_name)
+    return await service.get_operation_details(
+        target.connector_id,
+        operation_name,
+        kind=target.kind,
+        auth_config_id=target.auth_config_id,
     )
 
 
@@ -362,6 +397,7 @@ __all__ = [
     "app_refusals_translated",
     "browse",
     "is_app_connector",
+    "pod_connector_operation",
     "pod_connector_operations",
     "resolve_pod_connector_execution",
     "usable_pod_connector",
