@@ -548,6 +548,43 @@ test("an unconfirmed visitor's every answer carries its own proof, and a contact
     assert.deepEqual(contact.calls.filter((call) => call.path.startsWith("/challenge")).map((call) => call.path), ["/challenge?purpose=session"]);
 });
 
+test("addRow adopts a returned session for subsequent calls", async () => {
+    const newSession = {
+        access_token: "adopted-access",
+        secret: "adopted-secret",
+        is_contact: true,
+        display_name: null,
+        title: "Acme",
+        expires_in: 900,
+    };
+    const page = load({
+        script: QUIET,
+        routes: {
+            "POST /rows": () => json({ ok: true, secret: "adopted-secret", session: newSession }, 201),
+            "GET /rows": () => json({ table: "open_slots", columns: [], rows: [], truncated: false }),
+        },
+    });
+    const lemma = page.window.Lemma as {
+        addRow(table: string, values: Record<string, unknown>): Promise<unknown>;
+        readRows(table: string): Promise<unknown>;
+        isContact(): boolean;
+    };
+    await lemma.addRow("signups", { full_name: "Ana" });
+    assert.equal(lemma.isContact(), true);
+    assert.deepEqual(
+        JSON.parse(page.window.localStorage.getItem("lemma-web:pk_test") || "{}"),
+        { secret: "adopted-secret", isContact: true, title: "Acme" },
+    );
+    // Because addRow adopted state.access and is_contact, readRows goes straight
+    // through and the next addRow skips /challenge?purpose=row.
+    await lemma.readRows("open_slots");
+    await lemma.addRow("signups", { full_name: "Bo" });
+    assert.deepEqual(
+        page.calls.map((c) => c.path),
+        ["/challenge?purpose=session", "/session", "/challenge?purpose=row", "/rows", "/rows?table=open_slots", "/rows"],
+    );
+});
+
 test("the hosted form is drawn when no session starts, and says why", async () => {
     const page = load({
         script: 'data-lemma-page data-lemma-table="signups" data-lemma-chat="off"',

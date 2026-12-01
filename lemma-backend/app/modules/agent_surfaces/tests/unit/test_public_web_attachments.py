@@ -46,6 +46,7 @@ class _Chat:
         self.admit_error = admit_error
         self.saved: list[dict[str, object]] = []
         self.proofs: list[str | None] = []
+        self.last_address: str | None = None
 
     async def admit_row(self, widget, visitor, *, table, address, altcha=None):
         self.proofs.append(altcha)
@@ -54,7 +55,10 @@ class _Chat:
         assert table == "applications"
         return APPLICATIONS
 
-    async def save_visitor_row(self, widget, visitor, *, table, answers, attachments):
+    async def save_visitor_row(
+        self, widget, visitor, *, table, answers, attachments, address=None
+    ):
+        self.last_address = address
         # The staged files are gone once the request ends: read them now.
         self.saved.append(
             {
@@ -211,3 +215,14 @@ def test_answers_too_long_are_said_as_answers_not_files():
     assert response.status_code == 413
     assert response.json()["message"] == "Your answers are too long"
     assert chat.saved == []
+
+
+def test_multipart_row_forwards_address():
+    chat = _Chat()
+    response = _client(chat).post(
+        URL,
+        data=_values(full_name="Ana"),
+        files={"cv": ("cv.pdf", b"%PDF-1.7", "application/pdf")},
+    )
+    assert response.status_code == 201, response.text
+    assert chat.last_address == "1.2.3.4"

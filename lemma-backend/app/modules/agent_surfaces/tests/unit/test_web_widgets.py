@@ -105,3 +105,57 @@ def test_a_widget_answers_only_the_pages_it_names():
 
 def test_a_widget_naming_no_pages_may_be_embedded_anywhere():
     assert _widget(()).allows_origin("https://anywhere.example")
+
+
+@pytest.mark.asyncio
+async def test_anonymous_row_session_respects_rate_limit():
+    from unittest.mock import AsyncMock
+    from app.modules.agent_surfaces.domain.web_widgets import WebChatRefused
+    from app.modules.agent_surfaces.services.web_visitors import WebVisitors
+
+    limiter = AsyncMock()
+    limiter.allow_session.return_value = False
+
+    visitors = WebVisitors(AsyncMock(), limiter=limiter)
+    widget = _widget(())
+
+    with pytest.raises(WebChatRefused) as exc:
+        await visitors.open_anonymous_row_session(widget, address="1.2.3.4")
+    assert exc.value.status_code == 429
+    assert exc.value.code == "rate_limited"
+
+
+@pytest.mark.asyncio
+async def test_anonymous_row_validation_failure_does_not_open_session():
+    from unittest.mock import AsyncMock
+    from app.modules.agent_surfaces.domain.web_widgets import WebChatRefused
+    from app.modules.agent_surfaces.services.web_chat import WebChat
+    from app.modules.datastore.contracts.public_rows import (
+        OpenTable,
+        PublicAudience,
+        PublicColumn,
+    )
+
+    visitors = AsyncMock()
+    chat = WebChat(AsyncMock(), limiter=AsyncMock(), visitors=visitors)
+    widget = _widget(())
+    opened = OpenTable(
+        pod_id=widget.pod_id,
+        name="signups",
+        audience=PublicAudience.ANYONE,
+        contact_owned=False,
+        columns=(PublicColumn(name="full_name", type="TEXT", required=True),),
+    )
+    chat.visitor_table = AsyncMock(return_value=(opened, False))
+
+    with pytest.raises(WebChatRefused) as exc:
+        await chat.save_visitor_row(
+            widget,
+            None,
+            table="signups",
+            answers={},
+            address="1.2.3.4",
+        )
+    assert exc.value.status_code == 422
+    assert exc.value.code == "bad_answer"
+    visitors.open_anonymous_row_session.assert_not_awaited()
