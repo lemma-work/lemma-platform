@@ -138,6 +138,17 @@ async def test_the_prefix_does_not_swallow_an_apps_own_paths():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("door", ["redeem", "telegram"])
+async def test_the_hosts_own_access_doors_stay_with_the_app_host(door):
+    # Signing in to the app is the app host's business, not an API call: the
+    # route needs the host's slug, and must not be reachable as `/app-access/*`
+    # on the API.
+    scope = await _drive(f"/_lemma/app-access/{door}")
+    assert scope["path"] == f"/public/apps/_lemma/app-access/{door}"
+    assert (b"x-app-public-slug", b"my-app") in scope["headers"]
+
+
+@pytest.mark.asyncio
 async def test_the_door_is_shut_unless_the_deployment_opened_it(monkeypatch):
     # The prefix is only handed to apps where the setting is on; the strip has
     # to be gated on the same thing. Ungated, any deployment whose app domain
