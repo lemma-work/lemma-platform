@@ -255,6 +255,9 @@ class FunctionUpdateEntity(BaseModel):
     type: FunctionType | None = None
     visibility: str | None = None
     assistant_invoke: bool | None = None
+    #: The revision the caller last read; a save made against an older one is
+    #: refused, so two editors cannot silently overwrite each other's code.
+    expected_revision_hash: str | None = None
     model_config = {"from_attributes": True}
 
 

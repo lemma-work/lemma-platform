@@ -38,6 +38,30 @@ def _live():
     return live_contribution()
 
 
+def _resource_names():
+    """A group channel is named in a grant by its id: titles are not unique,
+    and a person's own channel or a contact's is never a grant target."""
+    from app.core.authorization.context import ResourceType
+    from app.core.authorization.resource_names import ResourceNameTable
+    from app.modules.channels.infrastructure.models import ChannelModel
+
+    return (
+        (
+            ResourceType.CHANNEL,
+            ResourceNameTable(
+                ChannelModel.id,
+                ChannelModel.pod_id,
+                ChannelModel.id,
+                (ChannelModel.kind == "GROUP",),
+            ),
+        ),
+    )
+
+
 module = LemmaModule(
-    name="channels", routers=_routers, live=_live, register_work=_register_work
+    name="channels",
+    routers=_routers,
+    live=_live,
+    register_work=_register_work,
+    resource_names=_resource_names,
 )

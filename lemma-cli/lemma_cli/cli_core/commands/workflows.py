@@ -16,7 +16,7 @@ from ..confirm import confirm_destructive
 from ..io import emit, to_plain
 from ..payload import build_request, read_json
 from ..sdk import pod_client
-from ..state import console, fail, run_with_client, state_from_ctx
+from ..state import console, err_console, fail, run_with_client, state_from_ctx
 
 app = typer.Typer(help="Workflow commands.")
 runs_app = typer.Typer(help="Workflow run commands.")
@@ -261,6 +261,7 @@ def run_workflow(
             wait=wait,
             wait_timeout=wait_timeout,
             poll_interval=poll_interval,
+            notes=state.output != "json",
         ),
     )
     if result is not None:
@@ -478,6 +479,7 @@ def _run_and_optionally_wait(
     wait: bool,
     wait_timeout: float,
     poll_interval: float,
+    notes: bool = True,
 ) -> dict[str, Any]:
     workflows = client.pod(pod_id).workflows
     run_payload = to_plain(workflows.create_run(workflow))
@@ -505,6 +507,7 @@ def _run_and_optionally_wait(
         run_payload,
         wait_timeout=wait_timeout,
         poll_interval=poll_interval,
+        notes=notes,
     )
 
 
@@ -514,6 +517,7 @@ def _wait_for_run(
     *,
     wait_timeout: float,
     poll_interval: float,
+    notes: bool = True,
 ) -> dict[str, Any]:
     run_id = str(run_payload.get("id") or "")
     if not run_id:
@@ -529,8 +533,10 @@ def _wait_for_run(
             if active_wait.get("wait_type") == "HUMAN":
                 return _waiting_on_form_payload(run_payload, active_wait, run_id)
             # Agent/function/timer waits resolve on their own — keep polling.
-            if not waiting_note_printed:
-                console.print(
+            # A progress note, so stderr, and none at all under --output
+            # json: whatever reads that stream expects one document.
+            if notes and not waiting_note_printed:
+                err_console.print(
                     f"[dim]waiting on {active_wait.get('wait_type', 'external')} "
                     f"({active_wait.get('node_id', '?')})…[/dim]"
                 )

@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from pydantic import SecretStr
@@ -30,6 +31,11 @@ from sqlalchemy.dialects.postgresql import insert
 from app.core.config import reveal_secret
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.modules.workspace.infrastructure.machine_models import MachineServiceModel
+
+if TYPE_CHECKING:
+    from app.modules.workspace.services.machine_git_credentials import (
+        GitCredentialsSpec,
+    )
 
 
 #: The most services one machine keeps. Each is a name a person or an agent
@@ -54,12 +60,18 @@ class TokenClaims:
     conversation_id: UUID | None = None
     #: The delegation session, so a restart's token finds the same approvals.
     session_id: str | None = None
+    #: The GitHub credential the process asked for, never the token: a
+    #: restart asks for it again, as this same principal.
+    git_credentials: GitCredentialsSpec | None = None
 
     def to_json(self) -> dict[str, object]:
         def text(value: UUID | None) -> str | None:
             return str(value) if value is not None else None
 
-        return {
+        kept: dict[str, object] = {}
+        if self.git_credentials is not None:
+            kept["git_credentials"] = self.git_credentials.to_json()
+        return kept | {
             "user_id": str(self.user_id),
             "pod_id": text(self.pod_id),
             "organization_id": text(self.organization_id),
@@ -73,6 +85,10 @@ class TokenClaims:
 
     @classmethod
     def from_json(cls, data: dict[str, object]) -> TokenClaims:
+        from app.modules.workspace.services.machine_git_credentials import (
+            GitCredentialsSpec,
+        )
+
         def uuid_or_none(key: str) -> UUID | None:
             value = data.get(key)
             return UUID(str(value)) if value else None
@@ -92,6 +108,7 @@ class TokenClaims:
             scope=tuple(str(s) for s in scope) if isinstance(scope, list) else None,
             conversation_id=uuid_or_none("conversation_id"),
             session_id=str(data["session_id"]) if data.get("session_id") else None,
+            git_credentials=GitCredentialsSpec.from_json(data.get("git_credentials")),
         )
 
 

@@ -35,6 +35,11 @@ from app.modules.workspace.api.controllers.machine_dependencies import (
     UowFactoryDep,
     UseMachine,
 )
+from app.modules.workspace.api.controllers.machine_process_git import (
+    GitCredentialsRequest,
+    claims_with_git,
+    git_credential_for,
+)
 from app.modules.workspace.api.controllers.machines_controller import machines_enabled
 from app.modules.workspace.domain.machine import Machine
 from app.modules.workspace.domain.machine_errors import MachineConflict
@@ -104,6 +109,15 @@ class StartProcessRequest(BaseModel):
         default=None,
         max_length=64,
         description="Stop it when this run ends (pod machines tag agent work this way).",
+    )
+    git_credentials: GitCredentialsRequest | None = Field(
+        default=None,
+        description=(
+            "Let `git` and `gh` in this process use a pod connector's GitHub "
+            "credential, as the caller. Held in a directory of the process's "
+            "own and removed when it ends; a service restarted after a pause "
+            "gets a fresh one."
+        ),
     )
 
 
@@ -271,6 +285,12 @@ async def start_process(
     user_id = request.state.machine_caller.user_id
     cwd = _cwd(machine, body.cwd)
     await _refuse_when_out_of_compute(uow_factory, machine)
+    # Before the machine is woken: a refused credential starts nothing.
+    git_spec, git_credential = (
+        await git_credential_for(request, uow_factory, machine, body.git_credentials)
+        if body.git_credentials is not None
+        else (None, None)
+    )
     base_env, claims = await _ready_machine_for(request, machine, cwd)
     record = await processes.start_process(
         machine.id,
@@ -288,7 +308,8 @@ async def start_process(
             started_by=user_id,
             # What `_ready_machine_for` minted the token for: a service's
             # restart mints the same afresh, and none when there was none.
-            claims=claims,
+            claims=claims_with_git(claims, git_spec),
+            git_credential=git_credential,
         ),
         base_env=base_env,
     )

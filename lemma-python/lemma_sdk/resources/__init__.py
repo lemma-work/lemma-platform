@@ -24,6 +24,7 @@ _NAME_TO_MODULE = {
     "PodTables": "data",
     "Table": "data",
     "PodApps": "apps",
+    "PodBundleInstalls": "bundle_installs",
     "PodFiles": "files",
     "PodFunctions": "functions",
     "ChannelSources": "sources",
@@ -56,6 +57,7 @@ if TYPE_CHECKING:
     from .decisions import PodDecisions
     from .data import PodQueries, PodRecords, PodTables, Table
     from .apps import PodApps
+    from .bundle_installs import PodBundleInstalls
     from .files import PodFiles
     from .functions import PodFunctions
     from .sources import ChannelSources
@@ -103,6 +105,7 @@ __all__ = [
     "PodConversations",
     "PodDecisions",
     "PodApps",
+    "PodBundleInstalls",
     "PodFiles",
     "PodFunctions",
     "ChannelSources",

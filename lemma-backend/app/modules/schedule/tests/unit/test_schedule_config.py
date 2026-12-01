@@ -14,6 +14,9 @@ def test_schedule_settings_own_scheduler_policy(monkeypatch):
         "schedule_run_retention_days",
         "schedule_run_retention_batch_size",
         "schedule_run_retention_budget_seconds",
+        "schedule_capacity_retry_limit",
+        "schedule_capacity_retry_base_seconds",
+        "schedule_capacity_alert_after",
     }
     assert (
         ScheduleSettings.model_fields["schedule_max_consecutive_failures"].default == 5

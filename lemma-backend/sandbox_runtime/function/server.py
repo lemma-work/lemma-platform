@@ -24,6 +24,7 @@ from .runner import (
     GatewayClient,
     _cached_artifact_root,
     _resolve_artifact_root,
+    evict_artifact_cache,
 )
 from .runtime_models import (
     FunctionArtifactManifest,
@@ -60,6 +61,7 @@ class FunctionRuntimeService:
         self._runs: OrderedDict[UUID, _Run] = OrderedDict()
         self._gateways: dict[str, GatewayClient] = {}
         self._lock = asyncio.Lock()
+        self._eviction_lock = asyncio.Lock()
 
     async def invoke(
         self,
@@ -258,6 +260,7 @@ class FunctionRuntimeService:
                 identity=invocation.identity,
                 lemma_token=function_token,
                 lemma_base_url=invocation.lemma_base_url,
+                deadline_at=invocation.deadline_at,
             )
             response = await self._workers.execute(
                 function_id=function_id,
@@ -294,8 +297,8 @@ class FunctionRuntimeService:
             )
         return report
 
-    @staticmethod
     async def _artifact_root(
+        self,
         gateway: GatewayClient,
         *,
         function_token: str,
@@ -309,7 +312,7 @@ class FunctionRuntimeService:
         cached = _cached_artifact_root(digest)
         if cached is not None:
             return cached
-        return await _resolve_artifact_root(
+        root = await _resolve_artifact_root(
             gateway,
             function_token,
             function_id=function_id,
@@ -317,6 +320,24 @@ class FunctionRuntimeService:
             deadline_at=deadline_at,
             **({"generation": generation} if generation else {}),
         )
+        await self._evict_artifacts(keep=root)
+        return root
+
+    async def _evict_artifacts(self, *, keep: Path) -> None:
+        """Make room after a download: the cache only ever grew before."""
+
+        if self._eviction_lock.locked():
+            return
+        async with self._eviction_lock:
+            try:
+                await asyncio.to_thread(
+                    evict_artifact_cache,
+                    keep=self._workers.artifact_roots() | {keep.resolve()},
+                )
+            except OSError:
+                # The run has its artifact; a cache that could not be trimmed
+                # now is trimmed after the next download.
+                return
 
     @staticmethod
     def _consume_task_result(task: asyncio.Task[TerminalReport]) -> None:

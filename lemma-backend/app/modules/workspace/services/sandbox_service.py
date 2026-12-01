@@ -55,6 +55,9 @@ from app.modules.workspace.providers.base import (
     ProviderNotReady,
     ProviderRejected,
     provider_name_for,
+)
+from app.modules.workspace.providers.instance_reuse import (
+    instance_outcome,
     resumes_stopped_instances,
 )
 from app.modules.workspace.providers.profiles import profile_for, profile_is_stale
@@ -287,22 +290,22 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
             with tracer.start_as_current_span("lemma.sandbox.inspect"):
                 existing = await self._provider.inspect(name, deadline_at=deadline_at)
             if existing is not None:
-                # Rebuilt against the same volume rather than waited for: new
-                # compute, the same files. See `resumes_stopped_instances`.
-                if not existing.running and not resumes_stopped_instances(
-                    self._provider
-                ):
-                    span.set_attribute("lemma.ensure", "rebuild")
+                outcome = await instance_outcome(
+                    self._provider,
+                    existing,
+                    sandbox_id=sandbox.id,
+                    kind=sandbox.kind,
+                    deadline_at=deadline_at,
+                )
+                span.set_attribute("lemma.ensure", outcome)
+                if outcome in ("replace", "rebuild"):
                     return await self._provision(sandbox, deadline_at=deadline_at)
-                if not existing.running:
+                if outcome == "start":
                     # E2B: resuming a paused sandbox. This is the single most
                     # expensive branch and the one the idle release window
                     # decides how often we take.
-                    span.set_attribute("lemma.ensure", "start")
                     with tracer.start_as_current_span("lemma.sandbox.start"):
                         await self._start(sandbox, existing, deadline_at=deadline_at)
-                else:
-                    span.set_attribute("lemma.ensure", "reuse")
                 await self._mark_in_use(sandbox, instance, resumed=not existing.running)
                 return self._handle(sandbox, existing)
 

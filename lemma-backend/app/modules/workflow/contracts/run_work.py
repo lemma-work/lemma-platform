@@ -104,6 +104,10 @@ class WorkflowRunFinished(Fact):
     status: WorkflowRunOutcome
     schedule_event_id: str | None = None
     error: str | None = None
+    #: What kind of failure ``error`` is, when one is known that is not the
+    #: workflow's doing: ``RuntimeOverloaded`` for a step whose function never
+    #: started for want of a worker. ``None`` for an ordinary failure.
+    error_type: str | None = None
 
     def work_namespace(self) -> str:
         return pod_namespace(self.pod_id)

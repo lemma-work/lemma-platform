@@ -96,6 +96,7 @@ class FakeTableOperations:
         self.created = []
         self.added = []
         self.removed = []
+        self.widened = []
         self._existing = {}
 
     async def get_table(self, uow, *, pod_id, name, ctx):
@@ -125,12 +126,18 @@ class FakeTableOperations:
     async def remove_table_column(self, uow, *, pod_id, table_name, column_name, ctx):
         self.removed.append(column_name)
 
+    async def widen_enum_column(
+        self, uow, *, pod_id, table_name, column_name, options, ctx
+    ):
+        self.widened.append((column_name, list(options)))
+
     def patch(self, monkeypatch) -> "FakeTableOperations":
         for name in (
             "get_table",
             "create_table",
             "add_table_column",
             "remove_table_column",
+            "widen_enum_column",
         ):
             monkeypatch.setattr(f"{_DATASTORE}.{name}", getattr(self, name))
         return self
@@ -289,6 +296,8 @@ async def test_table_update_adds_new_columns_only(tmp_path, monkeypatch):
         class _C:
             def __init__(self, n):
                 self.name = n
+                self.type = None
+                self.options = None
 
         columns = [_C("id"), _C("title")]
 
@@ -326,6 +335,8 @@ async def test_a_table_never_loses_a_column_whatever_the_step_says(
     class _C:
         def __init__(self, name):
             self.name = name
+            self.type = None
+            self.options = None
 
     existing = SimpleNamespace(
         primary_key_column="id", columns=[_C("id"), _C("title"), _C("score")]
@@ -354,6 +365,43 @@ async def test_a_table_never_loses_a_column_whatever_the_step_says(
     assert fake.created == []
 
 
+async def test_an_enum_column_gains_the_bundles_options_and_keeps_its_own(
+    tmp_path, monkeypatch
+):
+    """An existing ENUM column is widened through the datastore's own column
+    change; an option only the table has stays, since rows may hold it."""
+    from app.modules.datastore.contracts import ColumnSchema
+
+    existing = SimpleNamespace(
+        primary_key_column="id",
+        columns=[
+            ColumnSchema(name="id", type="UUID"),
+            ColumnSchema(name="stage", type="ENUM", options=["new", "lost"]),
+        ],
+    )
+    root = tmp_path / "bundle"
+    _write(
+        root / "tables" / "leads" / "leads.json",
+        {
+            "name": "leads",
+            "primary_key_column": "id",
+            "columns": [
+                {"name": "id", "type": "UUID"},
+                {"name": "stage", "type": "ENUM", "options": ["new", "won"]},
+            ],
+        },
+    )
+    fake = FakeTableOperations().patch(monkeypatch)
+    fake._existing["leads"] = existing
+
+    await _applier(root).apply_step(
+        _step(StepKind.TABLE, "leads", action=StepAction.UPDATE)
+    )
+
+    assert fake.widened == [("stage", ["new", "lost", "won"])]
+    assert fake.added == []
+
+
 async def test_a_table_made_since_the_plan_is_kept_whole(tmp_path, monkeypatch):
     """Planned missing and here when its step runs: someone else's, so it
     gains nothing either -- and its rows get none of the bundle's."""
@@ -361,6 +409,8 @@ async def test_a_table_made_since_the_plan_is_kept_whole(tmp_path, monkeypatch):
     class _C:
         def __init__(self, name):
             self.name = name
+            self.type = None
+            self.options = None
 
     root = tmp_path / "bundle"
     _write(

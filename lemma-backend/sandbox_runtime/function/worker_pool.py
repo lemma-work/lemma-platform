@@ -7,16 +7,33 @@ import os
 from pathlib import Path
 import signal
 import sys
+from typing import Callable, TypeVar
 from uuid import UUID
 
 from sandbox_runtime.tasks import create_background_task, create_inherited_task
 
+from .run_scratch import read_run_logs, remove_run_scratch, run_scratch_root
 from .runtime_models import (
+    DEADLINE_MESSAGE,
+    MAX_LOG_BYTES,
+    WORKER_FRAME_LIMIT_BYTES,
     FunctionSchemaSet,
+    RuntimeFailure,
     WorkerReady,
     WorkerRequest,
     WorkerResponse,
 )
+
+_Frame = TypeVar("_Frame")
+
+#: A reply this large is read only while holding one of ``LARGE_FRAME_SLOTS``.
+#: Reading and parsing a frame holds it about three times over at once -- the
+#: reader's buffer, the bytes taken from it, the parsed reply -- so with a
+#: frame per worker in flight the peak was that times every worker. Capped, it
+#: is that times the slots, whatever the worker count; a frame waiting for a
+#: slot stays in its worker's pipe, which blocks the worker, not the server.
+LARGE_FRAME_BYTES = 1024 * 1024
+LARGE_FRAME_SLOTS = 4
 
 
 class RuntimeOverloaded(TimeoutError):
@@ -36,6 +53,39 @@ class WorkerBudgetExhausted(RuntimeError):
 
 class WorkerProtocolError(RuntimeError):
     pass
+
+
+async def read_frame(
+    stream: asyncio.StreamReader,
+    parse: Callable[[bytes], _Frame],
+    *,
+    large_frames: asyncio.Semaphore,
+) -> _Frame | None:
+    """Read one frame -- its length on a line, then that many bytes -- and parse it.
+
+    ``None`` when the worker closed its output before a frame began. A large
+    frame is read and parsed only while holding a slot of ``large_frames``.
+    """
+
+    header = await stream.readline()
+    if not header:
+        return None
+    try:
+        size = int(header)
+    except ValueError:
+        raise WorkerProtocolError("revision worker sent a malformed frame") from None
+    if size < 0 or size > WORKER_FRAME_LIMIT_BYTES:
+        raise WorkerProtocolError(
+            f"revision worker reply of {size} bytes exceeds "
+            f"{WORKER_FRAME_LIMIT_BYTES} bytes"
+        )
+    try:
+        if size < LARGE_FRAME_BYTES:
+            return parse(await stream.readexactly(size))
+        async with large_frames:
+            return parse(await stream.readexactly(size))
+    except asyncio.IncompleteReadError:
+        raise WorkerProtocolError("revision worker exited mid-reply") from None
 
 
 _OVERLOADED_MESSAGE = (
@@ -60,6 +110,8 @@ class WorkerBudget:
         self._reserved = 0
         self._generation = 0
         self._changed = asyncio.Condition()
+        #: Sandbox-wide, like the worker ceiling: see ``LARGE_FRAME_SLOTS``.
+        self.large_frames = asyncio.Semaphore(LARGE_FRAME_SLOTS)
 
     @property
     def generation(self) -> int:
@@ -146,13 +198,16 @@ class RevisionWorker:
             stderr_task = create_background_task(cls._discard_stderr(process.stderr))
             assert process.stdout is not None
             remaining = (deadline_at - datetime.now(timezone.utc)).total_seconds()
-            line = await asyncio.wait_for(
-                process.stdout.readline(),
+            ready = await asyncio.wait_for(
+                read_frame(
+                    process.stdout,
+                    WorkerReady.model_validate_json,
+                    large_frames=budget.large_frames,
+                ),
                 timeout=max(0.01, remaining),
             )
-            if not line:
+            if ready is None:
                 raise WorkerProtocolError("revision worker exited before readiness")
-            ready = WorkerReady.model_validate_json(line)
             if not ready.ready:
                 message = ready.error.message if ready.error is not None else "unknown"
                 raise WorkerProtocolError(f"revision worker failed to load: {message}")
@@ -186,13 +241,21 @@ class RevisionWorker:
         assert self._process.stdout is not None
         self._process.stdin.write(request.model_dump_json().encode() + b"\n")
         await self._process.stdin.drain()
-        line = await asyncio.wait_for(
-            self._process.stdout.readline(),
-            timeout=remaining,
-        )
-        if not line:
+        try:
+            response = await asyncio.wait_for(
+                read_frame(
+                    self._process.stdout,
+                    WorkerResponse.model_validate_json,
+                    large_frames=self._budget.large_frames,
+                ),
+                timeout=remaining,
+            )
+        except ValueError as exc:
+            # A header line past the reader's limit: not this protocol.
+            raise WorkerProtocolError("revision worker sent a malformed frame") from exc
+        if response is None:
             raise WorkerProtocolError("revision worker exited without a response")
-        return WorkerResponse.model_validate_json(line)
+        return response
 
     @property
     def healthy(self) -> bool:
@@ -250,6 +313,10 @@ class RevisionWorkerPool:
         self._workers: set[RevisionWorker] = set()
         self._bootstrap_task: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
+
+    @property
+    def root(self) -> Path:
+        return self._root
 
     async def acquire(self, *, deadline_at: datetime) -> RevisionWorker:
         bootstrap: asyncio.Task[None] | None = None
@@ -376,6 +443,16 @@ class RevisionWorkerRegistry:
         self._pool_leases: dict[tuple[UUID, str], int] = {}
         self._active: dict[UUID, tuple[RevisionWorkerPool, RevisionWorker]] = {}
         self._lock = asyncio.Lock()
+        self._scratch_root = run_scratch_root()
+
+    def artifact_roots(self) -> frozenset[Path]:
+        """Every revision a pool may still start a worker from.
+
+        The artifact cache must not evict these: an idle pool starts its next
+        worker from the same directory.
+        """
+
+        return frozenset(pool.root.resolve() for pool in tuple(self._pools.values()))
 
     async def execute(
         self,
@@ -413,7 +490,15 @@ class RevisionWorkerRegistry:
             )
             async with self._lock:
                 self._active[run_id] = (pool, worker)
-            response = await worker.execute(request, deadline_at=deadline_at)
+            try:
+                response = await worker.execute(request, deadline_at=deadline_at)
+            except TimeoutError:
+                # The hard deadline: the function outlasted its soft cancel.
+                # It is killed first, so nothing more is written, and fails
+                # with what it printed, read back from the files its output
+                # was written through to.
+                await pool.discard(worker)
+                return await self._killed_at_deadline(run_id)
             reusable = True
             return response
         finally:
@@ -424,7 +509,23 @@ class RevisionWorkerRegistry:
                     await pool.release(worker)
                 else:
                     await pool.discard(worker)
+                    # A worker killed mid-run never removed its run directory.
+                    await asyncio.to_thread(
+                        remove_run_scratch, run_id, root=self._scratch_root
+                    )
             await self._release_pool_lease(key)
+
+    async def _killed_at_deadline(self, run_id: UUID) -> WorkerResponse:
+        stdout, stderr, truncated = await asyncio.to_thread(
+            read_run_logs, run_id, root=self._scratch_root, limit=MAX_LOG_BYTES
+        )
+        return WorkerResponse(
+            ok=False,
+            error=RuntimeFailure(name="TimeoutError", message=DEADLINE_MESSAGE),
+            stdout=stdout,
+            stderr=stderr,
+            output_truncated=truncated,
+        )
 
     async def inspect_schemas(
         self,

@@ -92,7 +92,10 @@ class MemberLines:
         user_id: UUID,
         post: MemberPost,
         display_name: str | None = None,
+        as_agent: UUID | None = None,
     ) -> ChannelMessage:
+        """``as_agent``: said by that agent for ``user_id`` -- a granted agent or
+        function posting (``channel.post``) -- rather than by the member."""
         if channel.is_archived:
             raise LineRefused(
                 "This channel is archived; bring it back to write here",
@@ -108,7 +111,9 @@ class MemberLines:
         if client_id is not None:
             earlier = await self.lines.named(channel.id, client_id)
             if earlier is not None:
-                return _replayed(earlier, post, root=root, user_id=user_id)
+                return _replayed(
+                    earlier, post, root=root, user_id=user_id, as_agent=as_agent
+                )
         reply_to = await self._in_channel(channel, post.reply_to_id)
         people, agents = await self._named(channel, post.parts)
         place_id = await self._where_it_goes(channel, post, root)
@@ -116,7 +121,11 @@ class MemberLines:
             channel,
             Post(
                 line=NewLine(
-                    sender=Sender.member(user_id, display_name=display_name),
+                    sender=(
+                        Sender.agent(as_agent, on_behalf_of=Principal.member(user_id))
+                        if as_agent is not None
+                        else Sender.member(user_id, display_name=display_name)
+                    ),
                     text=post.text,
                     # Written here: carried to the place, never heard there.
                     target_source_id=place_id,
@@ -134,9 +143,7 @@ class MemberLines:
         )
         if message is None:
             raise LineRefused("Say something first", status_code=422)
-        if message.sender.kind is not SenderKind.MEMBER or (
-            message.sender.user_id != user_id
-        ):
+        if not _said_by(message, user_id=user_id, as_agent=as_agent):
             # Somebody else's line under the same name: never theirs to replay.
             raise LineRefused(f"That {post.named_by} names somebody else's line")
         return message
@@ -340,17 +347,31 @@ async def erase_line(
     return deleted
 
 
+def _said_by(line: ChannelMessage, *, user_id: UUID, as_agent: UUID | None) -> bool:
+    """Whether ``line`` is this writer's: the member's own, or -- for a post by
+    software -- that agent's for that member."""
+    sender = line.sender
+    if as_agent is None:
+        return sender.kind is SenderKind.MEMBER and sender.user_id == user_id
+    return (
+        sender.kind is SenderKind.AGENT
+        and sender.agent_id == as_agent
+        and sender.on_behalf_of is not None
+        and sender.on_behalf_of.user_id == user_id
+    )
+
+
 def _replayed(
     earlier: ChannelMessage,
     post: MemberPost,
     *,
     root: ChannelMessage | None,
     user_id: UUID,
+    as_agent: UUID | None = None,
 ) -> ChannelMessage:
     """The line a retry of this post already wrote -- or a refusal, when the
     same name now asks for a different line."""
-    sender = earlier.sender
-    if sender.kind is not SenderKind.MEMBER or sender.user_id != user_id:
+    if not _said_by(earlier, user_id=user_id, as_agent=as_agent):
         raise LineRefused(f"That {post.named_by} names somebody else's line")
     same = (
         earlier.members_only == post.members_only

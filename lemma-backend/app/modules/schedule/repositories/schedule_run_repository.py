@@ -12,6 +12,7 @@ from sqlalchemy.dialects.postgresql import insert
 
 from app.core.infrastructure.db.transaction_locks import mark_transaction_scoped_lock
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.modules.function.contracts.failure_types import CAPACITY_FAILURE
 from app.modules.schedule.config import BREAKER_STREAK_SCAN_LIMIT
 from app.modules.schedule.domain.schedule import (
     ScheduleRunEntity,
@@ -45,6 +46,9 @@ DEPLOYMENT_FAILURES = (
     FILTER_INTERRUPTED,
     NOT_STARTED_BEFORE_UPGRADE,
 )
+#: ... and a function that never started for want of a worker: not the
+#: owner's to fix, so retried with backoff instead (``capacity_retry``).
+NOT_COUNTED_BY_BREAKER = (*DEPLOYMENT_FAILURES, CAPACITY_FAILURE)
 
 
 class ScheduleRunRepository:
@@ -445,7 +449,7 @@ class ScheduleRunRepository:
                     ScheduleRun.status != ScheduleRunStatus.FILTERED.value,
                     or_(
                         ScheduleRun.error_type.is_(None),
-                        ScheduleRun.error_type.not_in(DEPLOYMENT_FAILURES),
+                        ScheduleRun.error_type.not_in(NOT_COUNTED_BY_BREAKER),
                     ),
                 )
                 .order_by(ScheduleRun.completed_at.desc(), ScheduleRun.id.desc())

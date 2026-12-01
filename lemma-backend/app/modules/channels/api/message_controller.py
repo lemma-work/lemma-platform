@@ -47,6 +47,7 @@ from app.modules.channels.api.message_schemas import (
     ThreadResponse,
     delivery_response,
 )
+from app.modules.channels.api.post_access import channel_from_path, software_poster
 from app.modules.channels.api.views import lines_response
 from app.modules.channels.contracts.facts import ChannelDeliveryDue
 from app.modules.channels.domain.entities import (
@@ -220,7 +221,11 @@ def _client_name(body_id: str | None, idempotency_key: str | None) -> str | None
     operation_id="channel.message.post",
     response_model=ChannelMessageResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[require_action(Permissions.CHANNEL_WRITE)],
+    # On the channel, not the pod: a member holds it through `channel.write`,
+    # and an agent or function granted this one group channel holds it too.
+    dependencies=[
+        require_action(Permissions.CHANNEL_POST, resource_resolver=channel_from_path)
+    ],
 )
 async def post_message(
     pod_id: UUID,
@@ -235,14 +240,23 @@ async def post_message(
 ) -> ChannelMessageResponse:
     """Write in the channel. A reply goes where its thread is; otherwise to
     the place named, or the one the channel last heard from -- unless it is a
-    note to members. Naming somebody who cannot see the channel is refused."""
+    note to members. Naming somebody who cannot see the channel is refused.
+
+    Needs `channel.post` on the channel, which a member holds with
+    `channel.write`. An agent or function may be granted it on one group
+    channel (`resource_type` `channel`, `resource_name` the channel's id); its
+    line is said by the agent (a function's by the pod's agent) for the person
+    it runs as, who must be able to see the channel, and it counts against the
+    same per-minute limit as a notice (429)."""
     channel = await _writable(uow, caller, channel_id)
+    as_agent = await software_poster(ctx, channel)
     poster = Principal.member(caller.user_id)
     named = await Names(uow).of(pod_id=caller.pod_id, people=[poster])
     try:
         line = await MemberLines(uow).post(
             channel,
             user_id=caller.user_id,
+            as_agent=as_agent,
             display_name=named.get(poster),
             post=MemberPost(
                 text=body.text,

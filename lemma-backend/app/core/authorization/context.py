@@ -52,6 +52,8 @@ class ResourceType(str, Enum):
     WEB_LOGIN = "web_login"
     CONNECTOR_AUTH_CONFIG = "connector_auth_config"
     MACHINE = "machine"
+    #: A group channel, as the target of a `channel.post` grant.
+    CHANNEL = "channel"
 
 
 class ResourceVisibility(str, Enum):

@@ -36,11 +36,12 @@ export {
   ServerError,
   NetworkError,
   ConnectionRequiredError,
+  FunctionRunFailedError,
   CONNECTION_ERROR_CODES,
   isConnectionRequiredError,
   apiErrorFromStatus,
 } from "./http.js";
-export type { ConnectionErrorCode } from "./http.js";
+export type { ConnectionErrorCode, FailedFunctionRun } from "./http.js";
 export * from "./types.js";
 export { readSSE, parseSSEJson } from "./streams.js";
 export type { SseRawEvent } from "./streams.js";
@@ -52,6 +53,7 @@ export {
 } from "./namespaces/machines.js";
 export type {
   ExecOptions,
+  GitCredentials,
   MachineRunResult,
   Machine,
   MachineBrowserAccess,

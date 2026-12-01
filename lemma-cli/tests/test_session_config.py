@@ -207,3 +207,21 @@ def test_humanize_error_unwraps_422_field_errors():
     assert "Validation error" in out
     assert "column: ENUM columns must define options" in out
     assert "loc" not in out  # no raw {'loc': ...} dict dump
+
+
+def test_client_session_takes_the_org_from_lemma_org_id(monkeypatch):
+    """`selected_org` read LEMMA_ORG_ID and the client did not, so org-scoped
+    calls ran in the stored default's org while every message named the other."""
+    from lemma_cli.cli_core import state as state_mod
+
+    state = _state()
+    state.token = "tok"  # as `--token` would; no stored login needed
+    state.config = {"defaults": {"org_id": "stored-org"}, "_runtime": {}}
+    monkeypatch.setenv("LEMMA_ORG_ID", "env-org")
+
+    with state_mod.client_session(state) as client:
+        assert client.org_id == "env-org"
+
+    state.config["_runtime"] = {"org": "flag-org"}
+    with state_mod.client_session(state) as client:
+        assert client.org_id == "flag-org", "--org still wins"

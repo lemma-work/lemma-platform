@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 from app.core.concurrency.offload import run_blocking
 from app.core.infrastructure.db.transaction_locks import connection_released
@@ -14,6 +15,9 @@ from app.modules.schedule.domain.errors import (
     ScheduleTooFrequentError,
     ScheduleValidationError,
 )
+
+if TYPE_CHECKING:
+    from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 
 
 _VALIDATION_START = datetime(2024, 1, 1, tzinfo=timezone.utc)
@@ -78,11 +82,43 @@ def zone_name_of(config: Mapping[str, object]) -> str | None:
     return None if zone is None else str(zone)
 
 
+async def minimum_interval_minutes_for(
+    uow: SqlAlchemyUnitOfWork, pod_id: UUID | None
+) -> int:
+    """How often a recurring TIME schedule in ``pod_id`` may fire, in minutes.
+
+    The pod's organization's plan answers when the deployment sells plans
+    (``PlanLimits.schedule_minimum_interval_minutes``); otherwise, and when the
+    plan says nothing, it is ``schedule_minimum_interval_minutes``. A plan may
+    set it lower or higher than that setting, but never below a minute.
+    """
+    default = schedule_settings.schedule_minimum_interval_minutes
+    if pod_id is None:
+        return default
+    from app.core.plan_limits import build_plan_limits
+
+    limits = build_plan_limits(uow)
+    # A provider written before this question existed has no method for it,
+    # and is read as having no opinion rather than failing every schedule save.
+    ask = getattr(limits, "schedule_minimum_interval_minutes", None)
+    if ask is None:
+        return default
+    from app.modules.pod.contracts.members import pod_organization_id
+
+    organization_id = await pod_organization_id(uow, pod_id)
+    if organization_id is None:
+        return default
+    answer = await ask(organization_id=organization_id)
+    return default if answer is None else max(1, int(answer))
+
+
 async def validated_time_schedule_config(
     config: TimeScheduleConfig,
     *,
     now: datetime | None = None,
     session: object | None = None,
+    uow: SqlAlchemyUnitOfWork | None = None,
+    pod_id: UUID | None = None,
 ) -> datetime | CronSchedule:
     """:func:`validate_time_schedule_config`, off the event loop.
 
@@ -97,10 +133,22 @@ async def validated_time_schedule_config(
     on the ``cpu_bound`` limiter -- which under contention is the longer of the
     two. Nothing in here reads a database, so there is nothing to re-acquire
     for; ``None`` is a no-op.
+
+    ``uow`` and ``pod_id`` let the pod's plan set the frequency floor (see
+    :func:`minimum_interval_minutes_for`); it is read before the connection is
+    handed back. Without them the deployment's setting applies.
     """
+    minimum: int | None = None
+    if uow is not None:
+        minimum = await minimum_interval_minutes_for(uow, pod_id)
+        session = session if session is not None else uow.session
     async with connection_released(session):
         return await run_blocking(
-            validate_time_schedule_config, config, now=now, limiter="cpu_bound"
+            validate_time_schedule_config,
+            config,
+            now=now,
+            minimum_interval_minutes=minimum,
+            limiter="cpu_bound",
         )
 
 
@@ -108,6 +156,7 @@ def validate_time_schedule_config(
     config: TimeScheduleConfig,
     *,
     now: datetime | None = None,
+    minimum_interval_minutes: int | None = None,
 ) -> datetime | CronSchedule:
     """Validate one and only one TIME trigger, returning its parsed value."""
     _validate_repository(config)
@@ -120,7 +169,11 @@ def validate_time_schedule_config(
         )
 
     if cron:
-        return validate_cron_expression(str(cron), zone=zone_name)
+        return validate_cron_expression(
+            str(cron),
+            zone=zone_name,
+            minimum_interval_minutes=minimum_interval_minutes,
+        )
 
     try:
         zone = resolve_zone(zone_name)

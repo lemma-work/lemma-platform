@@ -294,6 +294,31 @@ async def test_a_delivered_secret_is_not_readable_by_the_rest_of_the_sandbox(
     assert Path(ordinary).stat().st_mode & 0o777 != 0o600
 
 
+async def test_a_secrets_new_directory_is_its_owners_alone(tmp_path: Path) -> None:
+    """A process's git credential goes into a directory of its own, made by
+    the write: 0700 like Docker's tar entry, so nothing in it is ever
+    reachable at the default mode. An existing directory keeps its mode."""
+    app = create_app(token=TOKEN, allowed_roots=(str(tmp_path),))
+    transport = httpx.ASGITransport(app=app)
+    shared = tmp_path / "shared"
+    shared.mkdir(mode=0o755)
+
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://runtime.test"
+    ) as client:
+        for path in (tmp_path / "lemma-proc-1" / "git-credentials", shared / "token"):
+            written = await client.put(
+                "/files:content",
+                headers={**HEADERS, "Content-Type": "application/octet-stream"},
+                params={"path": str(path), "mode": "600"},
+                content=b"secret",
+            )
+            assert written.status_code == 200
+
+    assert (tmp_path / "lemma-proc-1").stat().st_mode & 0o777 == 0o700
+    assert shared.stat().st_mode & 0o777 == 0o755
+
+
 async def test_a_mode_that_is_not_three_octal_digits_is_refused(tmp_path: Path) -> None:
     app = create_app(token=TOKEN, allowed_roots=(str(tmp_path),))
     transport = httpx.ASGITransport(app=app)

@@ -219,3 +219,65 @@ def test_runs_waiting_says_what_its_queue_covers(monkeypatch):
     assert "runs get" in out
     # And no longer implies the pod has nothing parked.
     assert "Nothing is waiting on you." not in out
+
+
+# ---------------------------------------------------------------------------
+# workflows run --wait: the progress note never reaches stdout
+# ---------------------------------------------------------------------------
+
+
+class _WaitingRunWorkflows:
+    """A run that waits on a function once, then succeeds."""
+
+    def __init__(self):
+        self._polls = 0
+
+    def create_run(self, workflow, about=None):
+        return {
+            "id": "run-1",
+            "status": "WAITING",
+            "active_wait": {"wait_type": "FUNCTION", "node_id": "fetch"},
+        }
+
+    def run_get(self, run_id):
+        self._polls += 1
+        return {"id": run_id, "status": "SUCCEEDED"}
+
+
+def _run_wait(notes):
+    """The wait loop the command runs, against a fake client and no real sleep.
+
+    Driven below ``run_with_client`` so nothing inside the command is patched;
+    ``poll_interval=0`` is an argument, not a double.
+    """
+    fake = _WaitingRunWorkflows()
+    client = SimpleNamespace(pod=lambda pod_id: _make_fake_pod(fake))
+    return workflows._run_and_optionally_wait(
+        client,
+        pod_id="pod-1",
+        workflow="my-wf",
+        form_inputs={},
+        wait=True,
+        wait_timeout=60,
+        poll_interval=0,
+        notes=notes,
+    )
+
+
+def test_run_wait_note_goes_to_stderr(capsys):
+    result = _run_wait(notes=True)
+
+    captured = capsys.readouterr()
+    assert result["status"] == "SUCCEEDED"
+    assert "waiting on FUNCTION (fetch)" in " ".join(captured.err.split())
+    assert "waiting on" not in captured.out
+
+
+def test_run_wait_under_json_prints_only_the_document(capsys):
+    # `workflows run` passes notes=False under --json.
+    result = _run_wait(notes=False)
+
+    captured = capsys.readouterr()
+    assert result["status"] == "SUCCEEDED"
+    assert "waiting on" not in captured.err
+    assert captured.out == ""

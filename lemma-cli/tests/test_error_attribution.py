@@ -130,6 +130,18 @@ def test_print_token_still_prints_a_valid_token_when_refresh_fails(
     assert result.stdout.strip() == token
 
 
+@pytest.mark.parametrize(
+    ("seconds_left", "refreshes"),
+    [(-60, True), (120, True), (299, True), (3600, False)],
+)
+def test_print_token_refreshes_a_token_about_to_expire(seconds_left, refreshes):
+    """A dev server hands the token to a browser tab, which holds it: one with a
+    minute left 401s there, mid-session, so it is renewed here first."""
+    token = _jwt(int(time.time()) + seconds_left)
+
+    assert system_mod._due_for_refresh(token) is refreshes
+
+
 # --- what to do next ------------------------------------------------------
 
 

@@ -22,10 +22,14 @@ class ExecuteFunctionRequest:
         input_data (JsonObject | Unset):
         revision (None | str | Unset): Run a specific revision instead of the live one -- a revision number ('r12') or a
             hash prefix. Requires function.update: running a superseded build is an authoring action, not an execution one.
+        wait (bool | Unset): Wait for the run to finish and answer with it (200). False queues the run and answers at
+            once with it still pending (202): read it back with the run endpoint until its status is final. A JOB function
+            is always queued, whatever this says. Default: True.
     """
 
     input_data: JsonObject | Unset = UNSET
     revision: None | str | Unset = UNSET
+    wait: bool | Unset = True
 
     def to_dict(self) -> dict[str, Any]:
         input_data: dict[str, Any] | Unset = UNSET
@@ -38,6 +42,8 @@ class ExecuteFunctionRequest:
         else:
             revision = self.revision
 
+        wait = self.wait
+
         field_dict: dict[str, Any] = {}
 
         field_dict.update({})
@@ -45,6 +51,8 @@ class ExecuteFunctionRequest:
             field_dict["input_data"] = input_data
         if revision is not UNSET:
             field_dict["revision"] = revision
+        if wait is not UNSET:
+            field_dict["wait"] = wait
 
         return field_dict
 
@@ -69,9 +77,12 @@ class ExecuteFunctionRequest:
 
         revision = _parse_revision(d.pop("revision", UNSET))
 
+        wait = d.pop("wait", UNSET)
+
         execute_function_request = cls(
             input_data=input_data,
             revision=revision,
+            wait=wait,
         )
 
         return execute_function_request

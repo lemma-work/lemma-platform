@@ -7,6 +7,7 @@ from sqlalchemy import select
 
 from app.core.authorization.context import Context, ResourceType, ResourceVisibility
 from app.core.authorization.grants import delete_resource_sharing_grants
+from app.core.authorization.pending_grants import settle_pending_grants
 from app.core.authorization.permissions import Permissions
 from app.core.authorization.sql_actions import (
     allowed_actions_contains,
@@ -60,6 +61,18 @@ class DatastoreTableRepository(DatastoreRepositoryBase, DatastoreTableRepository
         self.session.add(instance)
         await self.session.flush()
         self._collect_events(entity)
+        if instance.visibility == ResourceVisibility.POD.value:
+            # A bundled workload's grant on a table the pod lacked waits under
+            # the table's name; it lands on a pod-wide table of that name, in
+            # this transaction. Never on a personal or restricted one, which
+            # its owner did not make for the pod's workloads.
+            await settle_pending_grants(
+                self.session,
+                pod_id=instance.pod_id,
+                resource_type=ResourceType.DATASTORE_TABLE,
+                resource_key=instance.table_name,
+                resource_id=instance.id,
+            )
         return instance.to_entity()
 
     async def get(self, id: UUID) -> Optional[DatastoreTableEntity]:

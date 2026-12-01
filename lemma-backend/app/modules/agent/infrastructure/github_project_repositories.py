@@ -199,4 +199,7 @@ class GithubProjectRepositories:
         )
         if not ordered:
             raise GithubInstallationRequiredError()
-        return _Reach(access_token=credential.access_token, installation_ids=ordered)
+        return _Reach(
+            access_token=credential.access_token.get_secret_value(),
+            installation_ids=ordered,
+        )

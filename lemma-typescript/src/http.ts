@@ -88,6 +88,33 @@ export class RateLimitError extends ApiError {
 }
 /** 5xx — server-side error. */
 export class ServerError extends ApiError { override name = "ServerError"; }
+
+/** What `FunctionRunFailedError` reads from a run. */
+export interface FailedFunctionRun {
+  id: string;
+  status?: unknown;
+  error?: string | null;
+  logs?: string | null;
+}
+
+/**
+ * A function run that finished FAILED or CANCELLED, thrown by
+ * `functions.runs.wait`. `run` is the whole run: its `error`, and the `logs`
+ * the function wrote before it failed.
+ */
+export class FunctionRunFailedError<TRun extends FailedFunctionRun = FailedFunctionRun> extends Error {
+  override name = "FunctionRunFailedError";
+  readonly runId: string;
+  readonly error: string | null;
+  readonly logs: string | null;
+
+  constructor(public readonly run: TRun) {
+    super(`Function run ${run.id} ${String(run.status ?? "FAILED")}: ${run.error ?? "no error was recorded"}`);
+    this.runId = run.id;
+    this.error = run.error ?? null;
+    this.logs = run.logs ?? null;
+  }
+}
 /** Transport-level failure (DNS, connection refused, timeout) — no HTTP status. */
 export class NetworkError extends Error {
   override name = "NetworkError";

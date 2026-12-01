@@ -46,6 +46,7 @@ from app.core.authorization.models import (
 )
 from app.core.authorization.grant_resolution import GrantResolutionMixin
 from app.core.authorization.hydration import ResourceHydrationMixin
+from app.core.authorization.permission_implications import is_pure_read
 from app.core.authorization.permissions import (
     pod_principal_may_hold,
     PERMISSION_BY_ID,
@@ -432,7 +433,7 @@ class Authorizer(ResourceHydrationMixin, GrantResolutionMixin):
 
     @staticmethod
     def _is_read_permission(permission_id: str) -> bool:
-        return permission_id.endswith(".read")
+        return is_pure_read(permission_id)
 
     def _visibility_read_decision(
         self,
