@@ -36,6 +36,21 @@ class AppAccessInvalidError(AppDomainError):
         )
 
 
+class TelegramAccountNotLinkedError(AppDomainError):
+    """A Telegram Mini App opened by an account no Lemma member proved is theirs.
+
+    Only answered to a launch Telegram signed for a bot offering this app, so it
+    tells nobody else anything about the app.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This Telegram account isn't linked to a Lemma account.",
+            code="TELEGRAM_ACCOUNT_NOT_LINKED",
+            status_code=403,
+        )
+
+
 class AppAccessUnavailableError(AppDomainError):
     """The session service could not say whether app access is still allowed."""
 

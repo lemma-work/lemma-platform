@@ -14,6 +14,9 @@ from typing import Optional
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.core.settings_env import dotenv_path
+from app.modules.agent_surfaces.domain.telegram_init_data import (
+    TELEGRAM_INIT_DATA_PUBLIC_KEY_HEX,
+)
 
 
 class SurfaceSettings(BaseSettings):
@@ -169,6 +172,14 @@ class SurfaceSettings(BaseSettings):
     telegram_webhook_secret: Optional[SecretStr] = Field(
         default=None,
         description="Secret token expected in native Telegram webhook requests",
+    )
+    telegram_init_data_public_key: str = Field(
+        default=TELEGRAM_INIT_DATA_PUBLIC_KEY_HEX,
+        description=(
+            "Telegram's Ed25519 key, as hex, that a Mini App's initData is "
+            "checked against. Production's unless this deployment's bots run "
+            "on Telegram's test environment."
+        ),
     )
     telegram_manager_bot_token: Optional[SecretStr] = Field(
         default=None,

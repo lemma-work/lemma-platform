@@ -9475,6 +9475,145 @@ var LemmaClient = (() => {
     return answer.ticket;
   }
 
+  // src/telegram.ts
+  var TELEGRAM_ACCESS_PATH = "/_lemma/app-access/telegram";
+  var REMEMBERED_KEY2 = "lemma:telegram-launch";
+  var TOKEN_KEY = "lemma:telegram-token";
+  var RENEW_BEFORE_MS2 = 6e4;
+  var EXCHANGE_TIMEOUT_MS = 1e4;
+  function telegramLaunch() {
+    var _a, _b;
+    if (typeof window === "undefined") return null;
+    const fromScript = (_b = (_a = window.Telegram) == null ? void 0 : _a.WebApp) == null ? void 0 : _b.initData;
+    if (typeof fromScript === "string" && fromScript) return fromScript;
+    try {
+      const fromAddress = new URLSearchParams(window.location.hash.replace(/^#/, "")).get("tgWebAppData");
+      return fromAddress || null;
+    } catch {
+      return null;
+    }
+  }
+  function rememberTelegramLaunch(initData, access) {
+    try {
+      window.sessionStorage.setItem(REMEMBERED_KEY2, initData);
+      if (access) window.sessionStorage.setItem(TOKEN_KEY, JSON.stringify({ ...access, launch: initData }));
+    } catch {
+    }
+  }
+  function forgetTelegramLaunch() {
+    try {
+      window.sessionStorage.removeItem(REMEMBERED_KEY2);
+      window.sessionStorage.removeItem(TOKEN_KEY);
+    } catch {
+    }
+  }
+  function takeHandedOverToken(initData) {
+    try {
+      const raw = window.sessionStorage.getItem(TOKEN_KEY);
+      window.sessionStorage.removeItem(TOKEN_KEY);
+      const access = raw ? JSON.parse(raw) : null;
+      if ((access == null ? void 0 : access.launch) !== initData) return null;
+      if (typeof access.accessToken !== "string" || typeof access.expiresAt !== "number") return null;
+      return access.expiresAt - Date.now() > RENEW_BEFORE_MS2 ? { accessToken: access.accessToken, expiresAt: access.expiresAt } : null;
+    } catch {
+      return null;
+    }
+  }
+  function rememberedTelegramLaunch() {
+    if (typeof window === "undefined") return null;
+    try {
+      return window.sessionStorage.getItem(REMEMBERED_KEY2);
+    } catch {
+      return null;
+    }
+  }
+  var TelegramAccountNotLinkedError = class extends Error {
+  };
+  var TelegramLaunchRefusedError = class extends Error {
+    constructor(status) {
+      super(`The app host refused the Telegram launch (${status})`);
+      __publicField(this, "status");
+      this.status = status;
+    }
+  };
+  function isLaunchRefusal(error) {
+    if (error instanceof TelegramAccountNotLinkedError) return true;
+    return error instanceof TelegramLaunchRefusedError && error.status >= 400 && error.status < 500 && error.status !== 408 && error.status !== 429;
+  }
+  async function exchangeTelegramLaunch(initData, framed) {
+    const response = await fetch(TELEGRAM_ACCESS_PATH, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(framed ? { init_data: initData, embedded: true } : { init_data: initData }),
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: AbortSignal.timeout(EXCHANGE_TIMEOUT_MS)
+    });
+    const body = await response.json().catch(() => null);
+    if (response.status === 403 && (body == null ? void 0 : body.code) === "TELEGRAM_ACCOUNT_NOT_LINKED") {
+      throw new TelegramAccountNotLinkedError("This Telegram account isn't linked to Lemma");
+    }
+    if (!response.ok) throw new TelegramLaunchRefusedError(response.status);
+    if (typeof (body == null ? void 0 : body.access_token) !== "string" || !body.access_token) {
+      throw new Error("The app host sent no token");
+    }
+    return {
+      accessToken: body.access_token,
+      expiresAt: typeof body.expires_at === "string" ? Date.parse(body.expires_at) : Number.NaN
+    };
+  }
+  var TelegramCredentials = class {
+    constructor(initData) {
+      __publicField(this, "initData", initData);
+      __publicField(this, "token", null);
+      __publicField(this, "expiresAt", Number.NaN);
+      __publicField(this, "renewing", null);
+      __publicField(this, "timer");
+      const handedOver = takeHandedOverToken(initData);
+      if (handedOver) {
+        this.token = handedOver.accessToken;
+        this.expiresAt = handedOver.expiresAt;
+        this.renewBeforeExpiry();
+      }
+    }
+    current() {
+      return this.token;
+    }
+    /**
+     * The token, asking the app host for one when there is none or it has run
+     * out -- a renewal before expiry that failed is asked again here, and a
+     * failure to answer reaches the caller rather than a dead token.
+     */
+    ready() {
+      const live = this.token && !(this.expiresAt <= Date.now());
+      return live ? Promise.resolve(this.token) : this.renew();
+    }
+    /** A fresh token. Callers asking at once share one question. */
+    renew() {
+      if (!this.renewing) {
+        const framed = typeof window !== "undefined" && window.parent !== window;
+        this.renewing = exchangeTelegramLaunch(this.initData, framed).then(({ accessToken, expiresAt }) => {
+          rememberTelegramLaunch(this.initData);
+          this.token = accessToken;
+          this.expiresAt = expiresAt;
+          this.renewBeforeExpiry();
+          return accessToken;
+        }).finally(() => {
+          this.renewing = null;
+        });
+      }
+      return this.renewing;
+    }
+    renewBeforeExpiry() {
+      clearTimeout(this.timer);
+      if (!Number.isFinite(this.expiresAt)) return;
+      const wait = Math.max(0, this.expiresAt - Date.now() - RENEW_BEFORE_MS2);
+      this.timer = setTimeout(() => {
+        this.renew().catch(() => void 0);
+      }, wait);
+    }
+  };
+
   // src/reachability.ts
   function isUnreachableStatus(status) {
     return status >= 500 || status === 429 || status === 408 || status === 0;
@@ -9743,6 +9882,12 @@ var LemmaClient = (() => {
     }
   }
   var markerRecoveryTried = false;
+  function hostCredentials() {
+    var _a;
+    if (isEmbeddedInHost()) return new EmbeddedCredentials();
+    const launch = (_a = telegramLaunch()) != null ? _a : rememberedTelegramLaunch();
+    return launch ? new TelegramCredentials(launch) : null;
+  }
   var AuthManager = class {
     /**
      * @param token A credential to present as `Authorization: Bearer`. Supplying
@@ -9753,13 +9898,23 @@ var LemmaClient = (() => {
      * @param tokenSource The current token and a renewed one, for a caller that
      *   refreshes its own session (`LemmaConfig.tokenSource`). Only with `token`.
      */
-    constructor(apiUrl, authUrl, token, tokenSource) {
+    /**
+     * `sessionOnly` ignores where the page was opened from (an AI tool's frame,
+     * a Telegram launch) and any token kept for testing, and uses the page's
+     * Lemma session: for the access page,
+     * once a Telegram launch was refused and it asks the session instead.
+     */
+    constructor(apiUrl, authUrl, token, tokenSource, { sessionOnly = false } = {}) {
       __publicField(this, "apiUrl");
       __publicField(this, "authUrl");
       __publicField(this, "injectedToken");
       /** Where a token-mode caller's current token comes from, when it changes. */
       __publicField(this, "tokenSource");
-      /** An app framed inside an AI tool, whose token comes from the Lemma view around it. */
+      /**
+       * An app framed inside an AI tool, whose token comes from the Lemma view
+       * around it, or opened as a Telegram Mini App, whose token comes from the
+       * launch Telegram signed. Neither has a Lemma session of its own.
+       */
       __publicField(this, "embedded");
       __publicField(this, "state", { status: "loading", user: null });
       __publicField(this, "listeners", /* @__PURE__ */ new Set());
@@ -9768,9 +9923,9 @@ var LemmaClient = (() => {
       __publicField(this, "onUnauthorised", () => this.markUnauthenticated());
       this.apiUrl = apiUrl;
       this.authUrl = authUrl;
-      this.injectedToken = (token == null ? void 0 : token.trim()) || detectInjectedToken();
+      this.injectedToken = sessionOnly ? null : (token == null ? void 0 : token.trim()) || detectInjectedToken();
       this.tokenSource = this.injectedToken ? tokenSource != null ? tokenSource : null : null;
-      this.embedded = !this.injectedToken && isEmbeddedInHost() ? new EmbeddedCredentials() : null;
+      this.embedded = this.injectedToken || sessionOnly ? null : hostCredentials();
       if (!this.injectedToken && !this.embedded) {
         ensureCookieSessionSupport(this.apiUrl, this.onUnauthorised);
       }
@@ -9789,7 +9944,38 @@ var LemmaClient = (() => {
      * framed inside an AI tool, which waits for its first token from the view.
      */
     async ready() {
-      if (this.embedded) await this.embedded.ready();
+      const credentials = this.embedded;
+      if (!credentials) return;
+      try {
+        await credentials.ready();
+      } catch (error) {
+        if (!this.fallBackFromRefusedLaunch(credentials, error)) throw error;
+      }
+    }
+    /**
+     * When the app host refuses a Telegram launch outright (an account nobody
+     * linked, a launch too old), stop using it: the page may still hold a Lemma
+     * session of the person's own. False for anything else -- a timeout, a rate
+     * limit, a server error -- which is the app host not answering, not the
+     * person signing out.
+     *
+     * `credentials` are the ones the caller waited on: everyone waiting on the
+     * same refused launch falls back, though only the first makes the switch.
+     * The switch outdates what was learned on the launch's token -- a check in
+     * flight, or a user already shown -- so the session is asked who this is,
+     * unless `fromCheck` says the caller is that check and carries on itself.
+     */
+    fallBackFromRefusedLaunch(credentials, error, { fromCheck = false } = {}) {
+      if (!(credentials instanceof TelegramCredentials) || !isLaunchRefusal(error)) return false;
+      if (this.embedded === credentials) {
+        forgetTelegramLaunch();
+        this.embedded = null;
+        ensureCookieSessionSupport(this.apiUrl, this.onUnauthorised);
+        this.authRevision += 1;
+        this.authCheckPromise = null;
+        if (!fromCheck) void this.checkAuth();
+      }
+      return true;
     }
     /**
      * A fresh token after a 401, where one can be had: from the view around a
@@ -9806,11 +9992,14 @@ var LemmaClient = (() => {
           return false;
         }
       }
-      if (!this.embedded) return false;
+      const credentials = this.embedded;
+      if (!credentials) return false;
       try {
-        await this.embedded.renew();
+        await credentials.renew();
         return true;
-      } catch {
+      } catch (error) {
+        if (this.fallBackFromRefusedLaunch(credentials, error)) return true;
+        if (credentials instanceof TelegramCredentials) throw error;
         return false;
       }
     }
@@ -9976,8 +10165,13 @@ var LemmaClient = (() => {
       if (this.injectedToken) {
         return this.injectedToken;
       }
-      if (this.embedded) {
-        return this.embedded.renew();
+      const credentials = this.embedded;
+      if (credentials) {
+        try {
+          return await credentials.renew();
+        } catch (error) {
+          if (!this.fallBackFromRefusedLaunch(credentials, error)) throw error;
+        }
       }
       this.assertBrowserContext();
       ensureCookieSessionSupport(this.apiUrl, this.onUnauthorised);
@@ -10114,18 +10308,23 @@ var LemmaClient = (() => {
         return next;
       };
       this.setState({ status: "loading", user: null });
+      const credentials = this.embedded;
+      if (credentials) {
+        try {
+          await credentials.ready();
+        } catch (error) {
+          if (!(credentials instanceof TelegramCredentials)) return unauthenticated();
+          const current = revision === this.authRevision;
+          if (!this.fallBackFromRefusedLaunch(credentials, error, { fromCheck: true })) return unreachable();
+          if (!current) return this.state;
+          revision = this.authRevision;
+        }
+      }
       if (!this.isTokenMode && typeof window !== "undefined") {
         ensureCookieSessionSupport(this.apiUrl, this.onUnauthorised);
         const local = await this.localSession();
         if (local === "unreachable") return unreachable();
         if (local === "absent") return unauthenticated();
-      }
-      if (this.embedded) {
-        try {
-          await this.embedded.ready();
-        } catch {
-          return unauthenticated();
-        }
       }
       if (revision !== this.authRevision) return this.state;
       try {
@@ -24206,7 +24405,8 @@ var LemmaClient = (() => {
     "signed-out": { title: "Sign in to open this app", message: "This app is private. Sign in with the Lemma account it\u2019s shared with, and you\u2019ll come straight back here." },
     denied: { title: "This app isn\u2019t shared with you", message: "You\u2019re signed in, but this account can\u2019t open it. Ask the person who shared the link to give you access." },
     unavailable: { title: "We couldn\u2019t check your access", message: "Something went wrong on our side. Try again in a moment." },
-    blocked: { title: "Your browser blocked app access", message: "Allow cookies for this site, then try again." }
+    blocked: { title: "Your browser blocked app access", message: "Allow cookies for this site, then try again." },
+    "telegram-unlinked": { title: "Link your Telegram account", message: "This Telegram account isn\u2019t linked to Lemma yet. Link it in Lemma under Settings, then Account, and open this app again from the bot." }
   };
   function failureKind(error) {
     if (error instanceof HostRefusedError) return "denied";
@@ -24250,7 +24450,8 @@ var LemmaClient = (() => {
     }
   }
   async function requestTicket(options) {
-    const http = new HttpClient(options.apiUrl, new AuthManager(options.apiUrl, options.authUrl), { timeoutMs: 1e4, maxRetries: 0 });
+    const auth = new AuthManager(options.apiUrl, options.authUrl, null, null, { sessionOnly: true });
+    const http = new HttpClient(options.apiUrl, auth, { timeoutMs: 1e4, maxRetries: 0 });
     const send = () => http.request("POST", "/apps/access/tickets?superTokensDoNotDoInterception=true", { headers: { rid: "session" } });
     try {
       return await send();
@@ -24272,6 +24473,7 @@ var LemmaClient = (() => {
     if (!response.ok) throw new Error("App access could not be established");
   }
   async function startAppAccess(options) {
+    var _a;
     const title = document.getElementById("app-access-title");
     const status = document.getElementById("app-access-status");
     const signIn = document.getElementById("app-access-sign-in");
@@ -24287,8 +24489,9 @@ var LemmaClient = (() => {
       retry.hidden = state !== "unavailable" && state !== "blocked";
       signIn.hidden = state !== "signed-out";
       if (home) {
-        home.hidden = state !== "denied";
+        home.hidden = state !== "denied" && state !== "telegram-unlinked";
         if (options.homeUrl) home.href = options.homeUrl;
+        home.target = state === "telegram-unlinked" ? "_blank" : "_top";
       }
       if (state === "signed-out") {
         signIn.href = signInUrlForApp(options.authUrl, window.location.href);
@@ -24300,10 +24503,25 @@ var LemmaClient = (() => {
       void startAppAccess(options);
     };
     show("checking");
+    let unlinkedTelegram = false;
     try {
       const embedded = isEmbeddedInHost();
-      const ticket = embedded ? await askHostForAppAccess() : (await requestTicket(options)).ticket;
-      await redeem(ticket, embedded);
+      const launch = embedded ? null : (_a = telegramLaunch()) != null ? _a : rememberedTelegramLaunch();
+      let entered = false;
+      if (launch) {
+        try {
+          rememberTelegramLaunch(launch, await exchangeTelegramLaunch(launch, window.parent !== window));
+          entered = true;
+        } catch (error) {
+          if (!isLaunchRefusal(error)) throw error;
+          forgetTelegramLaunch();
+          if (error instanceof TelegramAccountNotLinkedError) unlinkedTelegram = true;
+        }
+      }
+      if (!entered) {
+        const ticket = embedded ? await askHostForAppAccess() : (await requestTicket(options)).ticket;
+        await redeem(ticket, embedded);
+      }
       const verified = await fetch("/", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/octet-stream" }, signal: AbortSignal.timeout(1e4) });
       if (verified.status === 401) {
         show("blocked");
@@ -24315,7 +24533,8 @@ var LemmaClient = (() => {
       }
       window.location.reload();
     } catch (error) {
-      show(failureKind(error));
+      const kind = failureKind(error);
+      show(unlinkedTelegram && kind === "signed-out" ? "telegram-unlinked" : kind);
     }
   }
 
