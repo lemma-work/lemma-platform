@@ -675,6 +675,7 @@ _NAME_TO_MODULE = {
     'ResourceVisibility': 'resource_visibility',
     'RowRequest': 'row_request',
     'RowRequestValues': 'row_request_values',
+    'RowResponse': 'row_response',
     'RunTokenUsage': 'run_token_usage',
     'RunUsageResponse': 'run_usage_response',
     'RunsAsKind': 'runs_as_kind',
@@ -1602,6 +1603,7 @@ if TYPE_CHECKING:
     from .resource_visibility import ResourceVisibility
     from .row_request import RowRequest
     from .row_request_values import RowRequestValues
+    from .row_response import RowResponse
     from .run_token_usage import RunTokenUsage
     from .run_usage_response import RunUsageResponse
     from .runs_as_kind import RunsAsKind
@@ -2542,6 +2544,7 @@ __all__ = [
     'ResourceVisibility',
     'RowRequest',
     'RowRequestValues',
+    'RowResponse',
     'RunTokenUsage',
     'RunUsageResponse',
     'RunsAsKind',

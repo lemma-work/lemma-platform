@@ -14,7 +14,6 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from app.core.authorization.anonymous import build_anonymous_context
 from app.core.authorization.current import reset_current_context, set_current_context
 from app.core.authorization.factory import create_authorization_data_service
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -55,7 +54,16 @@ from app.modules.agent_surfaces.services.outsider_limits import (
     WebWidgetLimiter,
 )
 from app.modules.agent_surfaces.services.visitor_access import Visitor
-from app.modules.agent_surfaces.services.visitor_proofs import ROW_PROOF, prove_human
+from app.modules.agent_surfaces.services.web_rows import (
+    admit_table_row,
+    fetch_visitor_table,
+    read_visitor_public_rows,
+    save_table_row,
+)
+from app.modules.agent_surfaces.services.web_visitors import (
+    StartedSession,
+    WebVisitors,
+)
 from app.modules.agent_surfaces.services.widget_directory import widget_by_key
 from app.modules.channels.contracts import ContactsHome, Source, source_for
 from app.modules.contacts.contracts import contact_by_id, open_anonymous_contact
@@ -65,26 +73,9 @@ from app.modules.contacts.contracts.visitor_sessions import (
     touch_visitor_session,
     visitor_session,
 )
-from app.modules.datastore.contracts.public_tables import (
-    PublicOrderRefused,
-    PublicRows,
-    PublicTableClosed,
-    read_public_table,
-)
-from app.modules.datastore.contracts.public_rows import (
-    Attachment,
-    OpenTable,
-    PublicAudience,
-    PublicRowRefused,
-    PublicRowsClosed,
-    add_visitor_row,
-    visitor_table,
-)
-from app.modules.pod.contracts.members import (
-    pod_member_id,
-    pod_name,
-    pod_organization_id,
-)
+from app.modules.datastore.contracts.public_tables import PublicRows
+from app.modules.datastore.contracts.public_rows import Attachment, OpenTable
+from app.modules.pod.contracts.members import pod_member_id, pod_name
 
 #: The longest message a visitor may send. Longer is refused, never cut: a
 #: message cut short says something its writer did not.
@@ -99,12 +90,14 @@ class WebChat:
         *,
         limiter: WebWidgetLimiter | None = None,
         turns: ContactTurnLimiter | None = None,
+        visitors: WebVisitors | None = None,
     ) -> None:
         self.uow_factory = uow_factory
         self.limiter = limiter or WebWidgetLimiter()
         #: How often a visitor may put the bot to work: the one limiter every
         #: door for people outside the pod counts turns with.
         self.turns = turns or ContactTurnLimiter()
+        self.visitors = visitors or WebVisitors(uow_factory, limiter=self.limiter)
 
     async def widget_for_key(self, public_key: str) -> WebWidget:
         widget = await widget_by_key(public_key, uow_factory=self.uow_factory)
@@ -429,11 +422,7 @@ class WebChat:
         A table open to contacts only is still described to a stranger, so the
         page can ask them to confirm their email before they answer.
         """
-        async with self.uow_factory() as uow:
-            opened = await visitor_table(uow, pod_id=widget.pod_id, table_name=table)
-        if opened is None or not opened.columns:
-            raise refused("There is nothing to fill in here", 404, "table_closed")
-        return opened, opened.audience is PublicAudience.CONTACTS
+        return await fetch_visitor_table(self.uow_factory, widget, table=table)
 
     async def admit_row(
         self,
@@ -444,28 +433,17 @@ class WebChat:
         address: str,
         altcha: str | None = None,
     ) -> OpenTable:
-        """Whether this visitor may send a row to ``table`` now, counted as a
-        send: everything asked before an answer is read, so a page attaching
-        files is turned away before a byte of them is taken. Somebody not
-        confirmed sends each answer with its own proof, checked before the send
-        is counted, so a script without one spends nobody's answers.
-        """
-        vouched = visitor is not None and visitor.session.is_vouched
-        if widget.answer is WidgetAnswer.KNOWN and not vouched:
-            raise refused("This is for existing customers only", 403, "not_a_contact")
+        """Whether this visitor may send a row to ``table`` now."""
         opened, contacts_only = await self.visitor_table(widget, table=table)
-        if contacts_only and not vouched:
-            raise refused("Confirm your email first", 403, "needs_contact")
-        if not vouched:
-            await prove_human(altcha, purpose=ROW_PROOF)
-        if not await self.limiter.allow_submission(
-            pod_id=widget.pod_id,
-            table=opened.name,
+        return await admit_table_row(
+            self.limiter,
+            widget,
+            visitor,
+            opened=opened,
+            contacts_only=contacts_only,
             address=address,
-            per_day=opened.answers_per_day,
-        ):
-            raise refused("Too many answers. Try again later.", 429, "rate_limited")
-        return opened
+            altcha=altcha,
+        )
 
     async def save_visitor_row(
         self,
@@ -475,27 +453,24 @@ class WebChat:
         table: str,
         answers: dict[str, object],
         attachments: dict[str, Attachment] | None = None,
-    ) -> None:
+        address: str | None = None,
+        kept_secret: str | None = None,
+    ) -> StartedSession | None:
         """Add the row :meth:`admit_row` let through, with any files attached."""
-        vouched = visitor is not None and visitor.session.is_vouched
-        contact_id = await self._writer(visitor) if visitor is not None else None
-        try:
-            await add_visitor_row(
-                self.uow_factory,
-                pod_id=widget.pod_id,
-                table_name=table,
-                answers=answers,
-                contact_id=contact_id,
-                vouched=vouched,
-                actor=f"contact:{contact_id}" if contact_id is not None else None,
-                attachments=attachments,
-            )
-        except PublicRowRefused as exc:
-            raise refused(exc.message, 422, "bad_answer") from exc
-        except PublicRowsClosed as exc:
-            raise refused(
-                "This isn't taking answers right now", 403, "table_closed"
-            ) from exc
+        opened, _ = await self.visitor_table(widget, table=table)
+        return await save_table_row(
+            self.uow_factory,
+            self.visitors,
+            widget,
+            visitor,
+            opened=opened,
+            table=table,
+            answers=answers,
+            attachments=attachments,
+            address=address,
+            kept_secret=kept_secret,
+            resolve_writer=self._writer,
+        )
 
     async def _writer(self, visitor: Visitor) -> UUID:
         """The contact a visitor writing a row is, opened if this is their first write."""
@@ -516,43 +491,17 @@ class WebChat:
         order_by: str | None,
         descending: bool,
     ) -> PublicRows:
-        """Every row of a table the pod marked Public, as this visitor reads it.
-
-        Read with the visitor's own outsider context -- the one the pod's chat
-        answers them with -- or, for a page that started no chat, an anonymous
-        one pinned to the widget's pod. Either reads Public and nothing else, and
-        anything else is said the same way: nothing to read here.
-        """
-        if not await self.limiter.allow_read(widget_id=widget.id, address=address):
-            raise refused("Too many requests. Try again later.", 429, "rate_limited")
-        async with self.uow_factory() as uow:
-            ctx = (
-                visitor.context
-                if visitor is not None
-                else build_anonymous_context(
-                    session=uow.session,
-                    pod_id=widget.pod_id,
-                    organization_id=await pod_organization_id(uow, widget.pod_id),
-                    actor_id=f"web:{widget.id}",
-                )
-            )
-            token = set_current_context(ctx)
-            try:
-                return await read_public_table(
-                    uow,
-                    ctx=ctx,
-                    table_name=table,
-                    order_by=order_by,
-                    descending=descending,
-                )
-            except PublicTableClosed as exc:
-                raise refused(
-                    "There is nothing to read here", 404, "table_closed"
-                ) from exc
-            except PublicOrderRefused as exc:
-                raise refused("The table has no such column", 422, "bad_order") from exc
-            finally:
-                reset_current_context(token)
+        """Every row of a table the pod marked Public, as this visitor reads it."""
+        return await read_visitor_public_rows(
+            self.uow_factory,
+            self.limiter,
+            widget,
+            visitor,
+            table=table,
+            address=address,
+            order_by=order_by,
+            descending=descending,
+        )
 
 
 async def _visitor_contact_id(
