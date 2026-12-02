@@ -28,21 +28,18 @@ on:
 permissions:
   actions: write
 
-# One sweep at a time, queued rather than cancelled: a second run deleting
-# while this one pages the cache list would shift entries between pages. A
-# cache missed anyway is caught by the next sweep.
-concurrency:
-  group: cache-cleanup
-  cancel-in-progress: false
-
 jobs:
-  cleanup:
-    name: delete closed pull request and merge queue caches
+  # No concurrency group here: a pending run in a group is replaced by the
+  # next one, and a replaced close event would leave that pull request's
+  # caches behind for good. It lists one exact ref, so overlapping runs cannot
+  # shift its pages anyway.
+  pull-request:
+    name: delete the closed pull request's caches
+    if: github.event_name == 'pull_request_target'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Delete every cache scoped to the pull request
-        if: github.event_name == 'pull_request_target'
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -53,6 +50,18 @@ jobs:
             gh cache delete "$id" || echo "::warning::could not delete cache $id"
           done
           echo "Deleted $(echo "$ids" | grep -c . || true) cache(s) for $REF."
+
+  # One sweep at a time: a second one deleting while this one pages the cache
+  # list would shift entries between pages. A pending sweep replaced by a newer
+  # one loses nothing, since every sweep covers every queue ref.
+  merge-queue:
+    name: delete merge queue caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: cache-cleanup-merge-queue
+      cancel-in-progress: false
+    steps:
       # A group still in the queue loses its caches too, which costs it a
       # restore miss, not a failure; nothing restores from a queue ref but the
       # same group.
