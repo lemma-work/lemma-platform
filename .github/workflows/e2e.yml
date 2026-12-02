@@ -319,6 +319,9 @@ jobs:
           model="$(grep -A1 'local_embedding_model: str' "$GITHUB_WORKSPACE/lemma-backend/app/core/config.py" | grep -o 'default="[^"]*"' | cut -d'"' -f2)"
           test -n "$model" || { echo "::error::no local_embedding_model default in config.py"; exit 1; }
           echo "value=fastembed-${model//\//-}" >> "$GITHUB_OUTPUT"
+      # Warmed from main only. A pull request's shards restore main's copy by
+      # prefix (`restore-keys: fastembed-`), so a download here would only
+      # leave a 190 MB duplicate in the pull request's own scope.
       - name: Is the embedding model already cached?
         id: fastembed-probe
         uses: actions/cache/restore@v6
@@ -327,19 +330,19 @@ jobs:
           key: ${{ steps.fastembed-key.outputs.value }}
           lookup-only: true
       - uses: astral-sh/setup-uv@v7
-        if: steps.fastembed-probe.outputs.cache-hit != 'true'
+        if: steps.fastembed-probe.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         with:
           enable-cache: true
           save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: lemma-backend/uv.lock
       - name: Download the embedding model
-        if: steps.fastembed-probe.outputs.cache-hit != 'true'
+        if: steps.fastembed-probe.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         working-directory: lemma-backend
         run: >-
           uv run python -c "from app.core.embeddings.local_embedder import
           FastEmbedLocalEmbedder; FastEmbedLocalEmbedder()._load_model()"
       - name: Upload the embedding model cache
-        if: steps.fastembed-probe.outputs.cache-hit != 'true'
+        if: steps.fastembed-probe.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/lemma/fastembed
