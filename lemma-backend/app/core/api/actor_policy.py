@@ -172,6 +172,10 @@ WORKLOAD_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # agent scopes from a workload -- processes, runs, caches, docker --
         # never the home, and never anybody's logins.
         ("POST", "/machines/{ref}:reset"),
+        # An agent opening an app it built or is testing (``lemma apps open``).
+        # The controller holds it to its own pod and grants and binds the
+        # cookie to the delegation (``apps/api/app_access_controller``).
+        ("POST", "/apps/access/tickets"),
         *MACHINE_WORK_ROUTES,
     }
 )

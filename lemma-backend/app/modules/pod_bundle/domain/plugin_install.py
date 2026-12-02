@@ -32,6 +32,7 @@ from app.modules.pod_bundle.domain.state import (
     ImportState,
     ImportStatus,
     StepKind,
+    StepStatus,
     VariableSpec,
 )
 
@@ -177,6 +178,44 @@ def installed_app(state: ImportState) -> str | None:
     )
 
 
+def failure_reason(state: ImportState) -> str:
+    """Why a bundle of an install stopped, for the person who picked it.
+
+    The import's own error is written for the import page -- "Step 'inbox'
+    failed: … apply this import again to continue" -- which names a page and
+    an action an app install has neither of. The failed step says what broke
+    without that, and a retry from wherever the app is shown carries on from
+    it, so that is what this says.
+    """
+    failed = next(
+        (
+            step
+            for step in (state.plan.steps if state.plan else ())
+            if step.status is StepStatus.FAILED
+        ),
+        None,
+    )
+    if failed is not None and failed.error:
+        what = failed.kind.value.lower().replace("_", " ")
+        cause = failed.error.strip().rstrip(".")
+        # Steps commit one at a time and nothing rolls them back, so say what
+        # stayed: the person is looking at a half-added app otherwise.
+        applied = len(state.committed_steps)
+        kept = (
+            f"{applied} of {len(state.plan.steps) if state.plan else applied} "
+            "parts already added stay in place. "
+            if applied
+            else ""
+        )
+        return (
+            f"It stopped setting up its {what} '{failed.name}': {cause}. "
+            f"{kept}Trying again carries on from there."
+        )
+    if state.error:
+        return state.error.strip()
+    return "It stopped before it was set up. Trying again carries on from there."
+
+
 def _listed(names: Sequence[str]) -> str:
     if len(names) < 2:
         return "".join(names)
@@ -204,7 +243,7 @@ def settled_note(states: Sequence[ImportState]) -> str:
                 f"{name} didn't go in. {state.install.asks} Finish it on its own page."
             )
         elif outcome is PluginInstallState.FAILED:
-            lines.append(f"{name} didn't finish. {state.error or ''}".rstrip())
+            lines.append(f"{name} didn't finish. {failure_reason(state)}")
     return "\n".join(lines)
 
 
@@ -213,6 +252,7 @@ __all__ = [
     "PluginInstallState",
     "PageDefaults",
     "bundle_name",
+    "failure_reason",
     "installed_app",
     "outcome_of",
     "page_defaults",

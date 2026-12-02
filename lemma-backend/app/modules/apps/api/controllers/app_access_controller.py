@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from app.core.api.dependencies import CurrentUser
+from app.core.authorization.delegation import DelegationClaims, WorkloadPrincipalType
 from app.core.domain.errors import DomainError
 from app.modules.apps.api.app_access import (
     PRIVATE_NO_STORE,
@@ -20,9 +21,12 @@ from app.modules.apps.api.app_access import (
     private_error,
 )
 from app.modules.apps.api.dependencies import AppUseCasesDep
-from app.modules.apps.domain.errors import AppAccessInvalidError, AppNotFoundError
+from app.modules.apps.domain.errors import (
+    AppAccessInvalidError,
+    AppAgentAccessDeniedError,
+    AppNotFoundError,
+)
 from app.modules.apps.services.app_access import (
-    COOKIE_TTL_SECONDS,
     TICKET_TTL_SECONDS,
     AppAccessClaims,
     AppAccessPurpose,
@@ -52,37 +56,50 @@ async def create_app_access_ticket(
     """A one-minute ticket for the app host this request comes from.
 
     The app is named by the browser's ``Origin`` and nothing else, so one app's
-    page cannot obtain a ticket for another. Every refusal -- a foreign origin,
-    a delegated token, a missing app, a forbidden one -- is the same 404, so
-    the answer does not confirm that a guessed slug exists.
+    page cannot obtain a ticket for another. Every refusal of a person -- a
+    foreign origin, a missing app, a forbidden one -- is the same 404, so the
+    answer does not confirm that a guessed slug exists.
+
+    An agent's token (``lemma apps open`` in its browser) gets a ticket too,
+    narrower than its person's: only for an app in the pod it was delegated
+    to, only as far as the agent's own grants reach, and carrying the
+    delegation so the cookie is checked the same way on every request and
+    lasts minutes, not hours. Its refusals are one answer of their own, which
+    says that rule instead of "not shared with you".
     """
     origin = request.headers.get("origin", "")
     host = private_app_host(urlsplit(origin).netloc)
     session = getattr(request.state, "session", None)
-    if (
-        host is None
-        or host.origin != origin
-        or session is None
-        or getattr(request.state, "delegation_claims", None) is not None
-    ):
+    if host is None or host.origin != origin or session is None:
         return private_error(AppNotFoundError())
+    delegation: DelegationClaims | None = getattr(
+        request.state, "delegation_claims", None
+    )
+    refusal: DomainError = (
+        AppNotFoundError() if delegation is None else AppAgentAccessDeniedError()
+    )
+    # A function has no browser to open an app in; only agents are let through.
+    if delegation is not None and delegation.actor_type != WorkloadPrincipalType.AGENT:
+        return private_error(refusal)
     try:
         app_id = await use_cases.authorize_host_access(
             slug=host.slug,
             release_ref=host.release_ref,
             request=request,
             user_id=user.id,
+            delegation=delegation,
         )
     except DomainError as error:
         if error.status_code not in {401, 403, 404, 410}:
             raise
-        return private_error(AppNotFoundError())
+        return private_error(refusal)
     claims = AppAccessClaims(
         user_id=user.id,
         app_id=app_id,
         origin=origin,
         session_handle=session.get_handle(),
         expires_at=int(time.time()) + TICKET_TTL_SECONDS,
+        delegation=delegation,
     )
     return JSONResponse(
         {
@@ -113,14 +130,13 @@ async def redeem_app_access(request: Request, data: AppAccessRedeemRequest) -> R
     # takes a connection's ticket: the two cookies are not interchangeable.
     if host is None or claims is None or data.embedded != (claims.grant_id is not None):
         return private_error(AppAccessInvalidError())
-    cookie = replace(claims, expires_at=int(time.time()) + COOKIE_TTL_SECONDS)
-    response = JSONResponse(
-        {"expires_in_seconds": COOKIE_TTL_SECONDS}, headers=PRIVATE_NO_STORE
-    )
+    ttl = claims.cookie_ttl_seconds
+    cookie = replace(claims, expires_at=int(time.time()) + ttl)
+    response = JSONResponse({"expires_in_seconds": ttl}, headers=PRIVATE_NO_STORE)
     response.set_cookie(
         host.cookie,
         mint_app_access_token(AppAccessPurpose.COOKIE, cookie),
-        max_age=COOKIE_TTL_SECONDS,
+        max_age=ttl,
         # Not Secure only on a local HTTP stack (`private_app_host`). A framed
         # one keeps it: SameSite=None is refused without Secure.
         secure=host.secure or data.embedded,

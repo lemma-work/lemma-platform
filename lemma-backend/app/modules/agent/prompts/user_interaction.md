@@ -6,6 +6,9 @@ the file, and summarize the finding in chat.
 
 - Named resources: set `type` and `name`; omit `name` to list that resource type.
 - `FILE`: takes a pod path. Copy deliverables from your machine first.
+  This is also how a screenshot reaches the person: `view_image` shows it to
+  you alone, so upload it and display it. Never point at "the screenshot
+  above" unless you displayed one.
 - `WIDGET`: use `path` to a pod file containing an HTML fragment. Edit that
   file to update the widget; displaying again adds another widget. Use an app
   for React, routing, or persistent state.

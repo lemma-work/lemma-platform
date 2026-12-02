@@ -14,7 +14,7 @@ import { copyText } from "@/desktop/clipboard";
 import { CopyIcon, CheckIcon, ExternalIcon, WarningIcon } from "@/ui/icons";
 import { InstallStrip } from "./install-strip";
 import type { InstallRun } from "./install-run";
-import { heardOn, helloLink, placesFrom, type Place, type PlaceKey } from "./reach";
+import { NOTHING_REACHABLE_YET, heardOn, helloLink, missingLine, placesFrom, type Place, type PlaceKey } from "./reach";
 import { PlaceLogo } from "./stage";
 import { TelegramOnThisMac } from "./telegram-on-this-mac";
 import { desktopBridgeAvailable } from "@/desktop/bridge";
@@ -139,7 +139,7 @@ export function ReachStep({ pod, orgId, team, firstName, plugins, run, onChange,
                     ? "You don’t have to open Lemma to talk to me. Turn on the places you’d like to reach me, and I’ll answer right where you write."
                     : onThisMac
                         ? "Once these are set up on this Mac, you can talk to me from any of them and I’ll answer right where you write. Until then, talk to me inside Lemma."
-                        : "Once these are set up on this server, you can talk to me from any of them and I’ll answer right where you write. Until then, talk to me inside Lemma."}
+                        : NOTHING_REACHABLE_YET}
             </p>
             {reading ? (
                 <p className="ar__note" role="status">Finding where you can reach {pod.name}…</p>
@@ -204,9 +204,7 @@ function PlaceRow({ place, pod, heard, listening, turning, slackWaiting, phone, 
             : state === "missing"
                 ? (onThisMac
                     ? <span className="arp__missing">{missingOnThisMac(place, pod.name)}</span>
-                    : <span className="arp__missing"><WarningIcon size={13} weight="regular" aria-hidden="true" />{place.why === "later"
-                        ? `Not one tap on this server. You can connect ${name} yourself from ${pod.name} later.`
-                        : "Not set up on this server yet. Whoever runs your Lemma can switch it on."}</span>)
+                    : <span className="arp__missing"><WarningIcon size={13} weight="regular" aria-hidden="true" />{missingLine(place, name, pod.name)}</span>)
             : state === "waiting"
                 ? "Finish in the Slack tab. I’ll notice when you’re done."
                 : state === "turning"
@@ -296,7 +294,7 @@ function Handle({ text }: { text: string }) {
 /** What a place not set up yet takes, on Lemma Desktop's own install: said to
  *  the person who runs it, with where to do it, never "ask whoever runs it". */
 function missingOnThisMac(place: Place, lemmaName: string): string {
-    if (place.why === "later") return `Not one tap on this Mac. You can connect ${NAMES[place.key]} from ${lemmaName} later.`;
+    if (place.why === "later") return `${NAMES[place.key]} isn’t a one-tap setup on this Mac yet. You can connect it yourself from ${lemmaName} later.`;
     switch (place.key) {
         case "TELEGRAM":
             return "Give me a Telegram account of my own with @BotFather. It needs no Lemma account, and answers while this Mac is awake.";

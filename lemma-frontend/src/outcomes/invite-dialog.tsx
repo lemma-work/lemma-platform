@@ -12,6 +12,7 @@ import {
 import { lemma } from "@/session/client";
 import { Modal } from "@/shell/modal";
 import { Avatar, Icon } from "./parts";
+import { peopleAdded, type PeopleAdded } from "./people-added";
 
 /* ── what the People page and its dialogs share ───────────────────────── */
 
@@ -470,6 +471,7 @@ export function AddPeopleDialog({ pod, org, onClose }: { pod: Pod; org: Org; onC
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
     const [unsent, setUnsent] = useState<ReturnType<typeof unsentInvitation>>(null);
+    const [done, setDone] = useState<PeopleAdded | null>(null);
     const nameField = useRef<HTMLInputElement>(null);
     const roles = useRef<HTMLDivElement>(null);
     const listId = useId();
@@ -562,7 +564,7 @@ export function AddPeopleDialog({ pod, org, onClose }: { pod: Pod; org: Org; onC
                     await lemma(pod.id).podMembers.add(pod.id, { organization_member_id: who.id, roles: [role] });
                 }
                 await added();
-                onClose();
+                setDone(peopleAdded({ kind: "added", name: who.name, access: lemmaRoleSaid(role) }, pod.name));
                 return;
             }
             const created = (await lemma().organizations.invitations.invite(org.id, {
@@ -578,7 +580,7 @@ export function AddPeopleDialog({ pod, org, onClose }: { pod: Pod; org: Org; onC
             await queryClient.invalidateQueries({ queryKey: ["org-invitations", org.id] });
             const notSent = unsentInvitation(created);
             if (notSent) setUnsent(notSent);
-            else onClose();
+            else setDone(peopleAdded({ kind: "invited", email: typed }, pod.name));
         } catch (error) {
             setProblem(saidAbout(error, action === "add" ? "Couldn’t add them." : "That invitation was not sent."));
         } finally {
@@ -610,6 +612,30 @@ export function AddPeopleDialog({ pod, org, onClose }: { pod: Pod; org: Org; onC
                 <div className="ox-people-dlg">
                     <NotEmailed said={unsent.said} link={unsent.link} to={unsent.to} />
                 </div>
+            </Modal>
+        );
+    }
+
+    if (done) {
+        const another = () => {
+            setDone(null);
+            setPicked(null);
+            setName("");
+            setEmail("");
+            requestAnimationFrame(() => nameField.current?.focus());
+        };
+        return (
+            <Modal
+                title={done.title}
+                onClose={onClose}
+                footer={(
+                    <>
+                        <button type="button" className="b b--l b--secondary" onClick={another}>Add someone else</button>
+                        <button type="button" className="b b--l b--primary" onClick={onClose} autoFocus>Done</button>
+                    </>
+                )}
+            >
+                <p className="ox-people-dlg__why" role="status">{done.said}</p>
             </Modal>
         );
     }
