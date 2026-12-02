@@ -661,6 +661,10 @@ openBtn.addEventListener("click", async () => {
   openBtn.textContent = "Opening Lemma…";
   errwrap.hidden = true;
   try {
+    // By hand as by itself: the way in reads the answers as it loads, so the
+    // last save lands first, and opening ends the questions.
+    await answersSaved;
+    writeAsking(null);
     await window.lemmaDesktop.openApp();
   } catch (error) {
     openBtn.disabled = false;

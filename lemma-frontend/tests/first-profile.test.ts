@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { UserResponse } from "lemma-sdk";
 import {
-    asksFirstProfile, canDismissFirstProfile, firstProfileNeeds, needsTimezoneSync, NEW_ACCOUNT_MS, settledKey, syncDetectedTimezone,
+    asksFirstProfile, canDismissFirstProfile, firstProfileNeeds, forgetPendingName, keepPendingName, needsTimezoneSync, NEW_ACCOUNT_MS,
+    pendingName, settledKey, syncDetectedTimezone,
 } from "../src/session/first-profile.ts";
 
 const NOW = Date.parse("2026-09-25T12:00:00Z");
@@ -191,4 +192,22 @@ test("cleanup ignores a stale timezone save and prevents its retries", async con
     context.mock.timers.tick(10_000);
     assert.equal(calls, 2);
     assert.equal(cacheUpdates, 0);
+});
+
+test("a carried name that did not save is offered to the dialog, for that person alone", () => {
+    const items = new Map<string, string>();
+    const store = {
+        getItem: (key: string) => items.get(key) ?? null,
+        setItem: (key: string, value: string) => { items.set(key, value); },
+        removeItem: (key: string) => { items.delete(key); },
+    } as unknown as Storage;
+    // The way in's save failed after the person moved past the name step.
+    keepPendingName("u1", "  Ada  ", store);
+    assert.equal(pendingName("u1", store), "Ada");
+    assert.equal(pendingName("u2", store), "", "somebody else at this Mac is not offered it");
+    // Saved from the dialog: not offered again.
+    forgetPendingName("u1", store);
+    assert.equal(pendingName("u1", store), "");
+    keepPendingName("u1", "   ", store);
+    assert.equal(pendingName("u1", store), "", "nothing kept for a blank name");
 });

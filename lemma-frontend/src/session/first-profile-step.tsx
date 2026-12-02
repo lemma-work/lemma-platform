@@ -9,7 +9,7 @@ import { isLandingPreview } from "@/marketing/preview-mode";
 import { Modal } from "@/shell/modal";
 import { CheckCircleIcon, RefreshIcon } from "@/ui/icons";
 import { lemma } from "./client";
-import { asksFirstProfile, canDismissFirstProfile, firstProfileNeeds, nameAskedKey, needsTimezoneSync, settledKey, syncDetectedTimezone } from "./first-profile";
+import { asksFirstProfile, canDismissFirstProfile, firstProfileNeeds, forgetPendingName, nameAskedKey, needsTimezoneSync, pendingName, settledKey, syncDetectedTimezone } from "./first-profile";
 import { Code, Countdown, OpenWhatsApp } from "./mobile-verification";
 import { currentZoneName } from "@/data/time-zone";
 import { changes, draftOf, localTimezone, timezones } from "./profile-edit";
@@ -131,7 +131,7 @@ function FirstProfileDialog({
 }) {
     const queryClient = useQueryClient();
     const zones = useMemo(() => timezones(), []);
-    const [first, setFirst] = useState(() => (user.first_name ?? "").trim());
+    const [first, setFirst] = useState(() => (user.first_name ?? "").trim() || pendingName(user.id));
     const [last, setLast] = useState(() => (user.last_name ?? "").trim());
     const [timezone, setTimezone] = useState(() => currentZoneName((user.timezone ?? "").trim()) || localTimezone());
 
@@ -152,6 +152,7 @@ function FirstProfileDialog({
         },
         onSuccess: (next) => {
             if (next) queryClient.setQueryData(["current-user"], next);
+            forgetPendingName(user.id);
             onDone();
         },
     });

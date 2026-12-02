@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { challengeFor } from "../src/desktop/auth-handoff.ts";
-import { markSignedOutIn, signInAsOwner, signedOutIn } from "../src/desktop/owner-sign-in.ts";
+import { asksBeforeOwnerSignIn, markSignedOutIn, signInAsOwner, signedOutIn } from "../src/desktop/owner-sign-in.ts";
 import { isStandInEmail, shownEmail } from "../src/auth/stand-in.ts";
 
 /** The app opens as this Mac's owner over the desktop hand-off: the page
@@ -84,4 +84,17 @@ test("leaving on purpose is kept where it can be, and a full store does not thro
     assert.equal(signedOutIn([full, session]), true);
     assert.equal(signedOutIn([memoryStore(), memoryStore()]), false);
     assert.equal(markSignedOutIn([memoryStore(true)]), false);
+});
+
+test("a sign-out no store would keep still is not undone by the reload after it", () => {
+    // Signing out writes the note, then the page reloads into the same stores.
+    const refusing = [memoryStore(true), memoryStore(true)];
+    assert.equal(markSignedOutIn(refusing), false);
+    // Nothing remembered it, so the owner is asked rather than signed in again.
+    assert.equal(asksBeforeOwnerSignIn(refusing), true);
+
+    const kept = [memoryStore()];
+    assert.equal(asksBeforeOwnerSignIn(kept), false, "no sign-out yet: in at once");
+    markSignedOutIn(kept);
+    assert.equal(asksBeforeOwnerSignIn(kept), true, "after one: asked");
 });

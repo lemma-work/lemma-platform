@@ -21,7 +21,7 @@ import { firstWorkspaceWanted } from "./first-workspace";
 import { workspaceNameFor } from "./workspace-name";
 import { AiStep } from "./ai-step";
 import { takeFirstRunAnswers } from "@/desktop/first-run";
-import { nameAskedKey, settledKey } from "@/session/first-profile";
+import { keepPendingName, nameAskedKey, settledKey } from "@/session/first-profile";
 import { localTimezone } from "@/session/profile-edit";
 import { desktopBridgeAvailable } from "@/desktop/bridge";
 
@@ -198,6 +198,10 @@ export function ArrivalFlow({ start, asksWork: asksNow, asksName = false, onEnte
                 setName(null);
                 setCarriedUnsaved(true);
                 setAt((current) => (current === first ? "name" : current));
+                /* And for somebody already past it, kept for the profile
+                   dialog to offer filled in. */
+                const id = (queryClient.getQueryData(["current-user"]) as { id?: string } | undefined)?.id;
+                if (id) keepPendingName(id, carriedName);
             });
     }, [carriedName]);
 

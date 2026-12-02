@@ -315,6 +315,27 @@ test('an unanswered question outlasts a server that is already up, and the open 
   assert.equal(await opened(), 1);
 });
 
+test('opening Lemma by hand also waits for the last answer to be saved', async t => {
+  const ready = { mode: 'local', phaseKey: 'ready', status: 'ready', progress: 100, running: true, ready: true, error: false, setup: true };
+  const page = await onboarding(t, { initialState: ready });
+  await page.evaluate(() => localStorage.setItem('lemma.first-run.asking', JSON.stringify({ stage: 'name', first_name: '' })));
+  await page.reload();
+  const name = page.getByRole('textbox', { name: 'What should I call you?' });
+  await name.waitFor();
+  await page.evaluate(() => { window.__fixture.holdSaves = true; });
+  await name.fill('Ada');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await page.waitForFunction(() => window.__fixture.releaseSaves.length === 1);
+  // The person presses Open Lemma while that save is still landing.
+  await page.getByRole('button', { name: 'Open Lemma', exact: true }).click();
+  await page.waitForTimeout(1000);
+  const opened = () => page.evaluate(() => window.__fixture.calls.filter(call => call.command === 'open_app').length);
+  assert.equal(await opened(), 0, 'not opened while the save is still landing');
+  await page.evaluate(() => window.__fixture.releaseSaves.forEach(release => release()));
+  await page.waitForFunction(() => window.__fixture.calls.some(call => call.command === 'open_app'));
+  assert.equal(await page.evaluate(() => localStorage.getItem('lemma.first-run.asking')), null, 'opening ends the questions');
+});
+
 test('skipping the questions keeps nothing and still says it is coming', async t => {
   const page = await onboarding(t);
   await page.getByRole('button', { name: 'Set up on this Mac', exact: true }).click();

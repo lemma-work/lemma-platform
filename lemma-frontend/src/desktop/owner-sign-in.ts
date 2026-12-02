@@ -77,10 +77,33 @@ export function markSignedOutIn(stores: readonly Storage[]): boolean {
     return false;
 }
 
+/** Whether any of `stores` would keep a note at all. */
+function remembersIn(stores: readonly Storage[]): boolean {
+    const probe = SIGNED_OUT_KEY + ".probe";
+    return stores.some((store) => {
+        try {
+            store.setItem(probe, "1");
+            store.removeItem(probe);
+            return true;
+        } catch {
+            return false;
+        }
+    });
+}
+
+/** Whether the owner is offered a button rather than signed in at once: they
+ *  left on purpose, or this app has nowhere it could have noted that they
+ *  did. With every store refusing, a sign-out could not be remembered across
+ *  the reload that follows it, so the app never signs in by itself there --
+ *  one press, rather than an owner who cannot stay signed out. */
+export function asksBeforeOwnerSignIn(stores: readonly Storage[]): boolean {
+    return signedOutIn(stores) || !remembersIn(stores);
+}
+
 /** Whoever was signed in here signed out themselves, and should not be signed
- *  straight back in. */
+ *  straight back in -- or this app could not have remembered if they had. */
 export function ownerSignedOutOnPurpose(): boolean {
-    return signedOutIn(stores());
+    return asksBeforeOwnerSignIn(stores());
 }
 
 /** Called on every way of leaving on purpose -- signing out, using another

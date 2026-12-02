@@ -131,3 +131,46 @@ export function settledKey(userId: string): string {
 export function nameAskedKey(userId: string): string {
     return key("first-profile-name:" + userId);
 }
+
+/* A name given before the account could keep it -- on Lemma Desktop's
+   download page, carried into the way in -- whose save failed after the person
+   had moved on, so the name step could not come back. This dialog asks for the
+   name next, and offers that one filled in rather than an empty field. Per
+   person, like the keys above. */
+function pendingNameKey(userId: string): string {
+    return key("first-profile-pending-name:" + userId);
+}
+
+function browserStore(): Storage | null {
+    try {
+        return typeof window === "undefined" ? null : window.localStorage;
+    } catch {
+        return null;
+    }
+}
+
+export function keepPendingName(userId: string, name: string, store: Storage | null = browserStore()): void {
+    const trimmed = name.trim().slice(0, 100);
+    if (!trimmed) return;
+    try {
+        store?.setItem(pendingNameKey(userId), trimmed);
+    } catch {
+        /* Asked with an empty field, at worst. */
+    }
+}
+
+export function pendingName(userId: string, store: Storage | null = browserStore()): string {
+    try {
+        return (store?.getItem(pendingNameKey(userId)) ?? "").trim();
+    } catch {
+        return "";
+    }
+}
+
+export function forgetPendingName(userId: string, store: Storage | null = browserStore()): void {
+    try {
+        store?.removeItem(pendingNameKey(userId));
+    } catch {
+        /* Nothing to undo. */
+    }
+}
