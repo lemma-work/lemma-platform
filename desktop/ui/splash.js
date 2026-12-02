@@ -256,6 +256,9 @@ function scheduleReadyOpen() {
       // first. Opening the workspace is the end of the questions, answered
       // or not.
       await answersSaved;
+      // Asked again: the server can fail, or go, while the save is landing,
+      // and the shell opens the workspace without asking whether it is up.
+      if (!lastState?.ready || lastState.error) return;
       writeAsking(null);
       await window.lemmaDesktop.openApp();
     } catch (error) {

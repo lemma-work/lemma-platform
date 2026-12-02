@@ -8,7 +8,7 @@ import { agentHost } from "@/desktop/agent-host";
 import { aiProfile, aiReady, aiSectionPayload, testFailure } from "@/desktop/server-setup";
 import { useThisComputer } from "@/desktop/this-computer";
 import { useCheckAgain, useThisHostId } from "@/desktop/this-computer-card";
-import { detectLocalServers, friendlyError, operatorProvider, thisMac, type DetectedServer } from "@/desktop/this-mac";
+import { detectLocalServers, friendlyError, isConfigConflict, operatorProvider, thisMac, type DetectedServer } from "@/desktop/this-mac";
 import { KEYED_PRESETS, draftForPreset, draftForServer, draftWithModels, keyProblem, presetForKey } from "./ai-choice";
 
 /** "Which AI should I work with?" -- Lemma Desktop's own install only.
@@ -140,7 +140,17 @@ export function AiStep({ name, orgId, podId, onDone }: {
             void queryClient.invalidateQueries();
             onDone();
         },
-        onError: (failure) => setSaid(friendlyError(failure)),
+        onError: (failure) => {
+            if (isConfigConflict(failure)) {
+                /* Saved over since this screen read them. Read them again and
+                   let the person look before pressing again: the next save
+                   carries the new revision, and nothing re-sends by itself. */
+                void queryClient.invalidateQueries({ queryKey: ["this-mac"] });
+                setSaid("This Mac’s settings changed while you were choosing. I’ve read them again: check your choice and press it once more.");
+                return;
+            }
+            setSaid(friendlyError(failure));
+        },
     });
 
     const who = name.trim() ? `, ${name.trim()}` : "";

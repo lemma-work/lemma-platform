@@ -302,14 +302,17 @@ test('an unanswered question outlasts a server that is already up, and the open 
   await page.waitForTimeout(1000);
   const opened = () => page.evaluate(() => window.__fixture.calls.filter(call => call.command === 'open_app').length);
   assert.equal(await opened(), 0, 'the workspace waits for the answer');
+  // The save starts and is held: the workspace reads the answers as it
+  // loads, so it must not open until the save has landed, not merely begun.
+  await page.evaluate(() => { window.__fixture.holdSaves = true; });
   await page.getByRole('button', { name: 'Sales', exact: true }).click();
   await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.waitForFunction(() => window.__fixture.releaseSaves.length === 1);
+  await page.waitForTimeout(1000);
+  assert.equal(await opened(), 0, 'not opened while the save is still landing');
+  await page.evaluate(() => window.__fixture.releaseSaves.forEach(release => release()));
   await page.waitForFunction(() => window.__fixture.calls.some(call => call.command === 'open_app'));
-  const order = await page.evaluate(() => window.__fixture.calls
-    .map(call => call.command)
-    .filter(command => command === 'remember_first_run' || command === 'open_app'));
-  // Saved before the workspace that reads it is opened.
-  assert.deepEqual(order, ['remember_first_run', 'open_app']);
+  assert.equal(await opened(), 1);
 });
 
 test('skipping the questions keeps nothing and still says it is coming', async t => {

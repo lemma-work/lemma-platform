@@ -145,7 +145,20 @@ if (( fresh )); then
   # stopping is matched by its data dir, which is in argv. pkill reads a
   # regular expression, and the only character a plain name can carry that
   # means something there is the dot.
-  pkill -f "lemma-agent-host --data-dir ${dev_support_root//./\\.}/" >/dev/null 2>&1 || true
+  agent_host_pattern="lemma-agent-host --data-dir ${dev_support_root//./\\.}/"
+  pkill -f "${agent_host_pattern}" >/dev/null 2>&1 || true
+  # pkill only asks. The host finishes its own shutdown -- up to five seconds
+  # for its agents -- and one still going would write into the root as it is
+  # removed, so `--fresh` would not start from an empty one. Waited for, then
+  # refused rather than raced.
+  for _ in $(seq 1 20); do
+    pgrep -f "${agent_host_pattern}" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+  if pgrep -f "${agent_host_pattern}" >/dev/null 2>&1; then
+    echo "An Agent Host from ${dev_support_root} is still stopping; run this again in a moment." >&2
+    exit 1
+  fi
   rm -rf "${dev_support_root}"
   echo "Starting from an empty dev root at ${dev_support_root}"
 fi

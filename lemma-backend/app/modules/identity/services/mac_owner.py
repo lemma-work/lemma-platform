@@ -51,20 +51,28 @@ from typing import Protocol
 from uuid import UUID
 
 from sqlalchemy import func, select
-from supertokens_python.asyncio import delete_user as delete_supertokens_user
+from sqlalchemy.exc import IntegrityError
 from supertokens_python.recipe.emailpassword.asyncio import sign_up
 from supertokens_python.recipe.emailpassword.interfaces import SignUpOkResult
 
 from app.core.email.undeliverable import MAC_OWNER_EMAIL_DOMAIN
 from app.core.infrastructure.db.session import async_session_maker
+from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.log.log import get_logger
 from app.modules.identity.config import IdentitySettings, identity_settings
+from app.modules.identity.domain.errors import UserConflictError
+from app.modules.identity.domain.user_entities import UserEntity
 from app.modules.identity.infrastructure.identity_lease import identity_lease
 from app.modules.identity.infrastructure.models.user_models import User
+from app.modules.identity.infrastructure.organization_repositories import (
+    OrganizationRepository,
+)
 from app.modules.identity.infrastructure.supertokens_auth.auth_method_conflicts import (
     list_users_by_email,
 )
+from app.modules.identity.infrastructure.user_repositories import UserRepository
 from app.modules.identity.services.signup_gate import get_signup_gate
+from app.modules.identity.services.user_service import UserService
 
 logger = get_logger(__name__)
 
@@ -121,36 +129,62 @@ async def _sign_up(email: str, password: str) -> UUID | None:
     return UUID(result.user.id)
 
 
-async def _clear_orphaned_login(email: str) -> bool:
-    """Remove a login SuperTokens holds for `email` with no account behind it.
+async def _adopt_orphaned_login(email: str) -> UUID | None:
+    """The account a login for `email` was made for, when its row never saved.
 
     A sign-up makes the SuperTokens login first and this installation's account
-    row after, and nothing undoes the login when the row fails to save. Anyone
-    else would sign up again with another address, or recover by email; the
-    owner's stand-in has neither, so its address would stay taken by a login
-    nobody can use and the owner could never be signed in again. Only a login
-    with no row at all -- by its address or by its id -- is removed: an account
-    that exists but is no longer active is left for the person to revive.
+    row second, and nothing undoes the login when the row fails to save. Anyone
+    else could recover by email or use another address; the owner's stand-in
+    can do neither, so the owner could never be signed in again.
+
+    The missing row is written now, under the login's own id, rather than the
+    login removed. A removal could take the login of a sign-up still committing
+    its row and leave an owner nobody can sign in as; two writers of one id
+    cannot both commit, so whichever lands, the account and its login agree.
+    Only a lone login with no row at all -- by its address or by its id -- is
+    adopted: an account that exists but is no longer active is left for the
+    person to revive.
     """
     async with async_session_maker() as session:
         if await session.scalar(
             select(User.id).where(func.lower(User.email) == email.lower()).limit(1)
         ):
-            return False
+            return None
     logins = await list_users_by_email(tenant_id="public", email=email, user_context={})
-    if not logins:
-        return False
-    async with async_session_maker() as session:
-        if await session.scalar(
-            select(User.id)
-            .where(User.id.in_([UUID(login.id) for login in logins]))
-            .limit(1)
-        ):
-            return False
-    for login in logins:
-        await delete_supertokens_user(login.id, remove_all_linked_accounts=True)
-    logger.warning("identity.mac_owner.orphan_login_removed", logins=len(logins))
-    return True
+    if len(logins) != 1:
+        return None
+    login_id = UUID(logins[0].id)
+    try:
+        async with async_session_maker() as session:
+            uow = SqlAlchemyUnitOfWork(session)
+            if await session.get(User, login_id) is not None:
+                return None
+            # As the sign-up override writes it, so nothing downstream can tell
+            # an adopted owner from one whose sign-up went through.
+            await UserService(
+                user_repository=UserRepository(uow),
+                organization_repository=OrganizationRepository(uow),
+            ).create_user(
+                UserEntity(
+                    id=login_id,
+                    email=email,
+                    is_verified=False,
+                    is_active=True,
+                    is_superuser=False,
+                    is_deleted=False,
+                ),
+                send_welcome=False,
+            )
+            await uow.commit()
+    except IntegrityError, UserConflictError:
+        # Its own sign-up committed the row first: that is the account.
+        async with async_session_maker() as session:
+            row = await session.get(User, login_id)
+        if row is None or not row.is_active or row.is_deleted:
+            return None
+        return login_id
+    logger.warning("identity.mac_owner.orphan_login_adopted")
+    return login_id
 
 
 class _Lease(Protocol):
@@ -167,7 +201,9 @@ async def ensure_mac_owner(
     lease: Callable[[str], AbstractAsyncContextManager[_Lease]] = identity_lease,
     signup_gate: Callable[[], _Gate] = get_signup_gate,
     make_account: Callable[[str, str], Awaitable[UUID | None]] = _sign_up,
-    clear_orphaned_login: Callable[[str], Awaitable[bool]] = _clear_orphaned_login,
+    adopt_orphaned_login: Callable[
+        [str], Awaitable[UUID | None]
+    ] = _adopt_orphaned_login,
 ) -> UUID:
     """The owner's user id, making the owner's account if there is none yet.
 
@@ -188,11 +224,10 @@ async def ensure_mac_owner(
         await signup_gate().admit(MAC_OWNER_EMAIL)
         await held.require_ownership()
         made = await make_account(MAC_OWNER_EMAIL, secrets.token_urlsafe(48))
-        if made is None and await clear_orphaned_login(MAC_OWNER_EMAIL):
-            # A login an earlier attempt left without its account: gone now,
-            # so the address is free for the account it was meant to be.
-            await held.require_ownership()
-            made = await make_account(MAC_OWNER_EMAIL, secrets.token_urlsafe(48))
+        if made is None:
+            # The address is taken. By a login an earlier attempt left
+            # without its account, that account is written now.
+            made = await adopt_orphaned_login(MAC_OWNER_EMAIL)
         if made is None:
             # The stand-in is taken by an account that is no longer active.
             # Reviving it is the person's call, not this route's.

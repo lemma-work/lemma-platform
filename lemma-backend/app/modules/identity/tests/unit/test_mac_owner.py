@@ -189,18 +189,18 @@ async def _nobody():
     return None
 
 
-async def _no_orphan(_email):
-    return False
+async def _no_orphan(_email) -> UUID | None:
+    return None
 
 
-def _no_accounts(gate: _Gate, make_account, clear_orphaned_login=_no_orphan):
+def _no_accounts(gate: _Gate, make_account, adopt_orphaned_login=_no_orphan):
     """`ensure_mac_owner`'s collaborators for an installation with no accounts."""
     return {
         "oldest_active_user": _nobody,
         "lease": _lease,
         "signup_gate": lambda: gate,
         "make_account": make_account,
-        "clear_orphaned_login": clear_orphaned_login,
+        "adopt_orphaned_login": adopt_orphaned_login,
     }
 
 
@@ -251,31 +251,34 @@ async def test_a_stand_in_held_by_a_removed_account_is_not_revived():
 
 
 @pytest.mark.asyncio
-async def test_a_login_left_without_its_account_is_cleared_and_the_owner_made():
+async def test_a_login_left_without_its_account_becomes_the_owner():
     """A sign-up whose account row never saved left the stand-in taken.
 
     Nobody can recover a stand-in by email, so without this the owner could
-    never be signed in on that installation again.
+    never be signed in on that installation again. The login is kept and its
+    account written -- never removed, which could take one whose sign-up is
+    still committing.
     """
-    made = uuid4()
+    orphan = uuid4()
     attempts: list[str] = []
-    cleared: list[str] = []
+    adopted: list[str] = []
 
-    async def make_account(email, _password):
+    async def taken(email, _password) -> UUID | None:
         attempts.append(email)
-        return None if len(attempts) == 1 else made
+        return None
 
-    async def clear(email):
-        cleared.append(email)
-        return True
+    async def adopt(email):
+        adopted.append(email)
+        return orphan
 
-    assert await ensure_mac_owner(**_no_accounts(_Gate(), make_account, clear)) == made
-    assert cleared == [MAC_OWNER_EMAIL]
-    assert attempts == [MAC_OWNER_EMAIL, MAC_OWNER_EMAIL]
+    assert await ensure_mac_owner(**_no_accounts(_Gate(), taken, adopt)) == orphan
+    assert adopted == [MAC_OWNER_EMAIL]
+    # No second sign-up: the login that exists is the owner's.
+    assert attempts == [MAC_OWNER_EMAIL]
 
 
 @pytest.mark.asyncio
-async def test_nothing_to_clear_leaves_the_owner_unavailable():
+async def test_nothing_to_adopt_leaves_the_owner_unavailable():
     attempts: list[str] = []
 
     async def taken(email, _password) -> UUID | None:
