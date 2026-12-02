@@ -30,6 +30,7 @@ from app.modules.pod_bundle.domain.plugin_install import (
     outcome_of,
     page_defaults,
     settled,
+    failure_reason,
     settled_note,
     slug_of,
 )
@@ -241,6 +242,37 @@ def test_the_note_says_what_is_ready_and_what_stopped():
         ),
         "Meeting Notes didn't finish. Step 'inbox' failed: no build.",
     ]
+
+
+def test_a_failed_step_is_said_without_the_import_pages_instructions():
+    """The import's error tells you to "apply this import again", which an
+    app install has no page for; the failed step says what broke."""
+    app = PlanStep(
+        index=0,
+        kind=StepKind.APP,
+        name="inbox",
+        action=StepAction.CREATE,
+        status=StepStatus.FAILED,
+        error="The app has no build.",
+    )
+    state = _state(
+        ImportStatus.FAILED,
+        plan=_plan(steps=[app]),
+        error=(
+            "Step 'inbox' failed: The app has no build. 1 of 3 steps were "
+            "already applied to this pod and were not undone; apply this import "
+            "again to continue from step 'inbox'."
+        ),
+    )
+
+    reason = failure_reason(state)
+
+    assert reason == (
+        "It stopped setting up its app 'inbox': The app has no build. "
+        "Trying again carries on from there."
+    )
+    assert "apply this import" not in settled_note([state])
+    assert failure_reason(_state(ImportStatus.FAILED)).startswith("It stopped")
 
 
 def test_the_response_names_the_app_it_put_in_and_the_step_it_is_on():

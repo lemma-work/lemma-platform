@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { lemma } from "@/session/client";
 import { nameAskedKey, settledKey } from "@/session/first-profile";
 import { localTimezone, timezones } from "@/session/profile-edit";
@@ -18,48 +18,53 @@ export function NameStep({ firstName, onDone, onType }: { firstName: string; onD
     const zones = useMemo(() => timezones(), []);
     const [zone, setZone] = useState(() => localTimezone());
     const [changingZone, setChangingZone] = useState(false);
+    const [leaving, setLeaving] = useState(false);
 
-    const save = useMutation({
-        mutationFn: async () => {
-            const named = name.trim();
-            const profile = {
-                ...(named && named !== firstName.trim() ? { first_name: named } : {}),
-                ...(zone ? { timezone: zone } : {}),
-            };
-            const next = Object.keys(profile).length > 0 ? await lemma().users.upsertProfile(profile) : null;
-            return { named, next };
-        },
-        onSuccess: ({ named, next }) => {
-            if (next) queryClient.setQueryData(["current-user"], next);
-            const id = (next as { id?: string } | null)?.id ?? (queryClient.getQueryData(["current-user"]) as { id?: string } | undefined)?.id;
-            if (id) {
-                try {
-                    localStorage.setItem(nameAskedKey(id), "1");
-                    localStorage.setItem(settledKey(id), "1");
-                } catch { /* asked once more, in the dialog */ }
-            }
-            onDone(named);
-        },
-    });
+    /* The save is not waited for. It took a couple of seconds on the way in
+       -- the request shares the server with the one making their Lemma, which
+       starts the moment this step shows -- and nothing on the next step needs
+       it: the hello uses the name handed on here. Saved, the profile is
+       settled; if it fails, nothing is marked settled, and the profile
+       question over the Lemma asks once more. */
+    function go() {
+        if (leaving) return;
+        setLeaving(true);
+        const named = name.trim();
+        const profile = {
+            ...(named && named !== firstName.trim() ? { first_name: named } : {}),
+            ...(zone ? { timezone: zone } : {}),
+        };
+        if (Object.keys(profile).length > 0) {
+            void lemma().users.upsertProfile(profile)
+                .then((next) => {
+                    queryClient.setQueryData(["current-user"], next);
+                    settle((next as { id?: string } | null)?.id);
+                })
+                .catch(() => { /* asked again over the Lemma */ });
+        } else {
+            settle((queryClient.getQueryData(["current-user"]) as { id?: string } | undefined)?.id);
+        }
+        onDone(named);
+    }
 
     return (
         <form
             className="ar__form"
             onSubmit={(event) => {
                 event.preventDefault();
-                if (!save.isPending) save.mutate();
+                go();
             }}
         >
             <h1 className="ar__t">Welcome to Lemma. What should we call you?</h1>
             <label className="ar__big">
                 <span className="ar__hidden">Your first name</span>
-                <input value={name} autoFocus autoComplete="given-name" placeholder="Your first name" onChange={(event) => { save.reset(); setName(event.target.value); onType?.(); }} />
+                <input value={name} autoFocus autoComplete="given-name" placeholder="Your first name" readOnly={leaving} onChange={(event) => { setName(event.target.value); onType?.(); }} />
             </label>
             <p className="ar__zone">
                 {changingZone ? (
                     <label className="ar__zone-pick">
                         <span>Time zone</span>
-                        <select value={zone} autoFocus onChange={(event) => { save.reset(); setZone(event.target.value); }}>
+                        <select value={zone} autoFocus onChange={(event) => setZone(event.target.value)}>
                             {zone && !zones.includes(zone) && <option value={zone}>{zone}</option>}
                             {zones.map((one) => <option key={one} value={one}>{one}</option>)}
                         </select>
@@ -71,16 +76,21 @@ export function NameStep({ firstName, onDone, onType }: { firstName: string; onD
                     </>
                 )}
             </p>
-            {save.isError && (
-                <p className="ar__problem" role="alert">That didn’t save. {save.error instanceof Error ? save.error.message : ""}</p>
-            )}
             <div className="ar__acts">
                 <span className="ar__sum"><kbd>↵</kbd> to continue</span>
-                {save.isError && <button type="button" className="ar__quiet" onClick={() => onDone(name.trim())}>Go on without saving</button>}
-                <button type="submit" className="ar__btn ar__btn--primary" disabled={save.isPending}>
-                    {save.isPending ? "Saving…" : name.trim() ? "Continue" : "Skip"}
+                <button type="submit" className="ar__btn ar__btn--primary" disabled={leaving} aria-busy={leaving}>
+                    {leaving ? "Continuing…" : name.trim() ? "Continue" : "Skip"}
                 </button>
             </div>
         </form>
     );
+}
+
+/** Marks the profile as answered, so nothing over the Lemma asks it again. */
+function settle(id: string | undefined): void {
+    if (!id) return;
+    try {
+        localStorage.setItem(nameAskedKey(id), "1");
+        localStorage.setItem(settledKey(id), "1");
+    } catch { /* asked once more, in the dialog */ }
 }

@@ -22,6 +22,7 @@ from app.core.auth_state_cache import invalidate_auth_state
 from app.core.config import settings
 from app.modules.apps.config import apps_settings
 from app.modules.apps.services.app_access import (
+    AGENT_COOKIE_TTL_SECONDS,
     AppAccessClaims,
     AppAccessPurpose,
     mint_app_access_token,
@@ -409,30 +410,149 @@ async def test_a_ticket_names_the_app_by_its_exact_origin(
     assert "ticket" not in refused.json()
 
 
-async def test_a_ticket_needs_the_persons_own_session(
-    browser, test_app, authenticated_client, hosted_app
-):
+async def test_a_ticket_needs_a_session(browser, hosted_app):
     unauthenticated = await ticket(browser, hosted_app.origin)
     assert unauthenticated.status_code == 401
 
-    me = await authenticated_client.get("/users/me")
+
+async def another_pod(client: AsyncClient, org: dict[str, str]) -> dict[str, str]:
+    created = await client.post(
+        "/pods",
+        json={
+            "name": f"Other Pod {uuid4()}",
+            "slug": f"other-pod-{uuid4()}",
+            "type": "ASSISTANT",
+            "organization_id": org["id"],
+        },
+        follow_redirects=True,
+    )
+    assert created.status_code == 201, created.text
+    return created.json()
+
+
+async def agent_headers(
+    client: AsyncClient,
+    *,
+    pod_id: str,
+    workload_type: str = "agent",
+    workload_id: UUID | None = None,
+    workload_name: str = "pod_default",
+) -> dict[str, str]:
+    """A delegated login, as ``lemma apps open`` sends it from an agent's browser.
+
+    By default the pod's own assistant, which acts with its person's access.
+    """
+    me = await client.get("/users/me")
     user_id = UUID(me.json()["id"])
     token = await get_user_token(
         user_id,
         delegation_claims=build_delegation_claims(
-            workload_type="agent",
-            workload_id=uuid4(),
-            pod_id=UUID(hosted_app.pod_id),
+            workload_type=workload_type,
+            workload_id=workload_id or UUID(pod_id),
+            pod_id=UUID(pod_id),
             session_id=uuid4().hex,
             invoked_by_user_id=user_id,
-            workload_name="assistant",
+            workload_name=workload_name,
         ),
     )
-    delegated = await ticket(
-        browser, hosted_app.origin, {"Authorization": f"Bearer {token}"}
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def test_an_agent_opens_an_app_in_its_own_pod_for_minutes(
+    browser, authenticated_client, hosted_app
+):
+    headers = await agent_headers(authenticated_client, pod_id=hosted_app.pod_id)
+    issued = await ticket(browser, hosted_app.origin, headers)
+    assert issued.status_code == 200, issued.text
+
+    redeemed = await redeem(browser, hosted_app.origin, issued.json()["ticket"])
+    assert redeemed.status_code == 200, redeemed.text
+    assert redeemed.json()["expires_in_seconds"] == AGENT_COOKIE_TTL_SECONDS
+    assert f"Max-Age={AGENT_COOKIE_TTL_SECONDS}" in redeemed.headers["set-cookie"]
+    claims = verify_app_access_token(
+        redeemed.cookies[ACCESS_COOKIE],
+        purpose=AppAccessPurpose.COOKIE,
+        origin=hosted_app.origin,
     )
-    assert delegated.status_code in {403, 404}, delegated.text
-    assert "ticket" not in delegated.text
+    assert claims is not None and claims.delegation is not None
+    assert str(claims.delegation.pod_id) == hosted_app.pod_id
+
+    opened = await browser.get(hosted_app.origin + "/")
+    assert opened.status_code == 200, opened.text
+    assert CONTENT in opened.text
+
+    # The cookie is the agent's session's, not its person's: ending the
+    # delegated session ends it.
+    await revoke_session(claims.session_handle)
+    assert_gate(await browser.get(hosted_app.origin + "/assets/app.js"))
+
+
+async def test_an_agents_refusals_say_why_without_confirming_the_app(
+    browser, authenticated_client, hosted_app, fixed_test_org
+):
+    other_pod = await another_pod(authenticated_client, fixed_test_org)
+    cases = {
+        # A named agent with no grant on the app.
+        "ungranted agent": await agent_headers(
+            authenticated_client,
+            pod_id=hosted_app.pod_id,
+            workload_id=uuid4(),
+            workload_name="reviewer",
+        ),
+        # The pod's assistant, but of another pod.
+        "other pod": await agent_headers(authenticated_client, pod_id=other_pod["id"]),
+        # A function has no browser to open an app in.
+        "function": await agent_headers(
+            authenticated_client,
+            pod_id=hosted_app.pod_id,
+            workload_type="function",
+            workload_id=uuid4(),
+            workload_name="nightly",
+        ),
+    }
+    missing = f"https://missing-{uuid4().hex[:8]}.apps.example.test"
+    answers = []
+    for case, headers in cases.items():
+        for origin in (hosted_app.origin, missing):
+            refused = await ticket(browser, origin, headers)
+            assert refused.status_code == 403, (case, refused.text)
+            assert refused.headers["cache-control"] == "private, no-store"
+            assert "ticket" not in refused.json()
+            answers.append(refused.json())
+    # One answer, app or no app: it names the rule, not the app.
+    assert all(answer == answers[0] for answer in answers)
+    assert answers[0]["code"] == "APP_ACCESS_AGENT_REFUSED"
+
+
+async def test_an_agents_cookie_is_checked_with_the_agents_own_pod(
+    browser, authenticated_client, hosted_app, fixed_test_org
+):
+    """A cookie re-signed onto another pod's delegation opens nothing."""
+    headers = await agent_headers(authenticated_client, pod_id=hosted_app.pod_id)
+    issued = await ticket(browser, hosted_app.origin, headers)
+    redeemed = await redeem(browser, hosted_app.origin, issued.json()["ticket"])
+    claims = verify_app_access_token(
+        redeemed.cookies[ACCESS_COOKIE],
+        purpose=AppAccessPurpose.COOKIE,
+        origin=hosted_app.origin,
+    )
+    assert claims is not None and claims.delegation is not None
+    other_pod = await another_pod(authenticated_client, fixed_test_org)
+    moved = replace(
+        claims,
+        delegation=claims.delegation.model_copy(
+            update={"pod_id": UUID(other_pod["id"])}
+        ),
+    )
+    browser.cookies.clear()
+    refused = await browser.get(
+        hosted_app.origin + "/assets/app.js",
+        headers={
+            "Cookie": f"{ACCESS_COOKIE}="
+            + mint_app_access_token(AppAccessPurpose.COOKIE, moved)
+        },
+    )
+    assert_gate(refused)
 
 
 @pytest.mark.parametrize("attack", ["tampered", "other-origin", "header", "cookie"])
