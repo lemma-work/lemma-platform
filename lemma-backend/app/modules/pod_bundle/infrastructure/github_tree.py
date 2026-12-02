@@ -39,8 +39,12 @@ _CONCURRENCY = 8
 _SYMLINK_MODE = "120000"
 _EXECUTABLE_MODE = "100755"
 _ZIP_DATE = (1980, 1, 1, 0, 0, 0)
-#: How a Git LFS pointer begins; the spec keeps a pointer under 1024 bytes.
-_LFS_POINTER = b"version https://git-lfs.github.com/spec/v1\n"
+#: How a Git LFS pointer begins, the legacy ``hawser`` spelling included; the
+#: spec keeps a pointer under 1024 bytes.
+_LFS_POINTER = (
+    b"version https://git-lfs.github.com/spec/v1\n",
+    b"version https://hawser.github.com/spec/v1\n",
+)
 _LFS_POINTER_MAX = 1024
 
 #: One object of a GitHub JSON response, read field by field.

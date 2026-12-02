@@ -308,16 +308,18 @@ async def test_a_folder_missing_from_a_truncated_listing_is_not_called_missing()
     assert refused.value.code == "GITHUB_ARCHIVE_TOO_LARGE"
 
 
-_LFS = (
-    b"version https://git-lfs.github.com/spec/v1\n"
-    b"oid sha256:" + b"a" * 64 + b"\nsize 52428800\n"
+def _lfs_pointer(spec: str) -> bytes:
+    return f"version {spec}\noid sha256:{'a' * 64}\nsize 52428800\n".encode()
+
+
+@pytest.mark.parametrize(
+    "spec",
+    ["https://git-lfs.github.com/spec/v1", "https://hawser.github.com/spec/v1"],
 )
-
-
 @pytest.mark.parametrize("through_connector", [False, True])
-async def test_an_lfs_pointer_is_refused_not_installed(through_connector):
+async def test_an_lfs_pointer_is_refused_not_installed(spec, through_connector):
     github = FakeGithub(
-        {"mail/pod.json": _manifest("Mail"), "mail/media/demo.mp4": _LFS}
+        {"mail/pod.json": _manifest("Mail"), "mail/media/demo.mp4": _lfs_pointer(spec)}
     )
     fetcher = GithubBundleFetcher(
         client=github.client(),
