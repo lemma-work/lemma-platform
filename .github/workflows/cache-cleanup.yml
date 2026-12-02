@@ -72,10 +72,17 @@ jobs:
         run: |
           # Every page first, then filter and delete: a capped listing would
           # never reach an old queue entry behind newer ones, and deleting while
-          # paging shifts the pages under the loop.
-          ids="$(gh api --paginate "repos/$GH_REPO/actions/caches?per_page=100" \
-            --jq '.actions_caches[] | select(.ref | startswith("refs/heads/gh-readonly-queue/")) | .id')"
-          for id in $ids; do
-            gh cache delete "$id" || echo "::warning::could not delete cache $id"
+          # paging shifts the pages under the loop. Listed again until a pass
+          # finds none (at most three): a pull request's own cleanup can still
+          # delete during the listing and shift an entry past a page boundary.
+          total=0
+          for _ in 1 2 3; do
+            ids="$(gh api --paginate "repos/$GH_REPO/actions/caches?per_page=100" \
+              --jq '.actions_caches[] | select(.ref | startswith("refs/heads/gh-readonly-queue/")) | .id')"
+            [ -n "$ids" ] || break
+            for id in $ids; do
+              gh cache delete "$id" || echo "::warning::could not delete cache $id"
+              total=$((total + 1))
+            done
           done
-          echo "Deleted $(echo "$ids" | grep -c . || true) merge queue cache(s)."
+          echo "Deleted $total merge queue cache(s)."
