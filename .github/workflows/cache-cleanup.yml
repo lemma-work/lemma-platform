@@ -28,6 +28,13 @@ on:
 permissions:
   actions: write
 
+# One sweep at a time, queued rather than cancelled: a second run deleting
+# while this one pages the cache list would shift entries between pages. A
+# cache missed anyway is caught by the next sweep.
+concurrency:
+  group: cache-cleanup
+  cancel-in-progress: false
+
 jobs:
   cleanup:
     name: delete closed pull request and merge queue caches
