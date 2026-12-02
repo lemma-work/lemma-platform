@@ -20,6 +20,8 @@ import { deriveScreen, diagnosticSourceForState } from "./screen-state.mjs";
       setConnectionMode: (mode, server = null) =>
         invoke("set_connection_mode", server ? { mode, server } : { mode }),
       getState: () => invoke("get_state"),
+      // What the download page asked, kept until the way in takes it.
+      rememberFirstRun: (answers) => invoke("remember_first_run", { answers }),
       recoveryOptions: () => invoke("local_recovery_options"),
       openRecovery: () => invoke("open_control_center", { page: "recovery" }),
       openControlPage: (page) => invoke("open_control_center", { page }),
@@ -69,6 +71,7 @@ import { deriveScreen, diagnosticSourceForState } from "./screen-state.mjs";
     chooseConnectionMode: () => console.log("[demo] switch mode"),
     setConnectionMode: (mode) => { console.log("[demo] mode:", mode); if (mode === "local") window.lemmaDesktop.start(); },
     getState: () => Promise.resolve({ status: "waiting", phaseKey: "boot", progress: 2, ready: false, running: false, error: false, setup: true, mode: "undecided" }),
+    rememberFirstRun: (answers) => { console.log("[demo] first-run answers", answers); return Promise.resolve(); },
     recoveryOptions: () => Promise.resolve({
       dataResetAvailable: true,
       fullReinstallAvailable: true,
@@ -243,10 +246,14 @@ function clearPrimaryBusy() {
 }
 function scheduleReadyOpen() {
   if (isShuttingDown) return;
+  // Somebody mid-answer is not taken away from it: the open waits for them.
+  if (waitingOnAnswers()) { readyWhileAsking = true; return; }
   clearTimeout(readyOpenTimer);
   readyOpenTimer = setTimeout(async () => {
     if (!lastState?.ready || lastState.error) return;
     try {
+      // Opening the workspace is the end of the questions, answered or not.
+      writeAsking(null);
       await window.lemmaDesktop.openApp();
     } catch (error) {
       clearPrimaryBusy();
@@ -289,9 +296,20 @@ function renderStartupWarnings(warnings) {
   }));
 }
 
+/* What Lemma is doing, in a word, under its bars on the left -- as the
+   workspace's way in says "Listening" or "Working". */
+const runStatus = document.getElementById("run-status");
+function runStatusWord(state, screen) {
+  if (isShuttingDown || screen.phaseKey === "stopping") return "Stopping";
+  if (screen.screen === "error" || state.error) return "Needs you";
+  if (state.ready) return "Ready";
+  return screen.sawSetup ? "Setting up" : "Starting";
+}
+
 function renderState(s) {
   if (!s) return;
   renderStartupWarnings(s.warnings);
+  syncAskingWith(s);
   if (openIntent === "quit") {
     clearTimeout(readyOpenTimer);
     stopWhispers();
@@ -325,6 +343,7 @@ function renderState(s) {
   if (s.running || s.ready) hideConnectionChoice();
   sawSetup = screen.sawSetup;
   lastPhase = screen.phaseKey;
+  runStatus.textContent = runStatusWord(s, screen);
 
   if (screen.screen === "error") {
     if (logPanel.hidden) activeLogSource = screen.logSource;
@@ -785,6 +804,7 @@ function showChooser() {
   // someone the app is not for them before they have used it.
   say("Welcome to Lemma.");
   truth.textContent = "";
+  // Lemma Cloud is the recommended way in, so it is the keyboard's first stop.
   if (entering) document.getElementById("choose-cloud").focus({ preventScroll: true });
 }
 function showLocalConfirmation() {
@@ -816,10 +836,13 @@ confirmLocalBtn.addEventListener("click", async () => {
   hideConnectionChoice();
   showOperationStatus("Preparing local Lemma.", "Starting the private runtime", "2%");
   truth.textContent = "first setup in progress · keep lemma open";
+  // Asked now, not after: the call below can take as long as the setup.
+  askWhileWaiting();
   try {
     await window.lemmaDesktop.setConnectionMode("local");
     switchModeBtn.hidden = false;
   } catch (error) {
+    stopAsking();
     showLocalConfirmation();
     localSetupError.textContent = String(error || "Local setup could not start.");
     localSetupError.hidden = false;
@@ -884,6 +907,115 @@ document.getElementById("choose-cloud").addEventListener("click", async () => {
     appendLog(`ERROR ${String(error)}`);
   }
 });
+
+// ---- while it downloads ---------------------------------------------------
+// The two questions a new local install can be asked before its server is up:
+// what to call you, and what you do. Each answer is kept by the shell as soon
+// as it is given (`remember_first_run`), so the download finishing never
+// loses one; the way in takes them and skips those steps.
+//
+// Choosing local rebuilds this window for the new mode, so this page loads
+// again a moment after "Install local services". What has been asked so far
+// is therefore kept here too, and asked from where it stopped whenever this
+// page shows a local start that is still going.
+const waitEl = document.getElementById("while-you-wait");
+const waitNameForm = document.getElementById("wait-name");
+const waitNameInput = document.getElementById("wait-first-name");
+const waitWorkForm = document.getElementById("wait-work");
+const waitThanks = document.getElementById("wait-thanks");
+const waitAnswers = { first_name: "", jobs: [] };
+const ASKING_KEY = "lemma.first-run.asking";
+let readyWhileAsking = false;
+let askingStarted = false;
+function readAsking() {
+  try {
+    const kept = JSON.parse(localStorage.getItem(ASKING_KEY) || "null");
+    return kept && typeof kept === "object" && ["name", "work", "done"].includes(kept.stage) ? kept : null;
+  } catch {
+    return null;
+  }
+}
+function writeAsking(kept) {
+  try {
+    if (kept) localStorage.setItem(ASKING_KEY, JSON.stringify(kept));
+    else localStorage.removeItem(ASKING_KEY);
+  } catch {
+    /* Asked once more after a reload, at worst. */
+  }
+}
+function showAskingStage(stage) {
+  askingStarted = true;
+  scene.classList.add("asking");
+  waitEl.hidden = false;
+  waitNameForm.hidden = stage !== "name";
+  waitWorkForm.hidden = stage !== "work";
+  waitThanks.hidden = stage !== "done";
+  if (stage === "name") waitNameInput.focus({ preventScroll: true });
+  if (stage === "work") waitWorkForm.querySelector("button[data-job]")?.focus({ preventScroll: true });
+  if (stage === "done") {
+    const name = waitAnswers.first_name;
+    waitThanks.textContent = name
+      ? `Thanks, ${name}. Your Lemma will be ready when this finishes.`
+      : "Your Lemma will be ready when this finishes.";
+  }
+}
+/* Picks the questions up after the window was rebuilt, and steps them aside
+   for an error: then the error is what the window is for, and its way out
+   must stay in view. */
+function syncAskingWith(state) {
+  const kept = readAsking();
+  if (!askingStarted && kept && state.mode === "local" && !state.ready && !isShuttingDown) {
+    waitAnswers.first_name = typeof kept.first_name === "string" ? kept.first_name : "";
+    showAskingStage(kept.stage);
+  }
+  if (!askingStarted) return;
+  waitEl.hidden = Boolean(state.error);
+  scene.classList.toggle("asking", !waitEl.hidden);
+}
+function waitingOnAnswers() {
+  return !waitEl.hidden && waitThanks.hidden;
+}
+function askWhileWaiting() {
+  writeAsking({ stage: "name", first_name: "" });
+  showAskingStage("name");
+}
+function stopAsking() {
+  askingStarted = false;
+  writeAsking(null);
+  waitEl.hidden = true;
+  scene.classList.remove("asking");
+}
+function keepAnswers() {
+  if (!waitAnswers.first_name && waitAnswers.jobs.length === 0) return;
+  Promise.resolve(window.lemmaDesktop.rememberFirstRun?.({ ...waitAnswers }))
+    .catch((error) => appendLog(`ERROR ${String(error)}`));
+}
+function finishAsking() {
+  writeAsking({ stage: "done", first_name: waitAnswers.first_name });
+  showAskingStage("done");
+  if (readyWhileAsking) { readyWhileAsking = false; scheduleReadyOpen(); }
+}
+waitNameForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  waitAnswers.first_name = waitNameInput.value.trim().slice(0, 100);
+  keepAnswers();
+  writeAsking({ stage: "work", first_name: waitAnswers.first_name });
+  showAskingStage("work");
+});
+for (const chip of waitWorkForm.querySelectorAll("button[data-job]")) {
+  chip.addEventListener("click", () => {
+    const on = chip.getAttribute("aria-pressed") !== "true";
+    chip.setAttribute("aria-pressed", String(on));
+  });
+}
+waitWorkForm.addEventListener("submit", (event) => {
+  event.preventDefault();
+  waitAnswers.jobs = [...waitWorkForm.querySelectorAll('button[data-job][aria-pressed="true"]')]
+    .map((chip) => chip.dataset.job);
+  keepAnswers();
+  finishAsking();
+});
+document.getElementById("wait-skip").addEventListener("click", finishAsking);
 
 // ---- boot ----------------------------------------------------------------
 shownLine = openIntent === "quit" ? "Stopping Lemma."

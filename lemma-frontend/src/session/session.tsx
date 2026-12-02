@@ -17,6 +17,7 @@ import { source } from "@/data";
 import { sessionStatus, doorFor, unreachableRetryDelay, type SessionStatus } from "./auth-state";
 import { LemmaLogo } from "@/ui/icons";
 import { signedOutOfThisComputer } from "@/desktop/auto-connect";
+import { rememberOwnerSignedOut } from "@/desktop/owner-sign-in";
 import { openedTranscripts } from "@/thread/opened-transcripts";
 import { forgetOnDevice } from "./device-cache";
 
@@ -186,6 +187,9 @@ export function useSession(): Session {
             leaving = false;
             throw error;
         }
+        /* In the app on this Mac, the next screen would otherwise open as the
+           owner straight away and undo the sign-out. */
+        rememberOwnerSignedOut();
         await forgetHere("/");
     }, [client, forgetHere]);
 

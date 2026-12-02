@@ -84,7 +84,7 @@ pub(crate) fn normalize_server_url(raw: &str) -> Result<String, String> {
     // the alias ports happening to serve plain http today.
     if host.ends_with(".localhost") {
         return Err(format!(
-            "{host} is this computer's own Lemma. Choose Use Local Lemma instead."
+            "{host} is this computer's own Lemma. Choose Set up on this Mac instead."
         ));
     }
     let loopback = matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]");

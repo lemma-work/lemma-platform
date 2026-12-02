@@ -4,6 +4,8 @@
 #   dev-local.sh --source                          run this checkout's code
 #   dev-local.sh /absolute/path/to/local-runtime   run a released host pack
 #   dev-local.sh --source --control                ...and open Local settings
+#   dev-local.sh --source --chooser                ...starting at the chooser
+#   dev-local.sh --source --fresh                  ...from an empty dev root
 #
 # Opens the workspace, like the packaged app does. This script used to force
 # Local settings open because iterating on that page was the only thing it was
@@ -29,11 +31,15 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 dev_support_root="${LEMMA_DESKTOP_APP_SUPPORT_DIR:-/tmp/lemma-desktop-dev}"
 source_mode=0
 open_control=0
+show_chooser=0
+fresh=0
 host_pack_root="${LEMMA_DESKTOP_HOST_PACK_ROOT:-}"
 for argument in "$@"; do
   case "${argument}" in
     --source) source_mode=1 ;;
     --control) open_control=1 ;;
+    --chooser) show_chooser=1 ;;
+    --fresh) fresh=1 ;;
     -*) echo "Unknown option: ${argument}" >&2; exit 1 ;;
     *) host_pack_root="${argument}" ;;
   esac
@@ -44,7 +50,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 if (( ! source_mode )) && [[ -z "${host_pack_root}" || ! -f "${host_pack_root}/release.json" ]]; then
-  echo "Usage: desktop/scripts/dev-local.sh --source [--control]" >&2
+  echo "Usage: desktop/scripts/dev-local.sh --source [--control] [--chooser] [--fresh]" >&2
   echo "   or: desktop/scripts/dev-local.sh /absolute/path/to/local-runtime" >&2
   echo "The host pack must contain release.json." >&2
   exit 1
@@ -113,6 +119,32 @@ if pgrep -f "lemma-vz .*${dev_locald_root}" >/dev/null 2>&1; then
   sleep 1
 fi
 
+# --fresh: a first run again, from nothing. Done here rather than as an
+# `rm -rf` before `make desktop-dev`, because the order is the whole point: the
+# daemon above is asked to leave with the control token inside this root, and
+# its VM helper is found by a path inside it. Deleting the root first left both
+# running with nothing to find them by -- Ctrl-C stops the app, not the daemon,
+# which is durable on purpose -- and the daemon wrote half the tree back while
+# `rm` was still taking it apart: "Directory not empty".
+if (( fresh )); then
+  # Only ever a throwaway folder: LEMMA_DESKTOP_APP_SUPPORT_DIR can point
+  # anywhere, and this deletes it.
+  case "${dev_support_root}" in
+    *..*) fresh_ok=0 ;;
+    /tmp/?*|/private/tmp/?*) fresh_ok=1 ;;
+    *) fresh_ok=0 ;;
+  esac
+  if (( ! fresh_ok )); then
+    echo "--fresh clears only a dev root under /tmp, not ${dev_support_root}." >&2
+    exit 1
+  fi
+  # locald stops its Agent Host on the way out; one it was killed before
+  # stopping is matched by its data dir, which is in argv.
+  pkill -f "lemma-agent-host --data-dir ${dev_support_root}/" >/dev/null 2>&1 || true
+  rm -rf "${dev_support_root}"
+  echo "Starting from an empty dev root at ${dev_support_root}"
+fi
+
 declare -a source_env=()
 if (( source_mode )); then
   # The VM guest artifacts are the one thing a checkout cannot build on demand,
@@ -121,9 +153,12 @@ if (( source_mode )); then
   installed_runtime="${LEMMA_DESKTOP_MANAGED_RUNTIME_ROOT:-}"
   if [[ -z "${installed_runtime}" ]]; then
     releases="${HOME}/Library/Application Support/Lemma/runtime/releases"
+    # `|| true`: with no install there is no releases folder, `find` fails,
+    # and under `set -euo pipefail` that failure ended the script right here
+    # -- silently, a line above the message that says what to do about it.
     installed_runtime="$(
       find "${releases}" -maxdepth 2 -type d -name managed-runtime 2>/dev/null |
-        grep -v '/\.' | sort | tail -1
+        grep -v '/\.' | sort | tail -1 || true
     )"
   fi
   if [[ -z "${installed_runtime}" || ! -d "${installed_runtime}" ]]; then
@@ -163,10 +198,19 @@ if (( open_control )); then
   control_env=("LEMMA_DESKTOP_OPEN_CONTROL=1" "LEMMA_DESKTOP_CONTROL_DEBUG=1")
 fi
 
+# Local mode is forced, so a dev run goes straight to starting the stack. With
+# --chooser it is not: a dev root that has never chosen opens at the first-run
+# chooser, and "Install local services" starts it the way a new install does --
+# including the questions asked while it sets up.
+declare -a mode_env=("LEMMA_DESKTOP_CONNECTION_MODE=local")
+if (( show_chooser )); then
+  mode_env=()
+fi
+
 cd "${repo_root}/desktop"
 exec env \
   LEMMA_DESKTOP_APP_SUPPORT_DIR="${dev_support_root}" \
-  LEMMA_DESKTOP_CONNECTION_MODE="local" \
+  ${mode_env[@]+"${mode_env[@]}"} \
   LEMMA_DESKTOP_RUNTIME_ROOT="${repo_root}" \
   "${source_env[@]}" \
   ${control_env[@]+"${control_env[@]}"} \

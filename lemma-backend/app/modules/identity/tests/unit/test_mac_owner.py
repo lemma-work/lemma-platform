@@ -1,0 +1,293 @@
+"""The Mac owner's sign-in: only the installation's own key completes it."""
+
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+from fastapi import HTTPException
+from pydantic import SecretStr
+
+from app.core.email.email_sender import EmailDeliveryError, EmailSender
+from app.core.email.undeliverable import MAC_OWNER_EMAIL_DOMAIN, is_undeliverable
+from app.modules.identity.api.controllers.auth_controller import (
+    DesktopOwnerRequest,
+    complete_desktop_owner_request,
+)
+from app.modules.identity.config import IdentitySettings, identity_settings
+from app.modules.identity.domain.email_domains import (
+    PUBLIC_EMAIL_PROVIDER_DOMAINS,
+    work_domain_from_email,
+)
+from app.modules.identity.services.desktop_auth_handoff import (
+    DesktopAuthRequestNotFound,
+)
+from app.modules.identity.services.mac_owner import (
+    MAC_OWNER_EMAIL,
+    OWNER_KEY_HEADER,
+    MacOwnerUnavailable,
+    ensure_mac_owner,
+    owner_key_matches,
+)
+
+KEY = "k" * 43
+REQUEST_ID = "desktop-request-123456789"
+
+
+def _settings(key: str | None) -> IdentitySettings:
+    return IdentitySettings(lemma_local_owner_key=SecretStr(key) if key else None)
+
+
+# ── the key ──────────────────────────────────────────────────────────
+
+
+def test_the_key_must_match_exactly():
+    settings = _settings(KEY)
+    assert owner_key_matches(KEY, settings)
+    assert not owner_key_matches(KEY[:-1] + "j", settings)
+    assert not owner_key_matches(KEY + "k", settings)
+
+
+@pytest.mark.parametrize("presented", [None, "", KEY])
+def test_without_a_configured_key_nothing_matches(presented):
+    """A hosted or server deployment has no owner, whatever a caller sends."""
+    assert not owner_key_matches(presented, _settings(None))
+
+
+def test_a_short_configured_key_turns_the_sign_in_off():
+    short = "k" * 8
+    assert not owner_key_matches(short, _settings(short))
+
+
+# ── the route ────────────────────────────────────────────────────────
+
+
+class _Store:
+    def __init__(self, failure: Exception | None = None):
+        self.failure = failure
+        self.completed: list[tuple[str, object]] = []
+
+    async def complete(self, request_id, user_id):
+        if self.failure is not None:
+            raise self.failure
+        self.completed.append((request_id, user_id))
+
+
+def _request(key: str | None):
+    return SimpleNamespace(headers={OWNER_KEY_HEADER: key} if key else {})
+
+
+@pytest.fixture
+def owner_key(monkeypatch):
+    monkeypatch.setattr(identity_settings, "lemma_local_owner_key", SecretStr(KEY))
+
+
+def _owner(user_id):
+    async def lookup():
+        return user_id
+
+    return lookup
+
+
+async def _must_not_look_up():
+    raise AssertionError("an owner was looked up for a caller without the key")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("presented", [None, "wrong-" + KEY])
+async def test_the_route_is_a_404_without_the_key(owner_key, presented):
+    store = _Store()
+
+    with pytest.raises(HTTPException) as exc:
+        await complete_desktop_owner_request(
+            DesktopOwnerRequest(request_id=REQUEST_ID),
+            _request(presented),
+            store,
+            _must_not_look_up,
+        )
+
+    assert exc.value.status_code == 404
+    assert store.completed == []
+
+
+@pytest.mark.asyncio
+async def test_the_route_is_a_404_where_no_key_is_configured(monkeypatch):
+    monkeypatch.setattr(identity_settings, "lemma_local_owner_key", None)
+    with pytest.raises(HTTPException) as exc:
+        await complete_desktop_owner_request(
+            DesktopOwnerRequest(request_id=REQUEST_ID),
+            _request(KEY),
+            _Store(),
+            _must_not_look_up,
+        )
+    assert exc.value.status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_the_key_completes_the_request_for_the_owner(owner_key):
+    owner = uuid4()
+    store = _Store()
+
+    completed = await complete_desktop_owner_request(
+        DesktopOwnerRequest(request_id=REQUEST_ID), _request(KEY), store, _owner(owner)
+    )
+
+    assert completed.status == "complete"
+    assert store.completed == [(REQUEST_ID, owner)]
+
+
+@pytest.mark.asyncio
+async def test_no_owner_to_sign_in_is_a_409(owner_key):
+    async def none_available():
+        raise MacOwnerUnavailable()
+
+    with pytest.raises(HTTPException) as exc:
+        await complete_desktop_owner_request(
+            DesktopOwnerRequest(request_id=REQUEST_ID),
+            _request(KEY),
+            _Store(),
+            none_available,
+        )
+    assert exc.value.status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_an_expired_request_is_a_404(owner_key):
+    with pytest.raises(HTTPException) as exc:
+        await complete_desktop_owner_request(
+            DesktopOwnerRequest(request_id=REQUEST_ID),
+            _request(KEY),
+            _Store(DesktopAuthRequestNotFound()),
+            _owner(uuid4()),
+        )
+    assert exc.value.status_code == 404
+
+
+# ── who the owner is ─────────────────────────────────────────────────
+
+
+@asynccontextmanager
+async def _lease(_key):
+    async def held():
+        return None
+
+    yield SimpleNamespace(require_ownership=held)
+
+
+class _Gate:
+    def __init__(self):
+        self.admitted: list[str] = []
+
+    async def admit(self, email):
+        self.admitted.append(email)
+
+
+async def _nobody():
+    return None
+
+
+def _no_accounts(gate: _Gate, make_account):
+    """`ensure_mac_owner`'s collaborators for an installation with no accounts."""
+    return {
+        "oldest_active_user": _nobody,
+        "lease": _lease,
+        "signup_gate": lambda: gate,
+        "make_account": make_account,
+    }
+
+
+async def _must_not_make_account(*_args):
+    raise AssertionError("an owner account was made beside an existing one")
+
+
+@pytest.mark.asyncio
+async def test_an_installation_with_an_account_signs_in_its_oldest():
+    oldest = uuid4()
+
+    async def first():
+        return oldest
+
+    assert (
+        await ensure_mac_owner(
+            oldest_active_user=first, make_account=_must_not_make_account
+        )
+        == oldest
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_new_installation_makes_its_owner_through_the_signup_gate():
+    made = uuid4()
+    calls: list[tuple[str, str]] = []
+
+    async def make_account(email, password):
+        calls.append((email, password))
+        return made
+
+    gate = _Gate()
+    assert await ensure_mac_owner(**_no_accounts(gate, make_account)) == made
+    assert gate.admitted == [MAC_OWNER_EMAIL]
+    [(email, password)] = calls
+    assert email == MAC_OWNER_EMAIL
+    # Thrown away: long, and different every time.
+    assert len(password) >= 48
+
+
+@pytest.mark.asyncio
+async def test_a_stand_in_held_by_a_removed_account_is_not_revived():
+    async def taken(*_args):
+        return None
+
+    with pytest.raises(MacOwnerUnavailable):
+        await ensure_mac_owner(**_no_accounts(_Gate(), taken))
+
+
+# ── the stand-in address ─────────────────────────────────────────────
+
+
+def test_the_stand_in_is_undeliverable_and_names_no_organization():
+    assert MAC_OWNER_EMAIL.endswith("@" + MAC_OWNER_EMAIL_DOMAIN)
+    assert is_undeliverable(MAC_OWNER_EMAIL)
+    assert is_undeliverable(MAC_OWNER_EMAIL.upper())
+    assert not is_undeliverable("owner@example.com")
+    assert not is_undeliverable(MAC_OWNER_EMAIL_DOMAIN)
+    assert MAC_OWNER_EMAIL_DOMAIN in PUBLIC_EMAIL_PROVIDER_DOMAINS
+    assert work_domain_from_email(MAC_OWNER_EMAIL) is None
+
+
+def _outbox_sender(outbox: Path) -> EmailSender:
+    """A sender that writes each message it sends into `outbox`."""
+    return EmailSender(
+        smtp_host="smtp.invalid",
+        smtp_port=465,
+        smtp_user="u",
+        smtp_password="p",
+        from_email="lemma@example.com",
+        transport="filesystem",
+        output_dir=str(outbox),
+    )
+
+
+def _sent(outbox: Path) -> list[Path]:
+    return sorted(outbox.iterdir()) if outbox.exists() else []
+
+
+@pytest.mark.asyncio
+async def test_mail_to_the_stand_in_is_never_sent(tmp_path):
+    outbox = tmp_path / "outbox"
+    sender = _outbox_sender(outbox)
+
+    assert await sender.send_email(MAC_OWNER_EMAIL, "Hi", "<p>Hi</p>") is False
+    with pytest.raises(EmailDeliveryError):
+        await sender.send_email(
+            MAC_OWNER_EMAIL, "Hi", "<p>Hi</p>", raise_on_failure=True
+        )
+    assert _sent(outbox) == []
+
+    # The same sender does deliver to a real address, so the empty outbox
+    # above is the stand-in being skipped, not a sender that sends nothing.
+    assert await sender.send_email("someone@example.com", "Hi", "<p>Hi</p>") is True
+    assert len(_sent(outbox)) == 1

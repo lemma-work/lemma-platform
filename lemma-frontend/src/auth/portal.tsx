@@ -14,6 +14,8 @@ import { PORTAL_PATH, asksForSignUp } from "./config";
 import { hasApiUrl } from "@/session/client";
 import { handoffAppFromSearch, holdRequestId, requestIdFromSearch, shouldUseBrowserHandoff } from "@/desktop/auth-handoff";
 import { DesktopReturn, DesktopSignIn } from "@/desktop/sign-in";
+import { ownerSignInAvailable } from "@/desktop/owner-sign-in";
+import { OwnerSignIn } from "@/desktop/owner-sign-in-screen";
 
 /** The portal, mounted.
  *
@@ -67,9 +69,12 @@ export function Portal({ path }: { path?: string[] }) {
        path already says which screen it is and keeps it. */
     const signUp = screen === "sign-in" && (path ?? []).length === 0
         && asksForSignUp(window.location.search, window.location.hash);
+    /* The app on this Mac's own install opens as its owner, with nothing to
+       fill in. */
+    const owner = !handoff && ownerSignInAvailable();
     switch (signUp ? "sign-up" : screen) {
-        case "sign-in": return handoff ? <DesktopSignIn mode="in" /> : <SignInUp mode="in" />;
-        case "sign-up": return handoff ? <DesktopSignIn mode="up" /> : <SignInUp mode="up" />;
+        case "sign-in": return handoff ? <DesktopSignIn mode="in" /> : owner ? <OwnerSignIn mode="in" /> : <SignInUp mode="in" />;
+        case "sign-up": return handoff ? <DesktopSignIn mode="up" /> : owner ? <OwnerSignIn mode="up" /> : <SignInUp mode="up" />;
         case "desktop": return <DesktopReturn />;
         case "reset": return <Reset />;
         case "verify": return <Verify />;

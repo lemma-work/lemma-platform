@@ -10,6 +10,14 @@
   font-weight: 300 700;
   font-display: swap;
 }
+/* The workspace's own typeface (lemma-frontend/src/ui/product-face.ts), for
+   the first-run screens that wear its look. Latin, variable weight. */
+@font-face {
+  font-family: "Albert Sans";
+  src: url("vendor/fonts/albert-sans.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
 @font-face {
   font-family: "DM Mono";
   src: url("vendor/fonts/dmmono-400.woff2") format("woff2");
@@ -305,37 +313,12 @@ body {
 .scene.welcoming .whisper,
 .scene.welcoming .truth { display: none; }
 .scene.welcoming .corner { opacity: 1; color: var(--ink-soft); }
-#choose { width: 100%; max-width: 1080px; margin: auto; padding: 26px 0 0; }
-.welcome-heading { margin: 0; font-size: clamp(30px, 4vw, 48px); font-weight: 520; line-height: 1.08; letter-spacing: -.045em; }
-.welcome-subtitle { margin: 12px 0 26px; font-size: 16px; line-height: 1.45; color: var(--ink-soft); }
-.deployment-options { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(240px, 1fr); gap: 32px; }
-.cloud-option { padding: 26px 28px; border-radius: 18px; background: color-mix(in srgb, var(--gold) 8%, var(--canvas)); border: 1px solid color-mix(in srgb, var(--gold) 28%, var(--canvas)); }
-.deployment-title { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.deployment-title h2 { margin: 0; font-size: 24px; font-weight: 600; letter-spacing: -.025em; }
-.recommended { padding: 3px 9px; border-radius: 6px; color: var(--gold-deep); background: color-mix(in srgb, var(--gold) 12%, transparent); font-size: 12px; font-weight: 600; }
-.cloud-benefits { display: grid; gap: 17px; list-style: none; margin: 22px 0 24px; padding: 0; }
-.cloud-benefits li { display: grid; grid-template-columns: 24px 1fr; gap: 12px; align-items: start; }
-.cloud-benefits svg { width: 21px; height: 21px; margin-top: 2px; color: var(--gold-deep); }
-.cloud-benefits strong { display: block; font-size: 16px; font-weight: 600; line-height: 1.3; }
-.cloud-benefits p { margin: 3px 0 0; color: var(--ink-soft); font-size: 14px; line-height: 1.4; }
-#choose-cloud { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 12px 17px; border-radius: 9px; background: var(--gold); border-color: var(--gold); color: #fff; }
-#choose-cloud:hover { background: var(--gold-deep); }
-.cloud-storage { margin: 10px 0 0; font-size: 12px; color: var(--ink-soft); text-align: center; }
-.local-option { display: flex; flex-direction: column; align-items: flex-start; padding: 24px 0; }
-.local-option h2 { margin: 0; font-size: 23px; font-weight: 550; letter-spacing: -.025em; }
-.local-option p { margin: 14px 0 0; color: var(--ink-soft); font-size: 14px; line-height: 1.5; }
-.local-option ul { padding: 0; list-style: none; display: grid; gap: 9px; margin: 19px 0 22px; color: var(--ink-soft); font-size: 14px; }
-.local-option li { padding-left: 15px; position: relative; }
-.local-option li::before { content: "·"; position: absolute; left: 0; color: var(--gold-deep); }
-.local-option #choose-local { margin-top: auto; padding: 8px 0; font-size: 14px; }
-.local-option #choose-server { margin-top: 10px; padding: 4px 0; font-size: 13px; font-weight: 500; color: var(--ink-soft); }
-#server-form { width: 100%; margin-top: 12px; }
+.choice-more { display: flex; flex-direction: column; align-items: flex-start; margin-top: 14px; }
+#server-form { width: 100%; max-width: 520px; margin-top: 12px; }
 #server-form label { display: block; margin-bottom: 6px; font-size: 12px; color: var(--ink-soft); }
 .server-row { display: flex; gap: 8px; }
 #server-url { flex: 1; min-width: 0; padding: 9px 11px; border: 1px solid color-mix(in srgb, var(--ink) 22%, transparent); border-radius: 8px; background: var(--canvas); color: var(--ink); font: 14px var(--sans); }
 #server-url:focus-visible { outline: 3px solid color-mix(in srgb, var(--gold) 34%, transparent); outline-offset: 1px; border-color: var(--gold); }
-#connect-server { padding: 9px 14px; border: 1px solid var(--solid); border-radius: 8px; background: var(--solid); color: var(--on-solid); font: 600 14px var(--sans); cursor: pointer; }
-#connect-server:disabled { cursor: wait; opacity: 0.55; }
 #server-form .server-hint { margin: 8px 0 0; font-size: 12px; }
 /* The error takes the hint's place: at the smallest window both together ran
    into the corner links. */
@@ -343,25 +326,6 @@ body {
 #server-form .setup-error { margin-top: 8px; }
 .welcome-notes { margin: 20px 0 0; display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
 .welcome-notes p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--ink-soft); }
-@media (prefers-color-scheme: dark) {
-  #choose-cloud { color: #19142c; }
-}
-@media (max-height: 720px) and (min-width: 851px) {
-  .scene.welcoming { padding-top: 22px; }
-  #choose { padding-top: 18px; }
-  .welcome-heading { font-size: 36px; }
-  .welcome-subtitle { margin-bottom: 20px; }
-  .cloud-option { padding: 20px 24px; }
-  .cloud-benefits { gap: 12px; margin: 17px 0 20px; }
-  .local-option { padding: 18px 0; }
-  .welcome-notes { margin-top: 16px; }
-}
-@media (max-width: 850px) {
-  .deployment-options { grid-template-columns: 1fr; gap: 18px; }
-  .local-option { padding: 0; }
-  .local-option ul { margin: 12px 0; }
-  .welcome-notes { grid-template-columns: 1fr; gap: 10px; }
-}
 button.start {
   all: unset;
   box-sizing: border-box;
@@ -742,3 +706,369 @@ pre.log {
 .startup-warning p { margin: 4px 0 8px; color: var(--ink-soft); }
 .scene.choosing .startup-warnings,
 .scene.welcoming .startup-warnings { display: none; }
+
+/* While a new local install downloads: two questions, answered or skipped,
+   in the way in's look (see `.way` below for the tokens). The rotating word
+   under the status steps aside while they are asked. */
+.scene.asking .whisper { display: none; }
+.while-you-wait {
+  width: 100%;
+  max-width: 520px;
+  margin: 22px auto 0;
+  display: grid;
+  gap: 12px;
+  color: var(--w-ink);
+  font: 14px/1.45 var(--w-face);
+  text-align: left;
+  user-select: text;
+}
+/* `display` would otherwise win over the hidden attribute. */
+.while-you-wait[hidden], .while-you-wait form[hidden] { display: none; }
+.while-you-wait form { display: grid; gap: 12px; }
+.while-you-wait .setup-kicker { margin: 0; color: var(--w-ink-3); font: 500 12px var(--w-face); letter-spacing: 0; text-transform: none; }
+.wait-question { margin: 0; color: var(--w-ink); font-size: 20px; font-weight: 500; letter-spacing: -0.01em; }
+#wait-first-name { flex: 1; min-width: 0; height: 40px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--w-line-2); border-radius: 10px; background: var(--w-field); color: var(--w-ink); font: 15px var(--w-face); }
+#wait-first-name:focus-visible { outline: 2px solid var(--w-pick-ink); outline-offset: 1px; }
+#wait-name-next,
+.while-you-wait .confirm-actions button {
+  height: 40px;
+  padding: 0 18px;
+  border: 1px solid var(--w-line-2);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--w-ink);
+  font: 500 14.5px var(--w-face);
+  cursor: pointer;
+}
+#wait-name-next,
+.while-you-wait .confirm-actions button.primary { border-color: transparent; background: var(--w-accent); color: var(--w-on-accent); }
+.while-you-wait .confirm-actions { display: flex; justify-content: flex-end; gap: 12px; margin: 0; }
+.wait-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.wait-chips button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 1px solid var(--w-line-2); border-radius: 999px; background: transparent; color: var(--w-ink-2); font: 14px var(--w-face); cursor: pointer; }
+.wait-chips button[aria-pressed="true"] { border-color: var(--w-pick-ink); background: var(--w-pick); color: var(--w-ink); }
+.wait-chips button:focus-visible,
+#wait-name-next:focus-visible,
+.while-you-wait .confirm-actions button:focus-visible { outline: 2px solid var(--w-pick-ink); outline-offset: 2px; }
+.wait-thanks { margin: 0; color: var(--w-ink-2); font-size: 15px; }
+
+/* ---------- the workspace's own look ----------
+   Colours and type from the workspace (space-tokens.css, arrival.css), light
+   and dark, for every screen of this page that wears its look. */
+:root {
+  --w-page: #ffffff;
+  --w-ground: #f4f4f4;
+  --w-quiet: #ffffff;
+  --w-field: #ffffff;
+  --w-ink: #0d0d0d;
+  --w-ink-2: #5d5d5d;
+  --w-ink-3: #767676;
+  --w-line: rgba(0, 0, 0, 0.06);
+  --w-line-2: rgba(0, 0, 0, 0.1);
+  --w-accent: #0d0d0d;
+  --w-on-accent: #ffffff;
+  --w-pick: rgba(1, 105, 204, 0.12);
+  --w-pick-ink: #0169cc;
+  --w-bars: #5a3fd4;
+  --w-ok: #2f7d57;
+  --w-face: "Albert Sans", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --w-page: #262626;
+    --w-ground: #181818;
+    --w-quiet: #212121;
+    --w-field: #212121;
+    --w-ink: #ececec;
+    --w-ink-2: #b4b4b4;
+    --w-ink-3: #8f8f8f;
+    --w-line: rgba(255, 255, 255, 0.07);
+    --w-line-2: rgba(255, 255, 255, 0.12);
+    --w-accent: #ececec;
+    --w-on-accent: #0d0d0d;
+    --w-pick: rgba(72, 170, 255, 0.18);
+    --w-pick-ink: #48aaff;
+    --w-ok: #6ecf9c;
+  }
+}
+
+/* ---------- the first-run screens, in the workspace's own look ----------
+   The chooser and the local review wear the way in's look
+   (lemma-frontend/src/styles/arrival.css): whoever is asking on the left --
+   Lemma's bars, breathing -- and the question on the right, in Albert Sans,
+   with one solid button that moves on. Colours are the workspace's tokens
+   (space-tokens.css), light and dark. */
+.way {
+  min-height: 100vh;
+  display: grid;
+  grid-template-columns: minmax(300px, 36%) minmax(0, 1fr);
+  background: var(--w-page);
+  color: var(--w-ink);
+  font: 14px/1.45 var(--w-face);
+  text-align: left;
+  user-select: text;
+}
+.way[hidden] { display: none; }
+.scene.welcoming,
+.scene.choosing {
+  display: block;
+  padding: 0;
+  overflow-y: auto;
+  background: var(--canvas);
+}
+.scene.welcoming .setup-intro,
+.scene.choosing .setup-intro,
+.scene.welcoming .truth,
+.scene.choosing .truth { display: none; }
+.scene.choosing #choose,
+.scene.choosing #local-confirm { padding: 0; border-left: 0; }
+
+.way__side {
+  position: sticky;
+  top: 0;
+  height: 100vh;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  padding: 24px 32px 28px;
+  background: var(--w-ground);
+  border-right: 1px solid var(--w-line);
+}
+.way__logo { display: inline-flex; align-items: center; gap: 8px; color: var(--w-ink); font-size: 17px; font-weight: 500; }
+.way__mark { display: inline-flex; align-items: flex-end; gap: 3px; height: 22px; }
+.way__mark i { display: block; width: 4px; border-radius: 2px; background: var(--w-ink); }
+.way__mark i:nth-child(1) { height: 9px; }
+.way__mark i:nth-child(2) { height: 15px; }
+.way__mark i:nth-child(3) { height: 22px; }
+.way__hero { display: grid; justify-items: center; align-content: center; gap: 18px; text-align: center; }
+.way__stage { position: relative; display: block; width: min(300px, 100%); aspect-ratio: 1; }
+.way__glow {
+  position: absolute;
+  inset: -30%;
+  background: radial-gradient(farthest-side at 50% 50%, color-mix(in srgb, var(--w-bars) 16%, transparent), transparent 75%);
+}
+.way__bars {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  display: flex;
+  align-items: flex-end;
+  gap: 11px;
+  height: 34%;
+}
+.way__bars i {
+  display: block;
+  width: 27px;
+  border-radius: 8px;
+  background: var(--w-bars);
+  transform-origin: 50% 100%;
+  animation: way-breathe 2.8s ease-in-out infinite;
+  box-shadow: 0 16px 40px color-mix(in srgb, var(--w-bars) 25%, transparent);
+}
+.way__bars i:nth-child(1) { height: 40%; }
+.way__bars i:nth-child(2) { height: 67%; animation-delay: .25s; }
+.way__bars i:nth-child(3) { height: 100%; animation-delay: .5s; }
+@keyframes way-breathe { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(1.05); } }
+@media (prefers-reduced-motion: reduce) { .way__bars i { animation: none; } }
+.way__name { color: var(--w-ink); font-size: 24px; font-weight: 500; letter-spacing: -0.01em; }
+.way__status { display: inline-flex; align-items: center; justify-content: center; gap: 8px; color: var(--w-ink-3); font-size: 14px; }
+.way__status i { width: 7px; height: 7px; border-radius: 50%; background: var(--w-ok); }
+
+.way__main { min-width: 0; padding: 0 max(16px, 4vw); }
+.way__body { max-width: 620px; margin: 0 auto; padding: clamp(32px, 12vh, 120px) 0 48px; display: flex; flex-direction: column; gap: 16px; }
+.way__t { margin: 0; color: var(--w-ink); font-size: 31px; font-weight: 500; line-height: 1.18; letter-spacing: -0.02em; text-wrap: balance; }
+.way__model { margin: -6px 0 2px; color: var(--w-ink-2); font-size: 15.5px; line-height: 1.55; }
+
+.way__card { display: grid; gap: 14px; padding: 18px 18px 14px; border: 1px solid var(--w-line-2); border-radius: 14px; background: var(--w-quiet); }
+.way__head { display: flex; align-items: center; gap: 14px; }
+.way__glyph { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; background: var(--w-ground); color: var(--w-ink); }
+.way__glyph svg { width: 22px; height: 22px; }
+.way__said { flex: 1; min-width: 0; display: grid; gap: 1px; }
+.way__name-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.way__name-row h2 { margin: 0; color: var(--w-ink); font-size: 16px; font-weight: 500; letter-spacing: 0; }
+.way__tag { padding: 2px 9px; border-radius: 999px; background: var(--w-pick); color: var(--w-pick-ink); font-size: 12px; font-weight: 500; }
+.way__tag--quiet { padding: 1px 8px; border: 1px solid var(--w-line-2); background: transparent; color: var(--w-ink-2); }
+.way__line { color: var(--w-ink-2); font-size: 13.5px; }
+.way__needs { color: var(--w-ink-3); font-size: 12.5px; }
+.way__points { display: grid; gap: 7px; margin: 0; padding: 0; list-style: none; color: var(--w-ink-2); font-size: 14px; }
+.way__points li { display: flex; align-items: flex-start; gap: 10px; }
+.way__points svg { flex: none; width: 15px; height: 15px; margin-top: 3px; color: var(--w-ok); }
+.way__note { margin: 0; color: var(--w-ink-3); font-size: 12.5px; text-align: center; }
+.way__row { display: flex; align-items: center; gap: 14px; padding: 14px 16px; border: 1px solid var(--w-line-2); border-radius: 14px; }
+
+.way__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 18px;
+  border: 1px solid var(--w-line-2);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--w-ink);
+  font: 500 14.5px var(--w-face);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.way__btn:hover { background: color-mix(in srgb, var(--w-ink) 5%, transparent); }
+.way__btn--primary { border-color: transparent; background: var(--w-accent); color: var(--w-on-accent); }
+.way__btn--primary:hover { background: var(--w-accent); opacity: 0.92; }
+.way__btn:disabled { cursor: default; opacity: 0.55; }
+.way__card .way__btn--primary { width: 100%; height: 44px; }
+.way__quiet {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--w-ink-3);
+  font: 13.5px var(--w-face);
+  text-decoration: underline;
+  text-decoration-color: var(--w-line-2);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.way__quiet:hover { color: var(--w-ink); }
+.way__btn:focus-visible,
+.way__quiet:focus-visible { outline: 2px solid var(--w-pick-ink); outline-offset: 2px; }
+.way .setup-error { color: var(--bad); font-size: 13px; text-align: left; }
+
+.way .choice-more { display: flex; flex-direction: column; align-items: flex-start; margin: 0; }
+.way #server-form { width: 100%; max-width: 520px; margin-top: 12px; }
+.way #server-form label { display: block; margin-bottom: 6px; color: var(--w-ink-3); font-size: 12px; }
+.way #server-url { flex: 1; min-width: 0; height: 40px; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--w-line-2); border-radius: 10px; background: var(--w-quiet); color: var(--w-ink); font: 14px var(--w-face); }
+.way #server-url:focus-visible { outline: 2px solid var(--w-pick-ink); outline-offset: 1px; }
+.way #server-form .server-hint { margin: 8px 0 0; color: var(--w-ink-3); font-size: 12px; }
+.way .welcome-notes { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin: 2px 0 0; }
+.way .welcome-notes p { margin: 0; color: var(--w-ink-3); font-size: 12px; line-height: 1.5; }
+
+.way__list { margin: 0; padding: 0; list-style: none; border: 1px solid var(--w-line-2); border-radius: 14px; background: var(--w-quiet); }
+.way__list li { padding: 12px 16px; border-top: 1px solid var(--w-line); color: var(--w-ink-2); font-size: 13.5px; line-height: 1.5; }
+.way__list li:first-child { border-top: 0; }
+.way__list li[hidden] { display: none; }
+.way__acts { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 16px; margin-top: 4px; }
+
+@media (max-height: 720px) and (min-width: 851px) {
+  .way__body { padding-top: 32px; padding-bottom: 28px; gap: 13px; }
+  .way__stage { width: min(240px, 100%); }
+  .way__card { gap: 11px; padding-top: 14px; }
+  .way__points { gap: 5px; }
+}
+@media (max-width: 850px) {
+  .way { grid-template-columns: minmax(0, 1fr); }
+  .way__side { position: static; height: auto; grid-template-rows: auto; padding: 16px 20px; }
+  .way__hero, .way__side > span:last-child { display: none; }
+  .way__body { padding: 24px 0 48px; }
+  .way .welcome-notes { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .way__row { flex-wrap: wrap; }
+}
+
+/* ---------- the running screen, in the workspace's own look ----------
+   Starting, downloading, ready, stopping and failing: whoever is getting
+   ready on the left -- the same panel as the first-run screens, with what it
+   is doing in a word -- and on the right what is happening, the questions
+   asked meanwhile, the way on, and anything that needs the person. The orb
+   is gone: the bars are Lemma's face here as in the workspace. */
+.scene { --side-w: max(300px, 36vw); }
+.run-side {
+  position: fixed;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--side-w);
+  height: auto;
+  z-index: 0;
+}
+.scene.welcoming .run-side,
+.scene.choosing .run-side { display: none; }
+.scene:not(.welcoming):not(.choosing) {
+  box-sizing: border-box;
+  padding: 0 max(16px, 4vw) 0 calc(var(--side-w) + max(16px, 4vw));
+  background: var(--w-page);
+  color: var(--w-ink);
+  font-family: var(--w-face);
+  text-align: left;
+}
+.scene:not(.welcoming):not(.choosing) > :not(.run-side):not(.progress):not(.corner):not(.truth):not(.log-panel) {
+  width: 100%;
+  max-width: 620px;
+}
+.orb-wrap { display: none; }
+.statement { min-height: 2.6em; }
+.statement p {
+  font-family: var(--w-face);
+  font-size: 31px;
+  font-weight: 500;
+  line-height: 1.18;
+  letter-spacing: -0.02em;
+  text-align: left;
+  color: var(--w-ink);
+}
+.operation-status { align-items: flex-start; margin-top: 10px; color: var(--w-ink-2); }
+.operation-detail { font-size: 15px; font-weight: 500; }
+.operation-meta { font-family: var(--w-face); font-size: 12.5px; letter-spacing: 0; color: var(--w-ink-3); font-variant-numeric: tabular-nums; }
+.whisper { margin: 28px 0 0; color: var(--w-ink-3); font-size: 13.5px; text-align: left; }
+.whisper .term { color: var(--w-pick-ink); font-weight: 500; }
+.while-you-wait { margin: 26px 0 0; }
+.truth {
+  left: calc(var(--side-w) + (100% - var(--side-w)) / 2);
+  font-family: var(--w-face);
+  font-size: 12.5px;
+  letter-spacing: 0;
+  text-indent: 0;
+  text-transform: none;
+  color: var(--w-ink-3);
+}
+.progress > div { background: var(--w-bars); }
+button.cta {
+  align-self: flex-start;
+  width: auto;
+  height: 40px;
+  padding: 0 18px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background: var(--w-accent);
+  color: var(--w-on-accent);
+  font: 500 14.5px var(--w-face);
+}
+button.cta:hover { background: var(--w-accent); opacity: 0.92; }
+#errwrap { text-align: left; }
+.errbox {
+  max-width: none;
+  margin-top: 20px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--bad) 30%, var(--w-line-2));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bad) 7%, var(--w-quiet));
+  color: var(--w-ink);
+  font: 13.5px/1.5 var(--w-face);
+}
+.errnote { margin: 10px 0 0; color: var(--w-ink-2); font: 13.5px/1.5 var(--w-face); }
+.err-actions { justify-content: flex-start; gap: 10px; margin-top: 16px; }
+.err-actions button,
+.err-actions a {
+  height: 40px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 16px;
+  border: 1px solid var(--w-line-2);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--w-ink);
+  font: 500 14px var(--w-face);
+}
+.err-actions button.dark,
+.err-actions a.dark { border-color: transparent; background: var(--w-accent); color: var(--w-on-accent); }
+.err-actions button.danger { border-color: var(--bad); color: var(--bad); }
+.startup-warnings { margin: 20px 0 0; }
+.startup-warning { border: 1px solid var(--w-line-2); border-radius: 12px; background: var(--w-quiet); color: var(--w-ink); font: 13.5px/1.5 var(--w-face); }
+.startup-warning p { color: var(--w-ink-2); }
+.startup-warning button { height: 32px; padding: 0 12px; border: 1px solid var(--w-line-2); border-radius: 8px; background: transparent; color: var(--w-ink); font: 500 13px var(--w-face); cursor: pointer; }
+@media (max-width: 850px) {
+  .scene { --side-w: 0px; }
+  .run-side { display: none; }
+}
+
+/* The small links in the corners, in the same type as everything else. */
+.corner { font-family: var(--w-face); font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--w-ink-3); }
+.corner button { font: inherit; }

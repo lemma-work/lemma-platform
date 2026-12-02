@@ -25,7 +25,7 @@ import { NewOrgDialog } from "@/org/new-org-dialog";
 import { ReachSheet } from "@/shell/reach";
 import { ShareSheet, type ShareSubject } from "@/space/share-sheet";
 import { ReconnectStrip } from "@/shell/reconnect-strip";
-import { DesktopNotices } from "@/desktop/desktop-notices";
+import { ConnectThisComputer, DesktopNotices } from "@/desktop/desktop-notices";
 import { FirstProfileStep } from "@/session/first-profile-step";
 import { useOpenSettingsEvent } from "@/desktop/open-settings";
 import {
@@ -705,10 +705,10 @@ export function OutcomesShell() {
        from Home, or the job question somebody has not been asked. */
     if (showingArrival === "first") {
         if (!linkRead) return <StartScreen words={org ? "Opening " + org.name : "Opening Lemma"} />;
-        return <FrameArrival linkedPodId={scoped} asksWork={asksWork} asksName={asksName} onEntered={enterFrom} />;
+        return <><ConnectThisComputer /><FrameArrival linkedPodId={scoped} asksWork={asksWork} asksName={asksName} onEntered={enterFrom} /></>;
     }
     if (showingArrival) {
-        return <ArrivalFlow start={showingArrival} asksWork={asksWork} asksName={asksName} onEntered={enterFrom} />;
+        return <><ConnectThisComputer /><ArrivalFlow start={showingArrival} asksWork={asksWork} asksName={asksName} onEntered={enterFrom} /></>;
     }
     if (booting) {
         return <StartScreen words={org ? "Opening " + org.name : "Opening Lemma"} />;

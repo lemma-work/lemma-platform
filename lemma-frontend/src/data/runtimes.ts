@@ -263,6 +263,8 @@ export function agentFix(agent: Pick<LocalAgent, "harness" | "health" | "fix">, 
     const signIn = agentSignInCommand(agent.harness);
     const update = agentUpdateCommand(agent.harness);
     switch (agent.health) {
+        case "INSTALLING":
+            return "Lemma is getting it ready on " + here + ". Usually under a minute.";
         case "AUTH_REQUIRED":
             return signIn
                 ? "Run `" + signIn + "` in Terminal, then press Check again."

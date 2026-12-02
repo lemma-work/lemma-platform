@@ -78,7 +78,12 @@ pub(crate) fn capabilities_from_acp(value: &Value) -> HarnessCapabilities {
 /// into a guess.
 pub(crate) fn authentication_hint(harness: &str, error: &str) -> Option<String> {
     let normalized = error.to_ascii_lowercase();
+    // "Authentication required" is ACP's own error for this (`auth_required`,
+    // -32000), and the one Cursor sends when nobody ran `agent login`. Without
+    // it, a signed-out Cursor was published as PROBE_FAILED -- "Could not
+    // start, check the log" -- when the fix was one command.
     let looks_like_auth = normalized.contains("authentication_failed")
+        || normalized.contains("authentication required")
         || normalized.contains("failed to authenticate")
         || normalized.contains("oauth session expired")
         || normalized.contains("not logged in")

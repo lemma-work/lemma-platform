@@ -51,6 +51,12 @@ fn the_workspace_origin_reaches_local_settings_and_nothing_else() {
                 | "allow-set-start-at-login"
                 | "allow-set-host-execution"
                 | "allow-test-server-setup"
+                // This Mac's owner, signed in by locald; refuses anywhere but
+                // the local workspace (`require_local_settings_caller`).
+                | "allow-owner-sign-in"
+                // What the download page asked, taken once by the way in;
+                // refuses anywhere but the local workspace.
+                | "allow-first-run-answers"
                 | "allow-repair-runtime"
                 | "allow-open-logs"
                 | "allow-prepare-sandbox-image"

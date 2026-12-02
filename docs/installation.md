@@ -19,7 +19,7 @@ about 12 GB free for the runtime, plus room for your own data.
 
 1. Download Lemma from [lemma.work/download](https://lemma.work/download).
 2. Open the DMG and drag **Lemma** into **Applications**.
-3. Open Lemma from Applications, choose **Use Local Lemma**, and select
+3. Open Lemma from Applications, choose **Set up on this Mac**, and select
    **Install local services**.
 
 The first start downloads and verifies the rest of the runtime, so it takes a
@@ -40,23 +40,40 @@ it hasn't been tested end to end. To try it:
    [GitHub Actions](https://github.com/lemma-work/lemma-platform/actions/workflows/release-desktop.yml).
 2. Download the `lemma-desktop-windows-<version>` artifact, unzip it, and run
    the installer.
-3. Open Lemma, choose **Use Local Lemma**, and select **Install local services**.
+3. Open Lemma, choose **Set up on this Mac**, and select **Install local services**.
 
 Lemma runs in its own private WSL2 distribution and leaves your existing WSL
 setup alone. If WSL2 isn't enabled, Lemma asks for permission to turn it on;
 restart if asked, and setup resumes.
 
-## Create your account
+## No account to make
 
-When Lemma says it's ready, select **Create account**. The first account on an
-installation is always let in. No email setup is needed for this.
+On this Mac, Lemma opens as yours: there's no email and no password to make up.
+It asks your name, makes your first Lemma, and asks what you do, so it can add
+the apps that fit.
 
-## Set up the server
+Then it asks **which AI does the work**:
 
-Some features need a key that only you can supply. After you sign up, Lemma
-shows a short checklist. The same list lives in **Settings → This Mac → Server
-setup** (This PC on Windows), where each item shows whether it's ready and has a
-**Test** button.
+- **Claude Code or Codex**, if you have one on this Mac. Lemma finds it and uses
+  it, on the plan you already pay for.
+- **Ollama or LM Studio**, if one is running on this Mac. No key needed.
+- **Your own API key** from Anthropic, OpenAI, OpenRouter and others. Paste it
+  and Lemma works out the rest.
+
+Small jobs Lemma does on its own, like naming chats, need a key or a model
+server. With only Claude Code or Codex, they stay off until you add one.
+
+Last, it offers the places you can write to your Lemma from. Telegram works
+with a bot of your own, set up right there.
+
+Someone you share this Mac's Lemma with signs up with an email and password, as
+before.
+
+## Everything else
+
+Some features need a key that only you can supply. Lemma asks for each where you
+use it. They all live in **Settings → This Mac → Server setup** (This PC on
+Windows), where each item shows whether it's ready and has a **Test** button.
 
 | Item | What it's for | What you need |
 | --- | --- | --- |

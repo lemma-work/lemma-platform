@@ -8,6 +8,18 @@
 </head>
 <body>
 <div class="scene" id="scene">
+  <!-- Whoever is getting ready, as the workspace's way in draws it: Lemma's
+       bars and what it is doing in a word. The first-run screens (#choose,
+       #local-confirm) carry their own. -->
+  <aside class="way__side run-side" aria-hidden="true">
+    <span class="way__logo"><span class="way__mark"><i></i><i></i><i></i></span>Lemma</span>
+    <span class="way__hero">
+      <span class="way__stage"><span class="way__glow"></span><span class="way__bars"><i></i><i></i><i></i></span></span>
+      <span class="way__name">Lemma</span>
+      <span class="way__status"><i></i><span id="run-status">Getting ready</span></span>
+    </span>
+    <span></span>
+  </aside>
   <div class="setup-intro">
     <div class="setup-brand" aria-label="Lemma">
       <span class="lemma-mark" aria-hidden="true">
@@ -25,64 +37,96 @@
   </div>
   <p class="truth" id="truth"></p>
 
-  <section id="choose" aria-labelledby="welcome-heading" hidden>
-    <h1 class="welcome-heading" id="welcome-heading">Better work, together.</h1>
-    <p class="welcome-subtitle">A shared home for your team, your agents, and everything you build.</p>
-    <div class="deployment-options">
-      <section class="cloud-option" aria-labelledby="cloud-title">
-        <div class="deployment-title"><h2 id="cloud-title">Lemma Cloud</h2><span class="recommended">Recommended</span></div>
-        <ul class="cloud-benefits">
-          <li><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="7" r="3"/><path d="M3 20v-2a6 6 0 0 1 12 0v2M17 4a3 3 0 0 1 0 6M18 13a5 5 0 0 1 3 5v2"/></svg><div><strong>Share and collaborate with your team</strong><p>Work together on the same data, apps, and agents.</p></div></li>
-          <li><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m8 3 3 3-5 5-3-3m10 10 3 3 5-5-3-3M6 11l7 7M11 6l7 7m-7-2 2 2M2 22l5-5M17 7l5-5"/></svg><div><strong>Connect your tools, skip the setup</strong><p>Sign in to supported integrations. We handle the hosting.</p></div></li>
-          <li><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a5 5 0 1 1 .8-9.9A6 6 0 0 1 19 7a5.5 5.5 0 0 1 0 11H7Z"/><path d="m12 10-2 4h4l-2 4"/></svg><div><strong>Keep work moving when you're away</strong><p>Cloud agents and schedules run even when your computer is off.</p></div></li>
-        </ul>
-        <button class="primary start" id="choose-cloud" type="button">Use Lemma Cloud <span aria-hidden="true">→</span></button>
-        <p class="setup-error" id="cloud-setup-error" role="alert" hidden></p>
-        <p class="cloud-storage">Workspace data lives in Lemma Cloud. No local services to install.</p>
-      </section>
-      <section class="local-option" aria-labelledby="local-title">
-        <h2 id="local-title">Prefer to host it yourself?</h2>
-        <p>Local Lemma keeps its services and stored application data on this Mac.</p>
-        <ul>
-          <li id="local-choice-cost">Install and manage the local services.</li>
-          <li>Set up your own integrations and sharing.</li>
-          <li>Keep this computer on for agents and schedules.</li>
-        </ul>
-        <button class="linklike" id="choose-local" type="button">Use Local Lemma</button>
-        <button class="linklike" id="choose-server" type="button" aria-expanded="false" aria-controls="server-form">Connect to your own Lemma server</button>
-        <form id="server-form" novalidate hidden>
-          <label for="server-url">Server address</label>
-          <div class="server-row">
-            <input id="server-url" name="server" type="text" inputmode="url" autocomplete="url" autocapitalize="off" spellcheck="false" placeholder="lemma.example.com">
-            <button class="primary" id="connect-server" type="submit">Connect</button>
+  <!-- The first-run screens, in the look of the workspace's own way in
+       (lemma-frontend/src/arrival): whoever is asking on the left, the
+       question on the right. -->
+  <section id="choose" class="way" aria-labelledby="welcome-heading" hidden>
+    <aside class="way__side" aria-hidden="true">
+      <span class="way__logo"><span class="way__mark"><i></i><i></i><i></i></span>Lemma</span>
+      <span class="way__hero">
+        <span class="way__stage"><span class="way__glow"></span><span class="way__bars"><i></i><i></i><i></i></span></span>
+        <span class="way__name">Lemma</span>
+        <span class="way__status"><i></i>Listening</span>
+      </span>
+      <span></span>
+    </aside>
+    <div class="way__main">
+      <div class="way__body">
+        <h1 class="way__t" id="welcome-heading">Where should Lemma run?</h1>
+        <p class="way__model">Both are the same Lemma: an AI you can ask, and apps for the work.</p>
+        <section class="way__card" aria-labelledby="cloud-title">
+          <div class="way__head">
+            <span class="way__glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 18a4.5 4.5 0 0 1-.6-9 6 6 0 0 1 11.6 1.5A3.8 3.8 0 0 1 17.5 18z"/></svg></span>
+            <span class="way__said">
+              <span class="way__name-row"><h2 id="cloud-title">Lemma Cloud</h2><span class="way__tag">Recommended</span></span>
+              <span class="way__line">Free to start · sign up</span>
+            </span>
           </div>
-          <p class="server-hint">A Lemma your team deployed itself. You sign in on that server.</p>
-          <p class="setup-error" id="server-setup-error" role="alert" hidden></p>
-        </form>
-      </section>
-    </div>
-    <div class="welcome-notes">
-      <p>You can also connect coding agents on this computer to Lemma Cloud. Local agents need this computer running.</p>
-      <p>Configured AI providers and connectors can send requested data over the internet in either mode. You can switch modes later in Settings.</p>
+          <ul class="way__points">
+            <li><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Always on. Agents and schedules run even while this Mac is off.</li>
+            <li><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Use it from Claude, ChatGPT, WhatsApp and your phone.</li>
+            <li><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>Bring your team in, on the same data, apps and agents.</li>
+          </ul>
+          <button class="way__btn way__btn--primary" id="choose-cloud" type="button">Sign up for Lemma Cloud</button>
+          <p class="setup-error" id="cloud-setup-error" role="alert" hidden></p>
+          <p class="way__note">Workspace data lives in Lemma Cloud. Nothing to install.</p>
+        </section>
+        <section class="way__row" aria-labelledby="local-title">
+          <span class="way__glyph" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4.5" width="18" height="12" rx="2"/><path d="M2 19.5h20"/></svg></span>
+          <span class="way__said">
+            <span class="way__name-row"><h2 id="local-title">On this Mac</h2><span class="way__tag way__tag--quiet">Free · no account</span></span>
+            <span class="way__line">Your own AI does the work. Agents and schedules pause while it sleeps.</span>
+            <span class="way__needs" id="local-choice-cost">Lemma's services and stored application data live on this Mac.</span>
+          </span>
+          <button class="way__btn" id="choose-local" type="button">Set up on this Mac</button>
+        </section>
+        <div class="choice-more">
+          <button class="way__quiet" id="choose-server" type="button" aria-expanded="false" aria-controls="server-form">Connect to your own Lemma server</button>
+          <form id="server-form" novalidate hidden>
+            <label for="server-url">Server address</label>
+            <div class="server-row">
+              <input id="server-url" name="server" type="text" inputmode="url" autocomplete="url" autocapitalize="off" spellcheck="false" placeholder="lemma.example.com">
+              <button class="way__btn way__btn--primary" id="connect-server" type="submit">Connect</button>
+            </div>
+            <p class="server-hint">A Lemma your team deployed itself. You sign in on that server.</p>
+            <p class="setup-error" id="server-setup-error" role="alert" hidden></p>
+          </form>
+        </div>
+        <div class="welcome-notes">
+          <p>You can also connect coding agents on this computer to Lemma Cloud. Local agents need this computer running.</p>
+          <p>Configured AI providers and connectors can send requested data over the internet in either mode. You can switch modes later in Settings.</p>
+        </div>
+      </div>
     </div>
   </section>
 
-  <section id="local-confirm" hidden>
-    <p class="setup-kicker">Local setup</p>
-    <p class="choice-intro" id="local-confirm-intro">Lemma will install and run services on this Mac.</p>
-    <div class="local-review">
-      <ul>
-        <li id="local-data-copy">Workspace data is stored on this Mac.</li>
-        <li>A local workspace shares no data with a cloud one.</li>
-        <li>First setup installs the local runtime and downloads service images. Download and storage needs depend on the release and cached files. Interrupted runtime downloads can resume.</li>
-        <li>AI models and connected integrations may send data to their providers.</li>
-        <li>You'll need an AI provider key or a local model (Ollama or LM Studio) to use teammates; set it up after you sign in.</li>
-        <li id="local-network-permission">macOS may ask for Local Network access so Lemma can reach its private virtual machine on this Mac. You can manage this in System Settings > Privacy &amp; Security > Local Network.</li>
-      </ul>
-      <p class="setup-error" id="local-setup-error" role="alert" hidden></p>
-      <div class="confirm-actions">
-        <button id="back-to-choices" type="button">Back</button>
-        <button class="primary" id="confirm-local" type="button">Install local services</button>
+  <section id="local-confirm" class="way" aria-labelledby="local-confirm-heading" hidden>
+    <aside class="way__side" aria-hidden="true">
+      <span class="way__logo"><span class="way__mark"><i></i><i></i><i></i></span>Lemma</span>
+      <span class="way__hero">
+        <span class="way__stage"><span class="way__glow"></span><span class="way__bars"><i></i><i></i><i></i></span></span>
+        <span class="way__name">Lemma</span>
+        <span class="way__status"><i></i>Getting ready</span>
+      </span>
+      <span></span>
+    </aside>
+    <div class="way__main">
+      <div class="way__body">
+        <h1 class="way__t" id="local-confirm-heading">Set up Lemma on this Mac?</h1>
+        <p class="way__model" id="local-confirm-intro">Lemma will install and run services on this Mac. There's no account to make.</p>
+        <ul class="way__list">
+          <li id="local-data-copy">Workspace data is stored on this Mac.</li>
+          <li>A local workspace shares no data with a cloud one.</li>
+          <li>First setup installs the local runtime and downloads service images. Download and storage needs depend on the release and cached files. Interrupted runtime downloads can resume.</li>
+          <li>AI models and connected integrations may send data to their providers.</li>
+          <li>You'll choose which AI does the work as you set up: Claude Code, Codex, a model server like Ollama, or your own key.</li>
+          <li id="local-network-permission">macOS may ask for Local Network access so Lemma can reach its private virtual machine on this Mac. You can manage this in System Settings &gt; Privacy &amp; Security &gt; Local Network.</li>
+        </ul>
+        <p class="setup-error" id="local-setup-error" role="alert" hidden></p>
+        <div class="way__acts">
+          <button class="way__quiet" id="back-to-choices" type="button">Back</button>
+          <button class="way__btn way__btn--primary" id="confirm-local" type="button">Install local services</button>
+        </div>
       </div>
     </div>
   </section>
@@ -96,6 +140,39 @@
     <span class="operation-detail" id="operation-detail"></span>
     <span class="operation-meta" id="operation-meta"></span>
   </div>
+
+  <!-- While a new local install downloads: the two questions that need no
+       server, kept by the shell (`desktop/src/first_run.rs`) until the way in
+       takes them, so the minutes of downloading are not minutes of waiting. -->
+  <section class="while-you-wait" id="while-you-wait" aria-labelledby="wait-name-label" hidden>
+    <p class="setup-kicker">While Lemma sets up</p>
+    <form id="wait-name" novalidate>
+      <label class="wait-question" id="wait-name-label" for="wait-first-name">What should I call you?</label>
+      <div class="server-row">
+        <input id="wait-first-name" name="first_name" type="text" autocomplete="given-name" maxlength="100" placeholder="Your first name">
+        <button class="primary" id="wait-name-next" type="submit">Next</button>
+      </div>
+    </form>
+    <form id="wait-work" novalidate hidden>
+      <p class="wait-question" id="wait-work-label">What do you do? I'll pick the apps that fit.</p>
+      <div class="wait-chips" role="group" aria-labelledby="wait-work-label">
+        <button type="button" aria-pressed="false" data-job="SALES">Sales</button>
+        <button type="button" aria-pressed="false" data-job="MARKETING">Marketing</button>
+        <button type="button" aria-pressed="false" data-job="PRODUCT">Product</button>
+        <button type="button" aria-pressed="false" data-job="FOUNDER">Founder</button>
+        <button type="button" aria-pressed="false" data-job="OPERATIONS">Operations</button>
+        <button type="button" aria-pressed="false" data-job="HR">HR</button>
+        <button type="button" aria-pressed="false" data-job="PROJECT_MANAGEMENT">Project management</button>
+        <button type="button" aria-pressed="false" data-job="ENGINEERING">Engineering</button>
+        <button type="button" aria-pressed="false" data-job="SUPPORT">Customer support</button>
+      </div>
+      <div class="confirm-actions">
+        <button id="wait-skip" type="button">Skip</button>
+        <button class="primary" id="wait-done" type="submit">Done</button>
+      </div>
+    </form>
+    <p class="wait-thanks" id="wait-thanks" role="status" hidden></p>
+  </section>
 
   <p class="whisper" id="whisper"></p>
 

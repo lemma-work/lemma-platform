@@ -25,6 +25,8 @@ pub(crate) fn settle_dock_presence(app: &AppHandle) {
     } else {
         tauri::ActivationPolicy::Accessory
     });
+    #[cfg(debug_assertions)]
+    dev_dock_icon::follow(app, anything_on_screen);
 }
 
 /// Come back to the Dock. Called on every path that puts the window back on
@@ -33,6 +35,66 @@ pub(crate) fn settle_dock_presence(app: &AppHandle) {
 #[cfg(target_os = "macos")]
 pub(crate) fn restore_dock_presence(app: &AppHandle) {
     let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    #[cfg(debug_assertions)]
+    dev_dock_icon::follow(app, true);
+}
+
+/// A development build's Dock icon, put back each time its tile comes back.
+///
+/// `tauri dev` runs a bare binary rather than an app bundle, so the Dock has no
+/// icon of Lemma's to draw, and Tauri sets one by hand -- once, at startup.
+/// Leaving the Dock and coming back makes a new tile, and AppKit draws that one
+/// with the binary's own generic "exec" icon. Choosing a mode does exactly
+/// that, because it rebuilds the window, so every first run tested from source
+/// ended with a terminal icon where Lemma's should be. A packaged app's tile
+/// comes from its bundle and never lost it; only a debug build needs this.
+#[cfg(all(target_os = "macos", debug_assertions))]
+mod dev_dock_icon {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use tauri::AppHandle;
+
+    static LEFT_THE_DOCK: AtomicBool = AtomicBool::new(false);
+    static ICON: &[u8] = include_bytes!("../icons/icon.icns");
+
+    pub(super) fn follow(app: &AppHandle, in_dock: bool) {
+        if !in_dock {
+            LEFT_THE_DOCK.store(true, Ordering::Relaxed);
+            return;
+        }
+        if LEFT_THE_DOCK.swap(false, Ordering::Relaxed) {
+            // Behind the policy change on the main thread's queue -- or run
+            // straight after it when already there -- so it lands on the new
+            // tile rather than the one that is going away.
+            let _ = app.run_on_main_thread(put_back);
+        }
+    }
+
+    fn put_back() {
+        use objc2::rc::Retained;
+        use objc2::runtime::AnyObject;
+        use objc2::{class, msg_send};
+        // SAFETY: on the main thread, by `run_on_main_thread`. Each message is
+        // sent with the types AppKit declares for it; the image is owned (+1
+        // from alloc/init) and released when `image` drops, after AppKit has
+        // retained it for the Dock.
+        unsafe {
+            let data: *mut AnyObject = msg_send![
+                class!(NSData),
+                dataWithBytes: ICON.as_ptr().cast::<std::ffi::c_void>(),
+                length: ICON.len()
+            ];
+            if data.is_null() {
+                return;
+            }
+            let blank: *mut AnyObject = msg_send![class!(NSImage), alloc];
+            let image: *mut AnyObject = msg_send![blank, initWithData: data];
+            let Some(image) = Retained::from_raw(image) else {
+                return;
+            };
+            let application: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+            let _: () = msg_send![application, setApplicationIconImage: &*image];
+        }
+    }
 }
 
 /// No Dock to leave or return to off macOS; the tray behaviour is the same.

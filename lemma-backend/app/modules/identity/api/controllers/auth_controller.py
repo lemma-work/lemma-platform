@@ -51,6 +51,14 @@ from app.modules.identity.services.desktop_auth_handoff import (
     DesktopAuthVerifierRejected,
     get_desktop_auth_handoff_store,
 )
+from app.modules.identity.domain.errors import SignupNotAllowedError
+from app.modules.identity.services.mac_owner import (
+    OWNER_KEY_HEADER,
+    MacOwnerLookup,
+    MacOwnerUnavailable,
+    get_mac_owner_lookup,
+    owner_key_matches,
+)
 from app.core.authorization.delegation import (
     CLAIM_ACTOR_ID,
     CLAIM_ACTOR_NAME,
@@ -102,6 +110,10 @@ class DesktopAuthSessionRequest(BaseModel):
     code_verifier: str = Field(
         min_length=43, max_length=128, pattern=r"^[A-Za-z0-9_-]+$"
     )
+
+
+class DesktopOwnerRequest(BaseModel):
+    request_id: str = Field(min_length=20, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
 
 
 class DesktopAuthSessionResponse(BaseModel):
@@ -539,3 +551,43 @@ async def create_desktop_auth_session(
         user_id=user_id,
         session_handle=session_handle,
     )
+
+
+@router.post(
+    "/desktop/owner",
+    include_in_schema=False,
+    operation_id="auth.desktop.owner.complete",
+    response_model=DesktopAuthCompleteResponse,
+)
+async def complete_desktop_owner_request(
+    body: DesktopOwnerRequest,
+    request: Request,
+    store: DesktopAuthHandoffStore = Depends(get_desktop_auth_handoff_store),
+    find_owner: MacOwnerLookup = Depends(get_mac_owner_lookup),
+) -> DesktopAuthCompleteResponse:
+    """Complete a desktop sign-in request for this Mac's owner.
+
+    Called by Lemma Desktop's background service alone, with the owner key;
+    `services/mac_owner.py` has the whole exchange. A wrong or missing key, or
+    a deployment with none, is the same 404 as a route that does not exist.
+    """
+    if not owner_key_matches(request.headers.get(OWNER_KEY_HEADER)):
+        raise HTTPException(status_code=404, detail="Not Found")
+    try:
+        owner_id = await find_owner()
+    except (MacOwnerUnavailable, SignupNotAllowedError) as exc:
+        raise HTTPException(
+            status_code=409, detail="This Mac has no owner to sign in"
+        ) from exc
+    try:
+        await store.complete(body.request_id, owner_id)
+    except DesktopAuthRequestNotFound as exc:
+        raise HTTPException(
+            status_code=404, detail="Desktop login request expired"
+        ) from exc
+    except DesktopAuthCompletionConflict as exc:
+        raise HTTPException(
+            status_code=409,
+            detail="Desktop login request was already completed by another user",
+        ) from exc
+    return DesktopAuthCompleteResponse()

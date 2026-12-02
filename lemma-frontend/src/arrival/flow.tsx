@@ -19,6 +19,11 @@ import type { StageModel } from "./stage";
 import { nextStep, statusAt, stepsFor, type ArrivalStepId, type WorkspaceEntry } from "./steps";
 import { firstWorkspaceWanted } from "./first-workspace";
 import { workspaceNameFor } from "./workspace-name";
+import { AiStep } from "./ai-step";
+import { takeFirstRunAnswers } from "@/desktop/first-run";
+import { nameAskedKey, settledKey } from "@/session/first-profile";
+import { localTimezone } from "@/session/profile-edit";
+import { desktopBridgeAvailable } from "@/desktop/bridge";
 
 /** Where the way in left somebody. `startNew` asks for the New Lemma dialog
  *  on landing, from "Start a new Lemma"; `app` opens one of the Lemma's apps
@@ -64,6 +69,18 @@ export function ArrivalFlow({ start, asksWork: asksNow, asksName = false, onEnte
     const [asksWork, setAsksWork] = useState(asksNow);
     if (asksNow && !asksWork) setAsksWork(true);
     const me = useQuery({ queryKey: ["current-user"], queryFn: () => lemma().users.current(), staleTime: 5 * 60_000 });
+    /* What Lemma Desktop's download page already asked a new local install:
+       the name, and what they do. Answered there, not asked again here. */
+    const asksCarried = start.kind === "first" && desktopBridgeAvailable();
+    const carried = useQuery({
+        queryKey: ["first-run-answers"],
+        queryFn: takeFirstRunAnswers,
+        enabled: asksCarried,
+        staleTime: Infinity,
+        gcTime: Infinity,
+        retry: 0,
+    });
+    const carriedName = carried.data?.firstName ?? "";
     const [name, setName] = useState<string | null>(null);
     const firstName = name ?? ((me.data as { first_name?: string | null } | undefined)?.first_name ?? "").trim();
 
@@ -140,12 +157,38 @@ export function ArrivalFlow({ start, asksWork: asksNow, asksName = false, onEnte
             .catch(() => undefined);
     }, [made, firstName, queryClient]);
 
+    /* Which AI does the work: asked in Lemma Desktop's own window on its own
+       install, in place of the server checklist that used to follow
+       sign-up. */
+    const asksAi = desktopBridgeAvailable();
     const steps: ArrivalStepId[] = start.kind === "work"
         ? [...(asksName ? (["name"] as const) : []), "apps", "reach", "ready"]
         : start.kind === "joined"
             ? stepsFor({ name: false, apps: asksWork })
-            : stepsFor({ name: true, team: company !== null });
+            : stepsFor({ name: !carriedName, team: company !== null, ai: asksAi });
     const [at, setAt] = useState<ArrivalStepId>(() => steps[0]);
+
+    /* The name the download page took, kept as the name step would keep it,
+       and that step passed. */
+    const tookName = useRef(false);
+    useEffect(() => {
+        if (tookName.current || !carriedName) return;
+        tookName.current = true;
+        setName(carriedName);
+        if (at === "name") setAt(steps[0]);
+        const zone = localTimezone();
+        void lemma().users.upsertProfile({ first_name: carriedName, ...(zone ? { timezone: zone } : {}) })
+            .then((next) => {
+                queryClient.setQueryData(["current-user"], next);
+                const id = (next as { id?: string } | null)?.id;
+                if (!id) return;
+                try {
+                    localStorage.setItem(nameAskedKey(id), "1");
+                    localStorage.setItem(settledKey(id), "1");
+                } catch { /* asked once more, in the dialog */ }
+            })
+            .catch(() => undefined);
+    }, [carriedName]);
 
     /* Once: a second press while the frame reads the organization list
        again would land twice. */
@@ -195,10 +238,10 @@ export function ArrivalFlow({ start, asksWork: asksNow, asksName = false, onEnte
     useEffect(() => { if (run.done) delight(1500); }, [run.done, delight]);
 
     const slots: StageSlot[] = at === "lemma" ? emptySlots()
-        : at === "apps" ? pickedSlots(stagePicks)
+        : at === "apps" || at === "ai" ? pickedSlots(stagePicks)
             : at === "reach" || at === "ready" ? installSlots(run.stage)
                 : [];
-    const mood: Mood = delighted ? "delighted" : at === "apps" ? "listening" : "idle";
+    const mood: Mood = delighted ? "delighted" : at === "apps" || at === "ai" ? "listening" : "idle";
     const stage: StageModel = {
         pod: born && pod ? { id: pod.id, name: pod.name, iconUrl: pod.iconUrl } : null,
         slots,
@@ -224,6 +267,17 @@ export function ArrivalFlow({ start, asksWork: asksNow, asksName = false, onEnte
                 : statusAt(at, { made: fresh });
     const frame = { steps, at, stage, status };
     const failed = make.isError ? (make.error instanceof Error ? make.error.message : "") : null;
+
+    /* A moment, on Lemma Desktop's own install, to learn what its download
+       page already asked: deciding the steps before would ask a name twice. */
+    if (asksCarried && carried.isPending) {
+        return (
+            <ArrivalShell {...frame} label="Opening">
+                <h1 className="ar__t">Opening your Lemma…</h1>
+                <p className="ar__note" role="status">This takes a moment.</p>
+            </ArrivalShell>
+        );
+    }
 
     if (at === "name") {
         return (
@@ -286,6 +340,7 @@ export function ArrivalFlow({ start, asksWork: asksNow, asksName = false, onEnte
                     lemmaIcon={pod?.iconUrl ?? null}
                     shared={shared}
                     asksWork={asksWork}
+                    initialJobs={carried.data?.jobs ?? []}
                     onStage={setStagePicks}
                     onLanded={() => delight(900)}
                     onDone={(chosen) => {
@@ -297,6 +352,14 @@ export function ArrivalFlow({ start, asksWork: asksNow, asksName = false, onEnte
                         else advance("apps");
                     }}
                 />
+            </ArrivalShell>
+        );
+    }
+
+    if (at === "ai") {
+        return (
+            <ArrivalShell {...frame} label="Your AI">
+                <AiStep name={firstName} orgId={made?.orgId ?? workOrg ?? null} podId={podId} onDone={() => advance("ai")} />
             </ArrivalShell>
         );
     }

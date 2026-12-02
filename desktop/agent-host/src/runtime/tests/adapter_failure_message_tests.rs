@@ -58,6 +58,11 @@ fn other_phrasings_of_the_same_failure_are_recognised() {
         "authentication_failed",
         "Error: not logged in",
         "request failed: 401 unauthorized, session invalid",
+        // ACP's own auth_required error, as a signed-out Cursor sends it.
+        concat!(
+            "Authentication required: {\n  \"message\": \"Authentication required. ",
+            "Please run 'agent login' first, then call authenticate() with methodId 'cursor_login'.\"\n}"
+        ),
     ] {
         assert!(
             authentication_hint("OpenCode", raw).is_some(),

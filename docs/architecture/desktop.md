@@ -782,9 +782,14 @@ service publishes — so a stored key never goes anywhere a page chose. The AI
 test follows discovery's rule: a stored key only goes to the address it was
 saved for.
 
-A new local install opens a first-run checklist of the same capabilities
-once, after sign-up; everything but the AI model can be skipped, and the
-Server setup entry in Settings carries a dot while the model is missing.
+A new local install asks no checklist. The way in asks which AI does the work
+(its `ai` step, `lemma-frontend/src/arrival/ai-step.tsx`): a coding agent the
+Agent Host found, which becomes the first Lemma's runtime; Ollama or LM Studio
+answering here; or a pasted key, whose provider is read off its prefix and
+whose models off the provider, saved as the `ai` section. Everything else is
+asked where it is used. The way in's reach step sets up Telegram in place.
+The Server setup entry in Settings carries a dot while the model is missing,
+and the "No AI model" notice stays until something can reply.
 
 Organization → Models is the organization's own list. On a local install it
 also suggests Ollama and LM Studio when they answer
@@ -1111,13 +1116,43 @@ controls.
 
 Desktop injects a local context before application scripts. Local mode:
 
-- keeps signup in the main webview;
+- signs this Mac's owner in with no email and no password (below), and keeps
+  email signup in the main webview for anyone else;
 - disables email verification;
 - uses relaxed auth rate limits only for loopback local configuration;
 - uses cookie-compatible same-host local origins;
 - enables developer tools through an explicit UI/debug toggle.
 
 Hosted mode retains browser handoff and production auth policy.
+
+**The owner's sign-in.** The app's own window opens as the Mac's owner with
+nothing to fill in. It reuses the hosted handoff's request and verifier
+exchange, with locald completing the request instead of a browser:
+
+1. The page opens `POST /auth/desktop/requests` with a PKCE challenge and
+   keeps the verifier.
+2. It calls `owner_sign_in(requestId)`. The shell refuses every caller but this
+   installation's workspace on its loopback origin
+   (`require_local_settings_caller`) and sends locald `owner.sign-in`.
+3. locald posts the request id to the backend's `POST /auth/desktop/owner` on
+   loopback, with the owner key in `X-Lemma-Owner-Key`. The key is minted once
+   into the credential store (`secret.owner_key`) and handed to the backend as
+   `LEMMA_LOCAL_OWNER_KEY`; the sharing gateway strips that header from
+   anything arriving through a shared link. Without the key the route is a
+   404.
+4. The backend completes the request for the owner: the installation's oldest
+   active account, or, on a new install, one it makes through the ordinary
+   signup recipe and gate with a stand-in address on `this-mac.example.com`
+   (which mail is never sent to) and a password nobody keeps.
+5. The page redeems the request with its verifier (`POST
+   /auth/desktop/session`), which sets its session cookies.
+
+An install made before this keeps the account its owner created with a
+password; the app now opens it without one. Signing out is remembered in the
+page, so the next screen offers "Open Lemma" rather than signing straight back
+in, with email sign-in beside it. The backend half is
+`lemma-backend/app/modules/identity/services/mac_owner.py`; locald's is
+`desktop/locald/src/daemon/owner_ops.rs`.
 
 Operator configuration is schema validated. Operator secrets and the backend
 encryption keyset live in `locald/credentials.enc`, encrypted with AES-256-GCM

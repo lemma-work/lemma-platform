@@ -125,7 +125,10 @@ pub fn purge_secrets(install_id: &str) -> Vec<String> {
 
 pub(crate) fn purge_vault_secrets(vault: &dyn SecretVault, install_id: &str) -> Vec<String> {
     let mut failures = Vec::new();
-    for name in SECRET_NAMES.into_iter().chain(["secret.encryption_keyset"]) {
+    for name in SECRET_NAMES
+        .into_iter()
+        .chain(["secret.encryption_keyset", OWNER_KEY_NAME])
+    {
         if let Err(error) = vault.delete(install_id, name) {
             failures.push(format!("{name}: {error}"));
             // A denied or stalled store must not produce another consent prompt
@@ -255,6 +258,34 @@ impl OperatorConfigStore {
         );
         self.vault.set(install_id, NAME, &keyset)?;
         Ok(keyset)
+    }
+
+    /// The key that vouches for this Mac's owner, minted on first use.
+    ///
+    /// locald alone presents it, to sign the owner in with no email or
+    /// password (`crate::daemon::owner_ops`); the backend is handed the same
+    /// value to check it against (`LEMMA_LOCAL_OWNER_KEY`). Stored, not
+    /// derived, so a backend restart and the next request agree on it.
+    pub(crate) fn owner_key(&self, install_id: &str) -> io::Result<String> {
+        if let Some(existing) = self.vault.get(install_id, OWNER_KEY_NAME)? {
+            if !existing.trim().is_empty() {
+                return Ok(existing);
+            }
+        }
+        let key = fernet_key()?;
+        self.vault.set(install_id, OWNER_KEY_NAME, &key)?;
+        Ok(key)
+    }
+
+    /// `owner_key` for this installation.
+    pub(crate) fn installation_owner_key(&self) -> io::Result<String> {
+        let install_id = self
+            .config
+            .lock()
+            .expect("operator config poisoned")
+            .install_id
+            .clone();
+        self.owner_key(&install_id)
     }
 
     pub(crate) fn secret_presence(

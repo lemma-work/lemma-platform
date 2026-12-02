@@ -102,6 +102,9 @@ pub(crate) fn run() {
             workspace_settings::set_start_at_login,
             workspace_settings::set_host_execution,
             workspace_settings::test_server_setup,
+            workspace_settings::owner_sign_in,
+            first_run::remember_first_run,
+            first_run::first_run_answers,
             disk_space::delete_update_backup,
             disk_space::free_up_disk_space
         ])

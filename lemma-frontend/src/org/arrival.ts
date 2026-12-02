@@ -41,6 +41,9 @@ export const OPEN_TO_ANYONE: ReadonlySet<string> = new Set([
     "zoho.com", "yandex.com", "yandex.ru", "fastmail.com", "hey.com",
     "qq.com", "163.com", "126.com", "sina.com", "naver.com", "daum.net",
     "rediffmail.com", "duck.com", "hushmail.com", "inbox.com",
+    /* The stand-in a Mac's owner has until they give a real address
+       (`lemma-backend/app/core/email/undeliverable.py`): it names a person. */
+    "this-mac.example.com",
 ]);
 
 /** The domain half of an address, lowercased. Empty for anything that is not

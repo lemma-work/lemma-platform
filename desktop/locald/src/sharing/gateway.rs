@@ -322,12 +322,20 @@ pub(crate) fn proxy_target(
     }
 }
 
+/// The header the Mac owner's sign-in is vouched for with
+/// (`crate::daemon::owner_ops`). Only locald, on this Mac, may send it.
+pub(crate) const OWNER_KEY_HEADER: &str = "x-lemma-owner-key";
+
+/// Remove what a shared client must not decide for itself: who it is
+/// forwarded for, and the owner key. The key is a secret nobody outside this
+/// Mac holds, but a request that arrives through a shared link carrying one is
+/// never the owner's, so it does not reach the backend at all.
 pub(crate) fn strip_forwarding_headers(headers: &mut hyper::HeaderMap) {
     let names: Vec<HeaderName> = headers
         .keys()
         .filter(|name| {
             let name = name.as_str();
-            name == "forwarded" || name.starts_with("x-forwarded-")
+            name == "forwarded" || name.starts_with("x-forwarded-") || name == OWNER_KEY_HEADER
         })
         .cloned()
         .collect();

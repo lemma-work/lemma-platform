@@ -55,10 +55,12 @@ export async function launchSplash(browser, t, {
   logs = null,
   recoveryOptions = null,
   requests = null,
+  // Most tests want a still page; the orb's own test needs motion allowed.
+  reducedMotion = 'reduce',
 } = {}) {
   const context = await browser.newContext({
     viewport,
-    reducedMotion: 'reduce',
+    reducedMotion,
     colorScheme,
     userAgent: windows ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
       : 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',

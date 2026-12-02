@@ -429,7 +429,7 @@ help:
 	@echo ""
 	@echo "  Desktop (one cargo workspace: app, locald, Agent Host, runtime helpers)"
 	@echo "    make desktop-check      every desktop gate that runs locally — before pushing"
-	@echo "    make desktop-dev        run Desktop from this checkout (macOS; CONTROL=1 opens Local settings)"
+	@echo "    make desktop-dev        run Desktop from this checkout (macOS; CONTROL=1 opens Local settings, CHOOSER=1 starts at the first-run chooser, FRESH=1 from an empty dev root)"
 	@echo "    make desktop-test       Rust tests across the whole desktop workspace"
 	@echo "    make desktop-test-app   desktop crate tests only (fast loop)"
 	@echo "    make desktop-lint       clippy across the workspace, warnings are errors"
@@ -1070,7 +1070,7 @@ desktop-dev:
 	@test -d $(FRONTEND_DIR)/node_modules && test -d $(TS_DIR)/node_modules || ( \
 		echo "  ✗ run 'npm ci' in $(TS_DIR) and $(FRONTEND_DIR) first"; exit 1)
 	@test -f $(TS_DIR)/dist/index.js || (cd $(TS_DIR) && npm run build --silent)
-	@$(DESKTOP_DIR)/scripts/dev-local.sh --source $(if $(filter 1,$(CONTROL)),--control,)
+	@$(DESKTOP_DIR)/scripts/dev-local.sh --source $(if $(filter 1,$(CONTROL)),--control,) $(if $(filter 1,$(CHOOSER)),--chooser,) $(if $(filter 1,$(FRESH)),--fresh,)
 
 # Four binaries from one cargo invocation. Asking for them separately would
 # resolve features over three different package sets and rebuild reqwest, tokio

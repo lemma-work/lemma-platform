@@ -19,6 +19,13 @@ test("an invitation accepted from Home skips the name, and the apps when nothing
     assert.deepEqual(stepsFor({ name: false, apps: false }), ["lemma"]);
 });
 
+test("Lemma Desktop's own install asks which AI does the work, before the apps start going in", () => {
+    assert.deepEqual(stepsFor({ ai: true }), ["name", "lemma", "apps", "ai", "reach", "ready"]);
+    assert.equal(nextStep(stepsFor({ ai: true }), "apps"), "ai");
+    // Nothing asked of somebody who came into another's Lemma.
+    assert.deepEqual(stepsFor({ name: false, apps: false, ai: true }), ["lemma"]);
+});
+
 test("the step after the last is none", () => {
     const steps = stepsFor();
     assert.equal(nextStep(steps, "name"), "lemma");

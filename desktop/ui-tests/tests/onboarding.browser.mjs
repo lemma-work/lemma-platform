@@ -80,7 +80,7 @@ test('stopping ignores stale readiness instead of opening the workspace it is sh
 test('choosing local keeps focus on screen and announces a failure', async t => {
   const page = await onboarding(t, { initialState: { mode: 'undecided' } });
 
-  await page.getByRole('button', { name: /Use Local Lemma/ }).click();
+  await page.getByRole('button', { name: /Set up on this Mac/ }).click();
   // Clicking hid the button that had focus. Without a move, focus falls to
   // <body>: nothing is announced and Tab restarts from the top of the page.
   assert.equal(
@@ -145,7 +145,7 @@ test('deployment choices disclose storage and execution before cloud sign-in', a
   assert.match(await chooser.innerText(), /stored application data.*this Mac/);
   assert.match(await chooser.innerText(), /providers.*connectors.*internet/);
   assert.deepEqual(await deploymentCalls(page), []);
-  await page.getByRole('button', { name: 'Use Lemma Cloud', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign up for Lemma Cloud', exact: true }).click();
   assert.deepEqual(await deploymentCalls(page), [{ command: 'set_connection_mode', args: { mode: 'hosted' } }]);
 });
 
@@ -180,8 +180,8 @@ for (const colorScheme of ['light', 'dark']) {
   for (const viewport of [{ width: 980, height: 680 }, { width: 1280, height: 860 }]) {
     test(`welcome fits ${viewport.width}×${viewport.height} in ${colorScheme} mode without scrolling`, async t => {
       const page = await onboarding(t, { viewport, colorScheme });
-      await page.getByRole('heading', { name: 'Better work, together.' }).waitFor();
-      for (const name of ['Use Lemma Cloud', 'Use Local Lemma']) {
+      await page.getByRole('heading', { name: 'Where should Lemma run?' }).waitFor();
+      for (const name of ['Sign up for Lemma Cloud', 'Set up on this Mac']) {
         const button = page.getByRole('button', { name, exact: true });
         const bounds = await button.boundingBox();
         assert.ok(bounds && bounds.x >= 0 && bounds.y >= 0);
@@ -200,13 +200,15 @@ for (const colorScheme of ['light', 'dark']) {
   }
 }
 
-test('Cloud is the initial keyboard action and explains always-on work accurately', async t => {
+test('Cloud is the recommended, initial keyboard action, and both choices say what they cost', async t => {
   const page = await onboarding(t);
-  assert.equal(await page.getByRole('button', { name: 'Use Lemma Cloud', exact: true }).evaluate(el => el === document.activeElement), true);
+  assert.equal(await page.getByRole('button', { name: 'Sign up for Lemma Cloud', exact: true }).evaluate(el => el === document.activeElement), true);
   const copy = await page.locator('#choose').innerText();
-  assert.match(copy, /Cloud agents and schedules run even when your computer is off/);
+  assert.match(copy, /Lemma Cloud\s*Recommended/);
+  assert.match(copy, /Free · no account/);
+  assert.match(copy, /Agents and schedules pause while it sleeps/);
+  assert.match(copy, /Agents and schedules run even while this Mac is off/);
   assert.match(copy, /Local agents need this computer running/);
-  assert.match(copy, /Set up your own integrations and sharing/);
   assert.deepEqual(await deploymentCalls(page), []);
   await page.keyboard.press('Enter');
   assert.deepEqual(await deploymentCalls(page), [{ command: 'set_connection_mode', args: { mode: 'hosted' } }]);
@@ -214,7 +216,7 @@ test('Cloud is the initial keyboard action and explains always-on work accuratel
 
 test('local review and Back do not install; explicit confirmation installs once', async t => {
   const page = await onboarding(t);
-  await page.getByRole('button', { name: 'Use Local Lemma', exact: true }).click();
+  await page.getByRole('button', { name: 'Set up on this Mac', exact: true }).click();
   const review = page.locator('#local-confirm');
   assert.match(await review.innerText(), /service images/);
   assert.match(await review.innerText(), /Download and storage needs depend on the release and cached files/);
@@ -224,7 +226,7 @@ test('local review and Back do not install; explicit confirmation installs once'
   assert.deepEqual(await deploymentCalls(page), []);
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   assert.deepEqual(await deploymentCalls(page), []);
-  await page.getByRole('button', { name: 'Use Local Lemma', exact: true }).click();
+  await page.getByRole('button', { name: 'Set up on this Mac', exact: true }).click();
   await page.getByRole('button', { name: 'Install local services', exact: true }).click();
   assert.deepEqual(await deploymentCalls(page), [{ command: 'set_connection_mode', args: { mode: 'local' } }]);
 });
@@ -234,29 +236,76 @@ test('local review and Back do not install; explicit confirmation installs once'
 test('a Cloud handoff that fails says so as an alert beside the button', async t => {
   const page = await onboarding(t);
   await page.evaluate(() => { window.__fixture.rejectInstall = true; });
-  await page.getByRole('button', { name: 'Use Lemma Cloud', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign up for Lemma Cloud', exact: true }).click();
   const alert = page.locator('#cloud-setup-error');
   await alert.waitFor({ state: 'visible' });
   assert.equal(await alert.getAttribute('role'), 'alert');
   assert.match(await alert.textContent(), /^Couldn't open Lemma Cloud\. Check your connection and try again\./);
   await page.evaluate(() => { window.__fixture.rejectInstall = false; });
-  await page.getByRole('button', { name: 'Use Lemma Cloud', exact: true }).click();
+  await page.getByRole('button', { name: 'Sign up for Lemma Cloud', exact: true }).click();
   await alert.waitFor({ state: 'hidden' });
 });
 
-test('the local review says a model is needed before teammates can work', async t => {
+test('the local review says there is no account, and that the AI is chosen during setup', async t => {
   const page = await onboarding(t);
-  await page.getByRole('button', { name: 'Use Local Lemma', exact: true }).click();
-  assert.match(
-    await page.locator('#local-confirm').innerText(),
-    /AI provider key or a local model \(Ollama or LM Studio\) to use teammates; set it up after you sign in\./,
-  );
+  await page.getByRole('button', { name: 'Set up on this Mac', exact: true }).click();
+  const review = await page.locator('#local-confirm').innerText();
+  assert.match(review, /There's no account to make\./);
+  assert.match(review, /You'll choose which AI does the work as you set up: Claude Code, Codex, a model server like Ollama, or your own key\./);
+});
+
+test('while it downloads, the name and what you do are asked and kept', async t => {
+  const page = await onboarding(t);
+  await page.getByRole('button', { name: 'Set up on this Mac', exact: true }).click();
+  await page.getByRole('button', { name: 'Install local services', exact: true }).click();
+  const name = page.getByRole('textbox', { name: 'What should I call you?' });
+  await name.waitFor();
+  await name.fill('Deepak');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await page.getByRole('button', { name: 'Sales', exact: true }).click();
+  await page.getByRole('button', { name: 'Founder', exact: true }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.getByText('Thanks, Deepak. Your Lemma will be ready when this finishes.').waitFor();
+  const kept = await page.evaluate(() => window.__fixture.calls.filter(call => call.command === 'remember_first_run').map(call => call.args.answers));
+  // Each answer is kept as it is given, so the download finishing loses none.
+  assert.deepEqual(kept, [
+    { first_name: 'Deepak', jobs: [] },
+    { first_name: 'Deepak', jobs: ['SALES', 'FOUNDER'] },
+  ]);
+  assert.deepEqual(await deploymentCalls(page), [{ command: 'set_connection_mode', args: { mode: 'local' } }]);
+});
+
+test('the questions come back where they stopped after the window is rebuilt for local mode', async t => {
+  // Choosing local rebuilds the app's window, so the page loads again into a
+  // local start a moment after "Install local services".
+  const starting = { mode: 'local', phaseKey: 'download', status: 'downloading', progress: 20, running: true, ready: false, error: false, setup: true };
+  const page = await onboarding(t, { initialState: starting });
+  // An ordinary start -- an install that was set up long ago -- asks nothing.
+  assert.equal(await page.locator('#while-you-wait').isVisible(), false);
+  await page.evaluate(() => localStorage.setItem('lemma.first-run.asking', JSON.stringify({ stage: 'work', first_name: 'Deepak' })));
+  await page.reload();
+  await page.getByText("What do you do? I'll pick the apps that fit.").waitFor();
+  assert.equal(await page.getByRole('textbox', { name: 'What should I call you?' }).isVisible(), false);
+  await page.getByRole('button', { name: 'Engineering', exact: true }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.getByText('Thanks, Deepak. Your Lemma will be ready when this finishes.').waitFor();
+});
+
+test('skipping the questions keeps nothing and still says it is coming', async t => {
+  const page = await onboarding(t);
+  await page.getByRole('button', { name: 'Set up on this Mac', exact: true }).click();
+  await page.getByRole('button', { name: 'Install local services', exact: true }).click();
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await page.getByRole('button', { name: 'Skip', exact: true }).click();
+  await page.getByText('Your Lemma will be ready when this finishes.').waitFor();
+  const kept = await page.evaluate(() => window.__fixture.calls.filter(call => call.command === 'remember_first_run'));
+  assert.deepEqual(kept, []);
 });
 
 test('a failed local setup keeps an actionable error and permits a deliberate retry', async t => {
   const page = await onboarding(t);
   await page.evaluate(() => { window.__fixture.rejectInstall = true; });
-  await page.getByRole('button', { name: 'Use Local Lemma', exact: true }).click();
+  await page.getByRole('button', { name: 'Set up on this Mac', exact: true }).click();
   await page.getByRole('button', { name: 'Install local services', exact: true }).click();
   await page.getByText('Not enough disk space for the local runtime.', { exact: false }).waitFor();
   await page.evaluate(() => { window.__fixture.rejectInstall = false; });
@@ -269,7 +318,7 @@ test('small Windows setup keeps both choices and installation controls reachable
   const chooser = page.locator('#choose');
   assert.match(await chooser.innerText(), /this PC/);
   assert.doesNotMatch(await chooser.innerText(), /this Mac/);
-  await page.getByRole('button', { name: 'Use Local Lemma', exact: true }).click();
+  await page.getByRole('button', { name: 'Set up on this PC', exact: true }).click();
   assert.equal(await page.locator('#local-network-permission').isVisible(), false);
   await page.getByRole('button', { name: 'Install local services', exact: true }).scrollIntoViewIfNeeded();
   const bounds = await page.getByRole('button', { name: 'Install local services', exact: true }).boundingBox();
@@ -282,7 +331,7 @@ test('small Windows setup keeps both choices and installation controls reachable
 
 test('a connection failure keeps recovery readable and retries without offering data erasure', async t => {
   const page = await onboarding(t, { viewport: { width: 640, height: 520 } });
-  await page.getByRole('button', { name: 'Use Local Lemma', exact: true }).click();
+  await page.getByRole('button', { name: 'Set up on this Mac', exact: true }).click();
   await page.getByRole('button', { name: 'Install local services', exact: true }).click();
   await page.evaluate(() => window.__fixture.renderState({
     mode: 'local', phaseKey: 'error', error: true, running: false, ready: false,
@@ -305,6 +354,20 @@ test('a connection failure keeps recovery readable and retries without offering 
 /// check that decides whether an orb is drawn at all comes after it, which
 /// means someone who had told their computer they do not want motion paid the
 /// entire cost for nothing.
+test('the bars are Lemma here, so the orb is never drawn even with motion allowed', async t => {
+  const requests = [];
+  const page = await onboarding(t, {
+    requests,
+    reducedMotion: 'no-preference',
+    initialState: { mode: 'local', phaseKey: 'boot', running: true },
+  });
+  await page.locator('#line').waitFor();
+  assert.equal(await page.locator('.run-side .way__bars').isVisible(), true);
+  assert.equal(await page.locator('#orb').isVisible(), false);
+  assert.deepEqual(requests.filter(url => url.includes('three.module')), []);
+  assert.equal(await page.locator('#orb canvas').count(), 0);
+});
+
 test('reduced motion never fetches the animation library', async t => {
   const requests = [];
   const page = await onboarding(t, {
