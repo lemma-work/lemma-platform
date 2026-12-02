@@ -24227,8 +24227,26 @@ var LemmaClient = (() => {
     });
     try {
       return await Promise.race([import_session3.default.attemptRefreshingSession(), deadline]);
+    } catch (error) {
+      if (!refusedRefresh(error)) throw error;
+      forgetSessionMarkers();
+      return false;
     } finally {
       clearTimeout(timer);
+    }
+  }
+  function refusedRefresh(error) {
+    return typeof Response !== "undefined" && error instanceof Response && error.status === 401;
+  }
+  var SESSION_MARKERS = ["sFrontToken", "st-last-access-token-update", "sAntiCsrf"];
+  function forgetSessionMarkers() {
+    const labels = window.location.hostname.split(".");
+    const domains = labels.slice(1, -1).map((_, index) => labels.slice(index + 1).join("."));
+    const secure = window.location.protocol === "https:" ? "; secure" : "";
+    for (const name of SESSION_MARKERS) {
+      const expired = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/${secure}`;
+      document.cookie = expired;
+      for (const domain of domains) document.cookie = `${expired}; domain=${domain}`;
     }
   }
   async function requestTicket(options) {

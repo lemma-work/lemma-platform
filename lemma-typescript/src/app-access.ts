@@ -56,8 +56,43 @@ async function refreshMainSession(): Promise<boolean> {
   });
   try {
     return await Promise.race([Session.attemptRefreshingSession(), deadline]);
+  } catch (error) {
+    // The server answered: this session is over. SuperTokens says so itself
+    // only when it can then see no session on this page -- a front token it
+    // cannot clear (one set for a parent domain, from an older login) makes it
+    // throw the refusal instead, and the page offered "try again" to someone
+    // whose only way in was to sign in again.
+    if (!refusedRefresh(error)) throw error;
+    forgetSessionMarkers();
+    return false;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/** The session service's own "no": the refresh endpoint's 401, as SuperTokens throws it. */
+function refusedRefresh(error: unknown): boolean {
+  return typeof Response !== "undefined" && error instanceof Response && error.status === 401;
+}
+
+/** SuperTokens' markers of a session on this page. */
+const SESSION_MARKERS = ["sFrontToken", "st-last-access-token-update", "sAntiCsrf"];
+
+/**
+ * Expire the session markers wherever this page can see them: on this host,
+ * and on each parent domain, where a page cannot tell one is set until it is
+ * gone. Run only once the server has refused the session, so nothing still
+ * good goes with them.
+ */
+function forgetSessionMarkers(): void {
+  const labels = window.location.hostname.split(".");
+  // Never the bare suffix (`work`): no browser keeps a cookie there.
+  const domains = labels.slice(1, -1).map((_, index) => labels.slice(index + 1).join("."));
+  const secure = window.location.protocol === "https:" ? "; secure" : "";
+  for (const name of SESSION_MARKERS) {
+    const expired = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/${secure}`;
+    document.cookie = expired;
+    for (const domain of domains) document.cookie = `${expired}; domain=${domain}`;
   }
 }
 
