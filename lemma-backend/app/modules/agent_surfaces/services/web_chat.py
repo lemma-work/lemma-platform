@@ -454,6 +454,7 @@ class WebChat:
         answers: dict[str, object],
         attachments: dict[str, Attachment] | None = None,
         address: str | None = None,
+        kept_secret: str | None = None,
     ) -> StartedSession | None:
         """Add the row :meth:`admit_row` let through, with any files attached."""
         opened, _ = await self.visitor_table(widget, table=table)
@@ -467,6 +468,7 @@ class WebChat:
             answers=answers,
             attachments=attachments,
             address=address,
+            kept_secret=kept_secret,
             resolve_writer=self._writer,
         )
 

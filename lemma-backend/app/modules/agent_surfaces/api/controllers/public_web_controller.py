@@ -430,7 +430,7 @@ async def web_read_rows(
     operation_id="public.web.row.add",
     status_code=201,
     response_model=RowResponse,
-    response_model_exclude_none=True,
+    response_model_exclude_unset=True,
 )
 async def web_add_row(
     body: RowRequest,
@@ -451,6 +451,7 @@ async def web_add_row(
         table=body.table,
         answers=body.values,
         address=address,
+        kept_secret=_kept_secret(request, widget) if visitor is None else None,
     )
     return await _row_response(request, response, widget, chat, started)
 
@@ -460,7 +461,7 @@ async def web_add_row(
     operation_id="public.web.row.add_with_files",
     status_code=201,
     response_model=RowResponse,
-    response_model_exclude_none=True,
+    response_model_exclude_unset=True,
     # The widget script's own wire, like the page and the script itself: a page
     # attaches a file through ``Lemma.addRow``, never by calling this.
     include_in_schema=False,
@@ -534,8 +535,15 @@ async def web_add_row_with_files(
             answers=_typed_answers(form.text("values")),
             attachments=attachments,
             address=address,
+            kept_secret=_kept_secret(request, widget) if visitor is None else None,
         )
     return await _row_response(request, response, widget, chat, started)
+
+
+def _kept_secret(request: Request, widget: PublicWidgetDep) -> str | None:
+    if not kept_chats.keeps_chats(request):
+        return None
+    return kept_chats.kept_secret(request, widget)
 
 
 async def _row_response(

@@ -566,6 +566,8 @@ async def test_anonymous_row_submission_without_session_creates_contact_and_sess
     assert data["secret"] is not None
     assert data["session"] is not None
     assert data["session"]["is_contact"] is False
+    assert "display_name" in data["session"]
+    assert data["session"]["display_name"] is None
     access_token = data["session"]["access_token"]
 
     contacts = (await authenticated_client.get(f"/pods/{pod_id}/contacts")).json()[
@@ -692,6 +694,8 @@ async def test_anonymous_row_submission_with_files_creates_contact_and_session(
     assert data["ok"] is True
     assert data["secret"] is not None
     assert data["session"] is not None
+    assert "display_name" in data["session"]
+    assert data["session"]["display_name"] is None
 
     contacts = (await authenticated_client.get(f"/pods/{pod_id}/contacts")).json()[
         "items"
@@ -755,6 +759,8 @@ async def test_anonymous_row_submission_with_bot_protection_requires_altcha(
     assert data["ok"] is True
     assert data["secret"] is not None
     assert data["session"] is not None
+    assert "display_name" in data["session"]
+    assert data["session"]["display_name"] is None
     contacts = (await authenticated_client.get(f"/pods/{pod_id}/contacts")).json()[
         "items"
     ]
@@ -783,3 +789,136 @@ async def test_anonymous_row_submission_validation_failure_creates_no_contact(
         "items"
     ]
     assert len(contacts) == 0
+
+
+async def test_anonymous_row_submission_with_kept_chat_cookie_preserves_session_and_cookie(
+    authenticated_client: AsyncClient, test_pod, monkeypatch
+):
+    from app.core.public_web import public_web_settings
+    from app.modules.agent_surfaces.tests.e2e.test_web_widgets_e2e import _session_id
+
+    pod_id = test_pod["id"]
+    table = await _signups(
+        authenticated_client,
+        pod_id,
+        "kept_cookie_signups",
+        contact_owned=True,
+        contact_columns=["full_name", "track"],
+    )
+    await _open(authenticated_client, pod_id, table, audience="anyone")
+
+    widget = await _widget(authenticated_client, pod_id, name="Hosted Cookie Form")
+    key = widget["public_key"]
+    monkeypatch.setattr(
+        public_web_settings, "public_pages_url", "https://pages.example"
+    )
+    on_pages = {
+        "Host": "pages.example",
+        "Origin": "https://pages.example",
+        "Authorization": "",
+    }
+    cookie = f"lemma_chat_{UUID(widget['id']).hex}"
+
+    started = await authenticated_client.post(
+        f"/public/web/{key}/session", json={}, headers=on_pages
+    )
+    assert started.status_code == 200, started.text
+    sealed = (
+        started.cookies.get(cookie)
+        or (started.headers["set-cookie"].split(";")[0].split("=", 1)[1])
+    )
+
+    added = await authenticated_client.post(
+        f"/public/web/{key}/rows",
+        json={
+            "table": table,
+            "values": {"full_name": "Cookie Visitor", "track": "Code"},
+        },
+        headers={**on_pages, "Cookie": f"{cookie}={sealed}"},
+    )
+    assert added.status_code == 201, added.text
+    assert "set-cookie" not in added.headers
+    assert added.json()["secret"] is None
+    assert _session_id(added.json()["session"]) == _session_id(started.json())
+
+    resumed = await authenticated_client.post(
+        f"/public/web/{key}/session",
+        json={},
+        headers={**on_pages, "Cookie": f"{cookie}={sealed}"},
+    )
+    assert resumed.status_code == 200, resumed.text
+    assert _session_id(resumed.json()) == _session_id(started.json())
+
+    contacts = (await authenticated_client.get(f"/pods/{pod_id}/contacts")).json()[
+        "items"
+    ]
+    assert len(contacts) == 1
+    rows = await _rows(authenticated_client, pod_id, table)
+    assert [r["contact_id"] for r in rows] == [contacts[0]["id"]]
+
+
+async def test_anonymous_row_submission_closed_between_admit_and_save_creates_no_contact(
+    authenticated_client: AsyncClient, test_pod, db_session: AsyncSession
+):
+    from sqlalchemy import select
+    from app.modules.agent_surfaces.domain.web_widgets import WebChatRefused
+    from app.modules.agent_surfaces.services.outsider_limits import WebWidgetLimiter
+    from app.modules.agent_surfaces.services.web_chat import WebChat
+    from app.modules.contacts.infrastructure.visitor_sessions import VisitorSessionModel
+
+    pod_id = test_pod["id"]
+    table = await _signups(authenticated_client, pod_id, "closed_race_table")
+    await _open(authenticated_client, pod_id, table, audience="anyone")
+    widget_dict = await _widget(authenticated_client, pod_id, name="Race Door")
+    key = widget_dict["public_key"]
+
+    uow_factory = SessionUnitOfWorkFactory(
+        async_sessionmaker(db_session.bind, expire_on_commit=False)
+    )
+    limiter = WebWidgetLimiter()
+    limiter.allow_session = lambda **_kwargs: _async_true()  # type: ignore[method-assign]
+    chat = WebChat(uow_factory, limiter=limiter)
+    widget = await chat.widget_for_key(key)
+    opened, _ = await chat.visitor_table(widget, table=table)
+
+    closed = await authenticated_client.delete(
+        f"/pods/{pod_id}/datastore/tables/{table}/public-rows"
+    )
+    assert closed.status_code == 204, closed.text
+
+    # Simulate save_visitor_row running right after admit_row saw the table open.
+    chat.visitor_table = lambda *_args, **_kwargs: _async_pair(opened)  # type: ignore[method-assign]
+    with pytest.raises(WebChatRefused) as exc:
+        await chat.save_visitor_row(
+            widget,
+            None,
+            table=table,
+            answers={"full_name": "Ghost"},
+            address="1.2.3.4",
+        )
+    assert exc.value.code == "table_closed"
+
+    contacts = (await authenticated_client.get(f"/pods/{pod_id}/contacts")).json()[
+        "items"
+    ]
+    assert contacts == []
+    sessions = (
+        (
+            await db_session.execute(
+                select(VisitorSessionModel).where(
+                    VisitorSessionModel.widget_id == UUID(widget_dict["id"])
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert sessions == []
+
+
+async def _async_true() -> bool:
+    return True
+
+
+async def _async_pair(opened):
+    return opened, False

@@ -7,10 +7,12 @@ persistence stay modular and concise.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from datetime import datetime, timezone
 from uuid import UUID
 
 from app.core.authorization.anonymous import build_anonymous_context
 from app.core.authorization.current import reset_current_context, set_current_context
+from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.modules.agent_surfaces.domain.web_widgets import (
     WebWidget,
@@ -23,6 +25,14 @@ from app.modules.agent_surfaces.services.visitor_proofs import ROW_PROOF, prove_
 from app.modules.agent_surfaces.services.web_visitors import (
     StartedSession,
     WebVisitors,
+    address_hash,
+)
+from app.modules.contacts.contracts import open_anonymous_contact
+from app.modules.contacts.contracts.visitor_sessions import (
+    VisitorSession,
+    VisitorStrength,
+    open_visitor_session,
+    visitor_session_by_secret,
 )
 from app.modules.datastore.contracts.public_rows import (
     Attachment,
@@ -82,6 +92,92 @@ async def admit_table_row(
     return opened
 
 
+async def _find_live_kept_session(
+    uow_factory: UnitOfWorkFactory,
+    widget: WebWidget,
+    kept_secret: str,
+) -> VisitorSession | None:
+    now = datetime.now(timezone.utc)
+    async with uow_factory() as uow:
+        existing = await visitor_session_by_secret(
+            uow, widget_id=widget.id, secret=kept_secret
+        )
+    if (
+        existing is None
+        or not existing.is_live(now)
+        or not existing.refreshes_from_secret
+    ):
+        return None
+    return existing
+
+
+async def _prepare_row_session(
+    uow: SqlAlchemyUnitOfWork,
+    visitors: WebVisitors,
+    widget: WebWidget,
+    *,
+    address: str,
+    existing: VisitorSession | None,
+) -> tuple[StartedSession, UUID]:
+    if existing is not None:
+        contact_id = existing.contact_id
+        if contact_id is None:
+            contact = await open_anonymous_contact(
+                uow, pod_id=widget.pod_id, session_id=existing.id
+            )
+            contact_id = contact.id
+            existing = existing.model_copy(update={"contact_id": contact_id})
+        started = await visitors.issue_row_access(uow, widget, existing, secret=None)
+        return started, contact_id
+    session, secret = await open_visitor_session(
+        uow,
+        pod_id=widget.pod_id,
+        widget_id=widget.id,
+        contact_id=None,
+        strength=VisitorStrength.ANONYMOUS,
+        ip_hash=address_hash(address),
+    )
+    contact = await open_anonymous_contact(
+        uow, pod_id=widget.pod_id, session_id=session.id
+    )
+    session_with_contact = session.model_copy(update={"contact_id": contact.id})
+    started = await visitors.issue_row_access(
+        uow, widget, session_with_contact, secret=secret
+    )
+    return started, contact.id
+
+
+async def _persist_visitor_row(
+    uow_factory: UnitOfWorkFactory,
+    *,
+    pod_id: UUID,
+    table: str,
+    answers: dict[str, object],
+    contact_id: UUID,
+    vouched: bool,
+    attachments: dict[str, Attachment] | None,
+    uow: SqlAlchemyUnitOfWork | None = None,
+) -> None:
+    try:
+        await add_visitor_row(
+            uow_factory,
+            pod_id=pod_id,
+            table_name=table,
+            answers=answers,
+            contact_id=contact_id,
+            vouched=vouched,
+            actor=f"contact:{contact_id}",
+            attachments=attachments,
+            uow=uow,
+        )
+    except PublicRowRefused as exc:
+        raise refused(exc.message, 422, "bad_answer") from exc
+    except PublicRowsClosed as exc:
+        raise refused(
+            "This isn't taking answers right now", 403, "table_closed"
+        ) from exc
+
+
 async def save_table_row(
     uow_factory: UnitOfWorkFactory,
     visitors: WebVisitors,
@@ -93,6 +189,7 @@ async def save_table_row(
     answers: dict[str, object],
     attachments: dict[str, Attachment] | None = None,
     address: str | None = None,
+    kept_secret: str | None = None,
     resolve_writer: Callable[[Visitor], Awaitable[UUID]],
 ) -> StartedSession | None:
     """Validate answers, provision an anonymous contact if needed, and save."""
@@ -101,32 +198,46 @@ async def save_table_row(
         public_values(opened.columns, answers, attached=set(attachments or {}))
     except PublicRowRefused as exc:
         raise refused(exc.message, 422, "bad_answer") from exc
-    started_session: StartedSession | None = None
     if visitor is not None:
         contact_id: UUID = await resolve_writer(visitor)
-    else:
-        if address is None:
-            raise refused("Could not identify client address", 400, "bad_address")
-        started_session, contact_id = await visitors.open_anonymous_row_session(
-            widget, address=address
-        )
-    try:
-        await add_visitor_row(
+        await _persist_visitor_row(
             uow_factory,
             pod_id=widget.pod_id,
-            table_name=table,
+            table=table,
             answers=answers,
             contact_id=contact_id,
             vouched=vouched,
-            actor=f"contact:{contact_id}",
             attachments=attachments,
         )
-    except PublicRowRefused as exc:
-        raise refused(exc.message, 422, "bad_answer") from exc
-    except PublicRowsClosed as exc:
-        raise refused(
-            "This isn't taking answers right now", 403, "table_closed"
-        ) from exc
+        return None
+    if address is None:
+        raise refused("Could not identify client address", 400, "bad_address")
+    existing = (
+        await _find_live_kept_session(uow_factory, widget, kept_secret)
+        if kept_secret
+        else None
+    )
+    if existing is None and not await visitors.limiter.allow_session(
+        widget_id=widget.id, address=address
+    ):
+        raise refused("Too many chats. Try again later.", 429, "rate_limited")
+    # Provision session/contact and write the row inside one unit of work so a
+    # closed-table or database refusal rolls back the anonymous contact cleanly.
+    async with uow_factory() as uow:
+        started_session, contact_id = await _prepare_row_session(
+            uow, visitors, widget, address=address, existing=existing
+        )
+        await _persist_visitor_row(
+            uow_factory,
+            pod_id=widget.pod_id,
+            table=table,
+            answers=answers,
+            contact_id=contact_id,
+            vouched=vouched,
+            attachments=attachments,
+            uow=uow,
+        )
+        await uow.commit()
     return started_session
 
 
