@@ -288,10 +288,13 @@ async def test_todo_reaches_an_agent_that_never_declared_it(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_display_resource_handles_file_path():
+async def test_display_resource_handles_the_files_view():
+    # A FILE with a path is checked against the pod's files before it is
+    # offered; that check needs a pod and is proven end to end in
+    # agent_surfaces' test_display_resource_matrix_e2e.
     response = await display_resource(
         None,
-        DisplayResourceRequest(type=DisplayResourceType.FILE, path="/me/report.pdf"),
+        DisplayResourceRequest(type=DisplayResourceType.FILE),
     )
 
     assert response.success is True
@@ -346,7 +349,7 @@ async def test_display_resource_email_surface_not_delivered_by_tool(monkeypatch)
 
     response = await display_resource(
         ctx,
-        DisplayResourceRequest(type=DisplayResourceType.FILE, path="/me/report.pdf"),
+        DisplayResourceRequest(type=DisplayResourceType.FILE),
     )
 
     assert response.success is True

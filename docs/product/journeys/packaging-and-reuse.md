@@ -216,6 +216,11 @@ The promise for the person exporting: their credentials do not travel with it.
   apps merely because they opened it.
 - When an app acts on a person's behalf, the system shall allow only actions
   that person is permitted to perform.
+- When an agent opens a private app in its browser, the system shall show the
+  app only if it is in the pod the agent is working in and the agent may read
+  it, and shall end that access within fifteen minutes.
+- When an agent is refused a private app, the system shall say why an agent
+  was refused, revealing no more about an absent app than about a private one.
 
 **Contracts:** `app.get`, `app.asset.get`, `app.published`, `app.session_started`
 

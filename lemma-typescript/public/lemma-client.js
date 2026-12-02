@@ -24205,12 +24205,17 @@ var LemmaClient = (() => {
     checking: { title: "Opening this app", message: "Checking that it\u2019s shared with you." },
     "signed-out": { title: "Sign in to open this app", message: "This app is private. Sign in with the Lemma account it\u2019s shared with, and you\u2019ll come straight back here." },
     denied: { title: "This app isn\u2019t shared with you", message: "You\u2019re signed in, but this account can\u2019t open it. Ask the person who shared the link to give you access." },
+    // An agent's browser. Its person can usually open the app, so "not shared
+    // with you" sent people hunting for a sharing problem that wasn't there.
+    "agent-denied": { title: "This agent can\u2019t open this app", message: "An agent opens only apps in the pod it\u2019s working in, and only ones it\u2019s been given access to. Your own access is unchanged." },
     unavailable: { title: "We couldn\u2019t check your access", message: "Something went wrong on our side. Try again in a moment." },
     blocked: { title: "Your browser blocked app access", message: "Allow cookies for this site, then try again." }
   };
+  var AGENT_REFUSED = "APP_ACCESS_AGENT_REFUSED";
   function failureKind(error) {
     if (error instanceof HostRefusedError) return "denied";
     if (error instanceof ApiError && error.statusCode === 401) return "signed-out";
+    if (error instanceof ApiError && error.code === AGENT_REFUSED) return "agent-denied";
     if (error instanceof ApiError && [403, 404].includes(error.statusCode)) return "denied";
     return "unavailable";
   }
@@ -24227,8 +24232,26 @@ var LemmaClient = (() => {
     });
     try {
       return await Promise.race([import_session3.default.attemptRefreshingSession(), deadline]);
+    } catch (error) {
+      if (!refusedRefresh(error)) throw error;
+      forgetSessionMarkers();
+      return false;
     } finally {
       clearTimeout(timer);
+    }
+  }
+  function refusedRefresh(error) {
+    return typeof Response !== "undefined" && error instanceof Response && error.status === 401;
+  }
+  var SESSION_MARKERS = ["sFrontToken", "st-last-access-token-update", "sAntiCsrf"];
+  function forgetSessionMarkers() {
+    const labels = window.location.hostname.split(".");
+    const domains = labels.slice(1, -1).map((_, index) => labels.slice(index + 1).join("."));
+    const secure = window.location.protocol === "https:" ? "; secure" : "";
+    for (const name of SESSION_MARKERS) {
+      const expired = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/${secure}`;
+      document.cookie = expired;
+      for (const domain of domains) document.cookie = `${expired}; domain=${domain}`;
     }
   }
   async function requestTicket(options) {

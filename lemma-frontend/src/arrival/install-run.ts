@@ -1,8 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Pod } from "@/data";
+import { saidAboutSending } from "@/data/trouble";
+import { keepArrivalInstall } from "@/outcomes/installs";
 import { lemma } from "@/session/client";
 import { captureEvent } from "@/site/analytics/client";
 import type { BuiltPlugin } from "@/site/plugins/catalog";
@@ -11,6 +13,9 @@ import { runOf, type ServerInstall } from "./install-state";
 import type { RunKind } from "./stage-model";
 
 export type { ServerInstall } from "./install-state";
+
+/** When the server refused without a sentence of its own. */
+const REFUSED = "Your apps didn’t start setting up. Try again in a moment.";
 
 /** An app the way in added, for the steps after the one that added it. */
 export interface AddedApp {
@@ -55,25 +60,36 @@ export interface InstallRun {
  *  is. It lives with the way in rather than any one step of it, so the
  *  steps after can show them arriving. */
 export function useInstallRun(pod: Pod | null, plugins: readonly BuiltPlugin[], go: boolean): InstallRun {
+    const client = useQueryClient();
     const [installId, setInstallId] = useState<string | null>(null);
     const [refused, setRefused] = useState<string | null>(null);
     const started = useRef(false);
-    useEffect(() => {
-        if (started.current || !go || !pod || plugins.length === 0) return;
-        started.current = true;
+    const queue = useCallback(() => {
+        if (!pod) return;
         const sources = plugins.map((one) => (one.install ? sourceOfInstall(one.install) : null));
         const wanted = sources.filter((one): one is NonNullable<typeof one> => one !== null);
         if (wanted.length === 0) return;
+        setRefused(null);
         lemma(pod.id)
             .request<ServerInstall>("POST", `/pods/${encodeURIComponent(pod.id)}/bundle/installs`, {
                 body: { plugins: wanted.map((one) => ({ owner: one.owner, repo: one.repo, path: one.path })) },
             })
             .then((made) => {
                 setInstallId(made.install_id);
+                keepArrivalInstall(client, pod.id, plugins, { installId: made.install_id, refused: null });
                 for (const one of plugins) captureEvent("onboarding.plugin_added", { plugin: one.slug });
             })
-            .catch((failure: unknown) => setRefused(failure instanceof Error ? failure.message : "They didn’t start."));
-    }, [go, pod, plugins]);
+            .catch((failure: unknown) => {
+                const said = saidAboutSending(failure, REFUSED);
+                setRefused(said);
+                keepArrivalInstall(client, pod.id, plugins, { installId: null, refused: said });
+            });
+    }, [client, pod, plugins]);
+    useEffect(() => {
+        if (started.current || !go || !pod || plugins.length === 0) return;
+        started.current = true;
+        queue();
+    }, [go, pod, plugins, queue]);
 
     const status = useQuery({
         queryKey: ["arrival-install", pod?.id, installId],
@@ -83,11 +99,17 @@ export function useInstallRun(pod: Pod | null, plugins: readonly BuiltPlugin[], 
     });
 
     const retry = useCallback(() => {
+        /* Never queued: the server said no to the first ask, so ask again.
+           This used to do nothing, behind a "Try again" button. */
+        if (pod && !installId) {
+            queue();
+            return;
+        }
         if (!pod || !installId) return;
         void lemma(pod.id)
             .request("POST", `/pods/${encodeURIComponent(pod.id)}/bundle/installs/${encodeURIComponent(installId)}/retry`)
             .then(() => status.refetch());
-    }, [pod, installId, status]);
+    }, [pod, installId, status, queue]);
 
     const rows = runOf(plugins, status.data ?? null, refused);
     const added: AddedApp[] = plugins

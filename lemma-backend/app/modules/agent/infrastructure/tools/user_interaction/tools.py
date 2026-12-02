@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from app.core.config import settings
-from app.core.domain.errors import DomainError
 
 from app.modules.agent.domain.value_objects import AgentRunApprovalDecision, JsonObject
 from app.modules.agent.services.widget_token import widget_serve_path
@@ -18,6 +17,9 @@ from app.modules.agent.infrastructure.tools.tool_errors import (
     safe_described_error,
     safe_error_text,
 )
+from app.modules.agent.infrastructure.tools.user_interaction.resource_paths import (
+    resource_path_error,
+)
 from app.modules.agent.infrastructure.tools.user_interaction.models import (
     AskUserRequest,
     AskUserResponse,
@@ -30,41 +32,6 @@ from app.modules.agent.infrastructure.tools.user_interaction.models import (
 )
 from app.core.widget_html_validation import validate_widget_html
 from app.modules.workspace.contracts.tooling import WorkspaceSandboxService
-
-
-async def _widget_file_error(ctx: ToolContext, path: str) -> str | None:
-    """Why this pod file cannot be the widget, or None when it can.
-
-    The whole point of a file-backed widget is that it can be fixed by editing
-    the file, so the checks that applied to an inline fragment apply here too --
-    and they are worth more here, because the author is still in the loop.
-    """
-    from app.modules.agent.infrastructure.tools.pod.pod_common import resolve_pod_path
-    from app.modules.agent.infrastructure.tools.pod.pod_data_access import pod_services
-
-    resolved = resolve_pod_path(ctx, path)
-    try:
-        async with pod_services(ctx) as services:
-            _, raw = await services.file.download_file_content_by_path(
-                services.ctx.pod_id, resolved, services.ctx
-            )
-    except DomainError as problem:
-        # Missing, or not this agent's to read. Both are things it can act on
-        # from here, which is the whole reason this check runs now and not at
-        # serve time. An infrastructure failure is neither, and propagates.
-        return (
-            f"No readable pod file at '{resolved}'. Write the widget's HTML "
-            "there with pod_write_file first "
-            f"({safe_described_error(problem)})."
-        )
-    try:
-        source = raw.decode("utf-8")
-    except UnicodeDecodeError:
-        return f"'{resolved}' is not text, so it cannot be a widget's source."
-    errors = validate_widget_html(source)
-    if errors:
-        return f"Invalid WIDGET source at '{resolved}': " + " ".join(errors)
-    return None
 
 
 async def display_resource(
@@ -120,12 +87,11 @@ async def display_resource(
                 error="Invalid WIDGET content: " + " ".join(widget_errors),
             )
 
-    if request.type == DisplayResourceType.WIDGET and request.path:
-        # Read and check the file now rather than at serve time. The agent is
-        # here, and can fix it; the person opening the widget later is not.
-        source_error = await _widget_file_error(ctx, request.path)
-        if source_error is not None:
-            return DisplayResourceResponse(success=False, error=source_error)
+    # Read and check a named pod file now rather than at serve time. The agent
+    # is here, and can fix it; the person opening it later is not.
+    path_error = await resource_path_error(ctx, request)
+    if path_error is not None:
+        return DisplayResourceResponse(success=False, error=path_error)
 
     if request.type == DisplayResourceType.BROWSER:
         from app.modules.agent.infrastructure.tools.workspace_cli import run_machine

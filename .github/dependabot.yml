@@ -130,6 +130,83 @@ updates:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
 
+  # The phone app and its webview bundle. Not in the entry above on purpose:
+  # one group PR spans every directory of its entry, so a mobile build that
+  # breaks would hold back a frontend security fix, and the other way round.
+  #
+  # Before this entry, neither directory was listed -- and Dependabot still
+  # opens a security update for any lockfile with an alert, just ungrouped and
+  # without the major-version ignore below. December's mobile alerts arrived as
+  # five separate PRs, one of them vitest 3 -> 4.
+  - package-ecosystem: npm
+    directories:
+      - /lemma-mobile
+      - /lemma-mobile/webview
+    schedule:
+      interval: monthly
+      time: "04:20"
+      timezone: Asia/Kolkata
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    groups:
+      mobile-routine-updates:
+        applies-to: version-updates
+        patterns: ["*"]
+      mobile-security-updates:
+        applies-to: security-updates
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # The workspace sandbox template's Node packages (pnpm). Its own entry for
+  # the same reason as mobile: a template that fails to resolve should not
+  # block the frontend's group PR.
+  - package-ecosystem: npm
+    directory: /lemma-backend/sandbox-images/templates/workspace-node
+    schedule:
+      interval: monthly
+      time: "04:25"
+      timezone: Asia/Kolkata
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    groups:
+      sandbox-node-routine-updates:
+        applies-to: version-updates
+        patterns: ["*"]
+      sandbox-node-security-updates:
+        applies-to: security-updates
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
+  # The browser streamer (Go). Its x/net advisory arrived as a lone ungrouped
+  # PR because nothing listed it. Modules only: the Go toolchain is the
+  # pinned image in its Dockerfile, which moves with the E2B template's
+  # GO_VERSION by hand (see that Dockerfile).
+  - package-ecosystem: gomod
+    directory: /lemma-backend/sandbox-images/streamer
+    schedule:
+      interval: monthly
+      time: "04:35"
+      timezone: Asia/Kolkata
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    groups:
+      go-routine-updates:
+        applies-to: version-updates
+        patterns: ["*"]
+      go-security-updates:
+        applies-to: security-updates
+        patterns: ["*"]
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:

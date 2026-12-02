@@ -25,15 +25,17 @@ export function InstallStrip({ plugins, run }: { plugins: readonly BuiltPlugin[]
     if (run.done) {
         what = plugins.length === 1 ? `${plugins[0].name} is ready` : `All ${plugins.length} apps are ready`;
         more = "Open any of them whenever you like.";
+    } else if (stopped.length > 0) {
+        /* Said first, even with others still to go: a stop behind "0 of 2
+           ready, 0%" looked like slow progress that never moved. */
+        what = `${listed(stopped.map((one) => one.name))} stopped setting up`;
+        more = `${plugins.length > 1 ? `${tally}. ` : ""}Try again picks up where it stopped; nothing done so far is lost.`;
     } else if (now) {
         what = `Setting up ${now.name}`;
         more = `${stepWords(rowOf(now)?.step ?? null)}. ${plugins.length > 1 ? `${tally}; ` : ""}I’ll keep going while you look around.`;
     } else if (next && run.running) {
         what = `Getting ${next.name} ready`;
         more = `${plugins.length > 1 ? `${tally}; ` : ""}I’ll keep going while you look around.`;
-    } else if (stopped.length > 0) {
-        what = `${listed(stopped.map((one) => one.name))} ${stopped.length === 1 ? "needs" : "need"} a hand`;
-        more = "Try again picks up where it stopped. Nothing done so far is lost.";
     } else {
         what = `Getting your apps ready`;
         more = "I’ll keep going while you look around.";
@@ -52,7 +54,7 @@ export function InstallStrip({ plugins, run }: { plugins: readonly BuiltPlugin[]
             </span>
             {run.done
                 ? <span className="arin__check"><TickIcon size={11} /></span>
-                : stopped.length > 0 && !run.running
+                : stopped.length > 0
                     ? <button type="button" className="ar__btn ar__btn--small" onClick={run.retry}>Try again</button>
                     : <span className="arin__pct">{Math.round(share * 100)}%</span>}
             <span className="arin__bar" style={{ gridTemplateColumns: `repeat(${plugins.length}, 1fr)` }}>
