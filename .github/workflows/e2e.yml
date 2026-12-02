@@ -530,11 +530,20 @@ jobs:
           path: /tmp/e2e-sandbox-images.tar
           key: ${{ needs.changes.outputs.sandbox_images_key }}
       - name: Download this run's sandbox images
+        id: sandbox-artifact
         if: matrix.shard.needs_sandbox_images && steps.sandbox-cache.outputs.cache-hit != 'true'
         uses: actions/download-artifact@v8
         with:
           name: e2e-sandbox-images
           path: /tmp
+      # The artifact lives three days, not the 30 a failed job can be retried
+      # for: ~730 MB per push for a month is not worth a rare late retry.
+      # "Re-run all jobs" rebuilds it, so say that rather than fail opaquely.
+      - name: Explain a missing sandbox image artifact
+        if: failure() && steps.sandbox-artifact.outcome == 'failure'
+        run: |
+          echo "::error::This run's sandbox images artifact has expired (3-day retention). Use \"Re-run all jobs\" so sandbox-images builds it again."
+          exit 1
       # Loaded in the background while dependencies and the browser install:
       # each tar is a 15-50s `docker load` that used to run after them, on the
       # critical path. `Wait for the images` below joins them before any test.
