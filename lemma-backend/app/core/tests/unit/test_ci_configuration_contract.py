@@ -108,6 +108,54 @@ def test_dependabot_is_monthly_grouped_and_uv_native() -> None:
         assert f"- {directory}" in config
 
 
+#: Lockfile name -> the Dependabot ecosystem that reads it.
+_LOCKFILE_ECOSYSTEMS = {
+    "uv.lock": "uv",
+    "package-lock.json": "npm",
+    "pnpm-lock.yaml": "npm",
+    "Cargo.lock": "cargo",
+    "go.sum": "gomod",
+}
+
+
+def test_dependabot_covers_every_lockfile() -> None:
+    """Every committed lockfile is in some Dependabot entry.
+
+    An unlisted lockfile is not ignored: Dependabot still opens a security
+    update for each of its alerts, one PR per package, ungrouped and without
+    the major-version ignore. lemma-mobile did exactly that -- five PRs in one
+    morning, one of them a vitest major -- because no entry named it.
+    """
+    import subprocess
+
+    updates = yaml.safe_load(_read(".github/dependabot.yml"))["updates"]
+    covered: set[tuple[str, str]] = set()
+    for entry in updates:
+        directories = entry.get("directories") or [entry["directory"]]
+        for directory in directories:
+            covered.add((entry["package-ecosystem"], directory.rstrip("/") or "/"))
+
+    tracked = subprocess.run(
+        ["git", "ls-files"],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    missing = []
+    for path in tracked:
+        name = Path(path).name
+        ecosystem = _LOCKFILE_ECOSYSTEMS.get(name)
+        if ecosystem is None:
+            continue
+        directory = (
+            "/" + str(Path(path).parent) if Path(path).parent != Path(".") else "/"
+        )
+        if (ecosystem, directory) not in covered:
+            missing.append(f"{ecosystem} {directory}")
+    assert not missing, f"lockfiles no Dependabot entry reads: {missing}"
+
+
 def test_backend_changes_do_not_trigger_committed_spec_codegen() -> None:
     workflow = _read(".github/workflows/ci.yml")
     codegen_filter = workflow.split("            codegen:\n", 1)[1].split(

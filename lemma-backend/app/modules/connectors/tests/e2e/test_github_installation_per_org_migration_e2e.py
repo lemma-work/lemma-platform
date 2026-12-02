@@ -1,4 +1,4 @@
-"""Migration 0080 lets an installation be bound to several organizations.
+"""Migration 0081 lets an installation be bound to several organizations.
 
 Up: two organizations bind the same installation, which the old constraint
 refused, and one organization still cannot bind it twice. Down: rows an
@@ -22,8 +22,8 @@ from app.core.test_utils import get_postgres_container, get_postgres_url
 pytestmark = [pytest.mark.e2e, pytest.mark.slow]
 
 BACKEND = Path(__file__).resolve().parents[5]
-BEFORE = "0079_datastore_hooks"
-REVISION = "0080_github_installation_per_org"
+BEFORE = "0080_factory_gaps"
+REVISION = "0081_github_installation_per_org"
 INSTALLATION = "100000003"
 
 

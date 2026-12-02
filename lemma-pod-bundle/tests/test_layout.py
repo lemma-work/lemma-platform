@@ -224,3 +224,28 @@ def test_load_resource_payload_rejects_symlink_to_outside_resource(tmp_path: Pat
 
     with pytest.raises(ValueError, match="escapes its resource directory"):
         load_resource_payload(resource_dir, "helper")
+
+
+def test_a_function_with_inline_code_and_a_code_py_is_refused(tmp_path):
+    resource_dir = tmp_path / "functions" / "triage"
+    resource_dir.mkdir(parents=True)
+    (resource_dir / "code.py").write_text("print('edited')\n", encoding="utf-8")
+    (resource_dir / "triage.json").write_text(
+        '{"name": "triage", "code": "print(\'stale\')"}', encoding="utf-8"
+    )
+
+    with pytest.raises(ValueError, match="only one can be the function's code"):
+        load_resource_payload(resource_dir, "triage", resource_type="functions")
+
+
+def test_a_function_referencing_its_code_py_loads_it(tmp_path):
+    resource_dir = tmp_path / "functions" / "triage"
+    resource_dir.mkdir(parents=True)
+    (resource_dir / "code.py").write_text("print('live')\n", encoding="utf-8")
+    (resource_dir / "triage.json").write_text(
+        '{"name": "triage", "code": {"$file": "code.py"}}', encoding="utf-8"
+    )
+
+    payload = load_resource_payload(resource_dir, "triage", resource_type="functions")
+
+    assert payload["code"] == "print('live')\n"

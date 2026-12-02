@@ -9792,10 +9792,20 @@ var LemmaClient = (() => {
       if (this.embedded) await this.embedded.ready();
     }
     /**
-     * In a framed app, a fresh token from the view after a 401 — the one it held
-     * may have outlived itself. False anywhere else, and when none came.
+     * A fresh token after a 401, where one can be had: from the view around a
+     * framed app, or from a `tokenSource` (an app dev server renewing the CLI's
+     * token, a phone app refreshing its session). The one held may have outlived
+     * itself. False anywhere else, and when none came.
      */
     async renewEmbeddedToken() {
+      if (this.tokenSource) {
+        try {
+          await this.refreshAccessToken();
+          return true;
+        } catch {
+          return false;
+        }
+      }
       if (!this.embedded) return false;
       try {
         await this.embedded.renew();
@@ -9958,7 +9968,10 @@ var LemmaClient = (() => {
      */
     async refreshAccessToken() {
       if (this.tokenSource) {
-        return this.tokenSource.renew();
+        const renewed = (await this.tokenSource.renew()).trim();
+        if (!renewed) throw new Error("Token unavailable");
+        this.injectedToken = renewed;
+        return renewed;
       }
       if (this.injectedToken) {
         return this.injectedToken;
@@ -10236,6 +10249,18 @@ var LemmaClient = (() => {
   };
 
   // src/run-utils.ts
+  var FUNCTION_TERMINAL = /* @__PURE__ */ new Set(["COMPLETED", "FAILED", "CANCELLED"]);
+  function normalizeRunStatus(status) {
+    if (typeof status !== "string") {
+      return void 0;
+    }
+    const normalized = status.trim().toUpperCase();
+    return normalized.length > 0 ? normalized : void 0;
+  }
+  function isTerminalFunctionStatus(status) {
+    const normalized = normalizeRunStatus(status);
+    return !!normalized && FUNCTION_TERMINAL.has(normalized);
+  }
   async function sleep(ms, signal) {
     if (!Number.isFinite(ms) || ms <= 0) {
       return;
@@ -10266,6 +10291,14 @@ var LemmaClient = (() => {
     const safeAttempt = Math.max(0, Math.floor(attempt));
     const delay = Math.round(baseMs * Math.pow(factor, safeAttempt));
     return Math.min(Math.max(baseMs, delay), maxMs);
+  }
+  var FUNCTION_RUN_FIRST_POLL_MS = 250;
+  function functionRunPollDelay(attempt, maxMs) {
+    const cap = Number.isFinite(maxMs) && maxMs > 0 ? maxMs : FUNCTION_RUN_FIRST_POLL_MS;
+    return nextBackoffDelay(attempt, {
+      baseMs: Math.min(FUNCTION_RUN_FIRST_POLL_MS, cap),
+      maxMs: cap
+    });
   }
   var RETRYABLE_STATUS = /* @__PURE__ */ new Set([429, 502, 503, 504]);
   var ALWAYS_RETRYABLE_STATUS = /* @__PURE__ */ new Set([429]);
@@ -10404,6 +10437,20 @@ var LemmaClient = (() => {
     constructor() {
       super(...arguments);
       __publicField(this, "name", "ServerError");
+    }
+  };
+  var FunctionRunFailedError = class extends Error {
+    constructor(run) {
+      var _a, _b, _c, _d;
+      super(`Function run ${run.id} ${String((_a = run.status) != null ? _a : "FAILED")}: ${(_b = run.error) != null ? _b : "no error was recorded"}`);
+      __publicField(this, "run", run);
+      __publicField(this, "name", "FunctionRunFailedError");
+      __publicField(this, "runId");
+      __publicField(this, "error");
+      __publicField(this, "logs");
+      this.runId = run.id;
+      this.error = (_c = run.error) != null ? _c : null;
+      this.logs = (_d = run.logs) != null ? _d : null;
     }
   };
   var NetworkError = class extends Error {
@@ -13708,7 +13755,7 @@ var LemmaClient = (() => {
     }
     /**
      * Execute Function
-     * Execute a function
+     * Execute a function. By default the call waits for the run to finish. With `wait: false` it answers 202 with the queued run at once; read it back with Get Function Run until its status is final.
      * @param podId
      * @param functionName
      * @param requestBody
@@ -13756,6 +13803,8 @@ var LemmaClient = (() => {
   };
 
   // src/namespaces/functions.ts
+  var FUNCTION_RUN_MAX_POLL_MS = 5e3;
+  var FAILED_STATUSES = /* @__PURE__ */ new Set(["FAILED", "CANCELLED"]);
   var FunctionsNamespace = class {
     constructor(client, podId) {
       __publicField(this, "client", client);
@@ -13801,16 +13850,58 @@ var LemmaClient = (() => {
         promote: (name, revisionRef) => this.client.request(() => FunctionsService.functionRevisionPromote(this.podId(), name, revisionRef))
       });
       __publicField(this, "runs", {
-        create: (name, options = {}) => this.client.request(() => {
-          const payload = {
-            input_data: options.input,
-            // Runs a specific built revision instead of the live one. Requires
-            // function.update -- running a superseded build is an authoring
-            // action, not an execution one.
-            revision: options.revision
-          };
-          return FunctionsService.functionRun(this.podId(), name, payload);
-        }),
+        /**
+         * Run a function and wait for its finished run. The run is queued and read
+         * back rather than held open in one request, which a proxy in front of the
+         * API cuts while the run goes on. Waits for every run, a JOB's included,
+         * up to `timeoutMs` (default: no limit). Throws `FunctionRunFailedError`
+         * -- carrying the run, its error and its logs -- when it finished FAILED or
+         * CANCELLED.
+         */
+        create: async (name, options = {}) => {
+          const started = await this.queue(name, options);
+          const status = normalizeRunStatus(started.status);
+          if (isTerminalFunctionStatus(status)) {
+            if (status && FAILED_STATUSES.has(status)) throw new FunctionRunFailedError(started);
+            return started;
+          }
+          return this.runs.wait(name, started.id, { timeoutMs: options.timeoutMs, signal: options.signal });
+        },
+        /** Queue a run and return at once, still pending -- for a run that may
+         *  outlast the caller's connection. Follow it with `runs.wait`. */
+        start: (name, options = {}) => this.queue(name, options),
+        /**
+         * Read a run back until it finishes, and return it. Throws
+         * `FunctionRunFailedError` when it finished FAILED or CANCELLED, and an
+         * `Error` named `TimeoutError` when `timeoutMs` passes
+         * first (the run goes on).
+         */
+        wait: async (name, runId, options = {}) => {
+          var _a, _b, _c, _d;
+          const startedAt = Date.now();
+          for (let attempt = 0; ; attempt++) {
+            (_a = options.signal) == null ? void 0 : _a.throwIfAborted();
+            const run = await this.runs.get(name, runId);
+            (_b = options.signal) == null ? void 0 : _b.throwIfAborted();
+            (_c = options.onRun) == null ? void 0 : _c.call(options, run);
+            const status = normalizeRunStatus(run.status);
+            if (isTerminalFunctionStatus(status)) {
+              if (status && FAILED_STATUSES.has(status)) throw new FunctionRunFailedError(run);
+              return run;
+            }
+            let delay = functionRunPollDelay(attempt, (_d = options.maxPollIntervalMs) != null ? _d : FUNCTION_RUN_MAX_POLL_MS);
+            if (options.timeoutMs !== void 0) {
+              const remaining = options.timeoutMs - (Date.now() - startedAt);
+              if (remaining <= 0) {
+                const timedOut = new Error(`Function run ${runId} did not finish within ${options.timeoutMs}ms`);
+                timedOut.name = "TimeoutError";
+                throw timedOut;
+              }
+              delay = Math.min(delay, remaining);
+            }
+            await sleep(delay, options.signal);
+          }
+        },
         list: (name, params = {}) => this.client.request(() => {
           var _a;
           return FunctionsService.functionRunList(this.podId(), name, (_a = params.limit) != null ? _a : 100, params.pageToken);
@@ -13844,12 +13935,34 @@ var LemmaClient = (() => {
         () => FunctionsService.functionContactsUpdate(this.podId(), name, { contacts_invoke: enabled })
       );
     }
-    /** Run a function — convenience alias for `functions.runs.create`, matching the
-     *  Python SDK's `functions.run(name, input)` and the unified `.run` verb. */
+    /** Run a function and wait for its finished run — alias for
+     *  `functions.runs.create`, matching the Python SDK's `functions.run`. */
     run(name, options = {}) {
       return this.runs.create(name, options);
     }
+    /** Queue a run (`wait: false`) and return it as the server answered. */
+    async queue(name, options) {
+      const payload = {
+        input_data: options.input,
+        // Runs a specific built revision instead of the live one. Requires
+        // function.update -- running a superseded build is an authoring
+        // action, not an execution one.
+        revision: options.revision
+      };
+      try {
+        return await this.client.request(
+          () => FunctionsService.functionRun(this.podId(), name, { ...payload, wait: false })
+        );
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.statusCode !== 422 || !mentionsWait(error)) throw error;
+        return this.client.request(() => FunctionsService.functionRun(this.podId(), name, payload));
+      }
+    }
   };
+  function mentionsWait(error) {
+    var _a;
+    return `${error.message} ${JSON.stringify((_a = error.details) != null ? _a : null)}`.includes("wait");
+  }
 
   // src/openapi_client/services/IconsService.ts
   var IconsService = class {
@@ -16631,6 +16744,94 @@ var LemmaClient = (() => {
       });
     }
     /**
+     * List Installed Bundles
+     * The bundles installed in this pod, each with how many parts it brought.
+     * @param podId
+     * @returns InstalledBundleListResponse Successful Response
+     * @throws ApiError
+     */
+    static podBundleInstalledList(podId) {
+      return request(OpenAPI, {
+        method: "GET",
+        url: "/pods/{pod_id}/bundle/installed",
+        path: {
+          "pod_id": podId
+        },
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * Get Installed Bundle
+     * One installed bundle and every part it brought: created by it, or adopted because the pod already had it, with each part's fingerprint when it was recorded, whether the pod still has it, and whether it was edited since (its fingerprint now differs).
+     * @param podId
+     * @param bundleKey
+     * @returns InstalledBundleResponse Successful Response
+     * @throws ApiError
+     */
+    static podBundleInstalledGet(podId, bundleKey) {
+      return request(OpenAPI, {
+        method: "GET",
+        url: "/pods/{pod_id}/bundle/installed/{bundle_key}",
+        path: {
+          "pod_id": podId,
+          "bundle_key": bundleKey
+        },
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * Record Installed Bundle Parts
+     * Record parts a bundle brought into this pod, for an import done outside the server's import job. Idempotent and additive: a part already recorded is never removed. origin=created (the import made or wrote the part) records it with its fingerprint now; origin=adopted records it only when it is not recorded yet. The server resolves each part by name and fingerprints it; 400 names any part the pod lacks. `forget` drops the records of parts no longer the bundle's (removed or detached by an upgrade); only forgetting on a bundle not installed is 404.
+     * @param podId
+     * @param bundleKey
+     * @param requestBody
+     * @returns InstalledBundleResponse Successful Response
+     * @throws ApiError
+     */
+    static podBundleInstalledPartsRecord(podId, bundleKey, requestBody) {
+      return request(OpenAPI, {
+        method: "PUT",
+        url: "/pods/{pod_id}/bundle/installed/{bundle_key}/parts",
+        path: {
+          "pod_id": podId,
+          "bundle_key": bundleKey
+        },
+        body: requestBody,
+        mediaType: "application/json",
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * Uninstall Bundle
+     * Remove what this bundle made and nobody has changed since: workflows, agents, functions, and tables (with drop_data; otherwise a table is kept with its rows and detached). Kept, with the reason: parts the pod already had, parts changed since, parts another installed bundle also holds, and schedules, apps and surfaces. dry_run=true only plans. Stops at the first failure; asking again continues.
+     * @param podId
+     * @param bundleKey
+     * @param requestBody
+     * @returns UninstallBundleResponse Successful Response
+     * @throws ApiError
+     */
+    static podBundleInstalledUninstall(podId, bundleKey, requestBody) {
+      return request(OpenAPI, {
+        method: "POST",
+        url: "/pods/{pod_id}/bundle/installed/{bundle_key}/uninstall",
+        path: {
+          "pod_id": podId,
+          "bundle_key": bundleKey
+        },
+        body: requestBody,
+        mediaType: "application/json",
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
      * Install Plugins
      * Install several plugins -- bundles in folders of GitHub repositories -- into this pod, in the order named. Returns 202 with an install_id at once; the server fetches, plans and applies each with its install page's defaults, and keeps going when nobody polls. A plugin whose page would ask a question stops before anything is applied (NEEDS_ANSWER) and the next one goes ahead. Each plugin counts as one import against the daily import limit.
      * @param podId
@@ -17072,6 +17273,30 @@ var LemmaClient = (() => {
     constructor(client, http) {
       __publicField(this, "client", client);
       __publicField(this, "http", http);
+      /**
+       * The bundles installed in a pod, by key (the bundle's `pod.json` name as a
+       * slug), and the parts each brought: `created` by it or `adopted` because the
+       * pod already had them.
+       */
+      __publicField(this, "bundleInstalls", {
+        list: (podId) => this.client.request(() => PodBundleService.podBundleInstalledList(podId)),
+        /** Each part says whether the pod still has it and was `edited` since. */
+        get: (podId, bundleKey) => this.client.request(() => PodBundleService.podBundleInstalledGet(podId, bundleKey)),
+        /**
+         * Record parts a client-side import brought (additive, idempotent), and
+         * `forget` the ones an upgrade removed or detached.
+         */
+        recordParts: (podId, bundleKey, payload) => this.client.request(
+          () => PodBundleService.podBundleInstalledPartsRecord(podId, bundleKey, payload)
+        ),
+        /**
+         * Remove what the bundle made and nobody has changed since; `dry_run`
+         * only plans, and a table goes only with `drop_data`.
+         */
+        uninstall: (podId, bundleKey, payload = {}) => this.client.request(
+          () => PodBundleService.podBundleInstalledUninstall(podId, bundleKey, payload)
+        )
+      });
       /** What a pod owns, and where it stands against it. */
       __publicField(this, "outcome", {
         /** The number now, read the same for every member. */
@@ -18929,6 +19154,13 @@ var LemmaClient = (() => {
      * Write in the channel. A reply goes where its thread is; otherwise to
      * the place named, or the one the channel last heard from -- unless it is a
      * note to members. Naming somebody who cannot see the channel is refused.
+     *
+     * Needs `channel.post` on the channel, which a member holds with
+     * `channel.write`. An agent or function may be granted it on one group
+     * channel (`resource_type` `channel`, `resource_name` the channel's id); its
+     * line is said by the agent (a function's by the pod's agent) for the person
+     * it runs as, who must be able to see the channel, and it counts against the
+     * same per-minute limit as a notice (429).
      * @param podId
      * @param channelId
      * @param requestBody
@@ -23009,7 +23241,8 @@ var LemmaClient = (() => {
           timeout_seconds: options.timeoutSeconds,
           service: options.service,
           restart_on_resume: options.restartOnResume,
-          run_id: options.runId
+          run_id: options.runId,
+          git_credentials: options.gitCredentials
         }
       });
     }
@@ -23396,6 +23629,13 @@ var LemmaClient = (() => {
       __publicField(this, "ready", false);
       __publicField(this, "attempt", 0);
       __publicField(this, "authRefreshed", false);
+      /**
+       * The token a refresh after 4401 returned, presented on the next connect.
+       * `getAccessToken` alone may answer with the token the client was built
+       * with -- a token-mode client's is fixed -- and the reconnect would then
+       * be refused with the same token that was just renewed.
+       */
+      __publicField(this, "renewedToken", null);
       __publicField(this, "reconnectTimer", null);
       __publicField(this, "idleTimer", null);
       __publicField(this, "pingTimer", null);
@@ -23453,10 +23693,14 @@ var LemmaClient = (() => {
       this.connecting = true;
       let token = null;
       if (!this.useCookie) {
-        try {
-          token = await this.auth.getAccessToken();
-        } catch {
-          token = null;
+        token = this.renewedToken;
+        this.renewedToken = null;
+        if (!token) {
+          try {
+            token = await this.auth.getAccessToken();
+          } catch {
+            token = null;
+          }
         }
       }
       this.connecting = false;
@@ -23638,7 +23882,10 @@ var LemmaClient = (() => {
         }
         this.authRefreshed = true;
         this.auth.refreshAccessToken().then(
-          () => this.scheduleReconnect(),
+          (token) => {
+            this.renewedToken = token || null;
+            this.scheduleReconnect();
+          },
           (error) => this.failAll(
             new Error(
               `Datastore change stream: session refresh failed (${error instanceof Error ? error.message : String(error)})`
@@ -24002,8 +24249,26 @@ var LemmaClient = (() => {
     });
     try {
       return await Promise.race([import_session3.default.attemptRefreshingSession(), deadline]);
+    } catch (error) {
+      if (!refusedRefresh(error)) throw error;
+      forgetSessionMarkers();
+      return false;
     } finally {
       clearTimeout(timer);
+    }
+  }
+  function refusedRefresh(error) {
+    return typeof Response !== "undefined" && error instanceof Response && error.status === 401;
+  }
+  var SESSION_MARKERS = ["sFrontToken", "st-last-access-token-update", "sAntiCsrf"];
+  function forgetSessionMarkers() {
+    const labels = window.location.hostname.split(".");
+    const domains = labels.slice(1, -1).map((_, index) => labels.slice(index + 1).join("."));
+    const secure = window.location.protocol === "https:" ? "; secure" : "";
+    for (const name of SESSION_MARKERS) {
+      const expired = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/${secure}`;
+      document.cookie = expired;
+      for (const domain of domains) document.cookie = `${expired}; domain=${domain}`;
     }
   }
   async function requestTicket(options) {

@@ -79,8 +79,23 @@ async def create_workflow(
     )
 
 
+async def delete_workflow(
+    uow, *, pod_id: UUID, name: str, user_id: UUID, ctx: Context
+) -> bool:
+    """Delete the named workflow, as ``user_id`` may; whether it was there."""
+    service = get_workflow_service(uow)
+    workflow = await service.get_workflow_by_name(
+        pod_id, name, requester_user_id=user_id, ctx=ctx
+    )
+    if workflow is None or workflow.id is None:
+        return False
+    await service.delete_workflow(workflow.id, requester_user_id=user_id, ctx=ctx)
+    return True
+
+
 __all__ = [
     "create_workflow",
+    "delete_workflow",
     "get_workflow",
     "list_workflow_names",
     "workflow_exists",

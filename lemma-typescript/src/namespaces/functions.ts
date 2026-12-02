@@ -4,8 +4,16 @@ import type { ExecuteFunctionRequest } from "../openapi_client/models/ExecuteFun
 import type { FunctionPermissionsReplaceRequest } from "../openapi_client/models/FunctionPermissionsReplaceRequest.js";
 import type { UpdateFunctionRequest } from "../openapi_client/models/UpdateFunctionRequest.js";
 import type { FunctionRevisionResponse } from "../openapi_client/models/FunctionRevisionResponse.js";
+import type { FunctionRunResponse } from "../openapi_client/models/FunctionRunResponse.js";
 import { FunctionsService } from "../openapi_client/services/FunctionsService.js";
-import type { RunFunctionOptions } from "../types.js";
+import { ApiError, FunctionRunFailedError } from "../http.js";
+import { functionRunPollDelay, isTerminalFunctionStatus, normalizeRunStatus, sleep } from "../run-utils.js";
+import type { RunFunctionOptions, WaitFunctionRunOptions } from "../types.js";
+
+/** Longest gap between reads of an unfinished run in `runs.wait`. */
+const FUNCTION_RUN_MAX_POLL_MS = 5000;
+
+const FAILED_STATUSES = new Set(["FAILED", "CANCELLED"]);
 
 export class FunctionsNamespace {
   constructor(private readonly client: GeneratedClientAdapter, private readonly podId: () => string) {}
@@ -35,8 +43,8 @@ export class FunctionsNamespace {
     );
   }
 
-  /** Run a function — convenience alias for `functions.runs.create`, matching the
-   *  Python SDK's `functions.run(name, input)` and the unified `.run` verb. */
+  /** Run a function and wait for its finished run — alias for
+   *  `functions.runs.create`, matching the Python SDK's `functions.run`. */
   run(name: string, options: RunFunctionOptions = {}) {
     return this.runs.create(name, options);
   }
@@ -91,21 +99,90 @@ export class FunctionsNamespace {
       this.client.request(() => FunctionsService.functionRevisionPromote(this.podId(), name, revisionRef)),
   };
 
+  /** Queue a run (`wait: false`) and return it as the server answered. */
+  private async queue(name: string, options: RunFunctionOptions): Promise<FunctionRunResponse> {
+    const payload: ExecuteFunctionRequest = {
+      input_data: options.input as ExecuteFunctionRequest["input_data"],
+      // Runs a specific built revision instead of the live one. Requires
+      // function.update -- running a superseded build is an authoring
+      // action, not an execution one.
+      revision: options.revision,
+    };
+    try {
+      return await this.client.request(() =>
+        FunctionsService.functionRun(this.podId(), name, { ...payload, wait: false }),
+      );
+    } catch (error) {
+      // A server from before `wait` refuses the field (its request model
+      // forbids extras); it runs the function within the request instead.
+      if (!(error instanceof ApiError) || error.statusCode !== 422 || !mentionsWait(error)) throw error;
+      return this.client.request(() => FunctionsService.functionRun(this.podId(), name, payload));
+    }
+  }
+
   readonly runs = {
-    create: (name: string, options: RunFunctionOptions = {}) =>
-      this.client.request(() => {
-        const payload: ExecuteFunctionRequest = {
-          input_data: options.input as ExecuteFunctionRequest["input_data"],
-          // Runs a specific built revision instead of the live one. Requires
-          // function.update -- running a superseded build is an authoring
-          // action, not an execution one.
-          revision: options.revision,
-        };
-        return FunctionsService.functionRun(this.podId(), name, payload);
-      }),
+    /**
+     * Run a function and wait for its finished run. The run is queued and read
+     * back rather than held open in one request, which a proxy in front of the
+     * API cuts while the run goes on. Waits for every run, a JOB's included,
+     * up to `timeoutMs` (default: no limit). Throws `FunctionRunFailedError`
+     * -- carrying the run, its error and its logs -- when it finished FAILED or
+     * CANCELLED.
+     */
+    create: async (name: string, options: RunFunctionOptions = {}): Promise<FunctionRunResponse> => {
+      const started = await this.queue(name, options);
+      const status = normalizeRunStatus(started.status);
+      if (isTerminalFunctionStatus(status)) {
+        if (status && FAILED_STATUSES.has(status)) throw new FunctionRunFailedError(started);
+        return started;
+      }
+      return this.runs.wait(name, started.id, { timeoutMs: options.timeoutMs, signal: options.signal });
+    },
+
+    /** Queue a run and return at once, still pending -- for a run that may
+     *  outlast the caller's connection. Follow it with `runs.wait`. */
+    start: (name: string, options: RunFunctionOptions = {}) => this.queue(name, options),
+
+    /**
+     * Read a run back until it finishes, and return it. Throws
+     * `FunctionRunFailedError` when it finished FAILED or CANCELLED, and an
+     * `Error` named `TimeoutError` when `timeoutMs` passes
+     * first (the run goes on).
+     */
+    wait: async (name: string, runId: string, options: WaitFunctionRunOptions = {}): Promise<FunctionRunResponse> => {
+      const startedAt = Date.now();
+      for (let attempt = 0; ; attempt++) {
+        options.signal?.throwIfAborted();
+        const run = await this.runs.get(name, runId);
+        // Aborted while the read was in flight: its answer is no longer wanted.
+        options.signal?.throwIfAborted();
+        options.onRun?.(run);
+        const status = normalizeRunStatus(run.status);
+        if (isTerminalFunctionStatus(status)) {
+          if (status && FAILED_STATUSES.has(status)) throw new FunctionRunFailedError(run);
+          return run;
+        }
+        let delay = functionRunPollDelay(attempt, options.maxPollIntervalMs ?? FUNCTION_RUN_MAX_POLL_MS);
+        if (options.timeoutMs !== undefined) {
+          const remaining = options.timeoutMs - (Date.now() - startedAt);
+          if (remaining <= 0) {
+            const timedOut = new Error(`Function run ${runId} did not finish within ${options.timeoutMs}ms`);
+            timedOut.name = "TimeoutError";
+            throw timedOut;
+          }
+          delay = Math.min(delay, remaining);
+        }
+        await sleep(delay, options.signal);
+      }
+    },
+
     list: (name: string, params: { limit?: number; pageToken?: string } = {}) =>
       this.client.request(() => FunctionsService.functionRunList(this.podId(), name, params.limit ?? 100, params.pageToken)),
     get: (name: string, runId: string) =>
       this.client.request(() => FunctionsService.functionRunGet(this.podId(), name, runId)),
   };
+}
+
+function mentionsWait(error: ApiError): boolean {
+  return `${error.message} ${JSON.stringify(error.details ?? null)}`.includes("wait");
 }

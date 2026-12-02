@@ -105,6 +105,15 @@ async def require_agent(
     )
 
 
+async def delete_agent(
+    uow, *, pod_id: UUID, name: str, user_id: UUID, ctx: Context
+) -> None:
+    """Delete the named agent, as ``user_id`` may (never the pod's own)."""
+    await AgentService.build(uow).delete_agent(
+        pod_id=pod_id, name=name, requester_user_id=user_id, ctx=ctx
+    )
+
+
 async def create_agent(
     uow,
     *,
@@ -233,6 +242,7 @@ __all__ = [
     "ensure_pod_default_agent",
     "pod_default_agent_exists",
     "create_agent",
+    "delete_agent",
     "sync_agent_machine_grant",
     "get_agent",
     "list_agents",

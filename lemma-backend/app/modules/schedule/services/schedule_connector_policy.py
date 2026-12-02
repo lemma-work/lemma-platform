@@ -29,7 +29,7 @@ from app.core.authorization.context import Context
 from app.core.log.log import get_logger
 from app.modules.connectors.contracts.app_connectors import (
     PodConnectorApp,
-    resolve_pod_connector_or_app,
+    bind_pod_connector_or_app,
     resolve_standing_pod_connector_or_app,
 )
 from app.modules.connectors.contracts.pod_connectors import (
@@ -84,7 +84,9 @@ async def require_connector_use(
         )
     if ctx is None:
         raise RuntimeError("Context is required to bind a schedule to a connector")
-    resolved = await (resolve or resolve_pod_connector_or_app)(
+    # Binding: holds the connector's binding lock until this transaction
+    # commits, so the connector cannot move to another installation under it.
+    resolved = await (resolve or bind_pod_connector_or_app)(
         uow,
         ctx,
         pod_id=schedule.pod_id,

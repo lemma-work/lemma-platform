@@ -96,6 +96,18 @@ class FunctionConflictError(FunctionDomainError):
         )
 
 
+def refuse_stale_revision(
+    name: str, live_revision: str | None, expected: str | None
+) -> None:
+    """Refuse an edit made against a revision that is no longer the live one:
+    someone else saved in between, and writing now would lose their change."""
+    if expected is not None and live_revision != expected:
+        raise FunctionConflictError(
+            f"Function {name} was saved by someone else since revision "
+            f"{expected}; its live revision is {live_revision}."
+        )
+
+
 class FunctionNotForAssistantError(FunctionDomainError):
     """The function is kept out of the assistant's reach (``assistant_invoke``)."""
 

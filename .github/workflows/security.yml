@@ -308,6 +308,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: lemma-backend/uv.lock
       - run: uv sync --extra local
       - name: Export locked third-party dependency graph
@@ -326,15 +327,29 @@ jobs:
     needs: changes
     if: needs.changes.outputs.backend_image == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    env:
+      TRIVY_VERSION: "0.70.0"
     steps:
       - uses: actions/checkout@v7
       # A plain `docker build` here meant a full cold build of the backend
       # image on every dependency-touching PR, while release-local-images.yml
-      # builds the very same Dockerfile against a warm `type=gha` cache. Same
-      # scope name, so this now restores the layers that workflow already
-      # produced. It does not write to the cache: releases own that scope, and
+      # builds the very same Dockerfile against a warm registry cache. Same
+      # cache ref, so this restores the layers that workflow already
+      # produced. It does not write to the cache: releases own that ref, and
       # a scan should not be able to poison what a release builds from.
       - uses: docker/setup-buildx-action@v4
+      # Best effort: without a login (a fork) the cache read misses and the
+      # build runs cold.
+      - name: Log in to GHCR for the layer cache
+        continue-on-error: true
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - name: Build backend image
         uses: docker/build-push-action@v7
         with:
@@ -342,15 +357,26 @@ jobs:
           file: lemma-backend/Dockerfile
           tags: lemma-backend:security
           load: true
-          cache-from: type=gha,scope=lemma-backend-amd64
+          cache-from: type=registry,ref=ghcr.io/lemma-work/ci-cache/release-lemma-backend:amd64
       # Trivy from its GitHub release, not through the action's setup-trivy:
       # that downloads from get.trivy.dev, which stopped resolving (curl exit
       # 6 on every run without a cached binary, 2026-11-04). Same tarball,
       # checked against the release's own checksums.
+      #
+      # Kept in the Actions cache by version, so the release download happens
+      # once per Trivy bump rather than once per scan. Saved from main only.
+      - name: Restore Trivy
+        id: trivy-bin
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/.local/bin/trivy
+          key: trivy-bin-${{ env.TRIVY_VERSION }}-${{ runner.os }}-${{ runner.arch }}
       - name: Install Trivy
         env:
-          TRIVY_VERSION: "0.70.0"
+          CACHED: ${{ steps.trivy-bin.outputs.cache-hit }}
         run: |
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          [ "$CACHED" = "true" ] && exit 0
           tarball="trivy_${TRIVY_VERSION}_Linux-64bit.tar.gz"
           base="https://github.com/aquasecurity/trivy/releases/download/v${TRIVY_VERSION}"
           cd "$RUNNER_TEMP"
@@ -359,7 +385,12 @@ jobs:
           grep " ${tarball}\$" "trivy_${TRIVY_VERSION}_checksums.txt" | sha256sum -c -
           mkdir -p "$HOME/.local/bin"
           tar -xzf "$tarball" -C "$HOME/.local/bin" trivy
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Save Trivy
+        if: github.ref == 'refs/heads/main' && steps.trivy-bin.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/.local/bin/trivy
+          key: trivy-bin-${{ env.TRIVY_VERSION }}-${{ runner.os }}-${{ runner.arch }}
       - name: Scan high and critical vulnerabilities
         uses: aquasecurity/trivy-action@v0.36.0
         with:

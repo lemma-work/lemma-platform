@@ -16,13 +16,17 @@ shape before that sort was made deterministic — it is right *because* of it.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from hashlib import blake2b
 
 from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.ext.asyncio import AsyncConnection
 
 from app.core.infrastructure.db.transient_errors import raise_if_database_unavailable
 from app.core.log.log import get_logger
+from app.modules.datastore.domain.datastore_entities import ColumnSchema
+from app.modules.datastore.domain.numbered_columns import numbered_index_sql
 
 logger = get_logger(__name__)
 
@@ -82,6 +86,24 @@ def record_index_sql(
         f'CREATE INDEX IF NOT EXISTS "{record_index_name(table_name)}" '
         f'ON "{schema_name}"."{table_name}" ({", ".join(columns)})'
     )
+
+
+async def create_numbered_indexes(
+    conn: AsyncConnection,
+    schema_name: str,
+    table_name: str,
+    columns: Sequence[ColumnSchema],
+) -> None:
+    """The unique index each numbered column among ``columns`` carries.
+
+    Run in the transaction that creates the table or adds the column, so a
+    numbered column never exists without it (``domain.numbered_columns``).
+    """
+    for column in columns:
+        if column.sequence is not None:
+            await conn.execute(
+                text(numbered_index_sql(schema_name, table_name, column))
+            )
 
 
 def drop_record_index_sql(schema_name: str, table_name: str) -> str:

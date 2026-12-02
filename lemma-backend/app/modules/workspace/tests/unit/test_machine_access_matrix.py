@@ -344,3 +344,18 @@ def _found(machine: Machine):
         return machine
 
     return find
+
+
+def test_a_workload_refused_a_machine_is_told_about_the_grant():
+    """A run sees a pod machine only through its own grant, and the refusal
+    reads as not found -- so the message names the grant it is missing."""
+    from app.modules.workspace.services.machine_resolver import _require
+    from app.modules.workspace.domain.machine import MachineRef
+
+    with pytest.raises(MachineNotFound, match="machine.use"):
+        _require(NONE, USE, MachineRef.parse("pod:qa"), caller=function())
+    with pytest.raises(MachineNotFound, match="machine.use"):
+        _require(NONE, USE, MachineRef.parse("pod:qa"), caller=agent())
+    with pytest.raises(MachineNotFound) as refused:
+        _require(NONE, USE, MachineRef.parse("pod:qa"), caller=user())
+    assert "machine.use" not in str(refused.value)

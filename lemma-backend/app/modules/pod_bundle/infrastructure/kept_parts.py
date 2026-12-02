@@ -6,7 +6,12 @@ instructions, and installing another bundle -- a plugin that carries the base
 it builds on, say -- must not undo any of that. So every part the bundle names
 that the pod already has is planned SKIP with the reason on its step, and the
 apply loop never runs it. A table is the one part that still changes, and only
-by gaining the columns it lacks.
+by gaining the columns it lacks and the ENUM options the bundle adds; an option
+the bundle no longer lists is kept, since rows may hold it.
+
+An upgrade -- an import of a bundle the pod already has installed -- is the
+exception, planned by ``install_planning``: the parts that install made and
+nobody has changed since are rewritten, and the ones it dropped removed.
 
 There is no mode that replaces. A builder redeploying their own pod from a
 local bundle uses lemma-cli's direct import (``lemma pods import``, which
@@ -225,8 +230,22 @@ def existing_table_step(
             f"Table '{name}' already has {', '.join(diff.incompatible)}, defined "
             "differently from the bundle; kept as they are."
         )
-    if adds:
-        detail["columns_to_add"] = adds
+    if diff.options_to_add:
+        # Widening only: no row holds an option that is not there yet.
+        detail["options_to_add"] = dict(diff.options_to_add)
+    if diff.options_kept:
+        detail["options_kept"] = dict(diff.options_kept)
+        kept = "; ".join(
+            f"{column}: {', '.join(options)}"
+            for column, options in sorted(diff.options_kept.items())
+        )
+        warnings.append(
+            f"Table '{name}' has options the bundle no longer lists ({kept}); "
+            "they are kept, since rows may hold them."
+        )
+    if adds or diff.options_to_add:
+        if adds:
+            detail["columns_to_add"] = adds
         step = PlanStep(
             index=0, kind=StepKind.TABLE, name=name, action=StepAction.UPDATE
         )
@@ -275,6 +294,16 @@ def keep_existing_files(
     return planned
 
 
+def written_names(steps: Sequence[PlanStep]) -> set[str]:
+    """The names these steps create, or rewrite as an upgrade's own: the
+    holders whose access the bundle sets."""
+    return {
+        step.name
+        for step in steps
+        if step.action in (StepAction.CREATE, StepAction.UPDATE)
+    }
+
+
 def grants_steps(
     kind: StepKind, holders: Sequence[str], created: set[str]
 ) -> list[PlanStep]:
@@ -302,4 +331,5 @@ __all__ = [
     "keep_existing_files",
     "kept_step",
     "table_data_step",
+    "written_names",
 ]

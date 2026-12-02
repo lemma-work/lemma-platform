@@ -353,16 +353,6 @@ class SandboxProvider(Protocol):
         """Release any transport this provider holds."""
 
 
-def resumes_stopped_instances(provider: object) -> bool:
-    """Can this provider bring a stopped instance back where it is?
-
-    Read structurally rather than off the Protocol: a provider that does not
-    declare it resumes, which is what every provider did before the capability
-    existed.
-    """
-    return bool(getattr(provider, "resumes_stopped_instances", True))
-
-
 def provider_name_for(provider: object, sandbox_id: UUID) -> str:
     """The fabric this sandbox runs on, for the instance row and the handle.
 

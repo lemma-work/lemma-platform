@@ -526,6 +526,63 @@ async def {function_name}(ctx: FunctionContext, data: JobInput) -> JobResult:
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("configure_workspace_api_url")
+async def test_api_function_run_without_waiting_is_queued_and_completes(
+    authenticated_client,
+    test_pod,
+    worker,
+):
+    """`wait: false` answers 202 with the run pending, so a browser that cannot
+    hold a request open as long as the function runs does not lose it."""
+    pod_id = test_pod["id"]
+    function_name = f"nowait_{uuid4().hex[:8]}"
+    code = f"""#input_type_name: NoWaitInput
+#output_type_name: NoWaitResult
+#function_name: {function_name}
+
+from pydantic import BaseModel
+from lemma_sdk import FunctionContext
+
+class NoWaitInput(BaseModel):
+    text: str
+
+class NoWaitResult(BaseModel):
+    result: str
+
+def {function_name}(ctx: FunctionContext, data: NoWaitInput) -> NoWaitResult:
+    return NoWaitResult(result=data.text.upper())"""
+    await create_function(
+        authenticated_client,
+        pod_id,
+        {
+            "name": function_name,
+            "description": "Run without waiting",
+            "type": "API",
+            "code": code,
+        },
+    )
+
+    response = await authenticated_client.post(
+        f"/pods/{pod_id}/functions/{function_name}/runs",
+        json={"input_data": {"text": "later"}, "wait": False},
+    )
+
+    assert response.status_code == status.HTTP_202_ACCEPTED, response.text
+    run = response.json()
+    assert run["status"] in {"PENDING", "RUNNING"}
+    assert run["job_id"]
+    final_run = await wait_for_run_completion(
+        authenticated_client,
+        pod_id,
+        function_name,
+        run["id"],
+        timeout_seconds=30,
+    )
+    assert final_run["status"] == "COMPLETED", final_run
+    assert final_run["output_data"]["result"] == "LATER"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("configure_workspace_api_url")
 async def test_job_function_execution_writes_datastore_record(
     authenticated_client,
     test_pod,

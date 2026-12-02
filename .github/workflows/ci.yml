@@ -117,6 +117,7 @@ jobs:
               - '.nvmrc'
               - '.github/workflows/ci.yml'
             workspace:
+              - 'scripts/playwright_deps_if_missing.sh'
               - 'lemma-frontend/**'
               - 'lemma-typescript/**'
               - 'tests/scenarios/journeys/public_website/**'
@@ -221,6 +222,7 @@ jobs:
             # host execution), the e2e harness, the database layer, and the
             # backend's root conftest.
             desktop_contract:
+              - 'scripts/playwright_deps_if_missing.sh'
               - 'lemma-backend/app/modules/agent/**'
               - 'lemma-backend/app/modules/workspace/**'
               - 'lemma-backend/app/modules/test_support/**'
@@ -333,6 +335,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: lemma-backend/uv.lock
       - name: Sync deps
         run: uv sync --extra local
@@ -362,7 +365,21 @@ jobs:
       # x264 and libvpx are linked statically, and ubuntu-26.04's libx264-dev
       # ships no libx264.a, so the runner can no longer link the encoder at all.
       # The image is also what the shipped binary is built in.
+      #
+      # Only when the streamer changed. Unfiltered, it pulled the Go image from
+      # Docker Hub and apt-installed x264 and libvpx on every backend change,
+      # ninety seconds for Go code the change did not touch. The filter is a
+      # step, not a `needs: changes`, because this job is deliberately
+      # unfiltered (see its note) and must not skip when `changes` fails.
+      - uses: dorny/paths-filter@v4
+        id: streamer
+        with:
+          filters: |
+            go:
+              - 'lemma-backend/sandbox-images/streamer/**'
+              - '.github/workflows/ci.yml'
       - name: Browser streamer (go vet, go test, fuzz)
+        if: steps.streamer.outputs.go == 'true'
         working-directory: lemma-backend/sandbox-images/streamer
         run: |
           image="$(sed -n 's/^ARG GO_IMAGE=//p' Dockerfile)"
@@ -404,6 +421,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: lemma-backend/uv.lock
       - run: uv sync
       - name: Verify consolidated reliability migration
@@ -429,6 +447,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.python_sdk == 'true'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # The GHCR image mirror: read on a pull request, and main copies in any
+      # image the mirror lacks (.github/actions/pull-images).
+      packages: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -440,6 +463,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: lemma-stack/uv.lock
       # Deliberately here and not in verify-python-sdk: that action is shared
       # with the release workflows, and a release should be gated on whether
@@ -459,9 +483,42 @@ jobs:
       # settings class that reads it. test_install_experience.py is the one
       # that needs Docker; the runner has it, which is why it no longer needs
       # a job of its own to say so.
+      #
+      # Its three containers' images come through the GHCR mirror first, so a
+      # Docker Hub rate limit or slow pull costs a fallback, not the test's
+      # budget. Keep this list in step with the test's *_IMAGE constants.
+      - name: Pull the install-experience images
+        uses: ./.github/actions/pull-images
+        with:
+          images: python:3.14-slim buildpack-deps:noble-curl
+          push-missing: ${{ github.event_name == 'push' }}
+      # The containers share one uv cache (wheels, the CPython archive
+      # install.sh's uv fetches, pip's copy of uv). Restored on every run,
+      # saved from main only, like every cache here.
+      - name: Restore the install-experience uv cache
+        id: install-uv-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/install-experience-uv
+          key: install-experience-uv-${{ hashFiles('lemma-stack/uv.lock', 'lemma-cli/uv.lock', 'lemma-python/uv.lock') }}
+          restore-keys: install-experience-uv-
       - name: Run lemma-stack tests
         working-directory: lemma-stack
-        run: uv run python -m pytest tests/ -q
+        env:
+          LEMMA_INSTALL_EXPERIENCE_UV_CACHE: ${{ runner.temp }}/install-experience-uv
+        run: |
+          mkdir -p "$LEMMA_INSTALL_EXPERIENCE_UV_CACHE"
+          uv run python -m pytest tests/ -q
+      # The containers ran as root, so the cache they wrote is root's; hand it
+      # back before the save's tar reads it.
+      - name: Save the install-experience uv cache
+        if: github.ref == 'refs/heads/main' && steps.install-uv-cache.outputs.cache-hit != 'true'
+        run: sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/install-experience-uv"
+      - if: github.ref == 'refs/heads/main' && steps.install-uv-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/install-experience-uv
+          key: install-experience-uv-${{ hashFiles('lemma-stack/uv.lock', 'lemma-cli/uv.lock', 'lemma-python/uv.lock') }}
 
   cli-packaging:
     name: lemma-terminal wheel (clean checkout)
@@ -528,6 +585,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       # Against this commit's SDK, not the published one. A starter that only
       # compiles against whatever npm currently calls `latest` is a starter
       # whose breakage arrives after the release that caused it.
@@ -597,6 +655,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Regenerate Python client from committed spec
         working-directory: lemma-python
         run: OPENAPI_FILE=lemma_sdk/openapi_spec.json bash scripts/generate_openapi_client.sh
@@ -660,11 +719,10 @@ jobs:
           key: playwright-auth-${{ runner.os }}-${{ hashFiles('lemma-frontend/package-lock.json') }}
       - name: Install browser for auth journeys
         working-directory: lemma-frontend
+        # apt only if Chromium lacks a library; see the script for why.
         run: |
           npx playwright install chromium
-          if ! npx playwright install-deps chromium; then
-            echo "::warning::playwright install-deps failed; continuing on the runner image's own libraries"
-          fi
+          ../scripts/playwright_deps_if_missing.sh npx playwright install-deps chromium
       # Saved from main only: a pull request restores main's copy and never
       # writes its own, which kept the repository over its cache limit.
       - name: Save the auth test browser
@@ -699,6 +757,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: tests/scenarios/uv.lock
       - name: Public website journey
         working-directory: tests/scenarios
@@ -746,6 +805,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Run dev workflow tests
         run: python3 -m unittest tests.test_dev_workflow -v
       # tests/ has always been in this job's path filter, but only the dev
@@ -807,6 +867,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: Install lemma-cli from local checkout
         run: uv tool install --force ./lemma-cli
       - name: lemma --version
@@ -927,6 +988,7 @@ jobs:
         uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: lemma-backend/uv.lock
 
       - name: Install backend dependencies
@@ -939,11 +1001,19 @@ jobs:
       # inside those 20 seconds -- and on a slow fetch every test here failed with
       # "Timed out waiting for streaq worker startup". The same cache Backend E2E
       # restores; e2e.yml warms it on main.
+      # Keyed on the model, not on all of config.py: any settings change used
+      # to re-download the same ~190 MB model into a new cache entry.
+      - name: Resolve the embedding model cache key
+        id: fastembed-key
+        run: |
+          model="$(grep -A1 'local_embedding_model: str' "$GITHUB_WORKSPACE/lemma-backend/app/core/config.py" | grep -o 'default="[^"]*"' | cut -d'"' -f2)"
+          test -n "$model" || { echo "::error::no local_embedding_model default in config.py"; exit 1; }
+          echo "value=fastembed-${model//\//-}" >> "$GITHUB_OUTPUT"
       - name: Restore the local embedding model
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/lemma/fastembed
-          key: fastembed-${{ hashFiles('lemma-backend/app/core/config.py') }}
+          key: ${{ steps.fastembed-key.outputs.value }}
           restore-keys: fastembed-
 
       - name: Real backend and Agent Host streaming
@@ -998,9 +1068,11 @@ jobs:
           # browser fails to launch in the next step and names the library it
           # is missing, which is a better failure than a lane that dies on a
           # mirror being mid-update.
-          if ! npm exec --prefix desktop/ui-tests -- playwright install-deps chromium; then
-            echo "::warning::playwright install-deps failed; continuing on the runner image's own libraries"
-          fi
+          #
+          # And now only when the browser actually lacks a library: the step
+          # was also four minutes of fonts from a slow mirror on every run.
+          scripts/playwright_deps_if_missing.sh \
+            npm exec --prefix desktop/ui-tests -- playwright install-deps chromium
       # Saved from main only: a pull request restores main's copy and never
       # writes its own, which kept the repository over its cache limit.
       - name: Save the Playwright browser
@@ -1059,6 +1131,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
 
       # The Agent Host's ACP integration tests spawn a scripted Python agent
       # over stdio, and panic outright when there is no interpreter to spawn.
@@ -1440,6 +1513,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: lemma-backend/uv.lock
 
       - uses: dtolnay/rust-toolchain@1.98.0
@@ -1564,6 +1638,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       # `.nvmrc`, like every other Node job here and — the reason this matters
       # — like release-local-images.yml, which builds the pack that actually
       # ships. This said `node-version: 22`, the one literal pin left in the
@@ -1685,6 +1760,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: actions/setup-node@v7
         with:
@@ -1892,6 +1968,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
       - name: No gated job skipped while its filter was live
         env:
           CI_NEEDS_JSON: ${{ toJSON(needs) }}

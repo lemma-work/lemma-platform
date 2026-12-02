@@ -5,11 +5,21 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID, uuid7
 
-from sqlalchemy import DateTime, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.infrastructure.db.base import UUIDAuditBase
+from app.core.infrastructure.db.base import UUIDAuditBase, UUIDCreatedBase
 
 
 class PodBundleJob(UUIDAuditBase):
@@ -90,4 +100,65 @@ class PodBundleJobStep(UUIDAuditBase):
 
     __table_args__ = (
         Index("uq_pod_bundle_job_step", "job_id", "step_index", unique=True),
+    )
+
+
+class PodBundleInstall(UUIDAuditBase):
+    """A bundle installed into a pod, by its key (``lemma_pod_bundle.installs``).
+
+    What lets an upgrade or an uninstall tell the parts a bundle brought from
+    the pod's own: the job state that knew it is deleted with the job.
+    """
+
+    __tablename__ = "pod_bundle_installs"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7, index=False)
+    pod_id: Mapped[UUID] = mapped_column(
+        ForeignKey("pods.id", ondelete="CASCADE"), nullable=False
+    )
+    bundle_key: Mapped[str] = mapped_column(String(100), nullable=False)
+    version: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    digest: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    installed_by: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint("pod_id", "bundle_key", name="uq_pod_bundle_installs_key"),
+    )
+
+
+class PodBundleInstallPart(UUIDCreatedBase):
+    """One part an installed bundle brought: created by it, or adopted.
+
+    ``pod_id`` repeats the install's so "does another install hold this part"
+    is one indexed read. ``content_hash`` is the part's fingerprint when it was
+    recorded, which an upgrade compares to tell an untouched part from one a
+    person has since edited.
+    """
+
+    __tablename__ = "pod_bundle_install_parts"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True, default=uuid7, index=False)
+    install_id: Mapped[UUID] = mapped_column(
+        ForeignKey("pod_bundle_installs.id", ondelete="CASCADE"), nullable=False
+    )
+    pod_id: Mapped[UUID] = mapped_column(
+        ForeignKey("pods.id", ondelete="CASCADE"), nullable=False
+    )
+    kind: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    resource_id: Mapped[UUID | None] = mapped_column(nullable=True)
+    origin: Mapped[str] = mapped_column(String(16), nullable=False)
+    content_hash: Mapped[str | None] = mapped_column(String(80), nullable=True)
+
+    __table_args__ = (
+        UniqueConstraint(
+            "install_id", "kind", "name", name="uq_pod_bundle_install_parts_part"
+        ),
+        CheckConstraint(
+            "origin IN ('created', 'adopted')",
+            name="ck_pod_bundle_install_parts_origin",
+        ),
+        Index("ix_pod_bundle_install_parts_pod_part", "pod_id", "kind", "name"),
     )

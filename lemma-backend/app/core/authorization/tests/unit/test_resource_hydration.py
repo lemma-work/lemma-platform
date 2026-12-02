@@ -106,7 +106,8 @@ LEARNS_POD_WITHOUT_A_QUERY = {ResourceType.POD}
 #: that will is the one place that should, and it lands with a hydrator.
 #:
 #: `MACHINE` is decided by the workspace module's machine resolver, which reads
-#: its grant rows itself: a default machine has no pod at all.
+#: its grant rows itself: a default machine has no pod at all. `CHANNEL` refs
+#: are built with their pod and visibility set (``channel_resource``).
 NO_LOOKUP = {
     ResourceType.CONNECTOR_AUTH_CONFIG,
     ResourceType.ORGANIZATION,
@@ -115,6 +116,7 @@ NO_LOOKUP = {
     ResourceType.DATASTORE_RECORD,
     ResourceType.WEB_LOGIN,
     ResourceType.MACHINE,
+    ResourceType.CHANNEL,
 }
 
 

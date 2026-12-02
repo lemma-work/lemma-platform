@@ -10,8 +10,11 @@ an APP connector and the usual ``PodConnectorAccount`` for any other.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from uuid import UUID
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.authorization.context import Context
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -25,11 +28,15 @@ from app.modules.connectors.domain.app_installation import (
     pick_installation,
     requested_owner,
 )
+from app.modules.connectors.domain.operation_access import ConnectorAccess
 from app.modules.connectors.domain.pod_connector import PodConnectorMode
 from app.modules.connectors.domain.pod_connector_errors import (
     AppConnectorUnsupportedError,
     AppInstallationAmbiguousError,
     AppNotInstalledError,
+)
+from app.modules.connectors.services.pod_connector_repoint import (
+    lock_pod_connector_binding,
 )
 from app.modules.connectors.services.pod_connector_resolution import (
     ResolvedAppConnector,
@@ -106,16 +113,49 @@ async def resolve_pod_connector_or_app(
     pod_id: UUID,
     slug: str,
     pod_account_id: UUID | None = None,
+    access: ConnectorAccess = "write",
 ) -> PodConnectorAccount | PodConnectorApp:
     """``resolve_pod_connector``, or the App for an APP connector.
 
     For a caller that can act as the App (a schedule): ``connector.use`` on the
-    connector is asked either way; an APP connector asks nothing more.
+    connector is asked either way -- ``connector.read`` with ``access="read"``,
+    for a caller that then keeps to reading; an APP connector asks nothing more.
     """
     resolver = _resolver(uow)
     connector = await resolver.connector(pod_id, slug)
     return _present_any(
-        await resolver.resolve_any(ctx, connector, pod_account_id=pod_account_id)
+        await resolver.resolve_any(
+            ctx, connector, pod_account_id=pod_account_id, access=access
+        )
+    )
+
+
+async def bind_pod_connector_or_app(
+    uow: SqlAlchemyUnitOfWork,
+    ctx: Context,
+    *,
+    pod_id: UUID,
+    slug: str,
+    pod_account_id: UUID | None = None,
+    lock: Callable[
+        [AsyncSession, UUID, str], Awaitable[None]
+    ] = lock_pod_connector_binding,
+    resolve: Callable[
+        ..., Awaitable[PodConnectorAccount | PodConnectorApp]
+    ] = resolve_pod_connector_or_app,
+) -> PodConnectorApp | PodConnectorAccount:
+    """``resolve_pod_connector_or_app`` for something that will stay bound to
+    the connector -- a schedule listening through it.
+
+    Takes the connector's binding lock first and holds it until the caller's
+    transaction commits, so moving the connector to another installation
+    (``pod_connector_repoint``) either sees the new binding and refuses, or
+    finishes first and this resolves against where it moved. ``lock`` and
+    ``resolve`` default to those two; a test passes its own to see the order.
+    """
+    await lock(uow.session, pod_id, slug)
+    return await resolve(
+        uow, ctx, pod_id=pod_id, slug=slug, pod_account_id=pod_account_id
     )
 
 
@@ -144,6 +184,7 @@ async def resolve_standing_pod_connector_or_app(
 
 __all__ = [
     "AppConnectorUnsupportedError",
+    "bind_pod_connector_or_app",
     "AppInstallationAmbiguousError",
     "AppNotInstalledError",
     "PodConnectorApp",

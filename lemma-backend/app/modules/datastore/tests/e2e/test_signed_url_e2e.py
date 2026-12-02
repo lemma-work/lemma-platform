@@ -458,38 +458,12 @@ class TestSignedUrlBrowserBehaviour:
     ):
         """A root with no code is a missing link, not an authentication problem.
 
-        `TrailingSlashMiddleware` rewrites `/s/` to `/s`, which the old `/s/`
-        auth exclusion did not match — so this used to answer 401. The legacy
-        root keeps its own 404 route; the `/public/s` root needs none.
+        `TrailingSlashMiddleware` rewrites `/public/s/` to `/public/s`, which
+        is exempt as a whole segment, so neither answers 401.
         """
-        for path in ("/public/s", "/public/s/", "/s", "/s/"):
+        for path in ("/public/s", "/public/s/"):
             resp = await async_client.get(path)
             assert resp.status_code == status.HTTP_404_NOT_FOUND, path
-
-    @pytest.mark.asyncio
-    async def test_the_old_path_serves_the_same_link_on_the_same_budget(
-        self, pod_api: DatastoreApi, async_client: AsyncClient
-    ):
-        """Links minted before the move to `/public/s` still open on `/s`.
-
-        One handler and one Redis counter behind both paths, so a hit on either
-        spends the same allowance: two paths must not mean twice the downloads.
-        """
-        uploaded = await _upload(
-            pod_api, "/me/alias", "a.txt", b"alias", content_type="text/plain"
-        )
-        body = await self._sign(pod_api, uploaded["path"], {"max_hits": 2})
-        assert "/public/s/" in body["signed_url"]
-        code = _code_of(body["signed_url"])
-
-        old = await async_client.get(f"/s/{code}")
-        assert old.status_code == status.HTTP_200_OK, old.text
-        assert old.content == b"alias"
-        new = await async_client.get(f"/public/s/{code}")
-        assert new.status_code == status.HTTP_200_OK, new.text
-
-        spent = await async_client.get(f"/s/{code}")
-        assert spent.status_code == status.HTTP_410_GONE, spent.text
 
 
 class TestSignedUrlBudget:

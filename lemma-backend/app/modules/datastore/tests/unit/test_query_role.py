@@ -186,8 +186,16 @@ class TestPodRoleNames:
         with pytest.raises(ValueError):
             pod_query_role_name(name)
 
-    def test_the_withheld_tables_are_the_change_logs(self) -> None:
-        assert set(WITHHELD_TABLES) == {CHANGES_TABLE, SUBSCRIBERS_TABLE}
+    def test_the_withheld_tables_are_the_change_logs_and_counters(self) -> None:
+        from app.modules.datastore.infrastructure.record_sequences import (
+            SEQUENCES_TABLE,
+        )
+
+        assert set(WITHHELD_TABLES) == {
+            CHANGES_TABLE,
+            SUBSCRIBERS_TABLE,
+            SEQUENCES_TABLE,
+        }
 
 
 @pytest.mark.asyncio
@@ -339,7 +347,10 @@ async def test_the_withheld_change_log_is_not_mistaken_for_missing_access() -> N
     await _grants(connection).missing_access(POD_SCHEMA)
 
     privileges = next(s for s in connection.statements if "has_table_privilege" in s)
-    assert "NOT IN ('reserved_changes', 'reserved_change_subscribers')" in privileges
+    assert (
+        "NOT IN ('reserved_changes', 'reserved_change_subscribers', "
+        "'reserved_sequences')"
+    ) in privileges
 
 
 @pytest.mark.asyncio

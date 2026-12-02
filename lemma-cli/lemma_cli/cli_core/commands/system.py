@@ -219,6 +219,20 @@ def _access_token_expired(token: str, *, skew_seconds: int = 30) -> bool:
     return time.time() >= (exp - skew_seconds)
 
 
+#: How close to its expiry `print-token` treats a token as due for refresh.
+_REFRESH_WITHIN_SECONDS = 5 * 60
+
+
+def _due_for_refresh(token: str) -> bool:
+    """Whether `print-token` renews ``token`` before handing it out.
+
+    A little before it expires, not only after: the consumer holds what this
+    prints -- a dev server hands it to a browser tab -- and a token with a
+    minute left fails there, mid-session, rather than here.
+    """
+    return _access_token_expired(token, skew_seconds=_REFRESH_WITHIN_SECONDS)
+
+
 @auth_app.command("print-token")
 def print_token(
     ctx: typer.Context,
@@ -226,7 +240,8 @@ def print_token(
         False, "--refresh", help="Force a token refresh before printing."
     ),
 ) -> None:
-    """Print the current access token to stdout (refreshing if it has expired).
+    """Print the current access token to stdout (refreshed when it expires
+    within five minutes).
 
     Outputs the raw token only — no formatting — so it can be captured by tooling
     (e.g. an app dev server seeding ``localStorage`` to log the browser in). On a
@@ -242,7 +257,7 @@ def print_token(
         return
 
     expired = _access_token_expired(token)
-    if refresh or expired:
+    if refresh or _due_for_refresh(token):
         # refresh_auth_session is a no-op for env-server / explicit-token modes and
         # only acts when a stored refresh token is present, so this is safe to call
         # unconditionally.

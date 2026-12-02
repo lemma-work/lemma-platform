@@ -9,6 +9,7 @@ from attrs import field as _attrs_field
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.git_credentials_request import GitCredentialsRequest
     from ..models.start_process_request_env import StartProcessRequestEnv
     from ..models.terminal_size_model import TerminalSizeModel
 
@@ -24,6 +25,9 @@ class StartProcessRequest:
         cwd (None | str | Unset): Inside the machine's home: absolute, `~/...`, or relative to ~/lemma. Defaults to
             ~/lemma.
         env (StartProcessRequestEnv | Unset):
+        git_credentials (GitCredentialsRequest | None | Unset): Let `git` and `gh` in this process use a pod connector's
+            GitHub credential, as the caller. Held in a directory of the process's own and removed when it ends; a service
+            restarted after a pause gets a fresh one.
         restart_on_resume (bool | Unset): With `service`: start it again after a pause. Default: False.
         run_id (None | str | Unset): Stop it when this run ends (pod machines tag agent work this way).
         service (None | str | Unset): Run as a named service: not stopped when the run that started it ends, listed
@@ -36,6 +40,7 @@ class StartProcessRequest:
     command: str
     cwd: None | str | Unset = UNSET
     env: StartProcessRequestEnv | Unset = UNSET
+    git_credentials: GitCredentialsRequest | None | Unset = UNSET
     restart_on_resume: bool | Unset = False
     run_id: None | str | Unset = UNSET
     service: None | str | Unset = UNSET
@@ -44,6 +49,7 @@ class StartProcessRequest:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.git_credentials_request import GitCredentialsRequest
         from ..models.terminal_size_model import TerminalSizeModel
 
         command = self.command
@@ -57,6 +63,14 @@ class StartProcessRequest:
         env: dict[str, Any] | Unset = UNSET
         if not isinstance(self.env, Unset):
             env = self.env.to_dict()
+
+        git_credentials: dict[str, Any] | None | Unset
+        if isinstance(self.git_credentials, Unset):
+            git_credentials = UNSET
+        elif isinstance(self.git_credentials, GitCredentialsRequest):
+            git_credentials = self.git_credentials.to_dict()
+        else:
+            git_credentials = self.git_credentials
 
         restart_on_resume = self.restart_on_resume
 
@@ -97,6 +111,8 @@ class StartProcessRequest:
             field_dict["cwd"] = cwd
         if env is not UNSET:
             field_dict["env"] = env
+        if git_credentials is not UNSET:
+            field_dict["git_credentials"] = git_credentials
         if restart_on_resume is not UNSET:
             field_dict["restart_on_resume"] = restart_on_resume
         if run_id is not UNSET:
@@ -112,6 +128,7 @@ class StartProcessRequest:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.git_credentials_request import GitCredentialsRequest
         from ..models.start_process_request_env import StartProcessRequestEnv
         from ..models.terminal_size_model import TerminalSizeModel
 
@@ -133,6 +150,25 @@ class StartProcessRequest:
             env = UNSET
         else:
             env = StartProcessRequestEnv.from_dict(_env)
+
+        def _parse_git_credentials(
+            data: object,
+        ) -> GitCredentialsRequest | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                git_credentials_type_0 = GitCredentialsRequest.from_dict(data)
+
+                return git_credentials_type_0
+            except TypeError, ValueError, AttributeError, KeyError:
+                pass
+            return cast(GitCredentialsRequest | None | Unset, data)
+
+        git_credentials = _parse_git_credentials(d.pop("git_credentials", UNSET))
 
         restart_on_resume = d.pop("restart_on_resume", UNSET)
 
@@ -184,6 +220,7 @@ class StartProcessRequest:
             command=command,
             cwd=cwd,
             env=env,
+            git_credentials=git_credentials,
             restart_on_resume=restart_on_resume,
             run_id=run_id,
             service=service,

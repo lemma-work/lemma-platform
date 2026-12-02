@@ -109,6 +109,9 @@ class FakeE2B:
     paused: list[str] = field(default_factory=list)
     files: dict[str, bytes] = field(default_factory=dict)
     commands: list[str] = field(default_factory=list)
+    #: What a command prints, by its exact text; anything else prints
+    #: ``ran: <cmd>``. How a test gives ``df`` a full disk.
+    command_stdout: dict[str, str] = field(default_factory=dict)
     # The directory each command was started in, in the order they started.
     # Recorded because E2B answers a `cwd=None` by starting the process in the
     # image's own default -- a real directory, so the command succeeds and a
@@ -234,7 +237,7 @@ class FakeE2B:
                     )
 
                 class _Result:
-                    stdout = f"ran: {cmd}"
+                    stdout = world.command_stdout.get(cmd, f"ran: {cmd}")
                     stderr = ""
                     exit_code = 0
                     error = None

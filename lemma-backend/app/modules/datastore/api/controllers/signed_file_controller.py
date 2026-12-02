@@ -20,9 +20,7 @@ headers themselves are built by ``file_stream_response``, shared with the
 token-based public route.
 
 Served under ``/public/s``, which the global auth gate lets through (see
-``app.core.auth_exemptions``). The old ``/s`` path answers too, on the same
-handler, until its ``LEGACY_ALIASES`` date: a link lives at most seven days, so
-the ones handed out before the move expire on the old path.
+``app.core.auth_exemptions``).
 """
 
 from __future__ import annotations
@@ -96,13 +94,9 @@ def _raise_or_return(result: HTTPException | Response) -> Response:
     return result
 
 
-# No route for a root without a code (`/public/s`, or `/s` -- which
-# `TrailingSlashMiddleware` makes of `/s/`). Both are exempt as whole segments,
-# so a link that lost its code is an ordinary 404 rather than a 401.
+# No route for a root without a code (`/public/s`). It is exempt as a whole
+# segment, so a link that lost its code is an ordinary 404 rather than a 401.
 @router.api_route("/public/s/{code}", methods=["GET", "HEAD"], include_in_schema=False)
-# The old path, for links minted before the move. Same handler and the same
-# Redis budget, so a link spent on one path is spent on both.
-@router.api_route("/s/{code}", methods=["GET", "HEAD"], include_in_schema=False)
 async def serve_signed_url(code: str, request: Request) -> Response:
     store = get_signed_url_store()
 

@@ -275,3 +275,71 @@ async def test_an_unreachable_store_reads_as_not_marked(
 @pytest.mark.asyncio
 async def test_no_conversation_is_never_marked() -> None:
     assert await outside_text.has_read_outside_text(None) is False
+
+
+@pytest.mark.asyncio
+async def test_a_read_labelled_connector_call_is_asked_too(
+    marked: dict[str, bool],
+) -> None:
+    """``connector.read`` runs on the pod's credentials upstream: only the
+    operation's label says it changes nothing, and a stranger's line can steer
+    what it fetches and where the answer goes."""
+    authorizer = Authorizer(session=None)  # type: ignore[arg-type]
+    ctx = _agent_ctx(authorizer)
+
+    decision = await authorizer.authorize(ctx, Permissions.CONNECTOR_READ)
+
+    assert not decision.allowed
+    assert decision.reason_code == OUTSIDE_TEXT_REQUIRES_APPROVAL
+
+
+@pytest.mark.asyncio
+async def test_the_connector_read_fallback_still_asks(
+    monkeypatch: pytest.MonkeyPatch, marked: dict[str, bool]
+) -> None:
+    """``require_access`` falls back to ``connector.read`` when
+    ``connector.use`` is refused; the gate refuses both, and the refusal names
+    ``connector.use`` -- the approval that answers it, as before reads had a
+    permission of their own."""
+    from types import SimpleNamespace
+
+    from app.core.domain.errors import DomainError
+    from app.modules.connectors.services.pod_connector_resolution import (
+        PodConnectorResolver,
+    )
+
+    async def hydrated(_self: Authorizer, resource: ResourceRef) -> ResourceRef:
+        return ResourceRef(
+            resource_type=resource.resource_type,
+            resource_id=resource.resource_id,
+            pod_id=resource.pod_id,
+            visibility=ResourceVisibility.POD,
+        )
+
+    monkeypatch.setattr(Authorizer, "_hydrate_resource", hydrated)
+    authorizer = Authorizer(session=None)  # type: ignore[arg-type]
+    base = _agent_ctx(authorizer)
+
+    def member_holding_use() -> Context:
+        # A fresh context per request: a context caches its decisions.
+        return Context(
+            actor=base.actor,
+            actor_id=base.actor_id,
+            user_id=base.user_id,
+            pod_id=base.pod_id,
+            principal_refs=_MEMBER,
+            permission_ids=_HELD | {Permissions.CONNECTOR_USE},
+            authorizer=authorizer,
+        )
+
+    pod_connector = SimpleNamespace(pod_id=base.pod_id, id=uuid4(), slug="slack")
+    resolver = PodConnectorResolver.__new__(PodConnectorResolver)
+
+    with pytest.raises(DomainError) as refused:
+        await resolver.require_access(member_holding_use(), pod_connector, "read")  # type: ignore[arg-type]
+
+    assert refused.value.code == OUTSIDE_TEXT_REQUIRES_APPROVAL
+    assert Permissions.CONNECTOR_USE in refused.value.details["permission_ids"]
+
+    marked["approved"] = True
+    await resolver.require_access(member_holding_use(), pod_connector, "read")  # type: ignore[arg-type]

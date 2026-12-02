@@ -22,6 +22,7 @@ from uuid import UUID
 
 from app.core.authorization.context import Context
 from app.modules.connectors.api.schemas.connector_operation_schemas import (
+    OperationDetail,
     OperationDiscoverResponse,
 )
 from app.modules.connectors.domain.app_identity import (
@@ -38,8 +39,13 @@ from app.modules.connectors.domain.connector import kind_to_provider
 from app.modules.connectors.domain.errors import (
     ConnectorNotFoundError,
     ConnectorReauthRequiredError,
+    OperationNotFoundError,
 )
 from app.modules.connectors.domain.execution_plan import ResolvedConnectorExecution
+from app.modules.connectors.domain.operation_access import (
+    ConnectorAccess,
+    listable_for_reader,
+)
 from app.modules.connectors.domain.pod_connector import (
     PodConnectorEntity,
     PodConnectorMode,
@@ -52,12 +58,17 @@ from app.modules.connectors.services.auth.github_app_installations import (
     checked_app_installations,
 )
 from app.modules.connectors.services.auth.github_installation import install_url
+from app.modules.connectors.services.connector_access import (
+    held_access,
+    require_call_access,
+)
 from app.modules.connectors.services.installation_reach import (
     browsable,
     connector_for_call,
 )
 from app.modules.connectors.services.operation_visibility import (
     count_operations_for_install,
+    find_install_or_catalog_operation,
     offered_by_mode,
 )
 from app.modules.connectors.services.pod_connector_resolution import (
@@ -85,6 +96,9 @@ class BrowseTarget:
     kind: str | None
     auth_config_id: UUID | None
     mode: PodConnectorMode | None = None
+    #: ``read`` for a caller holding only ``connector.read``: it is shown the
+    #: operations it could run.
+    access: ConnectorAccess = "write"
 
 
 async def is_app_connector(
@@ -99,6 +113,8 @@ async def is_app_connector(
 async def usable_pod_connector(
     service: ConnectorOperationService, ctx: Context, pod_id: UUID, slug: str
 ) -> tuple[PodConnectorEntity, AuthConfigEntity]:
+    """A pod connector the caller may run something through: ``connector.read``
+    is enough to browse it."""
     connector = await service.pod_connector_resolver.connector(pod_id, slug)
     if service.connector_service is None:
         raise ConnectorNotFoundError(slug)
@@ -107,7 +123,9 @@ async def usable_pod_connector(
     )
     if auth_config is None:
         raise ConnectorNotFoundError(slug)
-    await service.pod_connector_resolver.require_use(ctx, connector, auth_config)
+    await service.pod_connector_resolver.require_access(
+        ctx, connector, "read", auth_config
+    )
     return connector, auth_config
 
 
@@ -129,7 +147,43 @@ async def browse(
             return BrowseTarget(found.connector_id, found.kind, found.auth_config_id)
     connector, auth_config = await usable_pod_connector(service, ctx, pod_id, name)
     return BrowseTarget(
-        auth_config.connector_id, auth_config.kind.value, auth_config.id, connector.mode
+        auth_config.connector_id,
+        auth_config.kind.value,
+        auth_config.id,
+        connector.mode,
+        access=await held_access(ctx, connector) or "read",
+    )
+
+
+async def pod_connector_operation(
+    service: ConnectorOperationService,
+    ctx: Context,
+    *,
+    pod_id: UUID,
+    slug: str,
+    operation_name: str,
+) -> OperationDetail:
+    """One operation through a pod connector. A caller holding only
+    ``connector.read`` is not shown one it could not run, as in its listing."""
+    target = await browse(service, ctx, pod_id, slug)
+    if target.access == "read":
+        operation = await find_install_or_catalog_operation(
+            catalog_repository=service.operation_repository,
+            install_repository=service.auth_config_operation_repository,
+            connector_id=target.connector_id,
+            kind=target.kind,
+            operation_name=operation_name,
+            auth_config_id=target.auth_config_id,
+        )
+        if operation is not None and not listable_for_reader(
+            getattr(operation, "access", None), getattr(operation, "execution", None)
+        ):
+            raise OperationNotFoundError(operation_name)
+    return await service.get_operation_details(
+        target.connector_id,
+        operation_name,
+        kind=target.kind,
+        auth_config_id=target.auth_config_id,
     )
 
 
@@ -141,24 +195,41 @@ async def pod_connector_operations(
     slug: str,
     query: str | None,
     limit: int | None,
+    with_parameters: bool = False,
 ) -> OperationDiscoverResponse:
     target = await browse(service, ctx, pod_id, slug)
-    if target.mode is not PodConnectorMode.APP:
+    reader = target.access == "read"
+    if target.mode is not PodConnectorMode.APP and not reader:
         return await service.discover_operations(
             target.connector_id,
             query=query,
             limit=limit,
             kind=target.kind,
             auth_config_id=target.auth_config_id,
+            with_parameters=with_parameters,
         )
     listed = await service.list_operation_entities(
         target.connector_id,
         kind=target.kind,
         search_query=query,
-        limit=None if limit is None else limit + _USER_ONLY_MARGIN,
+        # A reader's page is filtered after the read, so it reads them all.
+        limit=None if limit is None or reader else limit + _USER_ONLY_MARGIN,
         auth_config_id=target.auth_config_id,
     )
-    offered = offered_by_mode(listed, PodConnectorMode.APP)
+    offered = (
+        offered_by_mode(listed, PodConnectorMode.APP)
+        if target.mode is PodConnectorMode.APP
+        else list(listed)
+    )
+    if reader:
+        offered = [
+            operation
+            for operation in offered
+            if listable_for_reader(
+                getattr(operation, "access", None),
+                getattr(operation, "execution", None),
+            )
+        ]
     total = (
         len(listed)
         if query is None and limit is None
@@ -171,16 +242,21 @@ async def pod_connector_operations(
         )
     )
     items = [
-        service.operation_summary(operation, query=query)
+        service.operation_summary(
+            operation, query=query, with_parameters=with_parameters
+        )
         for operation in (offered if limit is None else offered[:limit])
     ]
     return OperationDiscoverResponse(
         connector_id=target.connector_id,
         query=query,
         items=items,
-        # Less the user-only operations this listing saw. Exact for a full
-        # listing; a narrowed one may still count the few it did not reach.
-        total_operations=max(total - (len(listed) - len(offered)), len(items)),
+        # Less the user-only (or, for a reader, the writing) operations this
+        # listing saw. Exact for a full listing; a narrowed one may still count
+        # the few it did not reach.
+        total_operations=len(offered)
+        if reader
+        else max(total - (len(listed) - len(offered)), len(items)),
         returned_count=len(items),
     )
 
@@ -195,10 +271,26 @@ async def resolve_pod_connector_execution(
     payload: dict[str, object],
     act_as: str,
 ) -> ResolvedConnectorExecution:
-    """Authorize, pick the account -- or the App -- and load what the call needs."""
+    """Authorize, pick the account -- or the App -- and load what the call needs.
+
+    ``connector.read`` gets as far as the operation; whether the call needs
+    ``connector.use`` is decided once it is known (``require_call_access``).
+    """
     resolver = service.pod_connector_resolver
     pod_connector = await connector_for_call(resolver, ctx, pod_id, slug)
-    resolved = await resolver.resolve_any(ctx, pod_connector)
+    resolved = await resolver.resolve_any(ctx, pod_connector, access="read")
+    if await held_access(ctx, pod_connector) != "write":
+        # Before any credential is loaded or refreshed for a call it may not make.
+        operation = await service.operation_for(resolved.auth_config, operation_name)
+        await require_call_access(
+            resolver,
+            ctx,
+            pod_connector,
+            operation_name=operation.name,
+            stored=getattr(operation, "access", None),
+            execution=getattr(operation, "execution", None),
+            payload=payload,
+        )
     if isinstance(resolved, ResolvedAppConnector):
         return await _app_plan(
             service, ctx, resolved, operation_name=operation_name, payload=payload
@@ -252,6 +344,7 @@ async def _app_plan(
         operation_name=operation.name,
         input_schema=getattr(operation, "input_schema", None),
         output_schema=getattr(operation, "output_schema", None),
+        operation_access=getattr(operation, "access", "unknown"),
         third_party_credentials={},
         payload=payload or {},
         act_as="app_only",
@@ -304,6 +397,7 @@ __all__ = [
     "app_refusals_translated",
     "browse",
     "is_app_connector",
+    "pod_connector_operation",
     "pod_connector_operations",
     "resolve_pod_connector_execution",
     "usable_pod_connector",
