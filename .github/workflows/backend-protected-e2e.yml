@@ -205,6 +205,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: lemma-backend/uv.lock
       - name: Sync protected dependencies
         # `local`, which carries the in-process document processor (xberg).
@@ -223,11 +224,19 @@ jobs:
         # Matches what actually ships: lemma-backend/Dockerfile and every
         # other backend workflow sync `--extra local`.
         run: uv sync --extra local
+      # Keyed on the model, not on all of config.py: any settings change used
+      # to re-download the same ~190 MB model into a new cache entry.
+      - name: Resolve the embedding model cache key
+        id: fastembed-key
+        run: |
+          model="$(grep -A1 'local_embedding_model: str' "$GITHUB_WORKSPACE/lemma-backend/app/core/config.py" | grep -o 'default="[^"]*"' | cut -d'"' -f2)"
+          test -n "$model" || { echo "::error::no local_embedding_model default in config.py"; exit 1; }
+          echo "value=fastembed-${model//\//-}" >> "$GITHUB_OUTPUT"
       - name: Restore the local embedding model
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/lemma/fastembed
-          key: fastembed-${{ hashFiles('lemma-backend/app/core/config.py') }}
+          key: ${{ steps.fastembed-key.outputs.value }}
           restore-keys: fastembed-
       - name: Wait for the images
         run: |
