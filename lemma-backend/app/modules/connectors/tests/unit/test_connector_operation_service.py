@@ -481,7 +481,11 @@ def _resolver(account: SimpleNamespace) -> SimpleNamespace:
     return SimpleNamespace(
         connector=AsyncMock(return_value=SimpleNamespace()),
         pod_connectors=SimpleNamespace(
-            get_by_slug=AsyncMock(return_value=SimpleNamespace(slug="connector"))
+            get_by_slug=AsyncMock(
+                return_value=SimpleNamespace(
+                    slug="connector", pod_id=uuid4(), id=uuid4()
+                )
+            )
         ),
         resolve_any=AsyncMock(
             return_value=SimpleNamespace(auth_config=auth_config, account=account)
@@ -490,7 +494,10 @@ def _resolver(account: SimpleNamespace) -> SimpleNamespace:
 
 
 async def _execute(service, *, operation_name: str, payload: dict):
-    ctx = SimpleNamespace(delegating_user_id=None, user_id=uuid4())
+    # Holds `connector.use`: which operations it may run is not the question.
+    ctx = SimpleNamespace(
+        delegating_user_id=None, user_id=uuid4(), can=AsyncMock(return_value=True)
+    )
     resolved = await service.resolve_pod_connector_execution(
         ctx,
         pod_id=uuid4(),
@@ -890,7 +897,7 @@ async def test_a_marked_account_whose_grant_is_confirmed_gone_asks_for_a_reconne
     pod_id = uuid4()
     resolver = _resolver(account)
     resolver.pod_connectors.get_by_slug = AsyncMock(
-        return_value=SimpleNamespace(slug="bigquery", pod_id=pod_id)
+        return_value=SimpleNamespace(slug="bigquery", pod_id=pod_id, id=uuid4())
     )
     resolver.resolve_any.return_value.pod_account = SimpleNamespace(
         owner_user_id=account.user_id
@@ -925,6 +932,7 @@ async def test_a_marked_account_whose_grant_is_confirmed_gone_asks_for_a_reconne
         actor=Person(user_id=account.user_id),
         delegating_user_id=None,
         user_id=account.user_id,
+        can=AsyncMock(return_value=True),
     )
 
     with pytest.raises(ReauthRequiredError) as raised:
@@ -937,3 +945,87 @@ async def test_a_marked_account_whose_grant_is_confirmed_gone_asks_for_a_reconne
     connector_service.get_account_credentials.assert_awaited_once_with(
         account.id, account.user_id, account.organization_id, force_refresh=True
     )
+
+
+async def test_a_detail_keeps_the_whole_description_a_summary_shortens():
+    """The rules a server writes into a tool description -- here, that
+    ``arguments`` is a JSON string -- sit past where a summary cuts. The
+    detail is what is read before running, so it must keep them."""
+    description = (
+        "Call an agent discoverable tool that you have previously unlocked. "
+        "Use this after unlocking a tool with unlock_discoverable_agent_tool. "
+        "Pass `arguments` as a JSON-encoded string, not an object."
+    )
+    operation_repository = _catalog_double(
+        [
+            ConnectorOperationEntity(
+                id="bank:call_discoverable_agent_tool",
+                connector_id="bank",
+                name="call_discoverable_agent_tool",
+                provider_operation_name="call_discoverable_agent_tool",
+                description=description,
+                input_schema={"type": "object"},
+                output_schema={"type": "object"},
+            )
+        ]
+    )
+    service = ConnectorOperationService(
+        connector_repository=AsyncMock(
+            get=AsyncMock(
+                return_value=ConnectorEntity(id="bank", auth_kind=ConnectorKind.HTTP)
+            )
+        ),
+        operation_repository=operation_repository,
+        operation_gateway=AsyncMock(),
+        pod_connector_resolver=AsyncMock(),
+    )
+
+    batch = await service.get_operation_details_batch("bank")
+    summary = service.operation_summary(batch.items[0])
+
+    assert batch.items[0].description == description
+    assert summary.description.endswith("...")
+
+
+async def test_an_agent_search_hit_names_the_inputs_and_the_api_one_does_not():
+    """The agent's search says what an operation takes, so it need not guess
+    ``name`` for ``customer_name``; the REST listing keeps its shape."""
+    operation_repository = _catalog_double(
+        [
+            ConnectorOperationEntity(
+                id="bank:get_user_information_by_name",
+                connector_id="bank",
+                name="get_user_information_by_name",
+                provider_operation_name="get_user_information_by_name",
+                description="Look up a customer by name.",
+                input_schema={
+                    "type": "object",
+                    "properties": {
+                        "customer_name": {"type": "string"},
+                        "include_closed": {"type": "boolean"},
+                    },
+                    "required": ["customer_name"],
+                },
+                output_schema={"type": "object"},
+            )
+        ]
+    )
+    service = ConnectorOperationService(
+        connector_repository=AsyncMock(
+            get=AsyncMock(
+                return_value=ConnectorEntity(id="bank", auth_kind=ConnectorKind.HTTP)
+            )
+        ),
+        operation_repository=operation_repository,
+        operation_gateway=AsyncMock(),
+        pod_connector_resolver=AsyncMock(),
+    )
+
+    for_agent = await service.discover_operations("bank", with_parameters=True)
+    for_api = await service.discover_operations("bank")
+
+    assert for_agent.items[0].model_dump()["parameters"] == {
+        "required": ["customer_name: string"],
+        "optional": ["include_closed: boolean"],
+    }
+    assert "parameters" not in for_api.items[0].model_dump()

@@ -19,7 +19,20 @@ exercise.
 The manifest is read once, when the App is created. An App that already exists
 does not pick up an event added to it later: subscribe to the event by hand
 under the App's **Permissions & events**, in every environment, or its trigger
-can be scheduled and never fires.
+can be scheduled and never fires. To see what an environment's App is missing,
+run this with that environment's `CONNECTOR_GITHUB_*` settings loaded — it asks
+`GET /app` once, as the App, and exits 1 naming any trigger event left out:
+
+```bash
+uv run python scripts/check_github_app_events.py
+```
+
+An installation that is missing some is also logged as it is seen:
+`installation` and `installation_repositories` deliveries carry the
+installation's event list, and one short of the catalog's logs
+`connectors.github_app.events_missing.degraded` with the events it lacks. It is
+not checked at boot: a call to GitHub there would make every restart depend on
+GitHub, for a setting that changes only when a person edits the App.
 
 That is half of it. The triggers a schedule can choose come from the connector
 catalog, and a deploy does not reload the catalog: it runs only

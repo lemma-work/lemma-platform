@@ -42,6 +42,7 @@ from app.modules.workspace.providers.base import (
     ProviderStorageKind,
     SandboxEndpoint,
 )
+from app.modules.workspace.providers.instance_reuse import needs_replacement
 
 
 class HostRoutingProvider:
@@ -199,6 +200,23 @@ class HostRoutingProvider:
             instance,
             process_id=process_id,
             grace_seconds=grace_seconds,
+            deadline_at=deadline_at,
+        )
+
+    async def needs_replacement(
+        self,
+        instance: ProviderInstance,
+        *,
+        sandbox_id: UUID,
+        kind: SandboxKind,
+        deadline_at: datetime,
+    ) -> bool:
+        """The routed provider's answer; one without the check never replaces."""
+        return await needs_replacement(
+            self.for_sandbox(sandbox_id),
+            instance,
+            sandbox_id=sandbox_id,
+            kind=kind,
             deadline_at=deadline_at,
         )
 

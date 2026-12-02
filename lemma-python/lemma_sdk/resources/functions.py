@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from typing import Any
 
 from ..openapi_client.api.functions import (
@@ -44,8 +45,103 @@ from ..openapi_client.models.function_revision_response import (
 from ..openapi_client.models.function_run_list_response import FunctionRunListResponse
 from ..openapi_client.models.function_run_response import FunctionRunResponse
 from ..openapi_client.models.update_function_request import UpdateFunctionRequest
+from ..errors import (
+    FunctionRunFailed,
+    LemmaAPIError,
+    LemmaError,
+    LemmaTimeoutError,
+)
 from ..types import FunctionInput
 from .base import BoundResource, as_uuid, compact
+
+#: A run in one of these has finished; any other status is still going.
+_FINISHED = frozenset({"COMPLETED", "FAILED", "CANCELLED"})
+_FAILED = frozenset({"FAILED", "CANCELLED"})
+
+#: The first look at an unfinished run comes soon -- a small run is done in
+#: about a second -- and the gap doubles up to the cap.
+_FIRST_POLL_SECONDS = 0.25
+_MAX_POLL_SECONDS = 5.0
+
+
+def _status(run: Any) -> str:
+    status = getattr(run, "status", None)
+    return str(getattr(status, "value", status) or "").upper()
+
+
+def _settled(run: Any) -> Any:
+    """The run, or ``FunctionRunFailed`` when it finished failed."""
+    if _status(run) in _FAILED:
+        raise FunctionRunFailed(run)
+    return run
+
+
+class FunctionRuns:
+    """A function's runs: start one without waiting, wait on one, list them.
+
+    Calling it -- ``functions.runs(name)`` -- lists runs, as it always has.
+    """
+
+    def __init__(self, functions: PodFunctions) -> None:
+        self._functions = functions
+
+    def __call__(self, name: str, *, limit: int = 100) -> FunctionRunListResponse:
+        return self.list(name, limit=limit)
+
+    def list(self, name: str, *, limit: int = 100) -> FunctionRunListResponse:
+        functions = self._functions
+        return functions._call(
+            function_run_list, functions._pod_uuid(), name, limit=limit
+        )
+
+    def get(self, name: str, run_id: str) -> FunctionRunResponse:
+        return self._functions.run_get(name, run_id)
+
+    def start(
+        self,
+        name: str,
+        input: FunctionInput | None = None,
+        *,
+        revision: str | None = None,
+    ) -> FunctionRunResponse:
+        """Queue a run and return at once, still PENDING.
+
+        For a run that may outlast the caller's connection. Follow it with
+        :meth:`wait`, or read it back with :meth:`get`.
+        """
+        return self._functions._execute(name, input, revision=revision)
+
+    def wait(
+        self,
+        name: str,
+        run_id: str,
+        *,
+        timeout: float | None = None,
+        max_poll_interval: float | None = None,
+    ) -> FunctionRunResponse:
+        """Read a run back until it finishes, and return it.
+
+        Raises ``FunctionRunFailed`` when it finished FAILED or CANCELLED, and
+        ``LemmaTimeoutError`` when ``timeout`` seconds pass first (the run goes
+        on; wait again or read it later). The gap between reads starts short
+        and doubles up to ``max_poll_interval`` seconds (default 5).
+        """
+        deadline = None if timeout is None else time.monotonic() + timeout
+        cap = _MAX_POLL_SECONDS if max_poll_interval is None else max_poll_interval
+        delay = min(_FIRST_POLL_SECONDS, cap)
+        while True:
+            run = self.get(name, run_id)
+            if _status(run) in _FINISHED:
+                return _settled(run)
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise LemmaTimeoutError(
+                        f"function run {run_id} did not finish within {timeout}s"
+                    )
+                delay = min(delay, remaining)
+            time.sleep(delay)
+            delay = min(delay * 2, cap)
 
 
 class PodFunctions(BoundResource):
@@ -79,27 +175,69 @@ class PodFunctions(BoundResource):
         input: FunctionInput | None = None,
         *,
         revision: str | None = None,
+        timeout: float | None = None,
     ) -> FunctionRunResponse:
-        """Run a function.
+        """Run a function and return its finished run.
 
         ``revision`` runs a specific built revision instead of the live one --
         a revision number (``r12``) or a hash prefix. It requires
         ``function.update``: running a superseded build is an authoring action,
         so a caller who may only execute always gets the revision the pod has
         actually signed off on.
+
+        Waits for every run, a JOB function's included, up to ``timeout``
+        seconds (default: no limit; ``LemmaTimeoutError`` when it passes, and
+        the run goes on). Raises ``FunctionRunFailed`` -- carrying the run, its
+        error and its logs -- when the run finished FAILED or CANCELLED. To
+        queue a run without waiting, use ``runs.start``.
         """
-        return self._call(
-            function_run,
-            self._pod_uuid(),
-            name,
-            body=compact({"input_data": input, "revision": revision}),
-            body_model=ExecuteFunctionRequest,
-        )
+        # Queued and read back, not held open in one request: a proxy in
+        # front of the API cuts a request that outlives its own limit, and the
+        # run would go on with nobody holding its result.
+        started = self._execute(name, input, revision=revision)
+        if _status(started) in _FINISHED:
+            return _settled(started)
+        return self.runs.wait(name, str(started.id), timeout=timeout)
 
     execute = run
 
-    def runs(self, name: str, *, limit: int = 100) -> FunctionRunListResponse:
-        return self._call(function_run_list, self._pod_uuid(), name, limit=limit)
+    def _execute(
+        self,
+        name: str,
+        input: FunctionInput | None,
+        *,
+        revision: str | None,
+    ) -> FunctionRunResponse:
+        """Queue a run (``wait: false``) and return it as the server answered."""
+        body = compact({"input_data": input, "revision": revision})
+        try:
+            run = self._call(
+                function_run,
+                self._pod_uuid(),
+                name,
+                body={**body, "wait": False},
+                body_model=ExecuteFunctionRequest,
+            )
+        except LemmaAPIError as exc:
+            # A server from before `wait` refuses the field (its request model
+            # forbids extras). It runs the function within the request
+            # instead, which is all it can do.
+            if exc.status_code != 422 or "wait" not in f"{exc} {exc.details}":
+                raise
+            run = self._call(
+                function_run,
+                self._pod_uuid(),
+                name,
+                body=body,
+                body_model=ExecuteFunctionRequest,
+            )
+        if run is None:
+            raise LemmaError(f"function {name} answered without its run")
+        return run
+
+    @property
+    def runs(self) -> FunctionRuns:
+        return FunctionRuns(self)
 
     def run_get(self, name: str, run_id: str) -> FunctionRunResponse:
         return self._call(function_run_get, self._pod_uuid(), name, as_uuid(run_id))

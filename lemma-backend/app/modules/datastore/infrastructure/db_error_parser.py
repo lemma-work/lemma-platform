@@ -25,6 +25,10 @@ from app.modules.datastore.domain.errors import (
     DatastoreInfrastructureError,
     DatastoreValidationError,
 )
+from app.modules.datastore.domain.numbered_columns import (
+    is_numbered_index,
+    numbered_index_name,
+)
 
 
 def _short_db_message(raw: str) -> str:
@@ -93,6 +97,66 @@ _CONNECTION_MARKERS = (
     "terminating connection",
     "too many connections",
 )
+
+
+def _unique_violation(
+    raw: str, lower: str, table_name: str | None, columns: list[ColumnSchema] | None
+) -> tuple[str, dict[str, object] | None, type]:
+    m = re.search(r'unique constraint "([^"]+)"', lower)
+    constraint = m.group(1) if m else None
+    if constraint and is_numbered_index(constraint):
+        return _numbered_duplicate(raw, constraint, table_name, columns)
+    col_name = _extract_column_from_constraint(constraint or "", table_name)
+    detail_match = re.search(r"Key \(([^)]+)\)=", raw)
+    if detail_match:
+        col_name = col_name or detail_match.group(1).strip()
+    if col_name:
+        return (
+            f"A record with this '{col_name}' already exists.",
+            {"field": col_name},
+            DatastoreConflictError,
+        )
+    return (
+        "A record with these values already exists.",
+        None,
+        DatastoreConflictError,
+    )
+
+
+def _numbered_duplicate(
+    raw: str,
+    constraint: str,
+    table_name: str | None,
+    columns: list[ColumnSchema] | None,
+) -> tuple[str, dict[str, object], type]:
+    """A number written by hand that another row in its scope already has.
+
+    A validation error, not a conflict: the request asked for a number that is
+    not free, and asking again with the same one can never succeed. The value
+    itself is not echoed.
+    """
+    col_name = next(
+        (
+            col.name
+            for col in columns or []
+            if col.sequence is not None
+            and table_name is not None
+            and numbered_index_name(table_name, col.name).lower() == constraint
+        ),
+        None,
+    )
+    if col_name is None:
+        keys = re.search(r"Key \(([^)]+)\)=", raw)
+        col_name = keys.group(1).split(",")[-1].strip() if keys else None
+    field = col_name or "number"
+    return (
+        (
+            f"Column '{field}' is numbered and another record already has this "
+            "number. Leave it out to be given the next free one."
+        ),
+        {"errors": [{"field": field, "reason": "sequence_duplicate"}]},
+        DatastoreValidationError,
+    )
 
 
 def _is_connection_error(lower: str) -> bool:
@@ -249,23 +313,7 @@ def parse_db_error(
 
     # --- Unique / duplicate key -----------------------------------------------
     if "duplicate key value" in lower or "unique constraint" in lower:
-        m = re.search(r'unique constraint "([^"]+)"', lower)
-        constraint = m.group(1) if m else None
-        col_name = _extract_column_from_constraint(constraint or "", table_name)
-        detail_match = re.search(r"Key \(([^)]+)\)=", raw)
-        if detail_match:
-            col_name = col_name or detail_match.group(1).strip()
-        if col_name:
-            return (
-                f"A record with this '{col_name}' already exists.",
-                {"field": col_name},
-                DatastoreConflictError,
-            )
-        return (
-            "A record with these values already exists.",
-            None,
-            DatastoreConflictError,
-        )
+        return _unique_violation(raw, lower, table_name, columns)
 
     # --- Invalid input syntax (type mismatch) ---------------------------------
     if "invalid input syntax" in lower:

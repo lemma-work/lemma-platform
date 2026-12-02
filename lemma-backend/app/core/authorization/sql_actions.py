@@ -32,6 +32,7 @@ from app.core.authorization.context import (
 from app.core.authorization.delegation import DESTRUCTIVE_ACTIONS
 from app.core.authorization.grants import grant_resource_type_values
 from app.core.authorization.models import ResourcePermissionGrantModel
+from app.core.authorization.permission_implications import is_pure_read
 from app.core.authorization.permissions import (
     equivalent_permission_ids,
     pod_principal_may_hold,
@@ -175,7 +176,7 @@ def allowed_actions_expr(
         if action in owner_actions:
             branches.append(owns)
         # A person reads what is Public.
-        if is_person and action.endswith(".read"):
+        if is_person and is_pure_read(action):
             branches.append(visibility == "PUBLIC")
         if action in role_actions:
             # Held by role: anywhere but someone else's PERSONAL, and a
@@ -255,7 +256,7 @@ def _anonymous_allowed_actions_expr(
     and a single read cannot disagree about what an outsider's run may see.
     """
     public_read_actions = [
-        action for action in resource_actions if action.endswith(".read")
+        action for action in resource_actions if is_pure_read(action)
     ]
     if visibility_col is None or not public_read_actions:
         return _text_array([])
@@ -299,7 +300,7 @@ def _pod_allowed_actions_expr(
         candidate_actions=resource_actions,
         resource_path_col=resource_path_col,
     )
-    public_reads = [action for action in resource_actions if action.endswith(".read")]
+    public_reads = [action for action in resource_actions if is_pure_read(action)]
     whens = [(pod_id_col != ctx.pod_id, _text_array([]))]
     if visibility_col is not None:
         whens.append((visibility_col == "PERSONAL", _text_array([])))

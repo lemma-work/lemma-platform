@@ -604,7 +604,9 @@ class BoundConnectors(BoundResource):
     def update_pod_connector(
         self, connector: str, changes: JsonObject
     ) -> PodConnectorResponse:
-        """Change a pod connector's mode, shared account, purpose or visibility."""
+        """Change a pod connector's mode, shared account, purpose or visibility,
+        or move it to another installation of the same connector
+        (``auth_config_id``), keeping its slug and every grant on it."""
         return self._call(
             pod_connector_update,
             self._pod_uuid(),

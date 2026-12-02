@@ -143,9 +143,15 @@ async def _search_one(
             limit=limit,
             kind=offer.kind,
             auth_config_id=offer.auth_config_id,
+            with_parameters=True,
         )
     return await services.operations.pod_connector_operations(
-        services.ctx, pod_id=deps.pod_id, slug=connector, query=query, limit=limit
+        services.ctx,
+        pod_id=deps.pod_id,
+        slug=connector,
+        query=query,
+        limit=limit,
+        with_parameters=True,
     )
 
 

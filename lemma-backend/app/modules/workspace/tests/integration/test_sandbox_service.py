@@ -387,6 +387,43 @@ class NonResumingProvider(FakeProvider):
     resumes_stopped_instances = False
 
 
+@dataclass
+class ReplacingProvider(FakeProvider):
+    """Asks for the sandbox it holds to be replaced, as E2B does for a function
+    sandbox whose disk filled."""
+
+    replace: bool = False
+    asked: list[UUID] = field(default_factory=list)
+
+    async def needs_replacement(self, instance, *, sandbox_id, kind, deadline_at):
+        self.asked.append(sandbox_id)
+        return self.replace
+
+
+async def test_a_sandbox_the_provider_wants_replaced_is_reprovisioned_on_reuse(
+    sandbox_uow_factory,
+) -> None:
+    """Reuse never reaches the provider's `create`, so a check made only there
+    -- a function sandbox's full disk -- never saw the sandboxes it was for."""
+    SandboxService._inflight.clear()
+    provider = ReplacingProvider()
+    service = SandboxService(provider=provider, uow_factory=sandbox_uow_factory)
+    sandbox = await _workspace(service)
+    first = await service.ensure(sandbox.id)
+
+    service.forget(sandbox.id)
+    again = await service.ensure(sandbox.id)
+    assert again.provider_id == first.provider_id
+    assert provider.asked == [sandbox.id]
+
+    provider.replace = True
+    service.forget(sandbox.id)
+    replaced = await service.ensure(sandbox.id)
+
+    assert len(provider.created) == 2
+    assert replaced.epoch > first.epoch
+
+
 async def test_a_stopped_container_is_rebuilt_when_the_provider_cannot_resume(
     sandbox_uow_factory,
 ) -> None:

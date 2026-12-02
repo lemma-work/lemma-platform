@@ -16,8 +16,8 @@ installation and deletes the others; the accounts on those keep naming it and
 mint nothing for it, as any account on an installation its organization does
 not hold.
 
-Revision ID: 0080_github_installation_per_org
-Revises: 0079_datastore_hooks
+Revision ID: 0081_github_installation_per_org
+Revises: 0080_factory_gaps
 Create Date: 2026-11-27
 """
 
@@ -25,8 +25,8 @@ from __future__ import annotations
 
 from alembic import op
 
-revision = "0080_github_installation_per_org"
-down_revision = "0079_datastore_hooks"
+revision = "0081_github_installation_per_org"
+down_revision = "0080_factory_gaps"
 branch_labels = None
 depends_on = None
 

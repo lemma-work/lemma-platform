@@ -75,7 +75,8 @@ async def test_the_owner_of_the_repository_picks_the_installation_and_names_the_
     token = await _token(_app(LEMMA, ACME), github, owner="Acme", repository="web")
 
     assert github.minted == [("202", "web")]
-    assert token.token == "ghs_202"
+    assert token.token.get_secret_value() == "ghs_202"
+    assert "ghs_202" not in repr(token)
     assert token.installation_id == "202"
     assert token.expires_at == _EXPIRES
     assert (token.login, token.user_id) == ("lemma-dev[bot]", "4242")

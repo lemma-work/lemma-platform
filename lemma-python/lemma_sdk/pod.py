@@ -15,11 +15,13 @@ if TYPE_CHECKING:
     from .live import LiveEvent, LiveOp
     from .resources import (
         BoundConnectors,
+        Machines,
         PodAgents,
         PodConversations,
         PodCalls,
         PodDecisions,
         PodApps,
+        PodBundleInstalls,
         PodFiles,
         PodFunctions,
         PodMembers,
@@ -104,6 +106,12 @@ class Pod:
         return self._resource(PodQueries)
 
     @cached_property
+    def bundle_installs(self) -> "PodBundleInstalls":
+        from .resources import PodBundleInstalls
+
+        return self._resource(PodBundleInstalls)
+
+    @cached_property
     def files(self) -> "PodFiles":
         from .resources import PodFiles
 
@@ -138,6 +146,17 @@ class Pod:
         from .resources import PodSchedules
 
         return self._resource(PodSchedules)
+
+    @cached_property
+    def machines(self) -> "Machines":
+        """Machines this caller may use; ``pod:<name>`` is one of this pod's.
+
+        In a function, ``ctx.pod.machines`` and ``ctx.machines`` are this same
+        object, acting as the run.
+        """
+        from .resources import Machines
+
+        return Machines(self._transport, pod_id=self.pod_id)
 
     @cached_property
     def conversations(self) -> "PodConversations":

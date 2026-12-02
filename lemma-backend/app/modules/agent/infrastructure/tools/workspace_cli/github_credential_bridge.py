@@ -54,6 +54,12 @@ from app.modules.agent.infrastructure.tools.workspace_cli.github_credential impo
     _ResolveConnector,
     github_credential_as,
 )
+from app.modules.connectors.contracts.git_credentials import (
+    GH_HOSTS_NAME as _GH_HOSTS_NAME,
+    gh_hosts,
+    git_credential_store,
+    gitconfig,
+)
 from app.modules.workspace.contracts.session_config import (
     SESSION_CONFIG_ROOT,
     session_config_dir,
@@ -73,13 +79,6 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
-# `gh` reads its own config; it does not understand git's credential file. The
-# alternative -- exporting GH_TOKEN from a shell profile -- would put the raw
-# token in the environment of every process the agent starts, so an ordinary
-# `env` would print it straight into a tool result and the transcript. Keeping
-# it in a file `gh` reads confines it to the same place git's copy already
-# lives: the session's `GH_CONFIG_DIR`, which its environment points at.
-_GH_HOSTS_NAME = "hosts.yml"
 #: Named again by ``github_loan`` and ``sandbox_borrowers``, which load only
 #: once a session borrows (``test_github_loan`` holds them together).
 _MARKER_KEY_PREFIX = "workspace:github-credentials:v1"
@@ -225,26 +224,17 @@ async def ensure_github_credentials(
     credentials_path = session_git_credentials_path(session_id)
     gh_hosts_path = f"{session_gh_config_dir(session_id)}/{_GH_HOSTS_NAME}"
     await workspace_session.write_file(
-        credentials_path,
-        f"https://x-access-token:{credential.access_token}@github.com\n".encode(),
+        credentials_path, git_credential_store(credential).encode()
     )
     # Same credential, in the form `gh` reads. Written rather than passed
     # through a shell command so the token never appears in an argument list.
-    await workspace_session.write_file(
-        gh_hosts_path,
-        (
-            "github.com:\n"
-            f"    oauth_token: {credential.access_token}\n"
-            f"    user: {credential.login or 'x-access-token'}\n"
-            "    git_protocol: https\n"
-        ).encode(),
-    )
+    await workspace_session.write_file(gh_hosts_path, gh_hosts(credential).encode())
     # The helper and the commit identity, as a file this session's git
     # includes (see `session_config_env`) rather than `git config --global`,
     # which every session in the sandbox shares. No token in it.
     await workspace_session.write_file(
         session_gitconfig_path(session_id),
-        _session_gitconfig(credential, credentials_path).encode(),
+        gitconfig(credential, credentials_path).encode(),
     )
 
     session_dir = session_config_dir(session_id)
@@ -314,47 +304,6 @@ def _loan_of(credential: _GithubCredential, ctx: ToolContext) -> "BorrowedLoan |
     )
 
 
-def _session_gitconfig(credential: "_GithubCredential", credentials_path: str) -> str:
-    """The session's git config: its credential helper and commit identity.
-
-    The empty helper first, because a helper is a list and every config file
-    read before this one adds to it -- an older bridge left one in the durable
-    ``~/.gitconfig`` pointing at a file another session may since have filled.
-    The empty value clears what came before, so this session's is the only one.
-    """
-    lines = [
-        "[credential]",
-        '\thelper = ""',
-        f"\thelper = {_git_config_value(f'store --file={credentials_path}')}",
-    ]
-    identity = []
-    if credential.login:
-        identity.append(f"\tname = {_git_config_value(credential.login)}")
-    # GitHub commonly withholds email from the profile response when the
-    # account has "keep my email address private" enabled -- not an error,
-    # just no address to use, so fall back to GitHub's own noreply
-    # convention (the same address `git commit` shows in the GitHub UI as a
-    # verified author for commits made this way) rather than leaving the
-    # commit identity half-configured.
-    git_email = credential.email or _noreply_email(credential)
-    if git_email:
-        identity.append(f"\temail = {_git_config_value(git_email)}")
-    if identity:
-        lines += ["[user]", *identity]
-    return "\n".join(lines) + "\n"
-
-
-def _git_config_value(value: str) -> str:
-    """A value quoted for a git config file, whatever it contains."""
-    escaped = (
-        value.replace("\\", "\\\\")
-        .replace('"', '\\"')
-        .replace("\n", "\\n")
-        .replace("\t", "\\t")
-    )
-    return f'"{escaped}"'
-
-
 def _provisioned_ttl(credential: "_GithubCredential") -> int:
     """How long the copy in the sandbox may be trusted before it is rewritten.
 
@@ -367,22 +316,6 @@ def _provisioned_ttl(credential: "_GithubCredential") -> int:
     remaining = (credential.expires_at - datetime.now(timezone.utc)).total_seconds()
     usable = int(remaining) - _EXPIRY_SKEW_SECONDS
     return max(_MIN_PROVISION_SECONDS, min(_PROVISIONED_TTL_SECONDS, usable))
-
-
-def _noreply_email(credential: "_GithubCredential") -> str | None:
-    """GitHub's own address for an account that keeps its email private.
-
-    Withholding the address is normal rather than an error -- "keep my email
-    address private" -- and leaving the commit identity half-configured would
-    make the agent's first `git commit` fail with git's own "Please tell me who
-    you are". The numeric id is part of the address on purpose: the bare
-    `{login}@` form stops associating commits with the account after a rename.
-    """
-    if not credential.login:
-        return None
-    if credential.user_id:
-        return f"{credential.user_id}+{credential.login}@users.noreply.github.com"
-    return f"{credential.login}@users.noreply.github.com"
 
 
 async def _resolve_github_credential(

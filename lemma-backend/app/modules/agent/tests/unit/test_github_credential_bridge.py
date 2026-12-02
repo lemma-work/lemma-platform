@@ -20,6 +20,7 @@ from app.modules.agent.infrastructure.tools.workspace_cli.models import (
     ExecCommandRequest,
 )
 from app.core.domain.errors import DomainError
+from app.modules.connectors.contracts.git_credentials import noreply_email
 from app.modules.connectors.contracts.pod_connectors import (
     ConnectionRequiredError,
     ConnectorNeedsAccountError,
@@ -679,7 +680,7 @@ async def test_the_written_token_is_the_refreshed_one() -> None:
     credential = await _resolve(_context(), _Resolved(), _refresh)
 
     assert credential is not None
-    assert credential.access_token == "gho_refreshed"
+    assert credential.access_token.get_secret_value() == "gho_refreshed"
 
 
 @pytest.mark.asyncio
@@ -697,18 +698,16 @@ async def test_the_numeric_id_comes_from_the_stored_profile() -> None:
 
     assert credential is not None
     assert credential.user_id == "583231"
-    assert (
-        bridge._noreply_email(credential) == "583231+octocat@users.noreply.github.com"
-    )
+    assert noreply_email(credential) == "583231+octocat@users.noreply.github.com"
 
 
 def test_the_noreply_address_survives_a_rename_only_with_the_id() -> None:
     without = bridge._GithubCredential(
         access_token="t", login="octocat", email=None, user_id=None
     )
-    assert bridge._noreply_email(without) == "octocat@users.noreply.github.com"
+    assert noreply_email(without) == "octocat@users.noreply.github.com"
     assert (
-        bridge._noreply_email(
+        noreply_email(
             bridge._GithubCredential(access_token="t", login=None, email=None)
         )
         is None
@@ -865,7 +864,7 @@ async def test_an_app_connector_signs_the_sandbox_in_as_the_app():
     assert connector.calls == ["github"]
     assert mint.asked == [{"app": connector.app, "owner": "acme", "repository": "web"}]
     assert isinstance(credential, bridge._GithubCredential)
-    assert credential.access_token == "ghs_sandbox"
+    assert credential.access_token.get_secret_value() == "ghs_sandbox"
     assert (credential.login, credential.user_id) == ("lemma-dev[bot]", "4242")
     assert credential.installation_id == "202"
     assert credential.expires_at == _APP_EXPIRES
@@ -873,7 +872,7 @@ async def test_an_app_connector_signs_the_sandbox_in_as_the_app():
     assert credential.borrowed_pod_account_id is None
     assert credential.email is None
     assert '\temail = "4242+lemma-dev[bot]@users.noreply.github.com"' in (
-        bridge._session_gitconfig(credential, "/tmp/creds")
+        bridge.gitconfig(credential, "/tmp/creds")
     )
 
 

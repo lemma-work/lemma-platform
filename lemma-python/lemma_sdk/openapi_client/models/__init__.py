@@ -372,6 +372,8 @@ _NAME_TO_MODULE = {
     'FunctionSummaryResponse': 'function_summary_response',
     'FunctionType': 'function_type',
     'GenerationSettings': 'generation_settings',
+    'GitCredentialsRequest': 'git_credentials_request',
+    'GitCredentialsRequestAccess': 'git_credentials_request_access',
     'GithubBot': 'github_bot',
     'GithubBotInstallation': 'github_bot_installation',
     'GithubInstallationOffer': 'github_installation_offer',
@@ -420,6 +422,11 @@ _NAME_TO_MODULE = {
     'InstallationOperationExecutionRequestPayload': 'installation_operation_execution_request_payload',
     'InstallationOption': 'installation_option',
     'InstalledAppSummary': 'installed_app_summary',
+    'InstalledBundleListResponse': 'installed_bundle_list_response',
+    'InstalledBundleResponse': 'installed_bundle_response',
+    'InstalledPartResponse': 'installed_part_response',
+    'InstalledPartResponseKind': 'installed_part_response_kind',
+    'InstalledPartResponseOrigin': 'installed_part_response_origin',
     'IssuedHookResponse': 'issued_hook_response',
     'IssuedHookResponseFieldsType0': 'issued_hook_response_fields_type_0',
     'Job': 'job',
@@ -493,6 +500,7 @@ _NAME_TO_MODULE = {
     'NoticeRequest': 'notice_request',
     'NoticeResponse': 'notice_response',
     'NotifyLevel': 'notify_level',
+    'NumberingOptions': 'numbering_options',
     'OAuth2DefaultsResponseSchema': 'o_auth_2_defaults_response_schema',
     'OAuth2DefaultsResponseSchemaExtraParams': 'o_auth_2_defaults_response_schema_extra_params',
     'OpenCallRequest': 'open_call_request',
@@ -542,6 +550,11 @@ _NAME_TO_MODULE = {
     'OutreachLine': 'outreach_line',
     'OutreachRequest': 'outreach_request',
     'OutreachResponse': 'outreach_response',
+    'PartToForgetRequest': 'part_to_forget_request',
+    'PartToForgetRequestKind': 'part_to_forget_request_kind',
+    'PartToRecordRequest': 'part_to_record_request',
+    'PartToRecordRequestKind': 'part_to_record_request_kind',
+    'PartToRecordRequestOrigin': 'part_to_record_request_origin',
     'PartialApplyResponse': 'partial_apply_response',
     'PendingInteractionKind': 'pending_interaction_kind',
     'PendingInteractionListResponse': 'pending_interaction_list_response',
@@ -643,6 +656,7 @@ _NAME_TO_MODULE = {
     'RecordAccessMode': 'record_access_mode',
     'RecordCreateResponseRecordCreate': 'record_create_response_record_create',
     'RecordGetResponseRecordGet': 'record_get_response_record_get',
+    'RecordInstallPartsRequest': 'record_install_parts_request',
     'RecordListResponse': 'record_list_response',
     'RecordListResponseItemsItem': 'record_list_response_items_item',
     'RecordUpdateResponseRecordUpdate': 'record_update_response_record_update',
@@ -814,6 +828,12 @@ _NAME_TO_MODULE = {
     'TriggerSkipListResponse': 'trigger_skip_list_response',
     'TriggerSkipReason': 'trigger_skip_reason',
     'TriggerSkipResponse': 'trigger_skip_response',
+    'UninstallBundleRequest': 'uninstall_bundle_request',
+    'UninstallBundleResponse': 'uninstall_bundle_response',
+    'UninstallStepResponse': 'uninstall_step_response',
+    'UninstallStepResponseAction': 'uninstall_step_response_action',
+    'UninstallStepResponseKind': 'uninstall_step_response_kind',
+    'UninstallStepResponseStatus': 'uninstall_step_response_status',
     'UnreadResponse': 'unread_response',
     'Update': 'update',
     'UpdateAgentHostRuntimeProfileRequest': 'update_agent_host_runtime_profile_request',
@@ -1282,6 +1302,8 @@ if TYPE_CHECKING:
     from .function_summary_response import FunctionSummaryResponse
     from .function_type import FunctionType
     from .generation_settings import GenerationSettings
+    from .git_credentials_request import GitCredentialsRequest
+    from .git_credentials_request_access import GitCredentialsRequestAccess
     from .github_bot import GithubBot
     from .github_bot_installation import GithubBotInstallation
     from .github_installation_offer import GithubInstallationOffer
@@ -1330,6 +1352,11 @@ if TYPE_CHECKING:
     from .installation_operation_execution_request_payload import InstallationOperationExecutionRequestPayload
     from .installation_option import InstallationOption
     from .installed_app_summary import InstalledAppSummary
+    from .installed_bundle_list_response import InstalledBundleListResponse
+    from .installed_bundle_response import InstalledBundleResponse
+    from .installed_part_response import InstalledPartResponse
+    from .installed_part_response_kind import InstalledPartResponseKind
+    from .installed_part_response_origin import InstalledPartResponseOrigin
     from .issued_hook_response import IssuedHookResponse
     from .issued_hook_response_fields_type_0 import IssuedHookResponseFieldsType0
     from .job import Job
@@ -1403,6 +1430,7 @@ if TYPE_CHECKING:
     from .notice_request import NoticeRequest
     from .notice_response import NoticeResponse
     from .notify_level import NotifyLevel
+    from .numbering_options import NumberingOptions
     from .o_auth_2_defaults_response_schema import OAuth2DefaultsResponseSchema
     from .o_auth_2_defaults_response_schema_extra_params import OAuth2DefaultsResponseSchemaExtraParams
     from .open_call_request import OpenCallRequest
@@ -1452,6 +1480,11 @@ if TYPE_CHECKING:
     from .outreach_line import OutreachLine
     from .outreach_request import OutreachRequest
     from .outreach_response import OutreachResponse
+    from .part_to_forget_request import PartToForgetRequest
+    from .part_to_forget_request_kind import PartToForgetRequestKind
+    from .part_to_record_request import PartToRecordRequest
+    from .part_to_record_request_kind import PartToRecordRequestKind
+    from .part_to_record_request_origin import PartToRecordRequestOrigin
     from .partial_apply_response import PartialApplyResponse
     from .pending_interaction_kind import PendingInteractionKind
     from .pending_interaction_list_response import PendingInteractionListResponse
@@ -1553,6 +1586,7 @@ if TYPE_CHECKING:
     from .record_access_mode import RecordAccessMode
     from .record_create_response_record_create import RecordCreateResponseRecordCreate
     from .record_get_response_record_get import RecordGetResponseRecordGet
+    from .record_install_parts_request import RecordInstallPartsRequest
     from .record_list_response import RecordListResponse
     from .record_list_response_items_item import RecordListResponseItemsItem
     from .record_update_response_record_update import RecordUpdateResponseRecordUpdate
@@ -1724,6 +1758,12 @@ if TYPE_CHECKING:
     from .trigger_skip_list_response import TriggerSkipListResponse
     from .trigger_skip_reason import TriggerSkipReason
     from .trigger_skip_response import TriggerSkipResponse
+    from .uninstall_bundle_request import UninstallBundleRequest
+    from .uninstall_bundle_response import UninstallBundleResponse
+    from .uninstall_step_response import UninstallStepResponse
+    from .uninstall_step_response_action import UninstallStepResponseAction
+    from .uninstall_step_response_kind import UninstallStepResponseKind
+    from .uninstall_step_response_status import UninstallStepResponseStatus
     from .unread_response import UnreadResponse
     from .update import Update
     from .update_agent_host_runtime_profile_request import UpdateAgentHostRuntimeProfileRequest
@@ -2205,6 +2245,8 @@ __all__ = [
     'FunctionSummaryResponse',
     'FunctionType',
     'GenerationSettings',
+    'GitCredentialsRequest',
+    'GitCredentialsRequestAccess',
     'GithubBot',
     'GithubBotInstallation',
     'GithubInstallationOffer',
@@ -2253,6 +2295,11 @@ __all__ = [
     'InstallationOperationExecutionRequestPayload',
     'InstallationOption',
     'InstalledAppSummary',
+    'InstalledBundleListResponse',
+    'InstalledBundleResponse',
+    'InstalledPartResponse',
+    'InstalledPartResponseKind',
+    'InstalledPartResponseOrigin',
     'IssuedHookResponse',
     'IssuedHookResponseFieldsType0',
     'Job',
@@ -2326,6 +2373,7 @@ __all__ = [
     'NoticeRequest',
     'NoticeResponse',
     'NotifyLevel',
+    'NumberingOptions',
     'OAuth2DefaultsResponseSchema',
     'OAuth2DefaultsResponseSchemaExtraParams',
     'OpenCallRequest',
@@ -2375,6 +2423,11 @@ __all__ = [
     'OutreachLine',
     'OutreachRequest',
     'OutreachResponse',
+    'PartToForgetRequest',
+    'PartToForgetRequestKind',
+    'PartToRecordRequest',
+    'PartToRecordRequestKind',
+    'PartToRecordRequestOrigin',
     'PartialApplyResponse',
     'PendingInteractionKind',
     'PendingInteractionListResponse',
@@ -2476,6 +2529,7 @@ __all__ = [
     'RecordAccessMode',
     'RecordCreateResponseRecordCreate',
     'RecordGetResponseRecordGet',
+    'RecordInstallPartsRequest',
     'RecordListResponse',
     'RecordListResponseItemsItem',
     'RecordUpdateResponseRecordUpdate',
@@ -2647,6 +2701,12 @@ __all__ = [
     'TriggerSkipListResponse',
     'TriggerSkipReason',
     'TriggerSkipResponse',
+    'UninstallBundleRequest',
+    'UninstallBundleResponse',
+    'UninstallStepResponse',
+    'UninstallStepResponseAction',
+    'UninstallStepResponseKind',
+    'UninstallStepResponseStatus',
     'UnreadResponse',
     'Update',
     'UpdateAgentHostRuntimeProfileRequest',

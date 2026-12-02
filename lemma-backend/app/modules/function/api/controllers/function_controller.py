@@ -3,7 +3,7 @@
 from functools import partial
 from uuid import UUID
 from typing import Optional
-from fastapi import APIRouter, Depends, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from app.core.api.dependencies import UoWDep, get_uow_factory
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
@@ -450,7 +450,17 @@ async def delete_function(
     status_code=status.HTTP_200_OK,
     operation_id="function.run",
     summary="Execute Function",
-    description="Execute a function",
+    description=(
+        "Execute a function. By default the call waits for the run to finish. "
+        "With `wait: false` it answers 202 with the queued run at once; read "
+        "it back with Get Function Run until its status is final."
+    ),
+    responses={
+        status.HTTP_202_ACCEPTED: {
+            "model": FunctionRunResponse,
+            "description": "The run is queued; it has not finished.",
+        }
+    },
     # No route-level FunctionResourceExecuteDep: that request-scoped dependency
     # pins its pooled DB connection for the whole request, including the slow
     # sandbox execution. Authorization happens instead inside the use-case's
@@ -460,6 +470,7 @@ async def delete_function(
 )
 async def execute_function(
     request: Request,
+    response: Response,
     pod_id: UUID,
     function_name: str,
     data: ExecuteFunctionRequest,
@@ -485,7 +496,10 @@ async def execute_function(
         user_email=user_email,
         request=request,
         revision_ref=data.revision,
+        wait=data.wait,
     )
+    if not data.wait:
+        response.status_code = status.HTTP_202_ACCEPTED
     return FunctionRunResponse.model_validate(run)
 
 

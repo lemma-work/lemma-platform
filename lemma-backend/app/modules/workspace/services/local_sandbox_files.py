@@ -161,6 +161,23 @@ class LocalSandboxFilesMixin:
             instance, source=source, destination=destination, deadline_at=deadline_at
         )
 
+    async def deliver_secret(
+        self, logical_id: UUID, path: str, value: bytes, *, deadline_at: datetime
+    ) -> None:
+        """``value`` at ``path``, readable by the sandbox's own user alone
+        from the moment it exists -- the provider's ``deliver_secret``, which
+        is how a credential is placed without a shell or a default mode."""
+        from app.modules.workspace.providers.base import (
+            ProviderCapability,
+            require_capability,
+        )
+
+        _, instance = await self._instance(logical_id)
+        require_capability(self._provider, ProviderCapability.SECRET_DELIVERY)
+        await self._provider.deliver_secret(
+            instance, path=path, value=value, deadline_at=deadline_at
+        )
+
     async def delete_file(
         self,
         logical_id: UUID,

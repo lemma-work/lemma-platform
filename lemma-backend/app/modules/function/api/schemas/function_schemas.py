@@ -97,6 +97,16 @@ class UpdateFunctionRequest(BaseModel):
             "leave it as it is."
         ),
     )
+    expected_revision_hash: str | None = Field(
+        default=None,
+        pattern=r"^sha256:[0-9a-f]{64}$",
+        description=(
+            "The revision_hash this edit was made against. When given and the "
+            "function's live revision is different -- someone else saved in the "
+            "meantime -- the update is refused with 409 and nothing changes. "
+            "Omit to save unconditionally."
+        ),
+    )
     permissions: FunctionPermissionsReplaceRequest | None = Field(
         default=None,
         description=(
@@ -121,6 +131,15 @@ class ExecuteFunctionRequest(BaseModel):
             "Run a specific revision instead of the live one -- a revision "
             "number ('r12') or a hash prefix. Requires function.update: running "
             "a superseded build is an authoring action, not an execution one."
+        ),
+    )
+    wait: bool = Field(
+        default=True,
+        description=(
+            "Wait for the run to finish and answer with it (200). False queues "
+            "the run and answers at once with it still pending (202): read it "
+            "back with the run endpoint until its status is final. A JOB "
+            "function is always queued, whatever this says."
         ),
     )
 

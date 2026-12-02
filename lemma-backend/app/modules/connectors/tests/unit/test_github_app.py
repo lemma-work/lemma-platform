@@ -137,9 +137,41 @@ async def test_minting_presents_the_jwt_and_returns_the_token(app_key):
     async with _minting_client(captured) as client:
         minted = await github_app._mint("158040062", client=client)
 
-    assert minted.token == "ghs_installation_token"
+    assert minted.token.get_secret_value() == "ghs_installation_token"
+    assert "ghs_installation_token" not in repr(minted)
     assert captured[0].url.path == "/app/installations/158040062/access_tokens"
     assert captured[0].headers["Authorization"].startswith("Bearer ey")
+
+
+async def test_a_scoped_mint_names_its_repositories_and_permissions(app_key):
+    """A token for a process on a machine reaches only what it was asked for:
+    the repositories named, at the permission named, and nothing the App
+    holds beyond that. Sent as the body GitHub narrows a token by."""
+    import json
+
+    captured: list[httpx.Request] = []
+    async with _minting_client(captured) as client:
+        minted = await github_app.scoped_installation_token(
+            "158040062",
+            repositories=("api", "web"),
+            permissions={"contents": "read"},
+            client=client,
+        )
+
+    assert minted.token.get_secret_value() == "ghs_installation_token"
+    assert "ghs_installation_token" not in repr(minted)
+    assert json.loads(captured[0].content) == {
+        "repositories": ["api", "web"],
+        "permissions": {"contents": "read"},
+    }
+
+
+async def test_an_unscoped_mint_sends_no_body(app_key):
+    captured: list[httpx.Request] = []
+    async with _minting_client(captured) as client:
+        await github_app._mint("158040062", client=client)
+
+    assert captured[0].content == b""
 
 
 async def test_a_refused_mint_says_so_rather_than_returning_nothing(app_key):
@@ -178,42 +210,39 @@ def test_the_cache_drops_a_token_before_it_expires():
     )
 
 
-async def test_a_sandbox_token_asks_for_code_and_pull_requests_and_nothing_else(
+async def test_a_scoped_mint_naming_no_repository_still_narrows_permissions(
     app_key,
 ):
-    """A token put inside a sandbox is readable by every command that runs
-    there, so it carries only what git and gh need to clone, push and open a
-    pull request -- never administration, workflows, secrets or issues -- and
-    only the one repository when the conversation names it."""
+    """A conversation's sandbox that names no repository gets the whole
+    installation, but still only what git and gh need -- never
+    administration, workflows, secrets or issues."""
     import json
 
     captured: list[httpx.Request] = []
     async with _minting_client(captured) as client:
-        one = await github_app.sandbox_installation_token(
-            "158040062", repository="web", client=client
+        await github_app.scoped_installation_token(
+            "158040062",
+            repositories=(),
+            permissions={"contents": "write", "pull_requests": "write"},
+            client=client,
         )
-        every = await github_app.sandbox_installation_token(
-            "158040062", repository=None, client=client
-        )
 
-    assert one.token == every.token == "ghs_installation_token"
-    assert [json.loads(request.content) for request in captured] == [
-        {
-            "permissions": {"contents": "write", "pull_requests": "write"},
-            "repositories": ["web"],
-        },
-        {"permissions": {"contents": "write", "pull_requests": "write"}},
-    ]
+    assert json.loads(captured[0].content) == {
+        "permissions": {"contents": "write", "pull_requests": "write"}
+    }
 
 
-async def test_a_sandbox_token_is_minted_for_it_and_never_shared(app_key):
-    """The operations' cached token reaches every permission the App has; the
-    sandbox's is its own, minted each time and never stored here."""
+async def test_a_scoped_token_is_minted_each_time_and_never_shared(app_key):
+    """The operations' cached token reaches every permission the App has; a
+    narrowed one is its holder's own, minted each time and never stored."""
     captured: list[httpx.Request] = []
     async with _minting_client(captured) as client:
         for _ in range(2):
-            await github_app.sandbox_installation_token(
-                "158040062", repository=None, client=client
+            await github_app.scoped_installation_token(
+                "158040062",
+                repositories=(),
+                permissions={"contents": "read"},
+                client=client,
             )
 
     assert len(captured) == 2
@@ -307,15 +336,19 @@ async def test_a_refused_sandbox_mint_names_what_github_could_not_grant(app_key)
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(refuse)) as client:
         with pytest.raises(github_app.GitHubTokenRefused) as refused:
-            await github_app.sandbox_installation_token(
-                "158040062", repository="web", client=client
+            await github_app.scoped_installation_token(
+                "158040062",
+                repositories=("web",),
+                permissions={"contents": "write", "pull_requests": "write"},
+                client=client,
             )
 
     said = str(refused.value)
     assert "422" in said
     assert "at least one repository that does not exist" in said
     assert "'web' is not among those the App's installation may reach" in said
-    assert "write access to code and pull requests" in said
+    assert "has not granted the App what was asked" in said
+    assert "contents: write, pull_requests: write" in said
 
 
 async def test_a_refused_mint_carries_githubs_reason(app_key):
@@ -326,6 +359,9 @@ async def test_a_refused_mint_carries_githubs_reason(app_key):
         with pytest.raises(
             github_app.GitHubTokenRefused, match="GitHub said: Not Found"
         ):
-            await github_app.sandbox_installation_token(
-                "158040062", repository=None, client=client
+            await github_app.scoped_installation_token(
+                "158040062",
+                repositories=(),
+                permissions={"contents": "read"},
+                client=client,
             )

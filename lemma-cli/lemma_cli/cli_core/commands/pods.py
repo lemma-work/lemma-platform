@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import sys
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +28,14 @@ from ..payload import build_request, read_json
 from ..sdk import pod_client
 from ..select import select_from_items
 from .schedules import schedule_target
-from ..state import console, err_console, fail, run_with_client, state_from_ctx
+from ..state import (
+    CliState,
+    console,
+    err_console,
+    fail,
+    run_with_client,
+    state_from_ctx,
+)
 
 app = typer.Typer(
     help="Pod commands.",
@@ -498,7 +507,8 @@ def doctor_pod(
     ),
 ) -> None:
     """Check a pod's wiring: grants pointing at missing tables, workflow/schedule
-    targets that don't exist, and surfaces missing an agent or account."""
+    targets that don't exist, surfaces missing an agent or account, and tables a
+    function's code names without a grant on them."""
 
     target = pod_option or pod
 
@@ -675,6 +685,43 @@ def doctor_pod(
                     )
             return grants
 
+        def check_code_against_grants(name: str, grants: list[dict]) -> None:
+            """Read the function's code for the tables it names and say which
+            it holds no grant on. A missing table grant is a 403 at run time
+            that a helper can swallow; here it is a line with the fix."""
+            from ..grant_scan import missing_table_grants, scan_function_code
+
+            try:
+                code = to_plain(pod_sdk.functions.get(name)).get("code")
+            except Exception as exc:  # noqa: BLE001 — surface, don't hide, a failed check
+                warnings.append(f"could not read the code of function '{name}': {exc}")
+                return
+            if not isinstance(code, str) or not code.strip():
+                return
+            scan = scan_function_code(code)
+            if scan.error:
+                warnings.append(
+                    f"function '{name}' {scan.error}; its tables were not checked."
+                )
+                return
+            for gap in missing_table_grants(name, scan.uses, grants):
+                lines = ", ".join(str(line) for line in gap.lines)
+                exists = (
+                    ""
+                    if gap.table in tables
+                    else " (no table by that name is visible to you)"
+                )
+                errors.append(
+                    f"function '{name}' {gap.access}s table '{gap.table}' "
+                    f"(line {lines}) without a grant for it{exists} — it will "
+                    f"fail with MISSING_WORKLOAD_RESOURCE_GRANT. Fix: `{gap.command}`"
+                )
+            for site in scan.dynamic:
+                warnings.append(
+                    f"function '{name}' names a table it computes at {site}; "
+                    "its grant cannot be checked without running it."
+                )
+
         def agent_has_runtime(item: dict, name: str) -> bool:
             # `has_pinned_runtime` is on the list payload now; only an older API
             # (which omits it AND agent_runtime) costs a per-agent fetch.
@@ -720,7 +767,9 @@ def doctor_pod(
                     "self-spawn only; grant `agent:<other>:execute` to fan out."
                 )
         for item in function_items:
-            check_grants("functions", str(item.get("name")), item.get("grants"))
+            fname = str(item.get("name"))
+            fgrants = check_grants("functions", fname, item.get("grants"))
+            check_code_against_grants(fname, fgrants)
 
         for item in workflow_items:
             wname = str(item.get("name"))
@@ -1480,6 +1529,19 @@ def import_pod(
         help="Install Lemma's own app for a bundled connector your org has no "
         "installation of (needs permission to manage installations).",
     ),
+    drop_data: bool = typer.Option(
+        False,
+        "--drop-data",
+        help="On an upgrade, delete a table the new version no longer names, "
+        "rows and all. Without it such a table is kept with its rows.",
+    ),
+    yes: bool = typer.Option(
+        False,
+        "--yes",
+        "-y",
+        help="On an upgrade, remove the parts the new version no longer names "
+        "without asking. Not interactive and without it, they are kept.",
+    ),
 ) -> None:
     """Import a local bundle into the pod.
 
@@ -1494,8 +1556,17 @@ def import_pod(
     account you share with `--share-account slug=account_id`, or imports
     needing one. No installation at all stops the import before anything is
     written, unless `--create-installations`.
+
+    The import is recorded as an install of the bundle (its pod.json name).
+    Importing a bundle that is already installed upgrades it: parts the earlier
+    version brought and this one no longer names are removed, when the bundle
+    created them and nobody has changed them since -- listed and confirmed
+    first (`--yes` to skip the question). See `lemma pods installed`.
     """
     state = state_from_ctx(ctx)
+    if drop_data and not dry_run and not yes and not sys.stdin.isatty():
+        # As `pods uninstall --drop-data`: deleting rows is never done unasked.
+        fail("Refusing --drop-data without --yes in non-interactive mode.")
     from ...cli_app.pod_bundle import import_pod_bundle
     from .apps import target_app_env
 
@@ -1520,6 +1591,8 @@ def import_pod(
             share_accounts=share_accounts,
             create_installations=create_installations,
             app_env=target_app_env(s),
+            drop_data=drop_data,
+            confirm_removal=_removal_confirmer(yes),
         ),
     )
     if result is not None:
@@ -1529,6 +1602,27 @@ def import_pod(
             _emit_import_result(result)
         if not result.get("ok", True):
             raise typer.Exit(code=1)
+
+
+def _removal_confirmer(yes: bool) -> Callable[[Sequence[str]], bool]:
+    """Asks before an upgrade deletes the parts its new version dropped. A
+    bundle is known by its pod.json name alone, so an unrelated bundle of the
+    same name would otherwise remove the first one's parts unasked."""
+
+    def confirm(labels: Sequence[str]) -> bool:
+        if yes:
+            return True
+        if not sys.stdin.isatty():
+            return False
+        console.print(
+            "[bold]This import upgrades an installed bundle.[/bold] The earlier "
+            "version installed these parts, and this one no longer names them:"
+        )
+        for label in labels:
+            console.print(f"  - {escape(label)}")
+        return typer.confirm(f"Delete these {len(labels)} part(s)?", default=False)
+
+    return confirm
 
 
 def _emit_import_result(result: dict[str, Any]) -> None:
@@ -1569,10 +1663,215 @@ def _emit_import_result(result: dict[str, Any]) -> None:
         for advisory in result.get("advisories") or []:
             console.print(f"[yellow]advisory[/yellow] {escape(str(advisory))}")
 
+    _emit_upgrade(result)
+
     if result.get("ok", True):
         console.print("[green]OK[/green]" if dry_run else "[green]Imported[/green]")
     else:
         console.print(f"[red]Failed with {len(errors)} error(s)[/red]")
+
+
+#: How an upgrade's result names each outcome, and the dry run's plan for it.
+_UPGRADE_HEADINGS = (
+    ("removed", "removed"),
+    ("detached", "kept with its rows"),
+    ("kept", "kept"),
+    ("remove", "would remove"),
+    ("detach", "would keep with its rows"),
+    ("keep", "would keep"),
+)
+
+
+def _emit_upgrade(result: dict[str, Any]) -> None:
+    """What an upgrade did (or would do) with the parts the bundle dropped."""
+    key = result.get("bundle_key")
+    upgrade = result.get("upgrade")
+    if not key or not isinstance(upgrade, dict):
+        if key and not result.get("dry_run") and result.get("recorded"):
+            console.print(f"[dim]Recorded as bundle {escape(str(key))}.[/dim]")
+        return
+    lines = [
+        f"  {heading}: {escape(str(label))}"
+        for field, heading in _UPGRADE_HEADINGS
+        for label in upgrade.get(field) or []
+    ]
+    console.print(f"[bold]Upgrade of bundle {escape(str(key))}[/bold]")
+    if lines:
+        console.print("Parts the new version no longer names:")
+        for line in lines:
+            console.print(line)
+    else:
+        console.print("[dim]No part of the earlier version was dropped.[/dim]")
+
+
+@app.command("installed")
+def installed_bundles(
+    ctx: typer.Context,
+    bundle_key: str | None = typer.Argument(
+        None, help="Show the parts of this installed bundle."
+    ),
+    pod: str | None = typer.Option(None, "--pod"),
+) -> None:
+    """List the bundles installed in the pod, or one bundle's parts.
+
+    A bundle is installed under its pod.json name as a slug. Each part says
+    whether the bundle created it or found it already there (adopted).
+    """
+    state = state_from_ctx(ctx)
+
+    def read(client, s):  # type: ignore[no-untyped-def]
+        installs = pod_client(client, s, pod).bundle_installs
+        return to_plain(installs.get(bundle_key) if bundle_key else installs.list())
+
+    result = run_with_client(ctx, read)
+    if result is None:
+        return
+    if state.output == "json":
+        emit(state, result)
+        return
+    if bundle_key:
+        _render_installed_bundle(result)
+        return
+    items = list_items(result)
+    if not items:
+        console.print("[dim]No bundles installed in this pod.[/dim]")
+        return
+    view = Table(box=box.SIMPLE_HEAVY)
+    for column in ("Bundle", "Version", "Parts", "Updated"):
+        view.add_column(column)
+    for item in items:
+        view.add_row(
+            escape(str(item.get("bundle_key") or "")),
+            escape(str(item.get("version") or "-")),
+            str(item.get("part_count") or 0),
+            escape(str(item.get("updated_at") or "")),
+        )
+    console.print(view)
+
+
+def _render_installed_bundle(install: dict[str, Any]) -> None:
+    version = install.get("version")
+    title = escape(str(install.get("bundle_key") or ""))
+    if version:
+        title += f" [dim]{escape(str(version))}[/dim]"
+    console.print(f"[bold]{title}[/bold]")
+    parts = [part for part in install.get("parts") or [] if isinstance(part, dict)]
+    if not parts:
+        console.print("[dim]No parts recorded.[/dim]")
+        return
+    view = Table(box=box.SIMPLE_HEAVY)
+    for column in ("Kind", "Name", "Origin"):
+        view.add_column(column)
+    for part in parts:
+        view.add_row(
+            escape(str(part.get("kind") or "")),
+            escape(str(part.get("name") or "")),
+            escape(str(part.get("origin") or "")),
+        )
+    console.print(view)
+
+
+@app.command("uninstall")
+def uninstall_bundle(
+    ctx: typer.Context,
+    bundle_key: str = typer.Argument(
+        ..., help="The installed bundle (see `lemma pods installed`)."
+    ),
+    pod: str | None = typer.Option(None, "--pod"),
+    drop_data: bool = typer.Option(
+        False,
+        "--drop-data",
+        help="Delete the bundle's tables and their rows. Without it a table is "
+        "kept with its rows and detached from the bundle.",
+    ),
+    dry_run: bool = typer.Option(
+        False, "--dry-run", help="Say what would happen; change nothing."
+    ),
+    yes: bool = typer.Option(False, "--yes", "-y"),
+) -> None:
+    """Remove an installed bundle from the pod.
+
+    Removes the workflows, agents, functions and tables the bundle created and
+    nobody has changed since. A part the bundle found already there, one changed
+    after the install, or one another installed bundle also brought is kept.
+    Schedules, apps and surfaces are kept too: remove each from its own page.
+    """
+    state = state_from_ctx(ctx)
+
+    def plan(client, s):  # type: ignore[no-untyped-def]
+        return to_plain(
+            pod_client(client, s, pod).bundle_installs.uninstall(
+                bundle_key, drop_data=drop_data, dry_run=True
+            )
+        )
+
+    planned = run_with_client(ctx, plan)
+    if planned is None:
+        return
+    if dry_run:
+        _emit_uninstall(state, planned)
+        return
+    if state.output != "json":
+        _render_uninstall(planned)
+    deletes = sum(
+        1
+        for step in planned.get("steps") or []
+        if isinstance(step, dict) and step.get("action") == "DELETE"
+    )
+    confirm_destructive(
+        f"Uninstall bundle {bundle_key}, deleting {deletes} part(s)?", yes
+    )
+    result = run_with_client(
+        ctx,
+        lambda client, s: to_plain(
+            pod_client(client, s, pod).bundle_installs.uninstall(
+                bundle_key, drop_data=drop_data, dry_run=False
+            )
+        ),
+    )
+    if result is None:
+        return
+    _emit_uninstall(state, result)
+    if not result.get("completed"):
+        raise typer.Exit(code=1)
+
+
+def _emit_uninstall(state: CliState, result: dict[str, Any]) -> None:
+    if state.output == "json":
+        emit(state, result)
+        return
+    _render_uninstall(result)
+    if result.get("dry_run"):
+        console.print("[dim]Dry run: nothing changed.[/dim]")
+    elif result.get("completed"):
+        console.print(
+            f"[green]Uninstalled[/green] {escape(str(result.get('bundle_key')))}"
+        )
+    else:
+        console.print(
+            "[red]Stopped at a failed step.[/red] The steps before it are done; "
+            "run the command again to continue."
+        )
+
+
+def _render_uninstall(result: dict[str, Any]) -> None:
+    steps = [step for step in result.get("steps") or [] if isinstance(step, dict)]
+    if not steps:
+        console.print("[dim]The bundle has no recorded parts.[/dim]")
+        return
+    view = Table(box=box.SIMPLE_HEAVY)
+    for column in ("Kind", "Name", "Action", "Status", "Why"):
+        view.add_column(column)
+    for step in steps:
+        why = str(step.get("error") or step.get("reason") or "")
+        view.add_row(
+            escape(str(step.get("kind") or "")),
+            escape(str(step.get("name") or "")),
+            escape(str(step.get("action") or "")),
+            escape(str(step.get("status") or "")),
+            escape(why),
+        )
+    console.print(view)
 
 
 def _normalize_resource_types(values: list[str], *, option: str) -> set[str]:

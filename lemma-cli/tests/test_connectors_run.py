@@ -238,12 +238,14 @@ _POD = "11111111-1111-1111-1111-111111111111"
 _POD_CONNECTORS = ("gmail", "support-inbox")
 
 
-def _patch(monkeypatch, client, *, pod=_POD):
-    runtime = {"org": "org-1", **({"pod": pod} if pod else {})}
+def _patch(monkeypatch, client, *, pod=_POD, output="pretty", org="org-1"):
+    runtime = {"org": org, **({"pod": pod} if pod else {})}
     monkeypatch.setattr(
         connectors,
         "run_with_client",
-        lambda ctx, fn: fn(client, SimpleNamespace(config={"_runtime": runtime})),
+        lambda ctx, fn: fn(
+            client, SimpleNamespace(config={"_runtime": runtime}, output=output)
+        ),
     )
 
 
@@ -274,6 +276,21 @@ def test_run_resolves_connector_id_operation_and_executes(monkeypatch):
     }
     # Discovery went through the same pod connector.
     assert captured["op_gets"] == [("gmail", "gmail_list_messages")]
+
+
+def test_run_says_what_it_ran_on_stderr_but_not_under_json_output(monkeypatch):
+    args = ["connectors", "run", "gmail", "gmail_list_messages", "-d", "{}"]
+
+    _patch(monkeypatch, _fake_client({}))
+    pretty = runner.invoke(app, args)
+    assert pretty.exit_code == 0, pretty.stderr
+    assert "Ran gmail / gmail_list_messages" in pretty.stderr
+
+    _patch(monkeypatch, _fake_client({}), output="json")
+    as_json = runner.invoke(app, args)
+    assert as_json.exit_code == 0, as_json.stderr
+    assert "Ran " not in as_json.stderr
+    assert "Ran " not in as_json.stdout
 
 
 def test_run_resolves_a_plain_english_intent(monkeypatch):
@@ -642,6 +659,90 @@ def test_pod_add_declares_an_installation_under_a_slug(monkeypatch):
         "required": False,
         "purpose": "The team inbox",
     }
+
+
+_ORG_DEFAULT = "33333333-3333-3333-3333-333333333333"
+_ORG_POD = "44444444-4444-4444-4444-444444444444"
+
+
+class _TwoOrgClient:
+    """A client whose stored org is not the pod's org.
+
+    The pod lives in ``_ORG_POD``; the client was built for ``_ORG_DEFAULT``.
+    Each org lists its own installations, so a lookup in the wrong one is
+    visible as the wrong (or no) installation id.
+    """
+
+    def __init__(self, org_id, captured, pod_ids_by_selector):
+        self.org_id = org_id
+        self._captured = captured
+        self._pods = pod_ids_by_selector
+        installs = {
+            _ORG_DEFAULT: [],
+            _ORG_POD: [{"id": "ac-pod", "name": "team-gmail", "connector_id": "gmail"}],
+        }[org_id]
+        self.connectors = SimpleNamespace(
+            auth_configs=SimpleNamespace(
+                list=lambda *, limit=100: {"items": list(installs)}
+            )
+        )
+        self.pods = SimpleNamespace(get=self._get_pod)
+
+    def _get_pod(self, pod_id):
+        self._captured.setdefault("pod_gets", []).append(pod_id)
+        return {"id": pod_id, "organization_id": _ORG_POD}
+
+    def for_org(self, org_id):
+        self._captured.setdefault("scoped_to", []).append(org_id)
+        return _TwoOrgClient(org_id, self._captured, self._pods)
+
+    def pod(self, pod_id):
+        captured = self._captured
+
+        class PodConnectors:
+            def declare_pod_connector(self, slug=None, **extra):
+                captured["declare"] = {"pod": pod_id, "slug": slug, **extra}
+                return {"slug": slug}
+
+        return SimpleNamespace(connectors=PodConnectors(), pod_id=pod_id)
+
+
+def _patch_two_orgs(monkeypatch, captured, *, org=None):
+    _patch(monkeypatch, _TwoOrgClient(_ORG_DEFAULT, captured, {}), pod=None, org=org)
+
+
+def test_pod_add_resolves_the_installation_in_the_pods_org(monkeypatch):
+    captured: dict = {}
+    _patch_two_orgs(monkeypatch, captured)
+    other = "22222222-2222-2222-2222-222222222222"
+
+    result = runner.invoke(
+        app, ["connectors", "pod-add", "--pod", other, "inbox", "team-gmail"]
+    )
+
+    assert result.exit_code == 0, result.output
+    # --pod was applied, and its org (not the client's) listed installations.
+    assert captured["pod_gets"] == [other]
+    assert captured["scoped_to"] == [_ORG_POD]
+    assert captured["declare"]["pod"] == other
+    assert captured["declare"]["auth_config_id"] == "ac-pod"
+    assert "warning" not in result.stderr
+
+
+def test_pod_add_with_another_org_named_warns_and_uses_it(monkeypatch):
+    captured: dict = {}
+    _patch_two_orgs(monkeypatch, captured, org=_ORG_DEFAULT)
+    other = "22222222-2222-2222-2222-222222222222"
+
+    result = runner.invoke(
+        app, ["connectors", "pod-add", "--pod", other, "inbox", "gmail"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured["scoped_to"] == [_ORG_DEFAULT]
+    assert "is not the organization of the selected pod" in " ".join(
+        result.stderr.split()
+    )
 
 
 def test_pod_share_brings_ones_own_account_into_the_pod_shared(monkeypatch):

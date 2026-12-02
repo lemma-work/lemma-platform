@@ -11,13 +11,13 @@ allows one installation per GitHub account, so a GitHub organization worked on
 from several Lemma organizations is one installation with a row for each.
 Every row is earned on its own claim (``github_bindings``); one organization's
 row gives no other anything. ``UNIQUE (connector_id, external_id,
-organization_id)``; migration 0080 widened it from one row per installation.
+organization_id)``; migration 0081 widened it from one row per installation.
 
 Not an auth config. An auth config is an organization's app *registration* --
 its client id and secret, several per org, unique in no wider sense. This is
 an organization's hold on one *upstream tenant*.
 GitHub binds here today; Lemma's own Slack app holds the same fact in
-``slack_manager_installs`` and can move here. DDL matches migrations 0063 and 0080.
+``slack_manager_installs`` and can move here. DDL matches migrations 0063 and 0081.
 """
 
 from __future__ import annotations

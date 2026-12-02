@@ -6,9 +6,10 @@ import subprocess
 import shutil
 import tempfile
 from collections.abc import Mapping
+from dataclasses import dataclass
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Protocol
 from uuid import UUID
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -21,6 +22,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 # The `X as X` spellings are the explicit re-export form: those names exist for
 # importers of this module and are not used in the body, so without it they read
 # as dead imports and `make lint` fails on the whole file.
+from lemma_pod_bundle.installs import OWNED_PART_KINDS, PART_ORIGINS, bundle_key
 from lemma_pod_bundle.workflow_schedules import schedules_sharing_a_global_workflow
 from lemma_pod_bundle.diff import (
     TableDiff as TableDiff,
@@ -116,6 +118,19 @@ from lemma_sdk import Lemma
 
 from .pod_bundle_home_app import bundle_home_app, carry_home_app, plan_home_app
 from .pod_bundle_outcome import bundle_outcome, carry_outcome, plan_outcome
+from .pod_bundle_installs import (
+    ConfirmRemoval,
+    config_overwrite_note,
+    manifest_version,
+    origin_of,
+    preview_dropped_parts,
+    edited_parts,
+    overwrite_note,
+    previous_install,
+    record_install,
+    recorded_origins,
+    remove_dropped_parts,
+)
 from .pod_bundle_machines import check_machines_against_policy
 from .pod_bundle_connectors import (
     declare_pod_connectors,
@@ -1700,8 +1715,9 @@ def _build_import_plan(
             summary["apps"].append(f"created:{app_name}")
 
     files_root = source_dir / "files"
+    _, every_file_item = fetch_files_index(client, pod_id)
     existing_folder_map = _build_existing_folder_map(
-        _list_pod_visible_items(client, pod_id)
+        [item for item in every_file_item.values() if _is_pod_visible_file(item)]
     )
     if files_root.exists():
         for folder_dir in sorted(
@@ -1715,9 +1731,11 @@ def _build_import_plan(
             if path_key not in existing_folder_map:
                 summary["files"].append(f"created-folder:{path_key}")
 
+    grant_advisories: list[str] = []
     _validate_grant_references(
         source_dir,
         issues,
+        advisories=grant_advisories,
         client=client,
         pod_sdk=pod_sdk,
         # Names already listed while building the plan; anything else the
@@ -1727,7 +1745,12 @@ def _build_import_plan(
             "function": set(existing_functions),
             "agent": set(existing_agents),
         },
-        valid_folder_keys=set(existing_folder_map) | _bundle_folder_keys(files_root),
+        # Grants check existence, so every folder and file the importer can
+        # see counts -- not only the POD-visible ones the import itself writes.
+        valid_folder_keys=_item_keys(every_file_item, "FOLDER")
+        | _bundle_folder_keys(files_root),
+        valid_document_keys=_item_keys(every_file_item, "FILE")
+        | _bundle_file_keys(files_root),
     )
 
     # Which workloads this import will CREATE (as opposed to upsert) — a new
@@ -1745,8 +1768,102 @@ def _build_import_plan(
         summary,
         issues,
         could_not_ask
-        + _collect_grant_advisories(source_dir, created_names=created_names),
+        + grant_advisories
+        + _collect_grant_advisories(source_dir, created_names=created_names)
+        + _code_grant_advisories(source_dir, created=created_names["functions"]),
     )
+
+
+def _code_grant_advisories(source_dir: Path, *, created: set[str]) -> list[str]:
+    """Tables a bundled function's code names that its grants do not cover.
+
+    The same static read `pods doctor` makes of a live pod, made before the
+    import: a missing table grant otherwise shows up as a 403 the first time
+    the function runs. Only where the bundle decides the grants -- it declares
+    a ``permissions`` block, or the function is new and so starts with none.
+    An existing function without one keeps what it holds, which this cannot
+    see.
+    """
+    from ..cli_core.grant_scan import missing_table_grants, scan_function_code
+
+    advisories: list[str] = []
+    for resource_dir in _resource_dirs(source_dir, "functions"):
+        name = resource_dir.name
+        try:
+            payload, permissions = _split_resource_permissions_payload(
+                load_resource_payload(resource_dir, name, resource_type="functions")
+            )
+        except Exception:  # noqa: BLE001 — payload errors are reported as issues
+            continue
+        code = payload.get("code")
+        if not isinstance(code, str) or (permissions is None and name not in created):
+            continue
+        scan = scan_function_code(code)
+        if scan.error:
+            continue  # the syntax error is already an issue
+        grants = [
+            grant
+            for grant in (permissions or {}).get("grants", [])
+            if isinstance(grant, dict)
+        ]
+        for gap in missing_table_grants(
+            name,
+            scan.uses,
+            grants,
+            command=f"lemma functions grant --root {source_dir}",
+        ):
+            lines = ", ".join(str(line) for line in gap.lines)
+            advisories.append(
+                f"function '{name}' {gap.access}s table '{gap.table}' (line "
+                f"{lines}) but the bundle grants it none; it will fail with "
+                f"MISSING_WORKLOAD_RESOURCE_GRANT. Fix: `{gap.command}`"
+            )
+        for site in scan.dynamic:
+            advisories.append(
+                f"function '{name}' names a table it computes at {site}; its "
+                "grant cannot be checked without running it."
+            )
+    return advisories
+
+
+def _item_keys(items: Mapping[str, Mapping[str, Any]], kind: str) -> set[str]:
+    """Path keys of the listed items of one kind (``FILE`` or ``FOLDER``)."""
+    keys: set[str] = set()
+    for item in items.values():
+        if str(item.get("kind") or "").upper() != kind:
+            continue
+        parts = [part for part in str(item.get("path") or "").split("/") if part]
+        if parts:
+            keys.add(_file_path_key(parts))
+    return keys
+
+
+def _bundle_file_keys(files_root: Path) -> set[str]:
+    """Path keys of the files the bundle itself carries under ``files/``."""
+    if not files_root.is_dir():
+        return set()
+    return {
+        _file_path_key(list(path.relative_to(files_root).parts))
+        for path in files_root.rglob("*")
+        if path.is_file()
+    }
+
+
+#: Grant targets a listing can hide from the importer: each has a visibility
+#: of its own, so "not in my listing" does not mean "not in the pod". A grant
+#: naming one is an advisory, not a failure; the server resolves the name
+#: without regard to who imports, and refuses it then if it really is missing.
+_VISIBILITY_SCOPED_GRANT_TYPES = frozenset(
+    {
+        "datastore_table",
+        "function",
+        "agent",
+        "workflow",
+        "schedule",
+        "folder",
+        "document",
+    }
+)
 
 
 # Every key a resource type can legitimately carry, unioned across its create and
@@ -1881,10 +1998,12 @@ def _validate_grant_references(
     source_dir: Path,
     issues: list[BundleValidationIssue],
     *,
+    advisories: list[str],
     client: Lemma,
     pod_sdk: Any,
     known: dict[str, set[str]],
     valid_folder_keys: set[str],
+    valid_document_keys: set[str],
 ) -> None:
     """Fail the import plan up front if any agent/function grant references a
     resource that neither the bundle creates nor the pod already has — so a
@@ -1981,13 +2100,15 @@ def _validate_grant_references(
                 if not rname or _PLACEHOLDER_RE.fullmatch(rname):
                     continue
                 if rtype in ("folder", "document"):
-                    found = (
-                        _file_path_key([part for part in rname.split("/") if part])
-                        in valid_folder_keys
+                    key = _file_path_key([part for part in rname.split("/") if part])
+                    # A document grant names a file; a folder grant, a folder.
+                    # Checking both against folders refused every document.
+                    found = key in valid_folder_keys or (
+                        rtype == "document" and key in valid_document_keys
                     )
                     detail = (
-                        "Add the folder to the bundle (export it with --with-files) "
-                        "or drop the grant."
+                        f"Add the {rtype} to the bundle (export it with "
+                        "--with-files) or drop the grant."
                     )
                 elif rtype == "connector_account":
                     found = False
@@ -2008,16 +2129,26 @@ def _validate_grant_references(
                     detail = "Add the resource to the bundle or drop the grant."
                 else:
                     continue
-                if not found:
-                    issues.append(
-                        BundleValidationIssue(
-                            path=str(resource_dir / f"{resource_dir.name}.json"),
-                            message=(
-                                f"Grant references unknown {rtype} '{rname}' — not "
-                                f"created by this bundle or present in the pod. {detail}"
-                            ),
-                        )
+                if found:
+                    continue
+                if rtype in _VISIBILITY_SCOPED_GRANT_TYPES:
+                    advisories.append(
+                        f"{kind[:-1]} '{resource_dir.name}': grant names {rtype} "
+                        f"'{rname}', which this bundle does not create and you "
+                        "cannot see in the pod. If it exists but is hidden from "
+                        "you, the grant applies; if it does not exist, the import "
+                        f"fails when it sets permissions. {detail}"
                     )
+                    continue
+                issues.append(
+                    BundleValidationIssue(
+                        path=str(resource_dir / f"{resource_dir.name}.json"),
+                        message=(
+                            f"Grant references unknown {rtype} '{rname}' — not "
+                            f"created by this bundle or present in the pod. {detail}"
+                        ),
+                    )
+                )
 
 
 def _collect_grant_advisories(
@@ -2335,7 +2466,7 @@ def _column_changes_the_sdk_cannot_make(
 
 def _change_existing_columns(
     pod_sdk: Any, table_name: str, diff: TableDiff, summary: list[str]
-) -> None:
+) -> bool:
     """Bring a table's existing columns to the bundle's, as far as is safe.
 
     A choice column gains the options the bundle adds, and keeps options of its
@@ -2343,6 +2474,10 @@ def _change_existing_columns(
     dropped; one it adds or changes is not made, since an existing column's
     rows may already point nowhere. "Updated" used to be said with none of
     this done.
+
+    Returns whether any column was changed. Options kept are listed as
+    ``options-kept:<table>.<column> (<options>)``: the bundle asked for them to
+    go, they did not, and an ``updated:`` line alone read as though they had.
     """
     columns = sorted(set(diff.options_to_add) | set(diff.foreign_keys_to_drop))
     if columns:
@@ -2372,6 +2507,7 @@ def _change_existing_columns(
             ),
         )
     for column_name, kept in diff.options_kept.items():
+        summary.append(f"options-kept:{table_name}.{column_name} ({', '.join(kept)})")
         console.print(
             f"[yellow]warning[/yellow] table '{table_name}': kept option(s) "
             f"{', '.join(kept)} of column '{column_name}', which the bundle "
@@ -2383,6 +2519,7 @@ def _change_existing_columns(
             f"'{column_name}' keeps its foreign key as it is; the bundle's "
             "cannot be added to an existing column."
         )
+    return bool(columns)
 
 
 def _create_or_update_app(
@@ -2629,6 +2766,147 @@ def _resolve_import_pod_member_id(
     )
 
 
+@dataclass(frozen=True)
+class ImportedPart:
+    """One part an import put into the pod, as an install records it.
+
+    ``kind`` is the import plan's step kind (``OWNED_PART_KINDS``). ``origin``
+    is ``created`` when the bundle brought the part -- this import made it, or
+    this bundle's install already records it as made -- and ``adopted`` when
+    the pod had it of its own, however much this import rewrote it
+    (``part_origin``). The
+    server resolves the id and fingerprints the content itself when the parts
+    are recorded, so a hash taken here could only disagree with it.
+    """
+
+    kind: str
+    name: str
+    origin: str
+    resource_id: str | None = None
+
+    def as_dict(self) -> dict[str, str | None]:
+        return {
+            "kind": self.kind,
+            "name": self.name,
+            "origin": self.origin,
+            "resource_id": self.resource_id,
+        }
+
+
+class _RecordPart(Protocol):
+    def __call__(
+        self, kind: str, name: str, *, origin: str, resource_id: object = None
+    ) -> None: ...
+
+
+def _part_recorder(parts: list[ImportedPart]) -> _RecordPart:
+    """The one place an import notes a part it created, updated or kept."""
+
+    def record_part(
+        kind: str, name: str, *, origin: str, resource_id: object = None
+    ) -> None:
+        if kind not in OWNED_PART_KINDS or origin not in PART_ORIGINS:
+            raise ValueError(f"not a recordable part: {kind} {origin}")
+        parts.append(
+            ImportedPart(
+                kind=kind,
+                name=name,
+                origin=origin,
+                resource_id=str(resource_id) if resource_id else None,
+            )
+        )
+
+    return record_part
+
+
+def _bundle_key_of(source_dir: Path) -> str | None:
+    """The key this bundle's install is recorded under, from its pod.json."""
+    manifest = source_dir / "pod.json"
+    if not manifest.is_file():
+        return None
+    data = _read_json(manifest)
+    return bundle_key(data) if isinstance(data, dict) else None
+
+
+def _table_fields_differ(
+    update_fields: Mapping[str, Any], existing: Mapping[str, Any]
+) -> bool:
+    """Whether the table-level fields an import sends change anything."""
+    for key, value in update_fields.items():
+        current = existing.get(key)
+        if key == "config":
+            current = current or {}
+        if value != current:
+            return True
+    return False
+
+
+#: Derived by the server from the code, so never sent: what the bundle holds
+#: is an export's copy and would only disagree with the code beside it.
+_FUNCTION_DERIVED_FIELDS = frozenset(
+    {"name", "input_schema", "output_schema", "config_schema"}
+)
+
+
+def _function_update_payload(
+    payload: Mapping[str, Any], live: Mapping[str, Any]
+) -> dict[str, Any]:
+    # `expected_revision_hash` is added by the caller once a change is known:
+    # the server refuses the update with 409 when someone saved since `live`
+    # was read, instead of overwriting their revision.
+    """The fields of ``payload`` that differ from the live function.
+
+    ``config`` is sent like any other field. It used to be stripped here, a
+    choice that came in with the first release and no reason recorded; a create
+    sends it and the server's own import sets it, so an update that dropped it
+    left a re-imported function on the config it had before while the summary
+    said "updated". Code equal to the live code is not sent either, so a
+    re-import of an unchanged function builds nothing.
+    """
+    return {
+        key: value
+        for key, value in payload.items()
+        if key not in _FUNCTION_DERIVED_FIELDS and live.get(key) != value
+    }
+
+
+def _function_update_entry(
+    pod_sdk: Any,
+    name: str,
+    live: Mapping[str, Any],
+    after: Mapping[str, Any],
+    sent: Mapping[str, Any],
+) -> str:
+    """``updated:<fn> (rN)``, ``updated:<fn>`` or ``unchanged:<fn>``.
+
+    Read from the revision the server reports before and after: an import that
+    said "updated" for code it never deployed is the failure this replaces. The
+    revision number costs one read, and only when the code did change.
+    """
+    before_hash = live.get("revision_hash")
+    after_hash = after.get("revision_hash")
+    if after_hash and after_hash != before_hash:
+        number = _revision_number(pod_sdk, name, str(after_hash))
+        return f"updated:{name} (r{number})" if number else f"updated:{name}"
+    if set(sent) - {"code"}:
+        return f"updated:{name}"
+    return f"unchanged:{name}"
+
+
+def _revision_number(pod_sdk: Any, name: str, revision_hash: str) -> int | None:
+    try:
+        page = to_plain(pod_sdk.functions.revisions(name, limit=5))
+    except LemmaAPIError, AttributeError:
+        # A server or SDK without revision history: the hash comparison above
+        # already answered the question that matters.
+        return None
+    for item in list_items(page):
+        if item.get("revision_hash") == revision_hash:
+            number = item.get("revision_number")
+            return int(number) if isinstance(number, int) else None
+    return None
+
+
 def import_pod_bundle(
     client: Lemma,
     *,
@@ -2645,7 +2923,14 @@ def import_pod_bundle(
     share_accounts: dict[str, str] | None = None,
     create_installations: bool = False,
     app_env: dict[str, str] | None = None,
+    drop_data: bool = False,
+    confirm_removal: ConfirmRemoval | None = None,
 ) -> dict[str, Any]:
+    """Import ``source_dir`` into the pod.
+
+    ``confirm_removal`` is shown the parts an upgrade would delete (parts the
+    earlier version installed and this one dropped) and says whether to; left
+    out, none is deleted."""
     if not source_dir.exists():
         raise ValueError(f"Source directory does not exist: {source_dir}")
     pod_sdk = client.pod(pod_id)
@@ -2667,6 +2952,8 @@ def import_pod_bundle(
                 share_accounts=share_accounts,
                 create_installations=create_installations,
                 app_env=app_env,
+                drop_data=drop_data,
+                confirm_removal=confirm_removal,
             )
             result["source_dir"] = str(source_dir)
             return result
@@ -2726,9 +3013,19 @@ def import_pod_bundle(
             else set(),
             source_dir=source_dir,
         )
+        key = _bundle_key_of(source_dir)
+        upgrade, upgrade_note = (
+            preview_dropped_parts(pod_sdk, key, source_dir, drop_data=drop_data)
+            if key
+            else (None, None)
+        )
+        if upgrade_note:
+            advisories = [*advisories, upgrade_note]
         return {
             "ok": len(issues) == 0,
             "dry_run": True,
+            "bundle_key": key,
+            "upgrade": upgrade,
             "pod_id": pod_id,
             "source_dir": str(source_dir),
             "summary": summary,
@@ -2742,6 +3039,18 @@ def import_pod_bundle(
         raise ValueError(f"Bundle validation failed:\n{rendered}")
     for advisory in advisories:
         console.print(f"[yellow]advisory[/yellow] {advisory}")
+
+    # Read before anything is written: once this import lands, the parts the
+    # earlier version recorded and this one dropped are what an upgrade removes.
+    key = _bundle_key_of(source_dir)
+    previous, install_note = previous_install(pod_sdk, key) if key else (None, None)
+    if install_note:
+        console.print(f"[yellow]warning[/yellow] {install_note}")
+    for edited_kind, edited_name in edited_parts(previous):
+        console.print(
+            f"[yellow]warning[/yellow] {overwrite_note(edited_kind, edited_name)}"
+        )
+    origins = recorded_origins(previous)
 
     # By default an import leaves the target pod's own name/description/icon
     # alone — importing resources into an existing pod should never silently
@@ -2760,6 +3069,11 @@ def import_pod_bundle(
             _progress_done("pod", pod_id, "updated metadata")
 
     summary = {key: [] for key in RESOURCE_DIRS}
+    # What this import put into the pod, part by part: the record an install
+    # keeps so an upgrade or uninstall knows what is the bundle's. Every
+    # create/update below ends in exactly one `record_part` call.
+    parts: list[ImportedPart] = []
+    record_part = _part_recorder(parts)
 
     assert connector_plan is not None, "a failed connector plan is an issue above"
     connector_sdk, planned_connectors, kept_connectors = connector_plan
@@ -2804,6 +3118,7 @@ def import_pod_bundle(
                 )
             )
             summary["tables"].append(f"created:{table_name}")
+            record_part("TABLE", table_name, origin="created")
             if with_data:
                 seeded = _import_table_data(pod_sdk, table_name, resource_dir)
                 if seeded:
@@ -2862,9 +3177,24 @@ def import_pod_bundle(
             )
         for column_name in diff.to_remove:
             pod_sdk.tables.remove_column(table_name, column_name)
-        _change_existing_columns(pod_sdk, table_name, diff, summary["tables"])
-        summary["tables"].append(f"updated:{table_name}")
-        _progress_done("table", table_name, "updated")
+        columns_changed = _change_existing_columns(
+            pod_sdk, table_name, diff, summary["tables"]
+        )
+        changed = (
+            columns_changed
+            or bool(diff.to_add or diff.to_remove)
+            or _table_fields_differ(update_fields, full_existing)
+        )
+        # A table whose only difference is options the bundle dropped and the
+        # import kept was not updated; its `options-kept:` lines say so.
+        if changed or not diff.options_kept:
+            summary["tables"].append(f"updated:{table_name}")
+        record_part(
+            "TABLE",
+            table_name,
+            origin=origin_of(origins, "TABLE", table_name, existed=True),
+        )
+        _progress_done("table", table_name, "updated" if changed else "kept")
 
     # Resolve ${name} variables (and the legacy $POD_MEMBER token) lazily and
     # once: member resolution costs a members.list call we skip for bundles that
@@ -2930,7 +3260,9 @@ def import_pod_bundle(
     for resource_dir in _resource_dirs(source_dir, "functions"):
         function_name = resource_dir.name
         payload, permissions_payload = _split_resource_permissions_payload(
-            load_resource_payload(resource_dir, function_name)
+            load_resource_payload(
+                resource_dir, function_name, resource_type="functions"
+            )
         )
         payload = _sanitize_function_payload_for_import(apply_variables(payload))
         permissions_payload = _resolve_grant_permissions(
@@ -2946,22 +3278,46 @@ def import_pod_bundle(
                     f"Function already exists and --no-upsert was requested: {function_name}"
                 )
             _progress_start("function", function_name, "updating")
-            update_payload = _strip_keys(
-                payload,
-                {"name", "input_schema", "output_schema", "config_schema", "config"},
-            )
-            if update_payload:
-                pod_sdk.functions.update(
-                    function_name,
-                    build_request(
-                        UpdateFunctionRequest,
-                        update_payload,
-                        context=f"function {function_name}",
-                        strict=True,
-                    ),
+            live = to_plain(pod_sdk.functions.get(function_name))
+            update_payload = _function_update_payload(payload, live)
+            if "config" in update_payload and live.get("config"):
+                console.print(
+                    f"[yellow]warning[/yellow] {config_overwrite_note(function_name)}"
                 )
-            summary["functions"].append(f"updated:{function_name}")
-            _progress_done("function", function_name, "updated")
+            if update_payload and live.get("revision_hash"):
+                update_payload["expected_revision_hash"] = live["revision_hash"]
+            after = live
+            if update_payload:
+                after = to_plain(
+                    pod_sdk.functions.update(
+                        function_name,
+                        build_request(
+                            UpdateFunctionRequest,
+                            update_payload,
+                            context=f"function {function_name}",
+                            strict=True,
+                        ),
+                    )
+                )
+            entry = _function_update_entry(
+                pod_sdk,
+                function_name,
+                live,
+                after,
+                {
+                    key: value
+                    for key, value in update_payload.items()
+                    if key != "expected_revision_hash"
+                },
+            )
+            summary["functions"].append(entry)
+            record_part(
+                "FUNCTION",
+                function_name,
+                origin=origin_of(origins, "FUNCTION", function_name, existed=True),
+                resource_id=live.get("id"),
+            )
+            _progress_done("function", function_name, entry.partition(":")[0])
         else:
             _progress_start("function", function_name, "creating")
             pod_sdk.functions.create(
@@ -2973,6 +3329,7 @@ def import_pod_bundle(
                 )
             )
             summary["functions"].append(f"created:{function_name}")
+            record_part("FUNCTION", function_name, origin="created")
             _progress_done("function", function_name, "created")
         if permissions_payload is not None:
             pending_permissions.append(("function", function_name, permissions_payload))
@@ -3010,6 +3367,11 @@ def import_pod_bundle(
                     ),
                 )
             summary["agents"].append(f"updated:{agent_name}")
+            record_part(
+                "AGENT",
+                agent_name,
+                origin=origin_of(origins, "AGENT", agent_name, existed=True),
+            )
             _progress_done("agent", agent_name, "updated")
         else:
             _progress_start("agent", agent_name, "creating")
@@ -3022,6 +3384,7 @@ def import_pod_bundle(
                 )
             )
             summary["agents"].append(f"created:{agent_name}")
+            record_part("AGENT", agent_name, origin="created")
             _progress_done("agent", agent_name, "created")
         if permissions_payload is not None:
             pending_permissions.append(("agent", agent_name, permissions_payload))
@@ -3063,6 +3426,11 @@ def import_pod_bundle(
             )
             summary["apps"].append(f"{action}:{app_name}")
             _progress_done("app", app_name, "created")
+        record_part(
+            "APP",
+            app_name,
+            origin=origin_of(origins, "APP", app_name, existed=app_exists),
+        )
 
         source_subdir = resource_dir / "source"
         html_file = resource_dir / "html.html"
@@ -3147,6 +3515,13 @@ def import_pod_bundle(
             graph_payload["start"] = graph_start
         pod_sdk.workflows.update_graph(workflow_name, graph_payload)
         summary["workflows"].append(f"{action}:{workflow_name}")
+        record_part(
+            "WORKFLOW",
+            workflow_name,
+            origin=origin_of(
+                origins, "WORKFLOW", workflow_name, existed=action == "updated"
+            ),
+        )
         _progress_done("workflow", workflow_name, action)
 
     schedule_dirs = _resource_dirs(source_dir, "schedules")
@@ -3200,6 +3575,11 @@ def import_pod_bundle(
                 ),
             )
             summary["schedules"].append(f"updated:{schedule_name}")
+            record_part(
+                "SCHEDULE",
+                schedule_name,
+                origin=origin_of(origins, "SCHEDULE", schedule_name, existed=True),
+            )
             _progress_done("schedule", schedule_name, "updated")
         else:
             _progress_start("schedule", schedule_name, "creating")
@@ -3212,6 +3592,7 @@ def import_pod_bundle(
                 created.get("name") or created.get("id") or schedule_name
             )
             summary["schedules"].append(f"created:{created_name}")
+            record_part("SCHEDULE", created_name, origin="created")
             _progress_done("schedule", schedule_name, "created")
 
     surface_dirs = _resource_dirs(source_dir, "surfaces")
@@ -3246,6 +3627,11 @@ def import_pod_bundle(
             console.print(f"[yellow]warning[/yellow] {account_warning}")
         pod_sdk.surfaces.upsert(surface_key, {**body, "platform": platform})
         summary["surfaces"].append(f"{action}:{surface_name}")
+        record_part(
+            "SURFACE",
+            surface_key,
+            origin=origin_of(origins, "SURFACE", surface_key, existed=exists),
+        )
         _progress_done("surface", surface_name, action)
 
     summary["files"].extend(
@@ -3318,10 +3704,41 @@ def import_pod_bundle(
         console.print(f"[yellow]advisory[/yellow] {note}")
     advisories = [*advisories, *owned_notes, *home_notes]
 
+    part_dicts = [part.as_dict() for part in parts]
+    late_notes: list[str] = []
+    upgrade: dict[str, list[str]] | None = None
+    recorded = False
+    if key:
+        record_note = record_install(
+            pod_sdk, key, part_dicts, version=manifest_version(source_dir)
+        )
+        recorded = record_note is None
+        if record_note:
+            late_notes.append(record_note)
+        if previous is not None:
+            outcome = remove_dropped_parts(
+                pod_sdk,
+                key,
+                previous,
+                part_dicts,
+                drop_data=drop_data,
+                confirm=confirm_removal,
+            )
+            upgrade = outcome.as_dict()
+            late_notes.extend(outcome.warnings)
+    for note in late_notes:
+        console.print(f"[yellow]warning[/yellow] {note}")
+    install_notes = [*([install_note] if install_note else []), *late_notes]
+
     return {
         "ok": True,
         "pod_id": pod_id,
         "source_dir": str(source_dir),
         "summary": summary,
         "advisories": advisories,
+        "bundle_key": key,
+        "parts": part_dicts,
+        "recorded": recorded,
+        "upgrade": upgrade,
+        "warnings": install_notes,
     }

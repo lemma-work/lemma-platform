@@ -108,6 +108,28 @@ async def remove_table_column(
     )
 
 
+async def widen_enum_column(
+    uow,
+    *,
+    pod_id: UUID,
+    table_name: str,
+    column_name: str,
+    options: list[str],
+    ctx: Context,
+) -> DatastoreTableEntity:
+    """Let an ENUM column accept ``options``, which must include every option
+    it has now: the same widening, and the same refusal of a narrowing, as
+    the column PATCH route."""
+    return await build_table_service(uow).update_column(
+        pod_id, table_name, column_name, options, ctx
+    )
+
+
+async def delete_table(uow, *, pod_id: UUID, name: str, ctx: Context) -> None:
+    """Drop a table and its rows, as the person ``ctx`` names may."""
+    await build_table_service(uow).delete_table(pod_id, name, ctx)
+
+
 def _table_context(pod_id: UUID, table: DatastoreTableEntity) -> TableContext:
     """Address a table's rows without record events.
 
@@ -237,6 +259,7 @@ __all__ = [
     "create_file",
     "create_folder",
     "create_table",
+    "delete_table",
     "download_file",
     "file_exists",
     "get_table",
@@ -245,4 +268,5 @@ __all__ = [
     "read_table_rows",
     "remove_table_column",
     "seed_table_rows",
+    "widen_enum_column",
 ]

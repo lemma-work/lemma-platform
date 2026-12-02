@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import time
 from pathlib import Path
 from typing import Any
 
 import typer
+from lemma_sdk.errors import FunctionRunFailed, LemmaTimeoutError
 from lemma_sdk.openapi_client.models.create_function_request import (
     CreateFunctionRequest,
 )
@@ -16,7 +16,7 @@ from ..confirm import confirm_destructive
 from ..io import emit, to_plain
 from ..payload import build_request, read_json
 from ..sdk import pod_client
-from ..state import run_with_client, state_from_ctx
+from ..state import fail, run_with_client, state_from_ctx
 from ._grants import (
     apply_inline_permissions,
     change_live_grants,
@@ -35,6 +35,7 @@ app.add_typer(runs_app, name="runs")
 
 # Function run statuses that mean "still going" while polling.
 _NON_TERMINAL_STATUSES = {"PENDING", "RUNNING", "STARTED", "IN_PROGRESS"}
+_FAILED_STATUSES = {"FAILED", "CANCELLED"}
 
 
 @app.command("init")
@@ -317,15 +318,18 @@ def run_function(
         True,
         "--wait/--no-wait",
         help=(
-            "Wait for an async run to finish and return the final run "
-            "(default). With --no-wait, return as soon as the run is created. "
-            "Synchronous functions return their result either way."
+            "Wait for the run to finish and return the final run (default). "
+            "With --no-wait, return as soon as the run is queued."
         ),
     ),
     wait_timeout: float = typer.Option(180.0, "--wait-timeout", min=1.0),
     poll_interval: float = typer.Option(0.5, "--poll-interval", min=0.5),
 ) -> None:
-    """Run a function with an optional JSON input payload."""
+    """Run a function with an optional JSON input payload.
+
+    Exits non-zero when the run fails, after printing the run -- its error and
+    the logs the function wrote before it failed.
+    """
     payload = read_json(json_payload, file)
     state = state_from_ctx(ctx)
     result = run_with_client(
@@ -339,8 +343,28 @@ def run_function(
             poll_interval=poll_interval,
         ),
     )
+    if isinstance(result, _FailedRun):
+        emit(state, result.run)
+        fail(_failure_message(result.run))
     if result is not None:
         emit(state, result)
+
+
+class _FailedRun:
+    """A run that finished FAILED or CANCELLED, handed back to be reported."""
+
+    def __init__(self, run: dict[str, Any]) -> None:
+        self.run = run
+
+
+def _failure_message(run: dict[str, Any]) -> str:
+    status = str(run.get("status") or "FAILED").upper()
+    error = run.get("error") or "no error was recorded"
+    message = f"Function run {run.get('id') or ''} {status}: {error}"
+    logs = run.get("logs")
+    if isinstance(logs, str) and logs.strip():
+        message += f"\n--- logs ---\n{logs.rstrip()}"
+    return message
 
 
 def _run_and_optionally_wait(
@@ -351,28 +375,40 @@ def _run_and_optionally_wait(
     wait: bool,
     wait_timeout: float,
     poll_interval: float,
-) -> Any:
-    run_payload = to_plain(functions.run(function, inputs))
-    if not wait or not isinstance(run_payload, dict):
+) -> dict[str, Any] | _FailedRun | Any:
+    # Queued and read back rather than run inside one request, which a proxy
+    # in front of the API cuts while the run goes on.
+    started = functions.runs.start(function, inputs)
+    run_payload = to_plain(started)
+    if not isinstance(run_payload, dict):
         return run_payload
-
-    run_id = str(run_payload.get("id") or "")
     status = str(run_payload.get("status") or "").upper()
-    if not run_id or status not in _NON_TERMINAL_STATUSES:
+    if status in _FAILED_STATUSES:
+        return _FailedRun(run_payload)
+    run_id = str(run_payload.get("id") or "")
+    if not wait or not run_id or status not in _NON_TERMINAL_STATUSES:
         return run_payload
 
-    deadline = time.monotonic() + wait_timeout
-    while status in _NON_TERMINAL_STATUSES:
-        if time.monotonic() >= deadline:
-            return {
-                **run_payload,
-                "wait_timed_out": True,
-                "message": f"Function run did not finish within {wait_timeout:.0f}s.",
-            }
-        time.sleep(poll_interval)
-        run_payload = to_plain(functions.run_get(function, run_id))
-        status = str(run_payload.get("status") or "").upper()
-    return run_payload
+    try:
+        return to_plain(
+            functions.runs.wait(
+                function,
+                run_id,
+                timeout=wait_timeout,
+                max_poll_interval=poll_interval,
+            )
+        )
+    except FunctionRunFailed as failed:
+        # The SDK raises on a failed run; the CLI's caller -- often an agent
+        # debugging its function -- needs the run's error and logs, not one
+        # line about it.
+        return _FailedRun(to_plain(failed.run))
+    except LemmaTimeoutError:
+        return {
+            **to_plain(functions.run_get(function, run_id)),
+            "wait_timed_out": True,
+            "message": f"Function run did not finish within {wait_timeout:.0f}s.",
+        }
 
 
 @app.command("delete")

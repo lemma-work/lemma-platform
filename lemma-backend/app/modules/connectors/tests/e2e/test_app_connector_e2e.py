@@ -562,7 +562,7 @@ async def test_a_members_sandbox_signs_in_as_the_bot_on_the_installation_of_its_
 
     assert minted == [(octo, "widgets")]
     assert credential.acts_as_app, credential
-    assert credential.access_token == f"ghs_sandbox_{octo}"
+    assert credential.access_token.get_secret_value() == f"ghs_sandbox_{octo}"
     assert credential.installation_id == octo
     assert credential.login == "lemma-dev[bot]"
     assert credential.borrowed_pod_account_id is None

@@ -30,6 +30,7 @@ from urllib.parse import quote
 
 import httpx
 import jwt
+from pydantic import SecretStr
 
 from app.core.config import settings
 from app.core.crypto.factory import get_secret_cipher
@@ -77,25 +78,19 @@ class GitHubTokenRefused(GitHubAppUnavailable):
 
 
 @dataclass(frozen=True, slots=True)
-class InstallationToken:
-    token: str
-    expires_at: datetime
-
-
-#: What a sandbox's `git`/`gh` may do as the App: clone and push code, and open
-#: and update pull requests. Not administration, workflows, secrets, issues or
-#: checks -- a token in a sandbox is readable by every command that runs there,
-#: a repository's own build scripts included. `metadata: read` comes with any
-#: installation token.
-SANDBOX_PERMISSIONS = {"contents": "write", "pull_requests": "write"}
-
-
-@dataclass(frozen=True, slots=True)
 class BotIdentity:
     """How the App signs a commit: ``{slug}[bot]``, and GitHub's id for it."""
 
     login: str | None
     user_id: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class InstallationToken:
+    #: Revealed where it is used: a repr, a log line or a traceback prints it
+    #: masked.
+    token: SecretStr
+    expires_at: datetime
 
 
 @lru_cache(maxsize=1)
@@ -179,7 +174,8 @@ async def installation_token(
             return plaintext
 
     minted = await _mint(installation_id, client=client)
-    encrypted = get_secret_cipher().encrypt_str(minted.token)
+    minted_text = minted.token.get_secret_value()
+    encrypted = get_secret_cipher().encrypt_str(minted_text)
     if encrypted:
         remaining = int(
             (minted.expires_at - datetime.now(timezone.utc)).total_seconds()
@@ -187,44 +183,52 @@ async def installation_token(
         )
         if remaining > 0:
             await cache.set_raw(installation_id, encrypted, ttl_seconds=remaining)
-    return minted.token
+    return minted_text
 
 
-async def sandbox_installation_token(
+async def scoped_installation_token(
     installation_id: str,
     *,
-    repository: str | None,
+    repositories: tuple[str, ...],
+    permissions: dict[str, str],
     client: httpx.AsyncClient | None = None,
 ) -> InstallationToken:
-    """A token for a sandbox's `git`/`gh` on one installation, and nothing more.
+    """A token for one installation, narrowed to some of its repositories and
+    to fewer permissions than the App holds.
 
-    Minted for the sandbox and never cached: the operations' token
-    (``installation_token``) carries every permission the App was granted and
-    is shared by every call on the installation, so handing it to a shell
-    would put all of that in a file any command there can read. This one asks
-    GitHub for ``SANDBOX_PERMISSIONS`` alone and, when the conversation names
-    its repository, for that repository alone. It lives an hour, as GitHub
-    mints them; the bridge rewrites it before then.
+    ``repositories`` are names without their owner: an installation is one
+    account's, so the owner is already decided. None named reaches every
+    repository the installation does, still at ``permissions`` -- a
+    conversation's sandbox that names no repository. Never cached -- the
+    shared cache above holds the App's whole reach, and a narrowed token is
+    minted for one holder (a process on a machine, a sandbox) that keeps it
+    until it expires.
     """
-    body: dict[str, object] = {"permissions": dict(SANDBOX_PERMISSIONS)}
-    if repository:
-        body["repositories"] = [repository]
+    narrowed: dict[str, object] = {"permissions": dict(permissions)}
+    if repositories:
+        narrowed["repositories"] = list(repositories)
     try:
-        return await _mint(installation_id, client=client, body=body)
+        return await _mint(installation_id, client=client, narrowed=narrowed)
     except GitHubTokenRefused as refused:
         if refused.status != 422:
             raise
         # The narrowing is what GitHub refused. Say which of the two it can be,
         # so a person knows whether to add the repository to the installation
         # or accept the App's new permissions, rather than reading "422".
-        where = f"'{repository}' is not" if repository else "the repositories are not"
+        where = (
+            f"{', '.join(repr(name) for name in repositories)} "
+            f"{'is' if len(repositories) == 1 else 'are'} not"
+            if repositories
+            else "the repositories are not"
+        )
         raise GitHubTokenRefused(
             refused.status,
             (refused.upstream_message or "no reason given")
             + f" Either {where} among those the App's installation may reach,"
-            " or the installation has not granted the App write access to"
-            " code and pull requests (an organization owner accepts that on"
-            " GitHub, under the installation's settings).",
+            " or the installation has not granted the App what was asked"
+            f" ({', '.join(f'{k}: {v}' for k, v in permissions.items())}); an"
+            " organization owner accepts that on GitHub, under the"
+            " installation's settings.",
         ) from None
 
 
@@ -237,7 +241,7 @@ async def app_bot_identity(
     noreply address (``{id}+{slug}[bot]@users.noreply.github.com``), which is
     what makes GitHub show a commit as the App's. The slug comes from the
     deployment's setting, or from GitHub (``GET /app``) when that is unset: an
-    App works without the setting, and a sandbox with no name to sign with
+    App works without the setting, and a machine with no name to sign with
     fails every ``git commit``. Best effort: a GitHub that does not answer for
     the id still leaves the name to sign with.
     """
@@ -298,7 +302,7 @@ async def _mint(
     installation_id: str,
     *,
     client: httpx.AsyncClient | None = None,
-    body: dict[str, object] | None = None,
+    narrowed: dict[str, object] | None = None,
 ) -> InstallationToken:
     owns_client = client is None
     client = client or httpx.AsyncClient(timeout=_MINT_TIMEOUT_SECONDS)
@@ -310,7 +314,7 @@ async def _mint(
                 "Accept": "application/vnd.github+json",
                 "X-GitHub-Api-Version": "2022-11-28",
             },
-            json=body,
+            json=narrowed,
         )
     finally:
         if owns_client:
@@ -331,7 +335,7 @@ async def _mint(
     if not token:
         raise GitHubAppUnavailable("GitHub returned no installation token.")
     return InstallationToken(
-        token=str(token),
+        token=SecretStr(str(token)),
         expires_at=_parse_expiry(payload.get("expires_at")),
     )
 

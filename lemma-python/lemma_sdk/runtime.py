@@ -3,6 +3,8 @@ from __future__ import annotations
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
+import os
 from typing import Any
 from uuid import UUID
 
@@ -68,9 +70,27 @@ class FunctionContext(BaseModel):
     #: The contact the run serves, when a contact's conversation called it.
     contact_id: UUID | None = None
     config: Any = None
+    #: When the run is stopped: cancelled (``CancelledError`` in async code,
+    #: ``TimeoutError`` raised where it stands otherwise) so it can still report
+    #: what it logged. Finish, or save progress, before it. A run that keeps
+    #: going is killed a few seconds later. ``None`` on a runtime too old to say.
+    deadline: datetime | None = None
     model_config = ConfigDict(arbitrary_types_allowed=True)
     _pod: Any = PrivateAttr(default=None)
-    _machines: Any = PrivateAttr(default=None)
+
+    def model_post_init(self, _context: Any) -> None:
+        if self.deadline is None:
+            # A runtime that sets only the environment still has a deadline.
+            self.deadline = _deadline_from_env()
+
+    def remaining_seconds(self) -> float | None:
+        """Seconds until :attr:`deadline`, never negative; ``None`` with none."""
+        if self.deadline is None:
+            return None
+        deadline = self.deadline
+        if deadline.tzinfo is None:
+            deadline = deadline.replace(tzinfo=timezone.utc)
+        return max(0.0, (deadline - datetime.now(timezone.utc)).total_seconds())
 
     @property
     def pod(self) -> Any:
@@ -101,34 +121,30 @@ class FunctionContext(BaseModel):
     def machines(self) -> Any:
         """The machines this run may use, as the run's own identity.
 
-        ``pod:<name>`` refers to this function's pod. Closed with the
-        invocation, like :attr:`pod`.
+        ``pod:<name>`` refers to this function's pod. The same object as
+        ``ctx.pod.machines``, and closed with the invocation like :attr:`pod`.
         """
-        if self._machines is not None:
-            return self._machines
-        binding = current_function_invocation()
-        if binding is None:
+        if self._pod is None and current_function_invocation() is None:
             raise RuntimeError(
                 "ctx.machines is available only during function execution"
             )
-        if binding.pod_id != self.pod_id:
-            raise RuntimeError("function invocation pod does not match its context")
-        from .client import Lemma
+        return self.pod.machines
 
-        client = binding.register(
-            Lemma(
-                pod_id=str(binding.pod_id),
-                org_id=(
-                    str(binding.organization_id)
-                    if binding.organization_id is not None
-                    else None
-                ),
-                base_url=binding.base_url,
-                token=binding.token,
-            )
-        )
-        self._machines = client.machines
-        return self._machines
+
+def _deadline_from_env() -> datetime | None:
+    """``LEMMA_FUNCTION_DEADLINE`` as an ISO timestamp or epoch seconds."""
+    raw = os.environ.get("LEMMA_FUNCTION_DEADLINE", "").strip()
+    if not raw:
+        return None
+    try:
+        return datetime.fromtimestamp(float(raw), tz=timezone.utc)
+    except ValueError:
+        pass
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 __all__ = [

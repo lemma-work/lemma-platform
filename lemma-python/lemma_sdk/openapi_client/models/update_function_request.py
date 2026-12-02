@@ -30,6 +30,9 @@ class UpdateFunctionRequest:
             code and refreshes input_schema, output_schema, and config_schema on the returned function.
         config (JsonObject | None | Unset):
         description (None | str | Unset):
+        expected_revision_hash (None | str | Unset): The revision_hash this edit was made against. When given and the
+            function's live revision is different -- someone else saved in the meantime -- the update is refused with 409
+            and nothing changes. Omit to save unconditionally.
         icon_url (None | str | Unset):
         permissions (FunctionPermissionsReplaceRequest | None | Unset): Optional resource grants to REPLACE on this
             function, in the same request. Equivalent to calling the permissions-replace endpoint right after this call —
@@ -43,6 +46,7 @@ class UpdateFunctionRequest:
     code: None | str | Unset = UNSET
     config: JsonObject | None | Unset = UNSET
     description: None | str | Unset = UNSET
+    expected_revision_hash: None | str | Unset = UNSET
     icon_url: None | str | Unset = UNSET
     permissions: FunctionPermissionsReplaceRequest | None | Unset = UNSET
     type_: FunctionType | None | Unset = UNSET
@@ -79,6 +83,12 @@ class UpdateFunctionRequest:
             description = UNSET
         else:
             description = self.description
+
+        expected_revision_hash: None | str | Unset
+        if isinstance(self.expected_revision_hash, Unset):
+            expected_revision_hash = UNSET
+        else:
+            expected_revision_hash = self.expected_revision_hash
 
         icon_url: None | str | Unset
         if isinstance(self.icon_url, Unset):
@@ -121,6 +131,8 @@ class UpdateFunctionRequest:
             field_dict["config"] = config
         if description is not UNSET:
             field_dict["description"] = description
+        if expected_revision_hash is not UNSET:
+            field_dict["expected_revision_hash"] = expected_revision_hash
         if icon_url is not UNSET:
             field_dict["icon_url"] = icon_url
         if permissions is not UNSET:
@@ -184,6 +196,17 @@ class UpdateFunctionRequest:
             return cast(None | str | Unset, data)
 
         description = _parse_description(d.pop("description", UNSET))
+
+        def _parse_expected_revision_hash(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        expected_revision_hash = _parse_expected_revision_hash(
+            d.pop("expected_revision_hash", UNSET)
+        )
 
         def _parse_icon_url(data: object) -> None | str | Unset:
             if data is None:
@@ -252,6 +275,7 @@ class UpdateFunctionRequest:
             code=code,
             config=config,
             description=description,
+            expected_revision_hash=expected_revision_hash,
             icon_url=icon_url,
             permissions=permissions,
             type_=type_,
