@@ -255,6 +255,7 @@ function scheduleReadyOpen() {
       if (!(await readyToOpen())) return;
       await window.lemmaDesktop.openApp();
     } catch (error) {
+      giveQuestionsBack();
       clearPrimaryBusy();
       openBtn.hidden = false;
       openBtn.textContent = "Open Lemma";
@@ -663,6 +664,7 @@ openBtn.addEventListener("click", async () => {
     }
     await window.lemmaDesktop.openApp();
   } catch (error) {
+    giveQuestionsBack();
     openBtn.disabled = false;
     openBtn.textContent = "Try opening Lemma again";
     say("Lemma did not open.");
@@ -1024,12 +1026,21 @@ async function readyToOpen() {
     await landed;
   }
   if (!lastState?.ready || lastState.error) {
-    openingWorkspace = false;
-    waitEl.inert = false;
+    giveQuestionsBack();
     return false;
   }
   writeAsking(null);
   return true;
+}
+/* Opening did not happen -- the server went, or the window would not open --
+   so the questions take answers again, from where they were, and a reload
+   still finds them there. */
+function giveQuestionsBack() {
+  openingWorkspace = false;
+  waitEl.inert = false;
+  if (!askingStarted || waitEl.hidden) return;
+  const stage = !waitNameForm.hidden ? "name" : !waitWorkForm.hidden ? "work" : "done";
+  writeAsking({ stage, first_name: waitAnswers.first_name });
 }
 function finishAsking() {
   writeAsking({ stage: "done", first_name: waitAnswers.first_name });

@@ -314,15 +314,14 @@ export function AiStep({ name, orgId, podId, onDone }: {
                 </p>
             )}
 
-            {said && (
-                <p className="ar__problem" role="alert">
-                    {said}
-                    {stale === "failed" && (
-                        <>
-                            {" "}
-                            <button type="button" className="ar__quiet" onClick={() => void reread()}>Read them again</button>
-                        </>
-                    )}
+            {said && <p className="ar__problem" role="alert">{said}</p>}
+            {/* On its own, not inside what was said: changing a choice clears
+                that, and saving stays off until a read succeeds, so the way to
+                read again must outlast it. */}
+            {stale === "failed" && (
+                <p className="ar__note">
+                    Saving waits until I can read this Mac’s settings again.{" "}
+                    <button type="button" className="ar__quiet" onClick={() => void reread()}>Read them again</button>
                 </p>
             )}
             <div className="ar__acts">

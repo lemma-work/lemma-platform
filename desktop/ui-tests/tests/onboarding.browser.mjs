@@ -356,6 +356,26 @@ test('once opening starts no answer is taken, so none can land after the workspa
   assert.equal(saves, 1, 'nothing was saved after opening began');
 });
 
+test('a window that will not open gives the questions back, still answerable', async t => {
+  const ready = { mode: 'local', phaseKey: 'ready', status: 'ready', progress: 100, running: true, ready: true, error: false, setup: true };
+  const page = await onboarding(t, { initialState: ready });
+  await page.evaluate(() => localStorage.setItem('lemma.first-run.asking', JSON.stringify({ stage: 'name', first_name: '' })));
+  await page.reload();
+  const name = page.getByRole('textbox', { name: 'What should I call you?' });
+  await name.waitFor();
+  await name.fill('Ada');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  await page.evaluate(() => { window.__fixture.rejectOpen = true; });
+  await page.getByRole('button', { name: 'Open Lemma', exact: true }).click();
+  await page.getByRole('button', { name: 'Try opening Lemma again', exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => document.getElementById('while-you-wait').inert), false);
+  // Kept where it was, for a reload, and still taking answers.
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('lemma.first-run.asking'))), { stage: 'work', first_name: 'Ada' });
+  await page.getByRole('button', { name: 'Sales', exact: true }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.waitForFunction(() => window.__fixture.calls.filter(call => call.command === 'remember_first_run').length === 2);
+});
+
 test('a server that fails while the last answer saves is not opened by hand', async t => {
   const ready = { mode: 'local', phaseKey: 'ready', status: 'ready', progress: 100, running: true, ready: true, error: false, setup: true };
   const page = await onboarding(t, { initialState: ready });
