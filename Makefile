@@ -1728,12 +1728,28 @@ scenarios-all:
 # a suite meant to be run constantly. Rebuild when sandbox-images/ changes.
 SCENARIOS_PLATFORM ?= linux/$(shell uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 
+# SCENARIOS_CACHE_REPO: a registry to read warm layers from, the one the e2e
+# sandbox build writes from main (lemma-backend/Makefile, SANDBOX_CACHE_REPO).
+# Read-only here. Unset, it is a plain `docker build`; set, it needs a buildx
+# builder with the docker-container driver, and a cache it cannot read is a
+# cold build, not a failure.
+SCENARIOS_CACHE_REPO ?=
+ifeq ($(strip $(SCENARIOS_CACHE_REPO)),)
+SCENARIOS_BUILD = docker build
+scenarios_cache_args =
+else
+SCENARIOS_BUILD = docker buildx build --load
+scenarios_cache_args = --cache-from type=registry,ref=$(SCENARIOS_CACHE_REPO):$(1)
+endif
+
 scenarios-images:
 	@echo "→ Building sandbox images ($(SCENARIOS_PLATFORM))…"
-	@docker build --platform $(SCENARIOS_PLATFORM) \
+	@$(SCENARIOS_BUILD) --platform $(SCENARIOS_PLATFORM) \
+		$(call scenarios_cache_args,function) \
 		-f $(BACKEND_DIR)/sandbox-images/Dockerfile.function \
 		-t lemma-function:scenarios .
-	@docker build --platform $(SCENARIOS_PLATFORM) \
+	@$(SCENARIOS_BUILD) --platform $(SCENARIOS_PLATFORM) \
+		$(call scenarios_cache_args,workspace) \
 		-f $(BACKEND_DIR)/sandbox-images/Dockerfile.workspace \
 		-t lemma-workspace:scenarios .
 	@echo "✓ sandbox images ready; run 'make scenarios-sandbox'"

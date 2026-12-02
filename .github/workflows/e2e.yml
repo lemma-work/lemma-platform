@@ -113,6 +113,7 @@ jobs:
             backend:
               - 'lemma-backend/**'
               - 'lemma-frontend/tests/browser/private-app-runner.mjs'
+              - 'scripts/playwright_deps_if_missing.sh'
               - 'lemma-frontend/package.json'
               - 'lemma-frontend/package-lock.json'
               # Vendored into the sandbox images and imported by the e2e
@@ -216,12 +217,27 @@ jobs:
           # shellcheck disable=SC2046 # one argument per image name, on purpose
           docker save -o /tmp/e2e-sandbox-images.tar \
             $(make print-sandbox-images | awk '{print $2}')
+      # Into the cache from main only. A pull request that touched an image
+      # input used to save its own ~730 MB copy here, in its own scope where
+      # no other branch could restore it, and a handful of those pushed the
+      # repository past its 10 GB cache limit -- evicting the caches main had
+      # warmed for everyone. Its shards get the tar as a one-day artifact
+      # instead (`Restore sandbox images` below falls back to it).
       - name: Upload the image cache
-        if: steps.probe.outputs.cache-hit != 'true'
+        if: steps.probe.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: /tmp/e2e-sandbox-images.tar
           key: ${{ steps.key.outputs.value }}
+      - name: Hand the images to this run's shards
+        if: steps.probe.outputs.cache-hit != 'true' && github.ref != 'refs/heads/main'
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-sandbox-images
+          path: /tmp/e2e-sandbox-images.tar
+          retention-days: 1
+          # A docker save of compressed layers; gzip again buys nothing.
+          compression-level: 0
 
   # Third-party service images (Postgres, Redis, SuperTokens, Kreuzberg),
   # pulled once per run here and handed to the shards through the cache,
@@ -251,6 +267,7 @@ jobs:
       packages: write
     outputs:
       key: ${{ steps.key.outputs.value }}
+      fastembed_key: ${{ steps.fastembed-key.outputs.value }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -294,17 +311,26 @@ jobs:
       # first time anything embeds. Warmed here, once, and on main, for the
       # same reason as the images: a cache saved only by a PR shard was never
       # visible to the next PR.
+      # Keyed on the model, not on all of config.py: any settings change used
+      # to re-download the same ~190 MB model into a new cache entry.
+      - name: Resolve the embedding model cache key
+        id: fastembed-key
+        run: |
+          model="$(grep -A1 'local_embedding_model: str' "$GITHUB_WORKSPACE/lemma-backend/app/core/config.py" | grep -o 'default="[^"]*"' | cut -d'"' -f2)"
+          test -n "$model" || { echo "::error::no local_embedding_model default in config.py"; exit 1; }
+          echo "value=fastembed-${model//\//-}" >> "$GITHUB_OUTPUT"
       - name: Is the embedding model already cached?
         id: fastembed-probe
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/lemma/fastembed
-          key: fastembed-${{ hashFiles('lemma-backend/app/core/config.py') }}
+          key: ${{ steps.fastembed-key.outputs.value }}
           lookup-only: true
       - uses: astral-sh/setup-uv@v7
         if: steps.fastembed-probe.outputs.cache-hit != 'true'
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: lemma-backend/uv.lock
       - name: Download the embedding model
         if: steps.fastembed-probe.outputs.cache-hit != 'true'
@@ -317,7 +343,7 @@ jobs:
         uses: actions/cache/save@v6
         with:
           path: ~/.cache/lemma/fastembed
-          key: fastembed-${{ hashFiles('lemma-backend/app/core/config.py') }}
+          key: ${{ steps.fastembed-key.outputs.value }}
 
   backend-unit:
     name: lemma-backend unit
@@ -377,6 +403,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: lemma-backend/uv.lock
       - name: Sync deps
         run: uv sync --extra local
@@ -484,16 +511,25 @@ jobs:
       # and handed to the fixtures explicitly via
       # WORKSPACE_E2E_IMAGE/FUNCTION_E2E_IMAGE -- the same two-step approach
       # sandbox-function-benchmark.yml already uses.
+      #
+      # From the cache when main built these images, else from the artifact a
+      # pull request's `sandbox-images` uploaded (it saves no cache; see there).
+      # One of the two always exists, so a miss in both -- the download fails --
+      # is a broken assumption rather than something to paper over by
+      # building, which is the duplication this split removed.
       - name: Restore sandbox images
+        id: sandbox-cache
         if: matrix.shard.needs_sandbox_images
         uses: actions/cache/restore@v6
         with:
           path: /tmp/e2e-sandbox-images.tar
           key: ${{ needs.changes.outputs.sandbox_images_key }}
-          # The `sandbox-images` job either found this key or created it, so a
-          # miss here is a broken assumption rather than something to paper
-          # over by building -- which is the duplication this split removed.
-          fail-on-cache-miss: true
+      - name: Download this run's sandbox images
+        if: matrix.shard.needs_sandbox_images && steps.sandbox-cache.outputs.cache-hit != 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: e2e-sandbox-images
+          path: /tmp
       # Loaded in the background while dependencies and the browser install:
       # each tar is a 15-50s `docker load` that used to run after them, on the
       # critical path. `Wait for the images` below joins them before any test.
@@ -513,6 +549,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           # Scoped deliberately. The default glob is `**/uv.lock`, and this
           # repo has nine of them, so a lock bump in an unrelated component
           # busted every shard's cache at once.
@@ -544,7 +581,13 @@ jobs:
       - name: Install browser for app handoffs
         if: matrix.shard.catch_all || contains(matrix.shard.args, 'app/modules/apps')
         working-directory: lemma-frontend
-        run: npx --no-install playwright install --with-deps chromium
+        # Not `--with-deps`: that was an apt-get of ~15 MB of fonts on every
+        # run, four minutes from a slow mirror, and fatal when the mirror
+        # failed. apt now runs only if Chromium lacks a library, and never
+        # fails the shard; see the script.
+        run: |
+          npx --no-install playwright install chromium
+          ../scripts/playwright_deps_if_missing.sh npx --no-install playwright install-deps chromium
       # Saved from main only: a pull request restores main's copy and never
       # writes its own, which kept the repository over its cache limit.
       - name: Save the app test browser
@@ -557,7 +600,7 @@ jobs:
         uses: actions/cache/restore@v6
         with:
           path: ~/.cache/lemma/fastembed
-          key: fastembed-${{ hashFiles('lemma-backend/app/core/config.py') }}
+          key: ${{ needs.service-images.outputs.fastembed_key }}
           restore-keys: fastembed-
       - name: Wait for the images
         run: |
@@ -764,6 +807,7 @@ jobs:
         if: steps.coverage-gate.outputs.run == 'true'
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: lemma-backend/uv.lock
       - name: Sync dependencies
         working-directory: lemma-backend
@@ -931,6 +975,7 @@ jobs:
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: lemma-backend/uv.lock
       - name: Sync deps
         run: uv sync
