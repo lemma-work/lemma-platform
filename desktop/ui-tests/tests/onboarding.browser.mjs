@@ -260,17 +260,17 @@ test('while it downloads, the name and what you do are asked and kept', async t 
   await page.getByRole('button', { name: 'Install local services', exact: true }).click();
   const name = page.getByRole('textbox', { name: 'What should I call you?' });
   await name.waitFor();
-  await name.fill('Deepak');
+  await name.fill('Ada');
   await page.getByRole('button', { name: 'Next', exact: true }).click();
   await page.getByRole('button', { name: 'Sales', exact: true }).click();
   await page.getByRole('button', { name: 'Founder', exact: true }).click();
   await page.getByRole('button', { name: 'Done', exact: true }).click();
-  await page.getByText('Thanks, Deepak. Your Lemma will be ready when this finishes.').waitFor();
+  await page.getByText('Thanks, Ada. Your Lemma will be ready when this finishes.').waitFor();
   const kept = await page.evaluate(() => window.__fixture.calls.filter(call => call.command === 'remember_first_run').map(call => call.args.answers));
   // Each answer is kept as it is given, so the download finishing loses none.
   assert.deepEqual(kept, [
-    { first_name: 'Deepak', jobs: [] },
-    { first_name: 'Deepak', jobs: ['SALES', 'FOUNDER'] },
+    { first_name: 'Ada', jobs: [] },
+    { first_name: 'Ada', jobs: ['SALES', 'FOUNDER'] },
   ]);
   assert.deepEqual(await deploymentCalls(page), [{ command: 'set_connection_mode', args: { mode: 'local' } }]);
 });
@@ -282,13 +282,34 @@ test('the questions come back where they stopped after the window is rebuilt for
   const page = await onboarding(t, { initialState: starting });
   // An ordinary start -- an install that was set up long ago -- asks nothing.
   assert.equal(await page.locator('#while-you-wait').isVisible(), false);
-  await page.evaluate(() => localStorage.setItem('lemma.first-run.asking', JSON.stringify({ stage: 'work', first_name: 'Deepak' })));
+  await page.evaluate(() => localStorage.setItem('lemma.first-run.asking', JSON.stringify({ stage: 'work', first_name: 'Ada' })));
   await page.reload();
   await page.getByText("What do you do? I'll pick the apps that fit.").waitFor();
   assert.equal(await page.getByRole('textbox', { name: 'What should I call you?' }).isVisible(), false);
   await page.getByRole('button', { name: 'Engineering', exact: true }).click();
   await page.getByRole('button', { name: 'Done', exact: true }).click();
-  await page.getByText('Thanks, Deepak. Your Lemma will be ready when this finishes.').waitFor();
+  await page.getByText('Thanks, Ada. Your Lemma will be ready when this finishes.').waitFor();
+});
+
+test('an unanswered question outlasts a server that is already up, and the open waits for its answer', async t => {
+  // The reload can land after the server finished: the questions were still
+  // asked, and opening the workspace took them away mid-answer.
+  const ready = { mode: 'local', phaseKey: 'ready', status: 'ready', progress: 100, running: true, ready: true, error: false, setup: true };
+  const page = await onboarding(t, { initialState: ready });
+  await page.evaluate(() => localStorage.setItem('lemma.first-run.asking', JSON.stringify({ stage: 'work', first_name: 'Ada' })));
+  await page.reload();
+  await page.getByText("What do you do? I'll pick the apps that fit.").waitFor();
+  await page.waitForTimeout(1000);
+  const opened = () => page.evaluate(() => window.__fixture.calls.filter(call => call.command === 'open_app').length);
+  assert.equal(await opened(), 0, 'the workspace waits for the answer');
+  await page.getByRole('button', { name: 'Sales', exact: true }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.waitForFunction(() => window.__fixture.calls.some(call => call.command === 'open_app'));
+  const order = await page.evaluate(() => window.__fixture.calls
+    .map(call => call.command)
+    .filter(command => command === 'remember_first_run' || command === 'open_app'));
+  // Saved before the workspace that reads it is opened.
+  assert.deepEqual(order, ['remember_first_run', 'open_app']);
 });
 
 test('skipping the questions keeps nothing and still says it is coming', async t => {

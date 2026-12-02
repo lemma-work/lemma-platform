@@ -266,7 +266,17 @@ impl OperatorConfigStore {
     /// password (`crate::daemon::owner_ops`); the backend is handed the same
     /// value to check it against (`LEMMA_LOCAL_OWNER_KEY`). Stored, not
     /// derived, so a backend restart and the next request agree on it.
+    ///
+    /// One minter at a time. The daemon renders the backend's environment as
+    /// it starts while the window may already be asking to sign the owner in,
+    /// and two first uses that both read an empty vault each minted a key: the
+    /// backend kept one, the sign-in presented the other, and the owner was
+    /// refused until the next restart.
     pub(crate) fn owner_key(&self, install_id: &str) -> io::Result<String> {
+        static MINTING: Mutex<()> = Mutex::new(());
+        let _minting = MINTING
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some(existing) = self.vault.get(install_id, OWNER_KEY_NAME)? {
             if !existing.trim().is_empty() {
                 return Ok(existing);

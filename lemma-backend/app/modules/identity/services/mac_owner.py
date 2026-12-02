@@ -50,7 +50,8 @@ from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
+from supertokens_python.asyncio import delete_user as delete_supertokens_user
 from supertokens_python.recipe.emailpassword.asyncio import sign_up
 from supertokens_python.recipe.emailpassword.interfaces import SignUpOkResult
 
@@ -60,6 +61,9 @@ from app.core.log.log import get_logger
 from app.modules.identity.config import IdentitySettings, identity_settings
 from app.modules.identity.infrastructure.identity_lease import identity_lease
 from app.modules.identity.infrastructure.models.user_models import User
+from app.modules.identity.infrastructure.supertokens_auth.auth_method_conflicts import (
+    list_users_by_email,
+)
 from app.modules.identity.services.signup_gate import get_signup_gate
 
 logger = get_logger(__name__)
@@ -112,9 +116,41 @@ async def _sign_up(email: str, password: str) -> UUID | None:
     """An email-and-password account, or None when the address is taken."""
     result = await sign_up("public", email, password)
     if not isinstance(result, SignUpOkResult):
-        logger.warning("identity.mac_owner.unavailable", result=type(result).__name__)
+        logger.info("identity.mac_owner.sign_up_refused", result=type(result).__name__)
         return None
     return UUID(result.user.id)
+
+
+async def _clear_orphaned_login(email: str) -> bool:
+    """Remove a login SuperTokens holds for `email` with no account behind it.
+
+    A sign-up makes the SuperTokens login first and this installation's account
+    row after, and nothing undoes the login when the row fails to save. Anyone
+    else would sign up again with another address, or recover by email; the
+    owner's stand-in has neither, so its address would stay taken by a login
+    nobody can use and the owner could never be signed in again. Only a login
+    with no row at all -- by its address or by its id -- is removed: an account
+    that exists but is no longer active is left for the person to revive.
+    """
+    async with async_session_maker() as session:
+        if await session.scalar(
+            select(User.id).where(func.lower(User.email) == email.lower()).limit(1)
+        ):
+            return False
+    logins = await list_users_by_email(tenant_id="public", email=email, user_context={})
+    if not logins:
+        return False
+    async with async_session_maker() as session:
+        if await session.scalar(
+            select(User.id)
+            .where(User.id.in_([UUID(login.id) for login in logins]))
+            .limit(1)
+        ):
+            return False
+    for login in logins:
+        await delete_supertokens_user(login.id, remove_all_linked_accounts=True)
+    logger.warning("identity.mac_owner.orphan_login_removed", logins=len(logins))
+    return True
 
 
 class _Lease(Protocol):
@@ -131,6 +167,7 @@ async def ensure_mac_owner(
     lease: Callable[[str], AbstractAsyncContextManager[_Lease]] = identity_lease,
     signup_gate: Callable[[], _Gate] = get_signup_gate,
     make_account: Callable[[str, str], Awaitable[UUID | None]] = _sign_up,
+    clear_orphaned_login: Callable[[str], Awaitable[bool]] = _clear_orphaned_login,
 ) -> UUID:
     """The owner's user id, making the owner's account if there is none yet.
 
@@ -151,9 +188,15 @@ async def ensure_mac_owner(
         await signup_gate().admit(MAC_OWNER_EMAIL)
         await held.require_ownership()
         made = await make_account(MAC_OWNER_EMAIL, secrets.token_urlsafe(48))
+        if made is None and await clear_orphaned_login(MAC_OWNER_EMAIL):
+            # A login an earlier attempt left without its account: gone now,
+            # so the address is free for the account it was meant to be.
+            await held.require_ownership()
+            made = await make_account(MAC_OWNER_EMAIL, secrets.token_urlsafe(48))
         if made is None:
             # The stand-in is taken by an account that is no longer active.
             # Reviving it is the person's call, not this route's.
+            logger.warning("identity.mac_owner.unavailable")
             raise MacOwnerUnavailable()
         logger.info("identity.mac_owner.created")
         return made

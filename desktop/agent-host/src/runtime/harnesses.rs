@@ -77,7 +77,13 @@ pub(crate) fn capabilities_from_acp(value: &Value) -> HarnessCapabilities {
 /// so anything unfamiliar still travels verbatim rather than being flattened
 /// into a guess.
 pub(crate) fn authentication_hint(harness: &str, error: &str) -> Option<String> {
-    let normalized = error.to_ascii_lowercase();
+    // A proxy's `407 Proxy Authentication Required`, which an agent's stderr
+    // can carry into this text, is not the agent signed out: signing in to it
+    // fixes nothing, and saying so would hide the proxy. Taken out before the
+    // phrase below is looked for.
+    let normalized = error
+        .to_ascii_lowercase()
+        .replace("proxy authentication required", "");
     // "Authentication required" is ACP's own error for this (`auth_required`,
     // -32000), and the one Cursor sends when nobody ran `agent login`. Without
     // it, a signed-out Cursor was published as PROBE_FAILED -- "Could not

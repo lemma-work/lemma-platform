@@ -240,6 +240,9 @@ fn an_unfamiliar_failure_is_left_exactly_as_it_came() {
         "adapter executable opencode was not found",
         "provider process exited with status 1",
         "ACP probe timed out",
+        // A proxy refusing the agent's traffic: signing in to the agent
+        // would not help, so it must not read as signed out.
+        "Process exited with exit status: 1: request failed: 407 Proxy Authentication Required",
     ] {
         assert!(authentication_hint("OpenCode", raw).is_none(), "{raw:?}");
     }

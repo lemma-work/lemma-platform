@@ -4,8 +4,8 @@
 #   dev-local.sh --source                          run this checkout's code
 #   dev-local.sh /absolute/path/to/local-runtime   run a released host pack
 #   dev-local.sh --source --control                ...and open Local settings
-#   dev-local.sh --source --chooser                ...starting at the chooser
 #   dev-local.sh --source --fresh                  ...from an empty dev root
+#   dev-local.sh --source --chooser --fresh        ...a first run, at the chooser
 #
 # Opens the workspace, like the packaged app does. This script used to force
 # Local settings open because iterating on that page was the only thing it was
@@ -127,20 +127,25 @@ fi
 # which is durable on purpose -- and the daemon wrote half the tree back while
 # `rm` was still taking it apart: "Directory not empty".
 if (( fresh )); then
-  # Only ever a throwaway folder: LEMMA_DESKTOP_APP_SUPPORT_DIR can point
-  # anywhere, and this deletes it.
-  case "${dev_support_root}" in
-    *..*) fresh_ok=0 ;;
-    /tmp/?*|/private/tmp/?*) fresh_ok=1 ;;
-    *) fresh_ok=0 ;;
-  esac
-  if (( ! fresh_ok )); then
-    echo "--fresh clears only a dev root under /tmp, not ${dev_support_root}." >&2
+  # Only ever one throwaway folder directly under /tmp, named plainly:
+  # LEMMA_DESKTOP_APP_SUPPORT_DIR can point anywhere, and this deletes it. A
+  # pattern on the whole path let `/private/tmp//` through -- all of /tmp --
+  # and a path through a symlinked folder would be followed; one plain name
+  # and nothing after it admits neither.
+  fresh_name="${dev_support_root#/private/tmp/}"
+  if [[ "${fresh_name}" == "${dev_support_root}" ]]; then
+    fresh_name="${dev_support_root#/tmp/}"
+  fi
+  plain_name='^[A-Za-z0-9_-][A-Za-z0-9._-]*$'
+  if [[ "${fresh_name}" == "${dev_support_root}" || ! "${fresh_name}" =~ ${plain_name} || -L "${dev_support_root}" ]]; then
+    echo "--fresh clears only a dev root named directly under /tmp, not ${dev_support_root}." >&2
     exit 1
   fi
   # locald stops its Agent Host on the way out; one it was killed before
-  # stopping is matched by its data dir, which is in argv.
-  pkill -f "lemma-agent-host --data-dir ${dev_support_root}/" >/dev/null 2>&1 || true
+  # stopping is matched by its data dir, which is in argv. pkill reads a
+  # regular expression, and the only character a plain name can carry that
+  # means something there is the dot.
+  pkill -f "lemma-agent-host --data-dir ${dev_support_root//./\\.}/" >/dev/null 2>&1 || true
   rm -rf "${dev_support_root}"
   echo "Starting from an empty dev root at ${dev_support_root}"
 fi
@@ -202,9 +207,14 @@ fi
 # --chooser it is not: a dev root that has never chosen opens at the first-run
 # chooser, and "Install local services" starts it the way a new install does --
 # including the questions asked while it sets up.
+#
+# Only a root that has never chosen: one that has keeps its choice, which is
+# what --fresh is for. And a mode inherited from the caller's environment would
+# skip the chooser as surely as the forced one, so it goes too.
 declare -a mode_env=("LEMMA_DESKTOP_CONNECTION_MODE=local")
 if (( show_chooser )); then
   mode_env=()
+  unset LEMMA_DESKTOP_CONNECTION_MODE
 fi
 
 cd "${repo_root}/desktop"

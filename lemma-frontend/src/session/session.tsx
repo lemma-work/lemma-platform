@@ -197,6 +197,9 @@ export function useSession(): Session {
         leaving = true;
         /* Still asked, for the SDK's own markers; its answer changes nothing. */
         if (client) await client.auth.signOut().catch(() => false);
+        /* Leaving is on purpose too -- "Use another account" most of all --
+           so the app on this Mac must not open as its owner again at once. */
+        rememberOwnerSignedOut();
         await forgetHere(destination);
     }, [client, forgetHere]);
 

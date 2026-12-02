@@ -429,7 +429,7 @@ help:
 	@echo ""
 	@echo "  Desktop (one cargo workspace: app, locald, Agent Host, runtime helpers)"
 	@echo "    make desktop-check      every desktop gate that runs locally — before pushing"
-	@echo "    make desktop-dev        run Desktop from this checkout (macOS; CONTROL=1 opens Local settings, CHOOSER=1 starts at the first-run chooser, FRESH=1 from an empty dev root)"
+	@echo "    make desktop-dev        run Desktop from this checkout (macOS; CONTROL=1 opens Local settings, FRESH=1 from an empty dev root; CHOOSER=1 FRESH=1 is a first run, at the chooser)"
 	@echo "    make desktop-test       Rust tests across the whole desktop workspace"
 	@echo "    make desktop-test-app   desktop crate tests only (fast loop)"
 	@echo "    make desktop-lint       clippy across the workspace, warnings are errors"

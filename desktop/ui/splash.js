@@ -252,7 +252,10 @@ function scheduleReadyOpen() {
   readyOpenTimer = setTimeout(async () => {
     if (!lastState?.ready || lastState.error) return;
     try {
-      // Opening the workspace is the end of the questions, answered or not.
+      // The way in reads the answers as it loads, so the last save lands
+      // first. Opening the workspace is the end of the questions, answered
+      // or not.
+      await answersSaved;
       writeAsking(null);
       await window.lemmaDesktop.openApp();
     } catch (error) {
@@ -964,7 +967,11 @@ function showAskingStage(stage) {
    must stay in view. */
 function syncAskingWith(state) {
   const kept = readAsking();
-  if (!askingStarted && kept && state.mode === "local" && !state.ready && !isShuttingDown) {
+  // A question still unanswered is asked again even when the server is
+  // already up -- the open waits for it, as it would have without the reload.
+  // Only a finished set ("done") has nothing left to hold the open for.
+  const unanswered = kept && kept.stage !== "done";
+  if (!askingStarted && kept && state.mode === "local" && (!state.ready || unanswered) && !isShuttingDown) {
     waitAnswers.first_name = typeof kept.first_name === "string" ? kept.first_name : "";
     showAskingStage(kept.stage);
   }
@@ -985,10 +992,17 @@ function stopAsking() {
   waitEl.hidden = true;
   scene.classList.remove("asking");
 }
+/* Each save is the whole set of answers so far, so they must land in the
+   order they were given: a later one overtaken by an earlier one would drop
+   the jobs just picked. One after another, and the open waits for the last. */
+let answersSaved = Promise.resolve();
 function keepAnswers() {
-  if (!waitAnswers.first_name && waitAnswers.jobs.length === 0) return;
-  Promise.resolve(window.lemmaDesktop.rememberFirstRun?.({ ...waitAnswers }))
+  if (!waitAnswers.first_name && waitAnswers.jobs.length === 0) return answersSaved;
+  const answers = { first_name: waitAnswers.first_name, jobs: [...waitAnswers.jobs] };
+  answersSaved = answersSaved
+    .then(() => window.lemmaDesktop.rememberFirstRun?.(answers))
     .catch((error) => appendLog(`ERROR ${String(error)}`));
+  return answersSaved;
 }
 function finishAsking() {
   writeAsking({ stage: "done", first_name: waitAnswers.first_name });

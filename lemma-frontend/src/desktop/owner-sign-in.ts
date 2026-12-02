@@ -34,22 +34,70 @@ export function ownerSignInAvailable(): boolean {
     return desktopBridgeAvailable() && desktopInfo()?.mode !== "hosted";
 }
 
-function local(): Storage | null {
-    try {
-        return typeof window === "undefined" ? null : window.localStorage;
-    } catch {
-        return null;
+/* The marker is all that stands between leaving and being signed straight
+   back in, so it has two places: this app's local storage, which outlasts a
+   restart, and its session storage, which outlasts the reload that follows
+   when local storage refuses the write. Every read and write is guarded: a
+   write that threw out of sign-out used to skip the clean-up after it. */
+function stores(): Storage[] {
+    if (typeof window === "undefined") return [];
+    const found: Storage[] = [];
+    for (const open of [() => window.localStorage, () => window.sessionStorage]) {
+        try {
+            found.push(open());
+        } catch {
+            /* Blocked: the other one, then. */
+        }
     }
+    return found;
+}
+
+/** Whether any of `stores` says the person here left on purpose. */
+export function signedOutIn(stores: readonly Storage[]): boolean {
+    return stores.some((store) => {
+        try {
+            return store.getItem(SIGNED_OUT_KEY) === "1";
+        } catch {
+            return false;
+        }
+    });
+}
+
+/** Note in the first of `stores` that takes it that the person left on
+ *  purpose. Never throws; false only when none of them would keep it. */
+export function markSignedOutIn(stores: readonly Storage[]): boolean {
+    for (const store of stores) {
+        try {
+            store.setItem(SIGNED_OUT_KEY, "1");
+            return true;
+        } catch {
+            /* Full or refused: the next one. */
+        }
+    }
+    return false;
 }
 
 /** Whoever was signed in here signed out themselves, and should not be signed
  *  straight back in. */
 export function ownerSignedOutOnPurpose(): boolean {
-    return local()?.getItem(SIGNED_OUT_KEY) === "1";
+    return signedOutIn(stores());
 }
 
+/** Called on every way of leaving on purpose -- signing out, using another
+ *  account, deleting the account. Never throws, so what leaving does next
+ *  always runs. */
 export function rememberOwnerSignedOut(): void {
-    if (ownerSignInAvailable()) local()?.setItem(SIGNED_OUT_KEY, "1");
+    if (ownerSignInAvailable()) markSignedOutIn(stores());
+}
+
+function forgetOwnerSignedOut(): void {
+    for (const store of stores()) {
+        try {
+            store.removeItem(SIGNED_OUT_KEY);
+        } catch {
+            /* Nothing to undo there. */
+        }
+    }
 }
 
 /** How long a request waits for the app; the backend gives it longer. */
@@ -81,5 +129,5 @@ export async function signInAsOwner(
         () => false,
         fetcher,
     );
-    local()?.removeItem(SIGNED_OUT_KEY);
+    forgetOwnerSignedOut();
 }

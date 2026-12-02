@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { challengeFor } from "../src/desktop/auth-handoff.ts";
-import { signInAsOwner } from "../src/desktop/owner-sign-in.ts";
+import { markSignedOutIn, signInAsOwner, signedOutIn } from "../src/desktop/owner-sign-in.ts";
 import { isStandInEmail, shownEmail } from "../src/auth/stand-in.ts";
 
 /** The app opens as this Mac's owner over the desktop hand-off: the page
@@ -56,4 +56,32 @@ test("the owner's stand-in address is never shown as an address", () => {
     assert.ok(!isStandInEmail(null));
     assert.equal(shownEmail("owner@this-mac.example.com"), "this Mac’s owner");
     assert.equal(shownEmail("sam@acme.com"), "sam@acme.com");
+});
+
+/* ── leaving on purpose ─────────────────────────────────────────────── */
+
+function memoryStore(refuse = false): Storage {
+    const items = new Map<string, string>();
+    return {
+        get length() { return items.size; },
+        clear: () => items.clear(),
+        getItem: (key: string) => items.get(key) ?? null,
+        key: (index: number) => [...items.keys()][index] ?? null,
+        removeItem: (key: string) => { items.delete(key); },
+        setItem: (key: string, value: string) => {
+            if (refuse) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+            items.set(key, value);
+        },
+    };
+}
+
+test("leaving on purpose is kept where it can be, and a full store does not throw", () => {
+    const full = memoryStore(true);
+    const session = memoryStore();
+    // A local storage that refuses the write must not stop the sign-out after
+    // it, and the reload that follows must still not sign the owner back in.
+    assert.equal(markSignedOutIn([full, session]), true);
+    assert.equal(signedOutIn([full, session]), true);
+    assert.equal(signedOutIn([memoryStore(), memoryStore()]), false);
+    assert.equal(markSignedOutIn([memoryStore(true)]), false);
 });

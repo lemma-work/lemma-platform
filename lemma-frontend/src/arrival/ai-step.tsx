@@ -60,7 +60,9 @@ export function AiStep({ name, orgId, podId, onDone }: {
             const list = query.state.data ?? [];
             const now = Date.now();
             if (now < recheckUntil) return 3_000;
-            if (!list.some((one) => one.agents.length > 0)) return now - since < LOOK_FOR_MS ? 3_000 : false;
+            /* Online only, as the list below draws them: an offline computer's
+               agents are not on screen, and must not end the looking. */
+            if (!list.some((one) => one.online && one.agents.length > 0)) return now - since < LOOK_FOR_MS ? 3_000 : false;
             return stillSettingUp(list) && now - since < SETTLE_FOR_MS ? 3_000 : false;
         },
     });
@@ -87,12 +89,14 @@ export function AiStep({ name, orgId, podId, onDone }: {
     /* The first ready agent is picked for them, as the apps step picks its
        first two: one press to go on. Until they pick themselves. */
     const alreadySet = Boolean(snapshot.data && aiReady(snapshot.data));
+    /* Keyed on the ready agent, not on how many there are: an agent that was
+       still being set up turns ready without the list growing. */
+    const firstReady = agents.find((one) => one.agent.ready) ?? null;
     useEffect(() => {
         if (pick || alreadySet) return;
-        const ready = agents.find((one) => one.agent.ready);
-        if (ready) setPick({ kind: "agent", ...ready });
+        if (firstReady) setPick({ kind: "agent", ...firstReady });
         else if (servers.data?.[0]) setPick({ kind: "server", server: servers.data[0] });
-    }, [pick, alreadySet, agents.length, servers.data]);
+    }, [pick, alreadySet, firstReady, servers.data]);
 
     const preset = presetForKey(key) ?? KEYED_PRESETS.find((one) => one.id === chosenPreset) ?? null;
 

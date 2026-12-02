@@ -40,7 +40,7 @@ it hasn't been tested end to end. To try it:
    [GitHub Actions](https://github.com/lemma-work/lemma-platform/actions/workflows/release-desktop.yml).
 2. Download the `lemma-desktop-windows-<version>` artifact, unzip it, and run
    the installer.
-3. Open Lemma, choose **Set up on this Mac**, and select **Install local services**.
+3. Open Lemma, choose **Set up on this PC**, and select **Install local services**.
 
 Lemma runs in its own private WSL2 distribution and leaves your existing WSL
 setup alone. If WSL2 isn't enabled, Lemma asks for permission to turn it on;
@@ -77,7 +77,7 @@ Windows), where each item shows whether it's ready and has a **Test** button.
 
 | Item | What it's for | What you need |
 | --- | --- | --- |
-| **AI model** (required) | Everything an agent does | A provider and its key |
+| **AI model** | Agents that don't run on Claude Code or Codex, and small jobs like naming chats | A provider and its key, or Ollama or LM Studio running here |
 | **Email** | Sending invitations, password resets and sign-in codes | A Resend API key, or an SMTP server |
 | **Connectors** | Gmail, GitHub, Slack, Notion and more | A Composio key, or your own OAuth app |
 | **Channels** | Talking to teammates in Telegram, Slack, email, WhatsApp and Teams | A bot token or app token |

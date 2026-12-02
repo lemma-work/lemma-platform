@@ -85,23 +85,44 @@ pub(crate) fn first_run_answers_from(payload: &Value) -> Result<Value, String> {
     Ok(json!({ "first_name": first_name, "jobs": jobs, "other": other }))
 }
 
+/// One reader or writer at a time. The page saves after each answer without
+/// waiting, so two saves can overlap -- and they share one staging file, where
+/// the later answer could be overwritten by the earlier.
+static ANSWERS: Mutex<()> = Mutex::new(());
+
 pub(crate) fn write_first_run(support: &Path, answers: &Value) -> Result<(), String> {
+    use std::io::Write;
+    let _one_at_a_time = ANSWERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     std::fs::create_dir_all(support).map_err(|error| error.to_string())?;
     let path = first_run_file(support);
     let staged = support.join(format!("{FILE_NAME}.tmp"));
-    std::fs::write(&staged, answers.to_string()).map_err(|error| error.to_string())?;
+    // Owner-only from the moment it exists, not after it is written: a name
+    // is personal, and a default umask makes a new file readable by everyone
+    // until a later chmod. A leftover from a crash is removed first, because
+    // opening an existing file keeps the mode it already has.
+    let _ = std::fs::remove_file(&staged);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&staged, std::fs::Permissions::from_mode(0o600))
-            .map_err(|error| error.to_string())?;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
     }
+    let mut file = options.open(&staged).map_err(|error| error.to_string())?;
+    file.write_all(answers.to_string().as_bytes())
+        .map_err(|error| error.to_string())?;
+    drop(file);
     std::fs::rename(&staged, &path).map_err(|error| error.to_string())
 }
 
 /// The answers, once: read and removed. `null` when there are none, or when
 /// what is there no longer reads as answers.
 pub(crate) fn take_first_run(support: &Path) -> Value {
+    let _one_at_a_time = ANSWERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = first_run_file(support);
     let Ok(raw) = std::fs::read_to_string(&path) else {
         return Value::Null;

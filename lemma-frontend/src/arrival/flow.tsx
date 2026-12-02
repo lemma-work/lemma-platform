@@ -81,6 +81,8 @@ export function ArrivalFlow({ start, asksWork: asksNow, asksName = false, onEnte
         retry: 0,
     });
     const carriedName = carried.data?.firstName ?? "";
+    /* The carried name did not save: its step comes back, filled in. */
+    const [carriedUnsaved, setCarriedUnsaved] = useState(false);
     const [name, setName] = useState<string | null>(null);
     const firstName = name ?? ((me.data as { first_name?: string | null } | undefined)?.first_name ?? "").trim();
 
@@ -165,7 +167,7 @@ export function ArrivalFlow({ start, asksWork: asksNow, asksName = false, onEnte
         ? [...(asksName ? (["name"] as const) : []), "apps", "reach", "ready"]
         : start.kind === "joined"
             ? stepsFor({ name: false, apps: asksWork })
-            : stepsFor({ name: !carriedName, team: company !== null, ai: asksAi });
+            : stepsFor({ name: !carriedName || carriedUnsaved, team: company !== null, ai: asksAi });
     const [at, setAt] = useState<ArrivalStepId>(() => steps[0]);
 
     /* The name the download page took, kept as the name step would keep it,
@@ -175,7 +177,8 @@ export function ArrivalFlow({ start, asksWork: asksNow, asksName = false, onEnte
         if (tookName.current || !carriedName) return;
         tookName.current = true;
         setName(carriedName);
-        if (at === "name") setAt(steps[0]);
+        const first = steps[0];
+        if (at === "name") setAt(first);
         const zone = localTimezone();
         void lemma().users.upsertProfile({ first_name: carriedName, ...(zone ? { timezone: zone } : {}) })
             .then((next) => {
@@ -187,7 +190,15 @@ export function ArrivalFlow({ start, asksWork: asksNow, asksName = false, onEnte
                     localStorage.setItem(settledKey(id), "1");
                 } catch { /* asked once more, in the dialog */ }
             })
-            .catch(() => undefined);
+            .catch(() => {
+                /* Not kept, so not greeted by: the name step comes back with
+                   the name filled in and its own way to try again. Somebody
+                   already past the first step is asked by the profile dialog
+                   once they are in, since nothing marked the name asked. */
+                setName(null);
+                setCarriedUnsaved(true);
+                setAt((current) => (current === first ? "name" : current));
+            });
     }, [carriedName]);
 
     /* Once: a second press while the frame reads the organization list
@@ -282,7 +293,7 @@ export function ArrivalFlow({ start, asksWork: asksNow, asksName = false, onEnte
     if (at === "name") {
         return (
             <ArrivalShell {...frame} label="Your name">
-                <NameStep firstName={firstName} onType={() => setTyping((n) => n + 1)} onDone={(given) => { setName(given); advance("name"); }} />
+                <NameStep firstName={firstName} offered={carriedUnsaved ? carriedName : undefined} onType={() => setTyping((n) => n + 1)} onDone={(given) => { setName(given); advance("name"); }} />
             </ArrivalShell>
         );
     }
