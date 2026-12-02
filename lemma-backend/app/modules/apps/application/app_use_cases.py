@@ -37,11 +37,6 @@ from app.modules.apps.services.app_access import (
 )
 from app.modules.identity.contracts.app_sessions import session_is_live_for
 from app.modules.mcp_access.contracts import grant_is_live
-from app.modules.agent_surfaces.contracts.telegram_mini_app import (
-    MiniAppViewer,
-    MiniAppViewerOutcome,
-    telegram_mini_app_viewer,
-)
 from app.modules.apps.services.app_service import AppService
 from app.modules.apps.services.archive_validation import inspect_app_archive
 from app.core.concurrency.offload import run_blocking
@@ -276,21 +271,6 @@ class AppUseCases:
                     authorized, release_ref
                 )
         return app.id
-
-    async def telegram_viewer(
-        self, *, slug: str, init_data: str
-    ) -> tuple[AppEntity | None, MiniAppViewer]:
-        """The app at ``slug`` and who opened it from one of its pod's Telegram
-        bots, by the ``initData`` Telegram gave the page. Whether they may open
-        it is still ``authorize_person_for_app``'s to answer."""
-        async with uow_scope(self._uow_factory) as uow:
-            app = await self._build(uow).repository.get_by_public_slug(slug)
-            if app is None or app.id is None:
-                return None, MiniAppViewer(MiniAppViewerOutcome.INVALID)
-            viewer = await telegram_mini_app_viewer(
-                uow, pod_id=app.pod_id, app_name=app.name, init_data=init_data
-            )
-        return app, viewer
 
     async def authorize_person_for_app(self, *, slug: str, user_id: UUID) -> AppEntity:
         """The live app at ``slug``, if ``user_id`` may open it -- asked with no

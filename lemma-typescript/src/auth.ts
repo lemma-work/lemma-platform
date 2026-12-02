@@ -19,13 +19,6 @@
 import Session from "supertokens-web-js/recipe/session/index.js";
 import { ensureCookieSessionSupport } from "./supertokens.js";
 import { EmbeddedCredentials, isEmbeddedInHost } from "./embedded.js";
-import {
-  TelegramCredentials,
-  forgetTelegramLaunch,
-  isLaunchRefusal,
-  rememberedTelegramLaunch,
-  telegramLaunch,
-} from "./telegram.js";
 import { isUnreachableStatus, probeReachable, refreshFailureKind } from "./reachability.js";
 import type { TokenSource } from "./config.js";
 
@@ -453,30 +446,14 @@ export function resetMarkerRecoveryForTests(): void {
   markerRecoveryTried = false;
 }
 
-/** Credentials a page gets from where it was opened, rather than a session. */
-function hostCredentials(): EmbeddedCredentials | TelegramCredentials | null {
-  if (isEmbeddedInHost()) return new EmbeddedCredentials();
-  // The launch Telegram opened this page with -- the newest, and the one to
-  // use when the host's access cookie let the page straight in -- or else the
-  // one kept for the tab once the app routed away from that address. One the
-  // app host will not take (an account nobody linked) leaves the page on its
-  // Lemma session, if it has one: see fallBackFromRefusedLaunch.
-  const launch = telegramLaunch() ?? rememberedTelegramLaunch();
-  return launch ? new TelegramCredentials(launch) : null;
-}
-
 export class AuthManager {
   private readonly apiUrl: string;
   private readonly authUrl: string;
   private injectedToken: string | null;
   /** Where a token-mode caller's current token comes from, when it changes. */
   private readonly tokenSource: TokenSource | null;
-  /**
-   * An app framed inside an AI tool, whose token comes from the Lemma view
-   * around it, or opened as a Telegram Mini App, whose token comes from the
-   * launch Telegram signed. Neither has a Lemma session of its own.
-   */
-  private embedded: EmbeddedCredentials | TelegramCredentials | null;
+  /** An app framed inside an AI tool, whose token comes from the Lemma view around it. */
+  private readonly embedded: EmbeddedCredentials | null;
   private state: AuthState = { status: "loading", user: null };
   private listeners: Set<AuthListener> = new Set();
   private authCheckPromise: Promise<AuthState> | null = null;
@@ -492,24 +469,12 @@ export class AuthManager {
    * @param tokenSource The current token and a renewed one, for a caller that
    *   refreshes its own session (`LemmaConfig.tokenSource`). Only with `token`.
    */
-  /**
-   * `sessionOnly` ignores where the page was opened from (an AI tool's frame,
-   * a Telegram launch) and any token kept for testing, and uses the page's
-   * Lemma session: for the access page,
-   * once a Telegram launch was refused and it asks the session instead.
-   */
-  constructor(
-    apiUrl: string,
-    authUrl: string,
-    token?: string | null,
-    tokenSource?: TokenSource | null,
-    { sessionOnly = false }: { sessionOnly?: boolean } = {},
-  ) {
+  constructor(apiUrl: string, authUrl: string, token?: string | null, tokenSource?: TokenSource | null) {
     this.apiUrl = apiUrl;
     this.authUrl = authUrl;
-    this.injectedToken = sessionOnly ? null : token?.trim() || detectInjectedToken();
+    this.injectedToken = token?.trim() || detectInjectedToken();
     this.tokenSource = this.injectedToken ? tokenSource ?? null : null;
-    this.embedded = this.injectedToken || sessionOnly ? null : hostCredentials();
+    this.embedded = !this.injectedToken && isEmbeddedInHost() ? new EmbeddedCredentials() : null;
 
     if (!this.injectedToken && !this.embedded) {
       ensureCookieSessionSupport(this.apiUrl, this.onUnauthorised);
@@ -531,44 +496,7 @@ export class AuthManager {
    * framed inside an AI tool, which waits for its first token from the view.
    */
   async ready(): Promise<void> {
-    const credentials = this.embedded;
-    if (!credentials) return;
-    try {
-      await credentials.ready();
-    } catch (error) {
-      // A request made before checkAuth() gets the same fallback it would.
-      if (!this.fallBackFromRefusedLaunch(credentials, error)) throw error;
-    }
-  }
-
-  /**
-   * When the app host refuses a Telegram launch outright (an account nobody
-   * linked, a launch too old), stop using it: the page may still hold a Lemma
-   * session of the person's own. False for anything else -- a timeout, a rate
-   * limit, a server error -- which is the app host not answering, not the
-   * person signing out.
-   *
-   * `credentials` are the ones the caller waited on: everyone waiting on the
-   * same refused launch falls back, though only the first makes the switch.
-   * The switch outdates what was learned on the launch's token -- a check in
-   * flight, or a user already shown -- so the session is asked who this is,
-   * unless `fromCheck` says the caller is that check and carries on itself.
-   */
-  private fallBackFromRefusedLaunch(
-    credentials: EmbeddedCredentials | TelegramCredentials,
-    error: unknown,
-    { fromCheck = false }: { fromCheck?: boolean } = {},
-  ): boolean {
-    if (!(credentials instanceof TelegramCredentials) || !isLaunchRefusal(error)) return false;
-    if (this.embedded === credentials) {
-      forgetTelegramLaunch();
-      this.embedded = null;
-      ensureCookieSessionSupport(this.apiUrl, this.onUnauthorised);
-      this.authRevision += 1;
-      this.authCheckPromise = null;
-      if (!fromCheck) void this.checkAuth();
-    }
-    return true;
+    if (this.embedded) await this.embedded.ready();
   }
 
   /**
@@ -586,16 +514,11 @@ export class AuthManager {
         return false;
       }
     }
-    const credentials = this.embedded;
-    if (!credentials) return false;
+    if (!this.embedded) return false;
     try {
-      await credentials.renew();
+      await this.embedded.renew();
       return true;
-    } catch (error) {
-      // Refused: retry once on the page's Lemma session instead.
-      if (this.fallBackFromRefusedLaunch(credentials, error)) return true;
-      // Not answering: the request fails as it is, without signing out.
-      if (credentials instanceof TelegramCredentials) throw error;
+    } catch {
       return false;
     }
   }
@@ -794,14 +717,8 @@ export class AuthManager {
     if (this.injectedToken) {
       return this.injectedToken;
     }
-    const credentials = this.embedded;
-    if (credentials) {
-      try {
-        return await credentials.renew();
-      } catch (error) {
-        // A refused launch goes on with the page's Lemma session, below.
-        if (!this.fallBackFromRefusedLaunch(credentials, error)) throw error;
-      }
+    if (this.embedded) {
+      return this.embedded.renew();
     }
 
     this.assertBrowserContext();
@@ -966,26 +883,18 @@ export class AuthManager {
     // can never succeed, so every app on the pod home storms it endlessly.
     // `doesSessionExist()` reads the local front token only (no network) and
     // returns false when there's nothing to refresh, ending the loop at the source.
-    const credentials = this.embedded;
-    if (credentials) {
-      try {
-        await credentials.ready();
-      } catch (error) {
-        if (!(credentials instanceof TelegramCredentials)) return unauthenticated();
-        // Outdated already (a sign-out, a switch another caller made): its
-        // answer is nobody's to give.
-        const current = revision === this.authRevision;
-        if (!this.fallBackFromRefusedLaunch(credentials, error, { fromCheck: true })) return unreachable();
-        if (!current) return this.state;
-        // This check carries on, now about the session.
-        revision = this.authRevision;
-      }
-    }
     if (!this.isTokenMode && typeof window !== "undefined") {
       ensureCookieSessionSupport(this.apiUrl, this.onUnauthorised);
       const local = await this.localSession();
       if (local === "unreachable") return unreachable();
       if (local === "absent") return unauthenticated();
+    }
+    if (this.embedded) {
+      try {
+        await this.embedded.ready();
+      } catch {
+        return unauthenticated();
+      }
     }
 
     if (revision !== this.authRevision) return this.state;

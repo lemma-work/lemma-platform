@@ -78,9 +78,7 @@ _GLOBAL_PUBLIC_PREFIXES = (
 # an app owns every other path on its origin, and `/users` is a plausible thing
 # for one to ship.
 _APP_API_PREFIX = APP_ORIGIN_API_URL
-_APP_ACCESS_DOORS = frozenset(
-    f"{_APP_API_PREFIX}/app-access/{door}" for door in ("redeem", "telegram")
-)
+_APP_ACCESS_REDEEM = "/app-access/redeem"
 
 
 def _strip_app_api_prefix(path: str) -> str | None:
@@ -92,9 +90,8 @@ def _strip_app_api_prefix(path: str) -> str | None:
     letters.
 
     """
-    # Redeeming app access, and opening it from Telegram, are the app host's
-    # own doors, not API calls.
-    if path in _APP_ACCESS_DOORS:
+    # Redeeming app access is the app host's own door, not an API call.
+    if path == f"{_APP_API_PREFIX}{_APP_ACCESS_REDEEM}":
         return None
     if path == _APP_API_PREFIX:
         return "/"

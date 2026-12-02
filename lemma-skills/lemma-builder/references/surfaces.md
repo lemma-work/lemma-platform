@@ -90,11 +90,7 @@ agent row like every other agent.
   - `send_policy.allow_send` — exposes this surface's own `surface_send_message` tool,
     which reaches **the person in the current conversation** mid-task.
   - `telegram.app_name` / `slack.app_name` — the pod app pinned as this bot's Telegram
-    Mini App / Slack app surface. Opened from Telegram, a private app signs its
-    member in from the launch Telegram signs, with no Lemma sign-in, for a member
-    who linked that Telegram account (Settings → Account in Lemma). The app then
-    acts with the pod's own agent's standing for them, as inside an AI tool: their
-    roles and row-level security, in this pod only. Calls outside the pod are refused.
+    Mini App / Slack app surface.
 - **`send_policy` does not gate reaching other pod members.** That capability is
   granted per *agent*, by giving it the `MESSAGING` toolset — see `agents.md`.
   A surface setting would be a second gate an editor had to find before a grant

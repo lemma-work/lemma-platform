@@ -7,9 +7,6 @@ from pydantic import SecretStr
 
 from app.core.config import reveal_secret
 from app.modules.agent_surfaces.config import SurfaceSettings
-from app.modules.agent_surfaces.domain.telegram_init_data import (
-    TELEGRAM_INIT_DATA_PUBLIC_KEY_HEX,
-)
 
 pytestmark = pytest.mark.unit
 
@@ -47,11 +44,6 @@ EXPECTED = [
     ),
     ("telegram_bot_token", "TELEGRAM_BOT_TOKEN", None),
     ("telegram_webhook_secret", "TELEGRAM_WEBHOOK_SECRET", None),
-    (
-        "telegram_init_data_public_key",
-        "TELEGRAM_INIT_DATA_PUBLIC_KEY",
-        TELEGRAM_INIT_DATA_PUBLIC_KEY_HEX,
-    ),
     ("telegram_manager_bot_token", "TELEGRAM_MANAGER_BOT_TOKEN", None),
     ("telegram_manager_bot_username", "TELEGRAM_MANAGER_BOT_USERNAME", None),
     (

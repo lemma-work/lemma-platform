@@ -2,15 +2,6 @@
 import { AuthManager, buildAuthUrl, dropUpdateMarker, isHalfCleared } from "./auth.js";
 import { ApiError, HttpClient } from "./http.js";
 import { HostRefusedError, askHostForAppAccess, isEmbeddedInHost } from "./embedded.js";
-import {
-  TelegramAccountNotLinkedError,
-  exchangeTelegramLaunch,
-  forgetTelegramLaunch,
-  isLaunchRefusal,
-  rememberTelegramLaunch,
-  rememberedTelegramLaunch,
-  telegramLaunch,
-} from "./telegram.js";
 import Session from "supertokens-web-js/recipe/session/index.js";
 
 export interface AppAccessOptions {
@@ -26,7 +17,7 @@ interface AppAccessTicket {
 }
 
 type AccessFailure = "signed-out" | "denied" | "unavailable";
-type PageState = "checking" | AccessFailure | "blocked" | "telegram-unlinked";
+type PageState = "checking" | AccessFailure | "blocked";
 
 /** One heading and one sentence per state, and the action that state offers. */
 const COPY: Record<PageState, { title: string; message: string }> = {
@@ -35,7 +26,6 @@ const COPY: Record<PageState, { title: string; message: string }> = {
   denied: { title: "This app isn’t shared with you", message: "You’re signed in, but this account can’t open it. Ask the person who shared the link to give you access." },
   unavailable: { title: "We couldn’t check your access", message: "Something went wrong on our side. Try again in a moment." },
   blocked: { title: "Your browser blocked app access", message: "Allow cookies for this site, then try again." },
-  "telegram-unlinked": { title: "Link your Telegram account", message: "This Telegram account isn’t linked to Lemma yet. Link it in Lemma under Settings, then Account, and open this app again from the bot." },
 };
 
 function failureKind(error: unknown): AccessFailure {
@@ -108,10 +98,7 @@ function forgetSessionMarkers(): void {
 
 /** A ticket for this page's own origin, read with the API's session cookie. */
 async function requestTicket(options: AppAccessOptions): Promise<AppAccessTicket> {
-  // The session, never a Telegram launch still in the address: one reaches
-  // here only once the app host refused it.
-  const auth = new AuthManager(options.apiUrl, options.authUrl, null, null, { sessionOnly: true });
-  const http = new HttpClient(options.apiUrl, auth, { timeoutMs: 10_000, maxRetries: 0 });
+  const http = new HttpClient(options.apiUrl, new AuthManager(options.apiUrl, options.authUrl), { timeoutMs: 10_000, maxRetries: 0 });
   // The API names the app from this request's Origin, so there is no body.
   const send = () => http.request<AppAccessTicket>("POST", "/apps/access/tickets?superTokensDoNotDoInterception=true", { headers: { rid: "session" } });
   try {
@@ -154,11 +141,8 @@ export async function startAppAccess(options: AppAccessOptions): Promise<void> {
     retry.hidden = state !== "unavailable" && state !== "blocked";
     signIn.hidden = state !== "signed-out";
     if (home) {
-      home.hidden = state !== "denied" && state !== "telegram-unlinked";
+      home.hidden = state !== "denied";
       if (options.homeUrl) home.href = options.homeUrl;
-      // Linking is done signed in to Lemma, which Telegram's own browser is
-      // not: out to the person's browser, where they are.
-      home.target = state === "telegram-unlinked" ? "_blank" : "_top";
     }
     if (state === "signed-out") {
       signIn.href = signInUrlForApp(options.authUrl, window.location.href);
@@ -169,33 +153,12 @@ export async function startAppAccess(options: AppAccessOptions): Promise<void> {
   };
   retry.onclick = () => { void startAppAccess(options); };
   show("checking");
-  // Opened from a Telegram bot: Telegram says who opened it, and that is
-  // asked first. An account nobody linked still gets the Lemma session the
-  // page may have, and is told what to do only if there is none.
-  let unlinkedTelegram = false;
   try {
+    // Framed in an AI tool there is no Lemma session to read a ticket with;
+    // the Lemma view around the frame mints one from the tool's connection.
     const embedded = isEmbeddedInHost();
-    const launch = embedded ? null : telegramLaunch() ?? rememberedTelegramLaunch();
-    let entered = false;
-    if (launch) {
-      try {
-        rememberTelegramLaunch(launch, await exchangeTelegramLaunch(launch, window.parent !== window));
-        entered = true;
-      } catch (error) {
-        // The app host not answering keeps the launch, for Try again.
-        if (!isLaunchRefusal(error)) throw error;
-        // Refused: whatever was kept goes, so the app does not keep asking
-        // with it, and the session is asked instead.
-        forgetTelegramLaunch();
-        if (error instanceof TelegramAccountNotLinkedError) unlinkedTelegram = true;
-      }
-    }
-    if (!entered) {
-      // Framed in an AI tool there is no Lemma session to read a ticket with;
-      // the Lemma view around the frame mints one from the tool's connection.
-      const ticket = embedded ? await askHostForAppAccess() : (await requestTicket(options)).ticket;
-      await redeem(ticket, embedded);
-    }
+    const ticket = embedded ? await askHostForAppAccess() : (await requestTicket(options)).ticket;
+    await redeem(ticket, embedded);
     // HttpOnly cookies cannot be read by JavaScript. Ask the server before
     // reloading, so a browser that refuses the cookie cannot enter a loop.
     const verified = await fetch("/", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/octet-stream" }, signal: AbortSignal.timeout(10_000) });
@@ -205,9 +168,6 @@ export async function startAppAccess(options: AppAccessOptions): Promise<void> {
     // Reload only after the server has confirmed the cookie was accepted.
     window.location.reload();
   } catch (error) {
-    const kind = failureKind(error);
-    // Signing in from inside Telegram mostly dead-ends; linking the account
-    // is the way in that works there.
-    show(unlinkedTelegram && kind === "signed-out" ? "telegram-unlinked" : kind);
+    show(failureKind(error));
   }
 }

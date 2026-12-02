@@ -7,35 +7,20 @@ See ``services/app_access.py`` for why two signed tokens are enough.
 import time
 from dataclasses import replace
 from urllib.parse import urlsplit
-from uuid import UUID
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
-from redis.exceptions import RedisError
 
 from app.core.api.dependencies import CurrentUser
-from app.core.authorization.app_sessions import telegram_app_session_id
 from app.core.domain.errors import DomainError
-from app.core.infrastructure.redis.client import get_redis
-from app.core.infrastructure.redis.counters import incr_with_ttl
-from app.core.log.log import get_logger
-from app.modules.agent_surfaces.contracts.telegram_mini_app import (
-    MAX_INIT_DATA_LENGTH,
-    MiniAppViewerOutcome,
-)
 from app.modules.apps.api.app_access import (
     PRIVATE_NO_STORE,
-    AppHost,
     private_app_host,
     private_error,
 )
 from app.modules.apps.api.dependencies import AppUseCasesDep
-from app.modules.apps.domain.errors import (
-    AppAccessInvalidError,
-    AppNotFoundError,
-    TelegramAccountNotLinkedError,
-)
+from app.modules.apps.domain.errors import AppAccessInvalidError, AppNotFoundError
 from app.modules.apps.services.app_access import (
     COOKIE_TTL_SECONDS,
     TICKET_TTL_SECONDS,
@@ -44,17 +29,8 @@ from app.modules.apps.services.app_access import (
     mint_app_access_token,
     verify_app_access_token,
 )
-from app.modules.identity.contracts.delegated_tokens import mint_pod_agent_session
-
-logger = get_logger(__name__)
 
 router = APIRouter(tags=["Apps"], redirect_slashes=False)
-
-#: Telegram app sessions one person may be given in a quarter of an hour. A page
-#: asks once on opening and once per access token after that; more is somebody
-#: replaying a launch.
-_TELEGRAM_SESSIONS_PER_WINDOW = 30
-_TELEGRAM_SESSION_WINDOW_SECONDS = 900
 
 
 class AppAccessRedeemRequest(BaseModel):
@@ -141,129 +117,19 @@ async def redeem_app_access(request: Request, data: AppAccessRedeemRequest) -> R
     response = JSONResponse(
         {"expires_in_seconds": COOKIE_TTL_SECONDS}, headers=PRIVATE_NO_STORE
     )
-    _set_access_cookie(response, host, cookie, embedded=data.embedded)
-    return response
-
-
-def _set_access_cookie(
-    response: Response, host: AppHost, claims: AppAccessClaims, *, embedded: bool
-) -> None:
     response.set_cookie(
         host.cookie,
-        mint_app_access_token(AppAccessPurpose.COOKIE, claims),
+        mint_app_access_token(AppAccessPurpose.COOKIE, cookie),
         max_age=COOKIE_TTL_SECONDS,
         # Not Secure only on a local HTTP stack (`private_app_host`). A framed
         # one keeps it: SameSite=None is refused without Secure.
-        secure=host.secure or embedded,
+        secure=host.secure or data.embedded,
         httponly=True,
         # Framed in another site's page, a Lax cookie is never sent. None is,
         # and Partitioned keeps it to that one embedding: the same app opened
         # anywhere else does not see it.
-        samesite="none" if embedded else "lax",
-        partitioned=embedded,
+        samesite="none" if data.embedded else "lax",
+        partitioned=data.embedded,
         path="/",
-    )
-
-
-class TelegramAppAccessRequest(BaseModel):
-    init_data: str = Field(min_length=1, max_length=MAX_INIT_DATA_LENGTH)
-    embedded: bool = False
-    """Telegram Web shows a Mini App in a frame on its own site, where only a
-    cookie made for a frame is sent; the phone and desktop apps open it in a
-    browser of their own."""
-
-
-async def _within_telegram_session_budget(user_id: UUID) -> bool:
-    key = f"apps:telegram-access:{user_id}"
-    try:
-        redis = get_redis()
-        count = await incr_with_ttl(redis, key, _TELEGRAM_SESSION_WINDOW_SECONDS)
-    except RedisError:
-        # The budget bounds a replayed launch; it is not what makes one valid.
-        logger.warning(
-            "apps.telegram_access.budget_unavailable.degraded", exc_info=True
-        )
-        return True
-    return count <= _TELEGRAM_SESSIONS_PER_WINDOW
-
-
-@router.post("/public/apps/_lemma/app-access/telegram", include_in_schema=False)
-async def telegram_app_access(
-    request: Request, data: TelegramAppAccessRequest, use_cases: AppUseCasesDep
-) -> Response:
-    # Reached as ``/_lemma/app-access/telegram`` on the app host. Telegram's
-    # own browser holds no Lemma session, but Telegram tells the page who
-    # opened it (``agent_surfaces/contracts/telegram_mini_app``). For a member
-    # who proved that Telegram account is theirs, this sets the host's access
-    # cookie and hands the page a token to call the API with -- the pod's own
-    # agent acting for them, in this pod only, as for an app framed inside an
-    # AI tool. Never a Lemma session of their own: ``initData`` is readable by
-    # the page's script, and nothing it trades for should reach past the pod.
-    #
-    # The live host only: a preview host shows an unpublished build, which
-    # takes edit permission and a real session to see.
-    host = private_app_host(request.headers.get("host", ""))
-    if (
-        host is None
-        or host.release_ref is not None
-        or request.headers.get("origin") != host.origin
-    ):
-        return private_error(AppAccessInvalidError())
-    app, viewer = await use_cases.telegram_viewer(
-        slug=host.slug, init_data=data.init_data
-    )
-    if viewer.outcome is MiniAppViewerOutcome.UNLINKED:
-        return private_error(TelegramAccountNotLinkedError())
-    if (
-        app is None
-        or viewer.outcome is not MiniAppViewerOutcome.KNOWN
-        or viewer.user_id is None
-        or viewer.bot_id is None
-    ):
-        return private_error(AppAccessInvalidError())
-    try:
-        authorized = await use_cases.authorize_person_for_app(
-            slug=host.slug, user_id=viewer.user_id
-        )
-    except AppNotFoundError as error:
-        return private_error(error)
-    if authorized.id is None or authorized.id != app.id:
-        return private_error(AppNotFoundError())
-    if not await _within_telegram_session_budget(viewer.user_id):
-        return JSONResponse(
-            {"message": "Too many requests. Try again later.", "code": "RATE_LIMITED"},
-            status_code=429,
-            headers={
-                **PRIVATE_NO_STORE,
-                "Retry-After": str(_TELEGRAM_SESSION_WINDOW_SECONDS),
-            },
-        )
-    session = await mint_pod_agent_session(
-        user_id=viewer.user_id,
-        pod_id=authorized.pod_id,
-        session_id=telegram_app_session_id(viewer.bot_id),
-    )
-    claims = AppAccessClaims(
-        user_id=viewer.user_id,
-        app_id=authorized.id,
-        origin=host.origin,
-        # The cookie lasts no longer than the session behind the token, as one
-        # redeemed from a ticket lasts no longer than the person's session.
-        session_handle=session.session_handle,
-        expires_at=int(time.time()) + COOKIE_TTL_SECONDS,
-    )
-    response = JSONResponse(
-        {
-            "access_token": session.value,
-            "expires_at": session.expires_at.isoformat(),
-            "expires_in_seconds": COOKIE_TTL_SECONDS,
-        },
-        headers=PRIVATE_NO_STORE,
-    )
-    _set_access_cookie(response, host, claims, embedded=data.embedded)
-    logger.info(
-        "apps.telegram_access.granted.observed",
-        app_id=str(authorized.id),
-        pod_id=str(authorized.pod_id),
     )
     return response
