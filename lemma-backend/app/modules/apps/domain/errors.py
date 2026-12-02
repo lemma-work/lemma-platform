@@ -81,3 +81,21 @@ class AppReleasePrunedError(AppDomainError):
 
     def __init__(self, message: str = "This release's build has been removed"):
         super().__init__(message=message, code="APP_RELEASE_PRUNED", status_code=410)
+
+
+class AppAgentAccessDeniedError(AppDomainError):
+    """An agent asked to open an app its delegation does not reach.
+
+    One answer whether or not the app exists, as for a person, so a guessed
+    slug is not confirmed. It says what the rule is because the person behind
+    the agent usually *can* open the app, and "not shared with you" sent them
+    looking for a sharing problem that was not there.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "An agent opens only apps in the pod it is working in, and only "
+            "ones it may read. Your own access is unchanged.",
+            code="APP_ACCESS_AGENT_REFUSED",
+            status_code=403,
+        )

@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { nextStep, stepsFor } from "../src/arrival/steps.ts";
 import { JOBS, OTHER_LIMIT, asksWorkOn, stillAsksWork, workAnswer, type JobId } from "../src/arrival/work.ts";
+import { NOTHING_REACHABLE_YET, missingLine } from "../src/arrival/reach.ts";
 
 /** The way in is asked one thing at a time: your name, then the Lemma says
  *  hello, then what you do and its apps, setting them up, and ready. */
@@ -285,4 +286,14 @@ test("a hello opens the chat with the Lemma, and the first one heard is the one 
     // Telegram is not on, and the WhatsApp chat is older than the step.
     assert.equal(heardOn(chats, ["WHATSAPP"], since), null);
     assert.equal(heardOn(chats, ["WHATSAPP", "TELEGRAM"], since), "TELEGRAM");
+});
+
+test("a place that isn't here says what can be done, never 'this server'", () => {
+    const later = missingLine({ why: "later" }, "Telegram", "Acme");
+    const server = missingLine({ why: "server" }, "Slack", "Acme");
+    assert.match(later, /connect it yourself from Acme later/);
+    assert.match(server, /Whoever runs your Lemma can turn it on/);
+    for (const line of [later, server, NOTHING_REACHABLE_YET]) {
+        assert.doesNotMatch(line, /server|one tap on/i);
+    }
 });
