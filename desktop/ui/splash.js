@@ -252,14 +252,7 @@ function scheduleReadyOpen() {
   readyOpenTimer = setTimeout(async () => {
     if (!lastState?.ready || lastState.error) return;
     try {
-      // The way in reads the answers as it loads, so the last save lands
-      // first. Opening the workspace is the end of the questions, answered
-      // or not.
-      await answersSaved;
-      // Asked again: the server can fail, or go, while the save is landing,
-      // and the shell opens the workspace without asking whether it is up.
-      if (!lastState?.ready || lastState.error) return;
-      writeAsking(null);
+      if (!(await readyToOpen())) return;
       await window.lemmaDesktop.openApp();
     } catch (error) {
       clearPrimaryBusy();
@@ -661,10 +654,13 @@ openBtn.addEventListener("click", async () => {
   openBtn.textContent = "Opening Lemma…";
   errwrap.hidden = true;
   try {
-    // By hand as by itself: the way in reads the answers as it loads, so the
-    // last save lands first, and opening ends the questions.
-    await answersSaved;
-    writeAsking(null);
+    // By hand as by itself.
+    if (!(await readyToOpen())) {
+      // Not up any more: the button goes back to what the state says it is.
+      openBtn.disabled = false;
+      if (lastState) renderState(lastState);
+      return;
+    }
     await window.lemmaDesktop.openApp();
   } catch (error) {
     openBtn.disabled = false;
@@ -1003,13 +999,37 @@ function stopAsking() {
    order they were given: a later one overtaken by an earlier one would drop
    the jobs just picked. One after another, and the open waits for the last. */
 let answersSaved = Promise.resolve();
+let openingWorkspace = false;
 function keepAnswers() {
+  if (openingWorkspace) return answersSaved;
   if (!waitAnswers.first_name && waitAnswers.jobs.length === 0) return answersSaved;
   const answers = { first_name: waitAnswers.first_name, jobs: [...waitAnswers.jobs] };
   answersSaved = answersSaved
     .then(() => window.lemmaDesktop.rememberFirstRun?.(answers))
     .catch((error) => appendLog(`ERROR ${String(error)}`));
   return answersSaved;
+}
+/* Opening ends the questions, for both ways of opening. From the moment it
+   starts nothing more is taken, and every answer already given lands before
+   the workspace -- which reads them as it loads -- is opened: a wait on the
+   saves as they stood when it started missed an answer given during it. Then
+   the server is asked about again, because the shell opens the workspace
+   without checking it is up. If it went while the saves landed, the
+   questions come back and this says not to open. */
+async function readyToOpen() {
+  openingWorkspace = true;
+  waitEl.inert = true;
+  for (let landed = null; landed !== answersSaved; ) {
+    landed = answersSaved;
+    await landed;
+  }
+  if (!lastState?.ready || lastState.error) {
+    openingWorkspace = false;
+    waitEl.inert = false;
+    return false;
+  }
+  writeAsking(null);
+  return true;
 }
 function finishAsking() {
   writeAsking({ stage: "done", first_name: waitAnswers.first_name });
