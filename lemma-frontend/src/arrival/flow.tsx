@@ -21,7 +21,7 @@ import { firstWorkspaceWanted } from "./first-workspace";
 import { workspaceNameFor } from "./workspace-name";
 import { AiStep } from "./ai-step";
 import { takeFirstRunAnswers } from "@/desktop/first-run";
-import { keepPendingName, nameAskedKey, settledKey } from "@/session/first-profile";
+import { keepUnsavedName, nameAskedKey, settledKey } from "@/session/first-profile";
 import { localTimezone } from "@/session/profile-edit";
 import { desktopBridgeAvailable } from "@/desktop/bridge";
 
@@ -199,9 +199,13 @@ export function ArrivalFlow({ start, asksWork: asksNow, asksName = false, onEnte
                 setCarriedUnsaved(true);
                 setAt((current) => (current === first ? "name" : current));
                 /* And for somebody already past it, kept for the profile
-                   dialog to offer filled in. */
-                const id = (queryClient.getQueryData(["current-user"]) as { id?: string } | undefined)?.id;
-                if (id) keepPendingName(id, carriedName);
+                   dialog to offer filled in -- open already, or not yet. */
+                const idOf = (user: unknown) => (user as { id?: string } | undefined)?.id ?? null;
+                void keepUnsavedName(
+                    carriedName,
+                    idOf(queryClient.getQueryData(["current-user"])),
+                    async () => idOf(await queryClient.fetchQuery({ queryKey: ["current-user"], queryFn: () => lemma().users.current() })),
+                );
             });
     }, [carriedName]);
 

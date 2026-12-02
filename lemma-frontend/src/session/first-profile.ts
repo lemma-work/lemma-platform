@@ -149,14 +149,41 @@ function browserStore(): Storage | null {
     }
 }
 
+/* A dialog already open when the save fails read its field before there was
+   anything to read; it is told, and fills a field still empty. In this page
+   only: another page reads the store as it opens. */
+type PendingNameListener = (userId: string, name: string) => void;
+const pendingNameListeners = new Set<PendingNameListener>();
+
+/** Hear of a name kept after the dialog opened. Returns the way to stop. */
+export function onPendingName(listener: PendingNameListener): () => void {
+    pendingNameListeners.add(listener);
+    return () => { pendingNameListeners.delete(listener); };
+}
+
 export function keepPendingName(userId: string, name: string, store: Storage | null = browserStore()): void {
     const trimmed = name.trim().slice(0, 100);
     if (!trimmed) return;
     try {
         store?.setItem(pendingNameKey(userId), trimmed);
     } catch {
-        /* Asked with an empty field, at worst. */
+        /* An open dialog still hears of it below; a later one asks with an
+           empty field, at worst. */
     }
+    for (const listener of pendingNameListeners) listener(userId, trimmed);
+}
+
+/** Keep a name that did not save for the account it belongs to: the one
+ *  already read when there is one, or the one asked for now -- a save can
+ *  fail before anything on the page has read who is signed in. */
+export async function keepUnsavedName(
+    name: string,
+    knownUserId: string | null,
+    findUserId: () => Promise<string | null>,
+    store: Storage | null = browserStore(),
+): Promise<void> {
+    const userId = knownUserId ?? await findUserId().catch(() => null);
+    if (userId) keepPendingName(userId, name, store);
 }
 
 export function pendingName(userId: string, store: Storage | null = browserStore()): string {
