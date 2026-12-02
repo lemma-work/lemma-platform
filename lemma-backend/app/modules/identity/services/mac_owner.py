@@ -120,9 +120,25 @@ async def _oldest_active_user() -> UUID | None:
         )
 
 
-async def _sign_up(email: str, password: str) -> UUID | None:
-    """An email-and-password account, or None when the address is taken."""
-    result = await sign_up("public", email, password)
+_SignUp = Callable[[str, str, str], Awaitable[object]]
+
+
+async def _sign_up(
+    email: str, password: str, *, create: _SignUp = sign_up
+) -> UUID | None:
+    """An email-and-password account, or None when the address is taken.
+
+    Taken includes losing a race for it: the sign-up override writes the
+    account row after making the login, and when an adoption
+    (`_adopt_orphaned_login`) wrote that row first, the override's insert is
+    refused. That is the address taken, not a failure -- the account it was
+    making exists, and the caller finds it.
+    """
+    try:
+        result = await create("public", email, password)
+    except (IntegrityError, UserConflictError) as lost:
+        logger.info("identity.mac_owner.sign_up_refused", result=type(lost).__name__)
+        return None
     if not isinstance(result, SignUpOkResult):
         logger.info("identity.mac_owner.sign_up_refused", result=type(result).__name__)
         return None
@@ -225,9 +241,12 @@ async def ensure_mac_owner(
         await held.require_ownership()
         made = await make_account(MAC_OWNER_EMAIL, secrets.token_urlsafe(48))
         if made is None:
-            # The address is taken. By a login an earlier attempt left
-            # without its account, that account is written now.
-            made = await adopt_orphaned_login(MAC_OWNER_EMAIL)
+            # The address is taken. Perhaps by the owner, written a moment ago
+            # by an adoption this sign-up lost to; or by a login an earlier
+            # attempt left without its account, which is written now.
+            made = await oldest_active_user() or await adopt_orphaned_login(
+                MAC_OWNER_EMAIL
+            )
         if made is None:
             # The stand-in is taken by an account that is no longer active.
             # Reviving it is the person's call, not this route's.

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 from fastapi import HTTPException
 from pydantic import SecretStr
 
@@ -18,6 +19,7 @@ from app.modules.identity.api.controllers.auth_controller import (
     complete_desktop_owner_request,
 )
 from app.modules.identity.config import IdentitySettings, identity_settings
+from app.modules.identity.domain.errors import UserConflictError
 from app.modules.identity.domain.email_domains import (
     PUBLIC_EMAIL_PROVIDER_DOMAINS,
     work_domain_from_email,
@@ -29,6 +31,7 @@ from app.modules.identity.services.mac_owner import (
     MAC_OWNER_EMAIL,
     OWNER_KEY_HEADER,
     MacOwnerUnavailable,
+    _sign_up,
     ensure_mac_owner,
     owner_key_matches,
 )
@@ -275,6 +278,49 @@ async def test_a_login_left_without_its_account_becomes_the_owner():
     assert adopted == [MAC_OWNER_EMAIL]
     # No second sign-up: the login that exists is the owner's.
     assert attempts == [MAC_OWNER_EMAIL]
+
+
+@pytest.mark.asyncio
+async def test_a_sign_up_that_loses_to_an_adoption_finds_the_adopted_owner():
+    """Two commit orders, one outcome.
+
+    The adoption wrote the owner's row first, so this sign-up's own insert was
+    refused. It is not a failure: the owner exists, and is the answer.
+    """
+    adopted = uuid4()
+    looked = 0
+
+    async def oldest():
+        nonlocal looked
+        looked += 1
+        # Nobody before the lease, nor under it; then the adoption's row.
+        return None if looked <= 2 else adopted
+
+    async def lost(*_args) -> UUID | None:
+        return None
+
+    accounts = _no_accounts(_Gate(), lost, _must_not_adopt)
+    accounts["oldest_active_user"] = oldest
+    assert await ensure_mac_owner(**accounts) == adopted
+
+
+async def _must_not_adopt(_email) -> UUID | None:
+    raise AssertionError("the owner was there to find; nothing to adopt")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "refusal",
+    [IntegrityError("insert", {}, Exception("users_pkey")), UserConflictError("taken")],
+)
+async def test_an_insert_refused_under_the_sign_up_is_the_address_taken(refusal):
+    """The override raises when its row lost the race; the owner's sign-up
+    reads that as taken, so the flow goes on to find the account."""
+
+    async def refused(*_args):
+        raise refusal
+
+    assert await _sign_up(MAC_OWNER_EMAIL, "pw", create=refused) is None
 
 
 @pytest.mark.asyncio
