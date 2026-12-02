@@ -6,6 +6,8 @@ import Session from "supertokens-web-js/recipe/session/index.js";
 vi.mock("../auth.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../auth.js")>();
   return { ...actual, AuthManager: class {
+    static made: unknown[][] = [];
+    constructor(...args: unknown[]) { (this.constructor as unknown as { made: unknown[][] }).made.push(args); }
     getRequestInit(init: RequestInit) { return { ...init, credentials: "include" }; }
     markUnauthenticated() {}
     async ready() {}
@@ -176,5 +178,96 @@ describe("app access sign-in page", () => {
     vi.mocked(fetch).mockResolvedValue(refused(401));
     await startAppAccess(options);
     expect(titleText()).toBe("We couldn’t check your access");
+  });
+});
+
+describe("app access from a Telegram bot", () => {
+  const launch = "auth_date=1800000000&user=%7B%22id%22%3A424242%7D&signature=abc&hash=def";
+  const openedFrom = (hash: string) => vi.spyOn(window, "location", "get").mockReturnValue({ ...window.location, href: window.location.href, hash, reload } as Location);
+  const granted = () => json({ access_token: "pod-token", expires_at: new Date(Date.now() + 3_600_000).toISOString(), expires_in_seconds: 43200 });
+
+  beforeEach(() => window.sessionStorage.clear());
+
+  it("trades Telegram's launch for this host's cookie, without a Lemma session", async () => {
+    openedFrom(`#tgWebAppData=${encodeURIComponent(launch)}&tgWebAppVersion=8.0`);
+    vi.mocked(fetch).mockResolvedValueOnce(granted()).mockResolvedValueOnce(new Response("ok"));
+
+    await startAppAccess(options);
+
+    const [url, init] = vi.mocked(fetch).mock.calls[0];
+    expect(url).toBe("/_lemma/app-access/telegram");
+    expect(init).toMatchObject({ method: "POST", credentials: "same-origin", body: JSON.stringify({ init_data: launch }) });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(Session.attemptRefreshingSession).not.toHaveBeenCalled();
+    expect(reload).toHaveBeenCalledTimes(1);
+    // The app the page reloads into keeps the launch, and starts with the token.
+    expect(window.sessionStorage.getItem("lemma:telegram-launch")).toBe(launch);
+    expect(window.sessionStorage.getItem("lemma:telegram-token")).toContain("pod-token");
+  });
+
+  it("asks for a cookie made for a frame inside Telegram Web", async () => {
+    openedFrom(`#tgWebAppData=${encodeURIComponent(launch)}`);
+    vi.spyOn(window, "parent", "get").mockReturnValue({} as Window);
+    vi.mocked(fetch).mockResolvedValueOnce(granted()).mockResolvedValueOnce(new Response("ok"));
+
+    await startAppAccess(options);
+
+    expect(vi.mocked(fetch).mock.calls[0][1]).toMatchObject({ body: JSON.stringify({ init_data: launch, embedded: true }) });
+  });
+
+  it("tells somebody whose account nobody linked how to link it", async () => {
+    openedFrom(`#tgWebAppData=${encodeURIComponent(launch)}`);
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json({ code: "TELEGRAM_ACCOUNT_NOT_LINKED" }, 403))
+      .mockResolvedValue(refused(401));
+
+    await startAppAccess({ ...options, homeUrl: "https://workspace.example.test/" });
+
+    expect(titleText()).toBe("Link your Telegram account");
+    expect(home().hidden).toBe(false);
+    expect(home().target).toBe("_blank");
+    expect(signIn().hidden).toBe(true);
+    expect(window.sessionStorage.getItem("lemma:telegram-launch")).toBeNull();
+  });
+
+  it("lets an unlinked account in on the Lemma session the page already has", async () => {
+    openedFrom(`#tgWebAppData=${encodeURIComponent(launch)}`);
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json({ code: "TELEGRAM_ACCOUNT_NOT_LINKED" }, 403))
+      .mockResolvedValueOnce(issued())
+      .mockResolvedValueOnce(json({ expires_in_seconds: 43200 }))
+      .mockResolvedValueOnce(new Response("ok"));
+
+    await startAppAccess(options);
+
+    expect(reload).toHaveBeenCalledTimes(1);
+    // The ticket is asked on the session: the launch still in the address is
+    // not traded a second time.
+    const { AuthManager } = await import("../auth.js");
+    expect((AuthManager as unknown as { made: unknown[][] }).made.at(-1)?.[4]).toEqual({ sessionOnly: true });
+  });
+
+  it.each([429, 503])("keeps the launch for Try again when the host answers %i", async (status) => {
+    window.sessionStorage.setItem("lemma:telegram-launch", launch);
+    openedFrom("");
+    vi.mocked(fetch).mockResolvedValueOnce(json({}, status));
+
+    await startAppAccess(options);
+
+    expect(titleText()).toBe("We couldn’t check your access");
+    expect(window.sessionStorage.getItem("lemma:telegram-launch")).toBe(launch);
+    // The session is not asked: an app it let in would then run on Telegram's launch.
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets a kept launch the host no longer takes, and asks the session", async () => {
+    window.sessionStorage.setItem("lemma:telegram-launch", launch);
+    openedFrom("");
+    vi.mocked(fetch).mockResolvedValueOnce(refused(401)).mockResolvedValue(refused(401));
+
+    await startAppAccess(options);
+
+    expect(window.sessionStorage.getItem("lemma:telegram-launch")).toBeNull();
+    expect(titleText()).toBe("Sign in to open this app");
   });
 });

@@ -12,7 +12,11 @@ from uuid import uuid4
 import pytest
 
 from app.core.authorization.actor import Delegation
-from app.core.authorization.app_sessions import app_session_id, is_the_assistant
+from app.core.authorization.app_sessions import (
+    app_session_id,
+    is_the_assistant,
+    telegram_app_session_id,
+)
 from app.core.authorization.context import (
     Actor,
     Assistant,
@@ -64,6 +68,10 @@ _A_FLOW = [
         user_id=USER_ID,
         delegation=Delegation(session_id=app_session_id(uuid4())),
     ),
+    Assistant(
+        user_id=USER_ID,
+        delegation=Delegation(session_id=telegram_app_session_id("7000111222")),
+    ),
     Workload(kind=WorkloadKind.FUNCTION, workload_id=uuid4(), for_user_id=USER_ID),
     Workload(kind=WorkloadKind.AGENT, workload_id=uuid4(), for_user_id=USER_ID),
 ]
@@ -81,7 +89,9 @@ def test_the_assistant_is_refused_a_function_kept_from_it(actor: Actor):
 
 
 @pytest.mark.parametrize(
-    "actor", _A_FLOW, ids=["person", "framed-app", "function", "named-agent"]
+    "actor",
+    _A_FLOW,
+    ids=["person", "framed-app", "telegram-app", "function", "named-agent"],
 )
 def test_a_flow_still_runs_it(actor: Actor):
     require_runnable_by(_function(assistant_invoke=False), _ctx(actor))
