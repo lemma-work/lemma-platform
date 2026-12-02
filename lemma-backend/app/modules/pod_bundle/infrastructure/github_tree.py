@@ -13,7 +13,9 @@ What comes back is shaped like GitHub's own zipball -- one ``owner-repo-sha/``
 wrapper, the folder at its own path below it, git's modes on every member -- so
 `github_folder.bundle_in_folder` narrows it exactly as it narrows a zipball,
 and the checks on the way in (`pod.json` present, ``..`` names, symlinks, the
-uncompressed ceiling) are the same ones.
+uncompressed ceiling) are the same ones. A file stored with Git LFS is refused
+(`GITHUB_LFS_UNSUPPORTED`): the raw host and git blobs both hand out its
+pointer, never the object, and the pointer's text is not the file.
 
 How each call reaches GitHub is a `TreeSource`: anonymously over HTTP, or
 through the pod's `github` connector (`github_fetcher`).
@@ -37,6 +39,9 @@ _CONCURRENCY = 8
 _SYMLINK_MODE = "120000"
 _EXECUTABLE_MODE = "100755"
 _ZIP_DATE = (1980, 1, 1, 0, 0, 0)
+#: How a Git LFS pointer begins; the spec keeps a pointer under 1024 bytes.
+_LFS_POINTER = b"version https://git-lfs.github.com/spec/v1\n"
+_LFS_POINTER_MAX = 1024
 
 #: One object of a GitHub JSON response, read field by field.
 type JsonObject = dict[str, object]
@@ -114,6 +119,9 @@ async def _descend(source: TreeSource, root: str, path: str, *, repository: str)
             ),
             None,
         )
+        if found is None and listing.truncated:
+            # A truncated level does not say the folder is missing.
+            raise _too_many_files(f"'{path}'")
         if found is None:
             raise GithubImportError(
                 f"There is no folder '{path}' in {repository}.",
@@ -143,11 +151,7 @@ async def _list_folder(
         tree_sha, prefix = pending.pop()
         level = await source.tree(tree_sha, recursive=False)
         if level.truncated:
-            raise GithubImportError(
-                f"The folder {label} has too many files to list.",
-                code="GITHUB_ARCHIVE_TOO_LARGE",
-                status_code=413,
-            )
+            raise _too_many_files(label)
         level_files, level_dirs = _split(level.entries, prefix=prefix)
         files.extend(level_files)
         directories.extend(level_dirs)
@@ -210,6 +214,8 @@ async def _download(
         received += len(data)
         if received > max_bytes:
             raise _too_large(folder, repository)
+        if len(data) < _LFS_POINTER_MAX and data.startswith(_LFS_POINTER):
+            raise _lfs_pointer(f"{folder}/{file.path}", repository)
         contents[file.path] = data
 
     try:
@@ -253,6 +259,26 @@ def _unix_mode(mode: str) -> int:
     if mode == _EXECUTABLE_MODE:
         return stat.S_IFREG | 0o755
     return stat.S_IFREG | 0o644
+
+
+def _too_many_files(label: str) -> GithubImportError:
+    return GithubImportError(
+        f"The folder {label} has too many files to list.",
+        code="GITHUB_ARCHIVE_TOO_LARGE",
+        status_code=413,
+    )
+
+
+def _lfs_pointer(path: str, repository: str) -> GithubImportError:
+    # Both the raw host and git blobs hand out the pointer, not the object;
+    # installing the pointer's text as the file would be silently wrong.
+    return GithubImportError(
+        f"'{path}' in {repository} is stored with Git LFS, which a GitHub "
+        "import cannot fetch.",
+        code="GITHUB_LFS_UNSUPPORTED",
+        status_code=422,
+        details={"path": path},
+    )
 
 
 def _too_large(path: str, repository: str) -> GithubImportError:

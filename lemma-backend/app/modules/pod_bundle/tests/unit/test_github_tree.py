@@ -44,10 +44,12 @@ class FakeGithub:
         *,
         symlinks: frozenset[str] = frozenset(),
         truncate_recursive: bool = False,
+        truncate_levels: bool = False,
     ):
         self.files = files
         self.symlinks = symlinks
         self.truncate_recursive = truncate_recursive
+        self.truncate_levels = truncate_levels
         self.requests: list[str] = []
         self.status: dict[str, int] = {}
         self.trees: dict[str, str] = {_sha("tree", ""): ""}
@@ -87,6 +89,8 @@ class FakeGithub:
 
     def tree(self, sha: str, *, recursive: bool) -> dict:
         folder = self.trees[sha]
+        if not recursive and self.truncate_levels:
+            return {"sha": sha, "tree": self._children(folder)[:1], "truncated": True}
         if not recursive:
             return {"sha": sha, "tree": self._children(folder), "truncated": False}
         if self.truncate_recursive:
@@ -291,6 +295,41 @@ async def test_a_missing_folder_is_not_found():
 
     assert missing.value.code == "GITHUB_PATH_NOT_FOUND"
     assert missing.value.status_code == 404
+
+
+async def test_a_folder_missing_from_a_truncated_listing_is_not_called_missing():
+    github = FakeGithub(_templates(), truncate_levels=True)
+
+    with pytest.raises(GithubImportError) as refused:
+        await GithubBundleFetcher(client=github.client()).fetch_folder(
+            owner="acme", repo="plugins", path="crm"
+        )
+
+    assert refused.value.code == "GITHUB_ARCHIVE_TOO_LARGE"
+
+
+_LFS = (
+    b"version https://git-lfs.github.com/spec/v1\n"
+    b"oid sha256:" + b"a" * 64 + b"\nsize 52428800\n"
+)
+
+
+@pytest.mark.parametrize("through_connector", [False, True])
+async def test_an_lfs_pointer_is_refused_not_installed(through_connector):
+    github = FakeGithub(
+        {"mail/pod.json": _manifest("Mail"), "mail/media/demo.mp4": _LFS}
+    )
+    fetcher = GithubBundleFetcher(
+        client=github.client(),
+        operation_runner=github.run if through_connector else None,
+    )
+
+    with pytest.raises(GithubImportError) as refused:
+        await fetcher.fetch_folder(owner="acme", repo="plugins", path="mail")
+
+    assert refused.value.code == "GITHUB_LFS_UNSUPPORTED"
+    assert refused.value.details == {"path": "mail/media/demo.mp4"}
+    assert fetcher.used_anonymous_access is not through_connector
 
 
 async def test_a_file_named_like_the_folder_is_not_the_folder():
