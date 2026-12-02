@@ -98,3 +98,40 @@ test("a sign-out no store would keep still is not undone by the reload after it"
     markSignedOutIn(kept);
     assert.equal(asksBeforeOwnerSignIn(kept), true, "after one: asked");
 });
+
+test("a sign-out refused by full stores is noted once the clean-up frees them", async () => {
+    // Both stores full at sign-out: the first note is refused.
+    let full = true;
+    const store = (): Storage => {
+        const items = new Map<string, string>();
+        return {
+            get length() { return items.size; },
+            clear: () => items.clear(),
+            getItem: (key: string) => items.get(key) ?? null,
+            key: (index: number) => [...items.keys()][index] ?? null,
+            removeItem: (key: string) => { items.delete(key); },
+            setItem: (key: string, value: string) => {
+                if (full) throw new DOMException("The quota has been exceeded.", "QuotaExceededError");
+                items.set(key, value);
+            },
+        };
+    };
+    const stores = [store(), store()];
+    assert.equal(markSignedOutIn(stores), false);
+    // The clean-up frees space; the second note, made just before the page
+    // goes, lands -- so the reload asks instead of signing the owner in.
+    full = false;
+    assert.equal(markSignedOutIn(stores), true);
+    assert.equal(asksBeforeOwnerSignIn(stores), true);
+
+    // And sign-out and leave do make that second note, after the clean-up.
+    const { readFile } = await import("node:fs/promises");
+    const session = await readFile(new URL("../src/session/session.tsx", import.meta.url), "utf8");
+    assert.match(session, /forgetHere\("\/", rememberOwnerSignedOut\)/);
+    assert.match(session, /forgetHere\(destination, rememberOwnerSignedOut\)/);
+    assert.ok(
+        session.indexOf("beforeLeaving?.();") < session.indexOf("window.location.assign(destination);")
+            && session.indexOf("await forgetOnDevice();") < session.indexOf("beforeLeaving?.();"),
+        "after the clean-up, before the page goes",
+    );
+});

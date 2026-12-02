@@ -66,3 +66,26 @@ export function keyProblem(key: string, preset: AiPreset | null): string | null 
     if (!preset) return "Choose who the key is from.";
     return null;
 }
+
+/** What reading this Mac's settings again, after a save refused as stale,
+ *  came to. `ok` only once they were read: until then the step takes no
+ *  save, because the next one would carry the same stale revision. */
+export async function rereadSettings(
+    refetch: () => Promise<{ isError: boolean; data?: unknown }>,
+): Promise<{ ok: boolean; said: string }> {
+    try {
+        const result = await refetch();
+        if (!result.isError && result.data) {
+            return {
+                ok: true,
+                said: "This Mac’s settings changed while you were choosing. I’ve read them again: check your choice and press it once more.",
+            };
+        }
+    } catch {
+        /* Said below, the same as an error answer. */
+    }
+    return {
+        ok: false,
+        said: "This Mac’s settings changed while you were choosing, and I couldn’t read them again.",
+    };
+}

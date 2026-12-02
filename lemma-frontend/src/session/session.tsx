@@ -159,7 +159,7 @@ export function useSession(): Session {
     }, []);
 
     /* What leaving means on this side of the wire, whatever the server said. */
-    const forgetHere = useCallback(async (destination: string) => {
+    const forgetHere = useCallback(async (destination: string, beforeLeaving?: () => void) => {
         resetAnalyticsIdentity();
         /* This computer's pairing of the person leaving stops taking work,
            so the next person at this Mac is not running theirs. */
@@ -170,6 +170,9 @@ export function useSession(): Session {
         /* Waited for, unlike the rest: the page is about to go, and a wipe
            still in flight could go with it. */
         await forgetOnDevice();
+        /* Last, after the clean-up: what it freed may be the very space a full
+           store refused a note for, and the load below must find the note. */
+        beforeLeaving?.();
         /* A full document load, deliberately: it is the only thing that drops
            every in-memory copy of what the last person could see — the query
            cache, the session hook, the mounted app frames. A soft navigation
@@ -190,7 +193,7 @@ export function useSession(): Session {
         /* In the app on this Mac, the next screen would otherwise open as the
            owner straight away and undo the sign-out. */
         rememberOwnerSignedOut();
-        await forgetHere("/");
+        await forgetHere("/", rememberOwnerSignedOut);
     }, [client, forgetHere]);
 
     const leave = useCallback(async (destination: string) => {
@@ -200,7 +203,7 @@ export function useSession(): Session {
         /* Leaving is on purpose too -- "Use another account" most of all --
            so the app on this Mac must not open as its owner again at once. */
         rememberOwnerSignedOut();
-        await forgetHere(destination);
+        await forgetHere(destination, rememberOwnerSignedOut);
     }, [client, forgetHere]);
 
     const retry = useCallback(() => {

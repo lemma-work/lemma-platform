@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { KEYED_PRESETS, draftForPreset, draftForServer, draftWithModels, keyProblem, presetForKey } from "../src/arrival/ai-choice.ts";
+import { KEYED_PRESETS, draftForPreset, draftForServer, draftWithModels, keyProblem, presetForKey, rereadSettings } from "../src/arrival/ai-choice.ts";
 
 /** "Which AI should I work with?" asks one field for a key: the provider is
  *  read off the key, and its models off the provider. */
@@ -45,4 +45,24 @@ test("a model server found on this Mac is ready to save as it is", () => {
     assert.equal(draft.protocol, "openai_compat");
     assert.equal(draft.baseUrl, "http://127.0.0.1:11434/v1");
     assert.equal(draft.defaultModel, "qwen3");
+});
+
+test("after a stale save, saving waits for the settings to be read again, and a failed read says so", async () => {
+    // A slow read: nothing is settled until it answers.
+    let answer!: (value: { isError: boolean; data?: unknown }) => void;
+    let settled = false;
+    const pending = rereadSettings(() => new Promise((resolve) => { answer = resolve; })).then((outcome) => {
+        settled = true;
+        return outcome;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.equal(settled, false, "no save is offered while the read is still going");
+    answer({ isError: false, data: { config: { revision: 8 } } });
+    assert.deepEqual((await pending).ok, true);
+
+    // A read that fails, as an error answer or a throw, keeps saving off.
+    const failed = await rereadSettings(async () => ({ isError: true, data: { config: { revision: 7 } } }));
+    assert.equal(failed.ok, false);
+    assert.match(failed.said, /couldn’t read them again/);
+    assert.equal((await rereadSettings(async () => { throw new Error("down"); })).ok, false);
 });

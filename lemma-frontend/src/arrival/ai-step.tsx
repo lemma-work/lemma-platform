@@ -9,7 +9,7 @@ import { aiProfile, aiReady, aiSectionPayload, testFailure } from "@/desktop/ser
 import { useThisComputer } from "@/desktop/this-computer";
 import { useCheckAgain, useThisHostId } from "@/desktop/this-computer-card";
 import { detectLocalServers, friendlyError, isConfigConflict, operatorProvider, thisMac, type DetectedServer } from "@/desktop/this-mac";
-import { KEYED_PRESETS, draftForPreset, draftForServer, draftWithModels, keyProblem, presetForKey } from "./ai-choice";
+import { KEYED_PRESETS, draftForPreset, draftForServer, draftWithModels, keyProblem, presetForKey, rereadSettings } from "./ai-choice";
 
 /** "Which AI should I work with?" -- Lemma Desktop's own install only.
  *
@@ -85,6 +85,15 @@ export function AiStep({ name, orgId, podId, onDone }: {
     const [key, setKey] = useState("");
     const [chosenPreset, setChosenPreset] = useState<string | null>(null);
     const [said, setSaid] = useState<string | null>(null);
+    /* After a save refused as stale: saving waits until the settings are read
+       again, and stays off if they could not be. */
+    const [stale, setStale] = useState<"rereading" | "failed" | null>(null);
+    const reread = async () => {
+        setStale("rereading");
+        const outcome = await rereadSettings(() => snapshot.refetch());
+        setStale(outcome.ok ? null : "failed");
+        setSaid(outcome.said);
+    };
 
     /* The first ready agent is picked for them, as the apps step picks its
        first two: one press to go on. Until they pick themselves. */
@@ -145,8 +154,7 @@ export function AiStep({ name, orgId, podId, onDone }: {
                 /* Saved over since this screen read them. Read them again and
                    let the person look before pressing again: the next save
                    carries the new revision, and nothing re-sends by itself. */
-                void queryClient.invalidateQueries({ queryKey: ["this-mac"] });
-                setSaid("This Mac’s settings changed while you were choosing. I’ve read them again: check your choice and press it once more.");
+                void reread();
                 return;
             }
             setSaid(friendlyError(failure));
@@ -306,11 +314,21 @@ export function AiStep({ name, orgId, podId, onDone }: {
                 </p>
             )}
 
-            {said && <p className="ar__problem" role="alert">{said}</p>}
+            {said && (
+                <p className="ar__problem" role="alert">
+                    {said}
+                    {stale === "failed" && (
+                        <>
+                            {" "}
+                            <button type="button" className="ar__quiet" onClick={() => void reread()}>Read them again</button>
+                        </>
+                    )}
+                </p>
+            )}
             <div className="ar__acts">
                 <span className="ar__sum">You can change this any time in Settings.</span>
                 <button type="button" className="ar__quiet" disabled={use.isPending} onClick={onDone}>Not now</button>
-                <button type="submit" className="ar__btn ar__btn--primary" disabled={!pick || use.isPending}>
+                <button type="submit" className="ar__btn ar__btn--primary" disabled={!pick || use.isPending || stale !== null}>
                     {use.isPending ? (pick?.kind === "agent" ? "Adding…" : "Setting up…") : label}
                 </button>
             </div>
