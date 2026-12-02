@@ -221,7 +221,7 @@ jobs:
       # input used to save its own ~730 MB copy here, in its own scope where
       # no other branch could restore it, and a handful of those pushed the
       # repository past its 10 GB cache limit -- evicting the caches main had
-      # warmed for everyone. Its shards get the tar as a one-day artifact
+      # warmed for everyone. Its shards get the tar as a short-lived artifact
       # instead (`Restore sandbox images` below falls back to it).
       - name: Upload the image cache
         if: steps.probe.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
@@ -235,7 +235,9 @@ jobs:
         with:
           name: e2e-sandbox-images
           path: /tmp/e2e-sandbox-images.tar
-          retention-days: 1
+          # Long enough for "Re-run failed jobs": that reruns the shards, not
+          # this job, so the artifact is their only copy of the images.
+          retention-days: 3
           # A docker save of compressed layers; gzip again buys nothing.
           compression-level: 0
 

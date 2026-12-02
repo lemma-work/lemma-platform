@@ -54,8 +54,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          ids="$(gh cache list --limit 1000 --json id,ref \
-            --jq '.[] | select(.ref | startswith("refs/heads/gh-readonly-queue/")) | .id')"
+          # Every page first, then filter and delete: a capped listing would
+          # never reach an old queue entry behind newer ones, and deleting while
+          # paging shifts the pages under the loop.
+          ids="$(gh api --paginate "repos/$GH_REPO/actions/caches?per_page=100" \
+            --jq '.actions_caches[] | select(.ref | startswith("refs/heads/gh-readonly-queue/")) | .id')"
           for id in $ids; do
             gh cache delete "$id" || echo "::warning::could not delete cache $id"
           done
