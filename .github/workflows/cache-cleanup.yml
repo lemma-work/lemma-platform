@@ -1,4 +1,4 @@
-name: Delete a closed pull request's caches
+name: Delete caches nothing can restore
 
 # The repository has 10 GB of Actions cache, and when it is full GitHub evicts
 # the least recently used entries -- which were main's, the ones every new pull
@@ -8,19 +8,34 @@ name: Delete a closed pull request's caches
 # over 191, most scoped to refs/pull/*/merge). A cache scoped to a closed pull request can never be
 # restored by anything again, so it is dropped the moment the PR closes.
 #
+# The merge queue is the same story. Each queued group runs on its own
+# `gh-readonly-queue/main/pr-<n>-<sha>` branch, which GitHub deletes when the
+# group finishes; any cache a step saved there (setup-node saves on a lockfile
+# change, and cannot be told otherwise) is orphaned with it. Those are swept
+# whenever a pull request closes -- the queue merging one is a close -- and
+# daily, for groups that failed out of the queue.
+#
 # `pull_request_target`, so a fork's pull request gets a token that can delete
 # too. Safe here: nothing checks out or runs the pull request's code.
 
 on:
   pull_request_target:
     types: [closed]
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
 
 permissions:
   actions: write
 
 jobs:
-  cleanup:
-    name: delete caches for this pull request
+  # No concurrency group here: a pending run in a group is replaced by the
+  # next one, and a replaced close event would leave that pull request's
+  # caches behind for good. It lists one exact ref, so overlapping runs cannot
+  # shift its pages anyway.
+  pull-request:
+    name: delete the closed pull request's caches
+    if: github.event_name == 'pull_request_target'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -35,3 +50,39 @@ jobs:
             gh cache delete "$id" || echo "::warning::could not delete cache $id"
           done
           echo "Deleted $(echo "$ids" | grep -c . || true) cache(s) for $REF."
+
+  # One sweep at a time: a second one deleting while this one pages the cache
+  # list would shift entries between pages. A pending sweep replaced by a newer
+  # one loses nothing, since every sweep covers every queue ref.
+  merge-queue:
+    name: delete merge queue caches
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: cache-cleanup-merge-queue
+      cancel-in-progress: false
+    steps:
+      # A group still in the queue loses its caches too, which costs it a
+      # restore miss, not a failure; nothing restores from a queue ref but the
+      # same group.
+      - name: Delete every cache scoped to a merge queue branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # Every page first, then filter and delete: a capped listing would
+          # never reach an old queue entry behind newer ones, and deleting while
+          # paging shifts the pages under the loop. Listed again until a pass
+          # finds none (at most three): a pull request's own cleanup can still
+          # delete during the listing and shift an entry past a page boundary.
+          total=0
+          for _ in 1 2 3; do
+            ids="$(gh api --paginate "repos/$GH_REPO/actions/caches?per_page=100" \
+              --jq '.actions_caches[] | select(.ref | startswith("refs/heads/gh-readonly-queue/")) | .id')"
+            [ -n "$ids" ] || break
+            for id in $ids; do
+              gh cache delete "$id" || echo "::warning::could not delete cache $id"
+              total=$((total + 1))
+            done
+          done
+          echo "Deleted $total merge queue cache(s)."

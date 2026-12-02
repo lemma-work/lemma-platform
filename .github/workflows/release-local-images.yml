@@ -289,11 +289,18 @@ jobs:
             ${{ matrix.image.reproducible && format('SOURCE_DATE_EPOCH={0}', needs.workspace-image-plan.outputs.source_date_epoch) || '' }}
           # Push by digest only; the merge job assembles the tagged manifest list.
           outputs: type=image,name=${{ env.IMAGE_PREFIX }}/${{ matrix.image.name }},push-by-digest=true,name-canonical=true,push=true${{ matrix.image.reproducible && ',rewrite-timestamp=true' || '' }}
-          # Per-(image, arch) cache scope so the two arch builds never clobber
+          # Per-(image, arch) cache tag so the two arch builds never clobber
           # each other's cache. Layer reuse keys on the Dockerfile COPY order:
           # npm ci / uv sync layers stay cached until package-lock / uv.lock changes.
-          cache-from: type=gha,scope=${{ matrix.image.name }}-${{ matrix.platform.arch }}
-          cache-to: type=gha,scope=${{ matrix.image.name }}-${{ matrix.platform.arch }},mode=max
+          #
+          # In GHCR, not `type=gha`. Eight image/arch scopes at `mode=max` were
+          # ~6.3 GB of buildkit blobs in the Actions cache -- two thirds of the
+          # repository's 10 GB -- so every release evicted the caches pull
+          # requests restore from. The registry has no such limit, and this job
+          # already pushes there. `ignore-error`: a failed write costs the next
+          # build its warm layers, never this build its image.
+          cache-from: type=registry,ref=ghcr.io/lemma-work/ci-cache/release-${{ matrix.image.name }}:${{ matrix.platform.arch }}
+          cache-to: type=registry,ref=ghcr.io/lemma-work/ci-cache/release-${{ matrix.image.name }}:${{ matrix.platform.arch }},mode=max,ignore-error=true
 
       - name: Export digest
         if: ${{ matrix.image.name != 'lemma-workspace' || needs.workspace-image-plan.outputs.reuse != 'true' }}
@@ -682,6 +689,7 @@ jobs:
           # Matches ci.yml. Without it this job re-downloads every wheel it
           # resolves, on every release.
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v7
@@ -1297,6 +1305,7 @@ jobs:
         uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
 
       # Keyed on the lockfile alone, this changed only when a dependency did --
       # so an ordinary Rust edit restored a stale `desktop/target`, recompiled
