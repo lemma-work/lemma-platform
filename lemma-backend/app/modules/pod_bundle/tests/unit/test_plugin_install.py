@@ -275,6 +275,33 @@ def test_a_failed_step_is_said_without_the_import_pages_instructions():
     assert failure_reason(_state(ImportStatus.FAILED)).startswith("It stopped")
 
 
+def test_a_failure_part_way_says_what_stayed_in_place():
+    """Steps are not rolled back, so the reason says some are already there."""
+    table = PlanStep(
+        index=0,
+        kind=StepKind.TABLE,
+        name="notes",
+        action=StepAction.CREATE,
+        status=StepStatus.DONE,
+    )
+    app = PlanStep(
+        index=1,
+        kind=StepKind.APP,
+        name="inbox",
+        action=StepAction.CREATE,
+        status=StepStatus.FAILED,
+        error="The app has no build.",
+    )
+    state = _state(ImportStatus.FAILED, plan=_plan(steps=[table, app]))
+    state.committed_steps.append(0)
+
+    assert failure_reason(state) == (
+        "It stopped setting up its app 'inbox': The app has no build. "
+        "1 of 2 parts already added stay in place. "
+        "Trying again carries on from there."
+    )
+
+
 def test_the_response_names_the_app_it_put_in_and_the_step_it_is_on():
     app = PlanStep(
         index=1,

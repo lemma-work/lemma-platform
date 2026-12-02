@@ -564,7 +564,7 @@ export function AddPeopleDialog({ pod, org, onClose }: { pod: Pod; org: Org; onC
                     await lemma(pod.id).podMembers.add(pod.id, { organization_member_id: who.id, roles: [role] });
                 }
                 await added();
-                setDone(peopleAdded({ kind: "added", name: who.name, role: lemmaRoleSaid(role) }, pod.name));
+                setDone(peopleAdded({ kind: "added", name: who.name, access: lemmaRoleSaid(role) }, pod.name));
                 return;
             }
             const created = (await lemma().organizations.invitations.invite(org.id, {

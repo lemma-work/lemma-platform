@@ -198,9 +198,18 @@ def failure_reason(state: ImportState) -> str:
     if failed is not None and failed.error:
         what = failed.kind.value.lower().replace("_", " ")
         cause = failed.error.strip().rstrip(".")
+        # Steps commit one at a time and nothing rolls them back, so say what
+        # stayed: the person is looking at a half-added app otherwise.
+        applied = len(state.committed_steps)
+        kept = (
+            f"{applied} of {len(state.plan.steps) if state.plan else applied} "
+            "parts already added stay in place. "
+            if applied
+            else ""
+        )
         return (
             f"It stopped setting up its {what} '{failed.name}': {cause}. "
-            "Trying again carries on from there."
+            f"{kept}Trying again carries on from there."
         )
     if state.error:
         return state.error.strip()

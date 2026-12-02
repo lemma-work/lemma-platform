@@ -19,6 +19,7 @@ from supertokens_python.recipe.session.asyncio import revoke_session
 from supertokens_python.recipe.session.recipe import SessionRecipe
 
 from app.core.auth_state_cache import invalidate_auth_state
+from app.core.authorization.delegation_revocation import revoke_delegation
 from app.core.config import settings
 from app.modules.apps.config import apps_settings
 from app.modules.apps.services.app_access import (
@@ -484,6 +485,28 @@ async def test_an_agent_opens_an_app_in_its_own_pod_for_minutes(
     # The cookie is the agent's session's, not its person's: ending the
     # delegated session ends it.
     await revoke_session(claims.session_handle)
+    assert_gate(await browser.get(hosted_app.origin + "/assets/app.js"))
+
+
+async def test_revoking_an_agent_ends_its_cookie_even_when_cached(
+    browser, authenticated_client, hosted_app, monkeypatch
+):
+    """Deleting an agent revokes its delegation; its app cookie ends too, not
+    when the cached answer or the cookie runs out."""
+    monkeypatch.setattr(apps_settings, "app_access_cache_ttl_seconds", 60)
+    headers = await agent_headers(authenticated_client, pod_id=hosted_app.pod_id)
+    issued = await ticket(browser, hosted_app.origin, headers)
+    redeemed = await redeem(browser, hosted_app.origin, issued.json()["ticket"])
+    claims = verify_app_access_token(
+        redeemed.cookies[ACCESS_COOKIE],
+        purpose=AppAccessPurpose.COOKIE,
+        origin=hosted_app.origin,
+    )
+    assert claims is not None and claims.delegation is not None
+    assert (await browser.get(hosted_app.origin + "/")).status_code == 200
+
+    await revoke_delegation(actor_id=claims.delegation.actor_id)
+
     assert_gate(await browser.get(hosted_app.origin + "/assets/app.js"))
 
 

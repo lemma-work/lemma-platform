@@ -25,6 +25,7 @@ from fastapi import Request
 from app.core.authorization.context import ResourceRef
 from app.core.authorization.permissions import Permissions
 from app.core.authorization.factory import create_authorization_data_service
+from app.core.authorization.delegation_revocation import is_delegation_revoked
 from app.core.authorization.delegation import (
     DelegationClaims,
     is_default_pod_agent_claims,
@@ -361,6 +362,12 @@ class AppUseCases:
         the session service cannot answer, that error propagates: unknown is
         not a refusal, and must not clear a valid cookie.
         """
+        # Before the cache: revoking an agent (deleting it, say) has to end its
+        # cookie as it ends its bearer token, and a cached yes predates it.
+        if claims.delegation is not None and await is_delegation_revoked(
+            actor_id=claims.delegation.actor_id
+        ):
+            return False
         if await host_access_is_cached(claims):
             return True
         if not await session_is_live_for(
