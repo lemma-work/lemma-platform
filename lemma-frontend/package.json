@@ -71,7 +71,7 @@
     "@types/jsdom": "^30.0.0",
     "@types/node": "^26.6.6",
     "@types/novnc__novnc": "^1.6.0",
-    "@types/react": "^19.2.0",
+    "@types/react": "^19.3.1",
     "@types/react-dom": "^19.2.0",
     "@types/three": "^0.187.0",
     "eslint": "^10.15.0",
