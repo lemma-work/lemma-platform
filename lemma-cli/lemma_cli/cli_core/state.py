@@ -208,7 +208,12 @@ def client_session(state: CliState) -> Iterator[Lemma]:
     with Lemma(
         base_url=base_url,
         token=resolve_token(state.token, state.config, use_env=use_env),
-        org_id=runtime.get("org") or defaults.get("org_id"),
+        # The same precedence as `selected_org`: an exported LEMMA_ORG_ID is a
+        # selection, and a client that ignored it ran org-scoped calls in the
+        # stored default's organization while every message named the other.
+        org_id=runtime.get("org")
+        or os.getenv("LEMMA_ORG_ID")
+        or defaults.get("org_id"),
         pod_id=runtime.get("pod") or defaults.get("pod_id"),
         timeout=state.timeout,
         verify_ssl=resolve_verify_ssl(state.no_verify_ssl),

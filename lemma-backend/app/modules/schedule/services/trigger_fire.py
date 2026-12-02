@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import StrEnum
 from typing import Protocol
 from uuid import UUID
@@ -278,13 +278,18 @@ async def _start_after_filter(
 
 
 async def add_start_work(
-    work: WorkWriter, schedule: ScheduleEntity, run_id: UUID
+    work: WorkWriter,
+    schedule: ScheduleEntity,
+    run_id: UUID,
+    *,
+    delay: timedelta | None = None,
 ) -> None:
     await work.add(
         SCHEDULE_START,
         schedule_namespace(schedule.pod_id),
         StartTarget(schedule_run_id=run_id),
         dedup_key=f"start:{run_id}",
+        delay=delay,
         rate_key=schedule_key(schedule.id),
     )
 

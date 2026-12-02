@@ -81,8 +81,13 @@ def sync_detailed(
         slug (str):
         body (PodConnectorUpdateRequest): Fields left out are unchanged; `shared_pod_account_id:
             null` clears it.
-            Its slug and installation are fixed: a different one is a different
-            connector, which apps, agents and bundles already address.
+
+            Its slug and connector are fixed: a different one is a different
+            connector, which apps, agents and bundles already address. Its
+            installation can move to another installation of the same connector in
+            the pod's organization (`auth_config_id`), keeping every grant on it; a
+            shared account from the old installation is let go, and the move is
+            refused while a schedule listens for events through the connector.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -119,8 +124,13 @@ def sync(
         slug (str):
         body (PodConnectorUpdateRequest): Fields left out are unchanged; `shared_pod_account_id:
             null` clears it.
-            Its slug and installation are fixed: a different one is a different
-            connector, which apps, agents and bundles already address.
+
+            Its slug and connector are fixed: a different one is a different
+            connector, which apps, agents and bundles already address. Its
+            installation can move to another installation of the same connector in
+            the pod's organization (`auth_config_id`), keeping every grant on it; a
+            shared account from the old installation is let go, and the move is
+            refused while a schedule listens for events through the connector.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -152,8 +162,13 @@ async def asyncio_detailed(
         slug (str):
         body (PodConnectorUpdateRequest): Fields left out are unchanged; `shared_pod_account_id:
             null` clears it.
-            Its slug and installation are fixed: a different one is a different
-            connector, which apps, agents and bundles already address.
+
+            Its slug and connector are fixed: a different one is a different
+            connector, which apps, agents and bundles already address. Its
+            installation can move to another installation of the same connector in
+            the pod's organization (`auth_config_id`), keeping every grant on it; a
+            shared account from the old installation is let go, and the move is
+            refused while a schedule listens for events through the connector.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -188,8 +203,13 @@ async def asyncio(
         slug (str):
         body (PodConnectorUpdateRequest): Fields left out are unchanged; `shared_pod_account_id:
             null` clears it.
-            Its slug and installation are fixed: a different one is a different
-            connector, which apps, agents and bundles already address.
+
+            Its slug and connector are fixed: a different one is a different
+            connector, which apps, agents and bundles already address. Its
+            installation can move to another installation of the same connector in
+            the pod's organization (`auth_config_id`), keeping every grant on it; a
+            shared account from the old installation is let go, and the move is
+            refused while a schedule listens for events through the connector.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -12,6 +12,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.column_schema_type_params_type_0 import ColumnSchemaTypeParamsType0
     from ..models.foreign_key_spec import ForeignKeySpec
+    from ..models.numbering_options import NumberingOptions
 
 
 T = TypeVar("T", bound="ColumnSchema")
@@ -33,6 +34,7 @@ class ColumnSchema:
         max_length (int | None | Unset): Maximum length for TEXT columns
         options (list[str] | None | Unset): Allowed options for ENUM columns
         required (bool | Unset): Whether the column is required (NOT NULL) Default: False.
+        sequence (None | NumberingOptions | Unset): Number new rows itself (TEXT or INTEGER); see its fields
         system (bool | Unset): Whether the column is system-managed by the backend. Default: False.
         type_params (ColumnSchemaTypeParamsType0 | None | Unset): Additional type-specific parameters
         unique (bool | Unset): Whether the column must have unique values Default: False.
@@ -49,6 +51,7 @@ class ColumnSchema:
     max_length: int | None | Unset = UNSET
     options: list[str] | None | Unset = UNSET
     required: bool | Unset = False
+    sequence: None | NumberingOptions | Unset = UNSET
     system: bool | Unset = False
     type_params: ColumnSchemaTypeParamsType0 | None | Unset = UNSET
     unique: bool | Unset = False
@@ -59,6 +62,7 @@ class ColumnSchema:
             ColumnSchemaTypeParamsType0,
         )
         from ..models.foreign_key_spec import ForeignKeySpec
+        from ..models.numbering_options import NumberingOptions
 
         name = self.name
 
@@ -111,6 +115,14 @@ class ColumnSchema:
 
         required = self.required
 
+        sequence: dict[str, Any] | None | Unset
+        if isinstance(self.sequence, Unset):
+            sequence = UNSET
+        elif isinstance(self.sequence, NumberingOptions):
+            sequence = self.sequence.to_dict()
+        else:
+            sequence = self.sequence
+
         system = self.system
 
         type_params: dict[str, Any] | None | Unset
@@ -149,6 +161,8 @@ class ColumnSchema:
             field_dict["options"] = options
         if required is not UNSET:
             field_dict["required"] = required
+        if sequence is not UNSET:
+            field_dict["sequence"] = sequence
         if system is not UNSET:
             field_dict["system"] = system
         if type_params is not UNSET:
@@ -164,6 +178,7 @@ class ColumnSchema:
             ColumnSchemaTypeParamsType0,
         )
         from ..models.foreign_key_spec import ForeignKeySpec
+        from ..models.numbering_options import NumberingOptions
 
         d = dict(src_dict)
         name = d.pop("name")
@@ -246,6 +261,23 @@ class ColumnSchema:
 
         required = d.pop("required", UNSET)
 
+        def _parse_sequence(data: object) -> None | NumberingOptions | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                sequence_type_0 = NumberingOptions.from_dict(data)
+
+                return sequence_type_0
+            except TypeError, ValueError, AttributeError, KeyError:
+                pass
+            return cast(None | NumberingOptions | Unset, data)
+
+        sequence = _parse_sequence(d.pop("sequence", UNSET))
+
         system = d.pop("system", UNSET)
 
         def _parse_type_params(
@@ -281,6 +313,7 @@ class ColumnSchema:
             max_length=max_length,
             options=options,
             required=required,
+            sequence=sequence,
             system=system,
             type_params=type_params,
             unique=unique,

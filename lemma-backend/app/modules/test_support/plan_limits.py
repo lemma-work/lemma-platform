@@ -25,6 +25,7 @@ class SetPlan:
     organizations: int | None = None
     members: int | None = None
     machines: MachinePolicy | None = None
+    schedule_minimum_interval: int | None = None
 
     async def pod_allowance(
         self, *, user_id: UUID, organization_id: UUID
@@ -41,6 +42,11 @@ class SetPlan:
         self, *, user_id: UUID | None, organization_id: UUID | None
     ) -> MachinePolicy | None:
         return self.machines
+
+    async def schedule_minimum_interval_minutes(
+        self, *, organization_id: UUID
+    ) -> int | None:
+        return self.schedule_minimum_interval
 
 
 @pytest_asyncio.fixture

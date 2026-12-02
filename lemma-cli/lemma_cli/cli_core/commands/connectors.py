@@ -1727,11 +1727,14 @@ def run_connector_operation(
             account=account,
             auth_config=auth_config,
         )
-        typer.echo(
-            f"Ran {auth_config or connector} / {name}"
-            + (f" (account {account})" if account else ""),
-            err=True,
-        )
+        # stderr already, but scripts reading --output json often merge the
+        # two streams (`2>&1 | jq`), so the note is a human-mode courtesy only.
+        if s.output != "json":
+            typer.echo(
+                f"Ran {auth_config or connector} / {name}"
+                + (f" (account {account})" if account else ""),
+                err=True,
+            )
         return result
 
     result = run_with_client(ctx, run)
@@ -1819,8 +1822,15 @@ def add_pod_connector(
     state = state_from_ctx(ctx)
 
     def run(client, s):  # type: ignore[no-untyped-def]
+        from ..context import org_client
+
+        _use_pod(s, pod)
+        # Installations belong to an organization, and the one that matters
+        # is the pod's: listing them in the stored default org answered
+        # INSTALLATION_NOT_FOUND for a name that exists where the pod lives.
+        scoped = org_client(client, s)
         try:
-            target = {"auth_config_id": _auth_config_id(client, install)}
+            target = {"auth_config_id": _auth_config_id(scoped, install)}
         except typer.BadParameter:
             # Nothing installed by that name: a catalog connector id, which the
             # server installs (or says who may) rather than this refusing.
@@ -1833,6 +1843,66 @@ def add_pod_connector(
             required=required,
             purpose=purpose,
         )
+
+    result = run_with_client(ctx, run)
+    if result is not None:
+        emit(state, result)
+
+
+@app.command("pod-update")
+def update_pod_connector(
+    ctx: typer.Context,
+    pod: str | None = _POD_OPTION,
+    slug: str = typer.Argument(..., help="The pod connector to change."),
+    installation: str | None = typer.Option(
+        None,
+        "--installation",
+        help=(
+            "Move it to another installation of the same connector (name or "
+            "id, in the pod's organization). Grants on it stay; a shared "
+            "account from the old installation is let go."
+        ),
+    ),
+    mode: str | None = typer.Option(
+        None, "--mode", help="PER_MEMBER, SHARED or APP (GitHub only)."
+    ),
+    shared_account: str | None = typer.Option(
+        None, "--shared-account", help="SHARED: the pod account it runs as."
+    ),
+    required: bool | None = typer.Option(
+        None, "--required/--not-required", help="PER_MEMBER: ask every member."
+    ),
+    purpose: str | None = typer.Option(
+        None, "--purpose", help="Shown to members asked to connect."
+    ),
+) -> None:
+    """Change a pod connector in place: its installation, mode, shared account,
+    whether it is required, or its purpose. Its slug never changes."""
+    state = state_from_ctx(ctx)
+
+    def run(client, s):  # type: ignore[no-untyped-def]
+        from ..context import org_client
+
+        _use_pod(s, pod)
+        changes: dict[str, object] = {
+            key: value
+            for key, value in (
+                ("mode", mode.upper() if mode else None),
+                ("shared_pod_account_id", shared_account),
+                ("required", required),
+                ("purpose", purpose),
+            )
+            if value is not None
+        }
+        if installation is not None:
+            # Looked up in the pod's organization, which is the only one the
+            # server accepts it from.
+            changes["auth_config_id"] = _auth_config_id(
+                org_client(client, s, pod), installation
+            )
+        if not changes:
+            raise typer.BadParameter("Nothing to change.", param_hint="options")
+        return _pod_connectors(client, s, pod).update_pod_connector(slug, changes)
 
     result = run_with_client(ctx, run)
     if result is not None:

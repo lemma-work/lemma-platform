@@ -25,6 +25,8 @@ import asyncio
 import json
 from dataclasses import dataclass, field
 
+from redis.asyncio import Redis
+
 from sandbox_runtime.errors import SandboxProcessNotFound
 from sandbox_runtime.protocol import (
     ProcessOutputChannel,
@@ -100,9 +102,13 @@ class E2BOutputBuffer:
     _append_lock: asyncio.Lock = field(
         default_factory=asyncio.Lock, compare=False, repr=False
     )
+    #: The client to use; the shared one for the configured Redis when None.
+    redis: Redis | None = field(default=None, compare=False, repr=False)
 
     @property
-    def _redis(self):
+    def _redis(self) -> Redis:
+        if self.redis is not None:
+            return self.redis
         return get_redis(url=settings.redis_url)
 
     def _chunks_key(self, process_id: str) -> str:

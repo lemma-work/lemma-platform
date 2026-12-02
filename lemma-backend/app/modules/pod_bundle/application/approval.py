@@ -65,6 +65,11 @@ async def approve_plan(
     )
 
     refuse_unconferrable_grants(plan)
+    from app.modules.pod_bundle.infrastructure.grant_targets import (
+        refuse_unresolved_grants,
+    )
+
+    refuse_unresolved_grants(plan)
     state.connector_choices = choices
     await _check_accounts(uow_factory, state, user_id=user_id, variables=variables)
 

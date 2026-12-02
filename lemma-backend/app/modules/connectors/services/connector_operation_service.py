@@ -42,7 +42,7 @@ from app.modules.connectors.services.pod_connector_resolution import (
 )
 from app.modules.connectors.services.pod_connector_operations import (
     app_refusals_translated,
-    browse,
+    pod_connector_operation,
     pod_connector_operations,
     resolve_pod_connector_execution,
     with_app_installation,
@@ -469,12 +469,8 @@ class ConnectorOperationService:
     async def pod_connector_operation(
         self, ctx: Context, *, pod_id: UUID, slug: str, operation_name: str
     ) -> OperationDetail:
-        target = await browse(self, ctx, pod_id, slug)
-        return await self.get_operation_details(
-            target.connector_id,
-            operation_name,
-            kind=target.kind,
-            auth_config_id=target.auth_config_id,
+        return await pod_connector_operation(
+            self, ctx, pod_id=pod_id, slug=slug, operation_name=operation_name
         )
 
     async def resolve_pod_connector_execution(
@@ -562,6 +558,7 @@ class ConnectorOperationService:
             operation_name=operation.name,
             input_schema=getattr(operation, "input_schema", None),
             output_schema=getattr(operation, "output_schema", None),
+            operation_access=getattr(operation, "access", "unknown"),
             third_party_credentials=credentials,
             payload=payload or {},
             account_id=account.id,

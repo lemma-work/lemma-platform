@@ -118,3 +118,22 @@ describe("run", () => {
     expect(result.events).toHaveLength(3);
   });
 });
+
+describe("a process's git credential", () => {
+  it("is asked for by connector, access and repositories", async () => {
+    const { http, asked } = fakeHttp({
+      "POST /machines/pod:builder/processes": { id: "proc-1", state: "running" },
+    });
+    const machines = new MachinesNamespace(http, { WebSocket: null });
+
+    await machines.processes.start("pod:builder", {
+      command: "git clone https://github.com/acme/api",
+      gitCredentials: { connector: "github", access: "read", repositories: ["acme/api"] },
+    });
+
+    expect(asked[0].options.body).toMatchObject({
+      command: "git clone https://github.com/acme/api",
+      git_credentials: { connector: "github", access: "read", repositories: ["acme/api"] },
+    });
+  });
+});

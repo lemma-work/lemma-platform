@@ -228,6 +228,100 @@ def test_functions_run_uses_low_latency_poll_default(monkeypatch):
     assert captured["poll_interval"] == 0.5
 
 
+class _Runs:
+    """``functions.runs`` as the SDK has it: start queues, wait reads back and
+    raises on a failed run."""
+
+    def __init__(self, started, outcome):
+        self.started = started
+        self.outcome = outcome
+        self.waits = []
+
+    def start(self, name, inputs=None):
+        return self.started
+
+    def wait(self, name, run_id, *, timeout=None, max_poll_interval=None):
+        self.waits.append((run_id, timeout, max_poll_interval))
+        if isinstance(self.outcome, BaseException):
+            raise self.outcome
+        return self.outcome
+
+
+def _patch_runs(monkeypatch, runs, run_get=None):
+    functions_resource = SimpleNamespace(runs=runs, run_get=run_get)
+    client = SimpleNamespace(
+        pod=lambda _pod: SimpleNamespace(functions=functions_resource)
+    )
+    _patch(monkeypatch, client)
+
+
+def test_a_failed_run_prints_its_error_and_logs_and_exits_non_zero(monkeypatch):
+    from lemma_sdk.errors import FunctionRunFailed
+
+    failed = {
+        "id": "run-1",
+        "status": "FAILED",
+        "error": "ValueError: bad input",
+        "logs": "loading rows\nrow 7 is malformed\n",
+    }
+    runs = _Runs({"id": "run-1", "status": "PENDING"}, FunctionRunFailed(failed))
+    _patch_runs(monkeypatch, runs)
+
+    result = runner.invoke(app, ["functions", "run", "adder", "--pod", "pod-1"])
+
+    assert result.exit_code == 1
+    assert "ValueError: bad input" in result.stderr
+    assert "row 7 is malformed" in result.stderr
+    assert runs.waits == [("run-1", 180.0, 0.5)]
+
+
+def test_a_failed_run_is_still_emitted_whole_as_json(monkeypatch):
+    from lemma_sdk.errors import FunctionRunFailed
+
+    failed = {"id": "run-1", "status": "FAILED", "error": "boom", "logs": "step 1"}
+    runs = _Runs({"id": "run-1", "status": "PENDING"}, FunctionRunFailed(failed))
+    _patch_runs(monkeypatch, runs)
+
+    # `--json` reaches the command's own state through the root callback, the
+    # way a user selects it, so nothing in the command is stood in for.
+    result = runner.invoke(
+        app, ["--json", "functions", "run", "adder", "--pod", "pod-1"]
+    )
+
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == failed
+
+
+def test_a_run_that_outlasts_the_wait_is_reported_still_going(monkeypatch):
+    from lemma_sdk.errors import LemmaTimeoutError
+
+    runs = _Runs({"id": "run-1", "status": "PENDING"}, LemmaTimeoutError("slow"))
+    _patch_runs(
+        monkeypatch,
+        runs,
+        run_get=lambda name, run_id: {"id": run_id, "status": "RUNNING"},
+    )
+
+    result = runner.invoke(
+        app, ["functions", "run", "adder", "--pod", "pod-1", "--wait-timeout", "5"]
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert "RUNNING" in result.stdout
+
+
+def test_no_wait_returns_the_queued_run(monkeypatch):
+    runs = _Runs({"id": "run-1", "status": "PENDING"}, AssertionError("waited"))
+    _patch_runs(monkeypatch, runs)
+
+    result = runner.invoke(
+        app, ["functions", "run", "adder", "--pod", "pod-1", "--no-wait"]
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert runs.waits == []
+
+
 # ---------------------------------------------------------------------------
 # Inline permissions on create/update
 # ---------------------------------------------------------------------------

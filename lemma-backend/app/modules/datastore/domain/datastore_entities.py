@@ -17,6 +17,7 @@ from app.modules.datastore.domain.errors import (
     DatastoreTableNotFoundError,
     DatastoreValidationError,
 )
+from app.modules.datastore.domain import numbered_columns as numbering
 
 RESERVED_TABLE_PREFIX = "reserved_"
 SYSTEM_COLUMNS = {"created_at", "updated_at", "user_id"}
@@ -27,22 +28,8 @@ SYSTEM_COLUMNS = {"created_at", "updated_at", "user_id"}
 # DDL. Only references to existing columns, a whitelist of pure functions and
 # operators, and numeric/string literals are permitted.
 _EXPR_FUNCTION_WHITELIST = frozenset(
-    {
-        "COALESCE",
-        "NULLIF",
-        "GREATEST",
-        "LEAST",
-        "LOWER",
-        "UPPER",
-        "TRIM",
-        "BTRIM",
-        "LENGTH",
-        "ABS",
-        "ROUND",
-        "CEIL",
-        "FLOOR",
-        "CONCAT",
-    }
+    {"COALESCE", "NULLIF", "GREATEST", "LEAST", "LOWER", "UPPER", "TRIM", "BTRIM"}
+    | {"LENGTH", "ABS", "ROUND", "CEIL", "FLOOR", "CONCAT"}
 )
 _EXPR_KEYWORD_WHITELIST = frozenset(
     {"AND", "OR", "NOT", "IS", "NULL", "TRUE", "FALSE", "MOD"}
@@ -164,6 +151,9 @@ class ColumnSchema(BaseModel):
     expression: Optional[str] = Field(
         None, description="SQL expression for computed columns"
     )
+    sequence: Optional[numbering.NumberingOptions] = Field(
+        None, description="Number new rows itself (TEXT or INTEGER); see its fields"
+    )
 
     @model_validator(mode="after")
     def _validate_column_constraints(self) -> "ColumnSchema":
@@ -189,6 +179,7 @@ class ColumnSchema(BaseModel):
         elif self.expression:
             raise ValueError("Only computed columns can have expressions")
 
+        numbering.check_numbered_column(self)
         if self.type == DatastoreDataType.ENUM and not self.options:
             raise ValueError("ENUM columns must define options")
 
@@ -429,6 +420,7 @@ class DatastoreTableEntity(AggregateRoot):
             raise DatastoreValidationError(
                 f"System-managed column '{self.primary_key_column}' cannot be the primary key"
             )
+        numbering.check_numbered_scopes(self.columns)
 
     def update_config(self, config: dict[str, Any], *, actor_id: UUID) -> None:
         self.config = config
@@ -438,6 +430,7 @@ class DatastoreTableEntity(AggregateRoot):
         if any(c.name == column.name for c in self.columns):
             raise DatastoreConflictError(f"Column '{column.name}' already exists")
 
+        numbering.check_numbered_scopes([*self.columns, column])
         self.columns = [*self.columns, column]
         self.mark_column_added(column.name, actor_id)
 
@@ -455,7 +448,10 @@ class DatastoreTableEntity(AggregateRoot):
                 f"Column '{column_name}' not found in table metadata"
             )
 
-        self.columns = [c for c in self.columns if c.name != column_name]
+        numbering.check_scope_removal(self.columns, column_name)
+        remaining = [c for c in self.columns if c.name != column_name]
+        numbering.check_numbered_scopes(remaining)
+        self.columns = remaining
         self.mark_column_removed(column_name, actor_id)
 
     def update_column(self, column: ColumnSchema, *, actor_id: UUID) -> None:

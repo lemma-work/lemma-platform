@@ -245,3 +245,43 @@ class BundleGrantsRefusedError(PodBundleDomainError):
             status_code=403,
             details={"refused": refused},
         )
+
+
+class BundleInstallNotFoundError(PodBundleDomainError):
+    """No bundle of this key is recorded as installed in the pod."""
+
+    def __init__(self, bundle_key: str):
+        super().__init__(
+            f"No bundle '{bundle_key}' is installed in this pod.",
+            code="BUNDLE_INSTALL_NOT_FOUND",
+            status_code=404,
+        )
+
+
+class BundleInstallPartUnknownError(PodBundleDomainError):
+    """Parts named for recording that the pod does not have."""
+
+    def __init__(self, missing: list[str]):
+        super().__init__(
+            "This pod has no "
+            + ", ".join(missing)
+            + "; only parts the pod holds can be recorded.",
+            code="BUNDLE_INSTALL_PART_UNKNOWN",
+            status_code=400,
+            details={"missing": missing},
+        )
+
+
+class BundleGrantTargetsMissingError(PodBundleDomainError):
+    """Grants on resources neither the bundle nor the pod provides."""
+
+    def __init__(self, missing: list[str]):
+        super().__init__(
+            "This bundle grants access to resources that are neither in the "
+            "bundle nor in this pod: "
+            + "; ".join(missing)
+            + ". Install what provides them first, or remove those grants.",
+            code="POD_BUNDLE_GRANT_TARGET_MISSING",
+            status_code=422,
+            details={"missing": missing},
+        )

@@ -9,6 +9,7 @@ from uuid import UUID
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.work import WorkWriter
 from app.core.origin import Origin, OriginKind
+from app.modules.function.contracts.failure_types import CAPACITY_FAILURE
 from app.modules.schedule.config import schedule_settings
 from app.modules.schedule.domain.events.schedule import ScheduleRunCompleted
 from app.modules.schedule.domain.schedule import (
@@ -125,6 +126,13 @@ class ScheduleRunOutcomeService:
                 (finished - started_at).total_seconds(),
             )
         await self._apply_breaker(schedule)
+        if status is ScheduleRunStatus.TARGET_FAILED and error_type == CAPACITY_FAILURE:
+            from app.modules.schedule.services.capacity_retry import (
+                after_capacity_failure,
+            )
+
+            # The breaker passed over it; a retry later is what replaces it.
+            await after_capacity_failure(self.uow, self.work, schedule, schedule_run)
         return True
 
     async def record_filtered(

@@ -2,8 +2,8 @@
 
 The sandbox runtime knows what is running and nothing else: not the command a
 person typed, not which agent run started it, not that it is a service meant to
-outlive that run. Those are kept here, in Redis, one hash per machine keyed by
-process id, and joined with what the runtime reports. A process the runtime no
+outlive that run. Those are kept in Redis, one hash per machine keyed by
+process id (`machine_process_registry`), and joined with what the runtime reports. A process the runtime no
 longer lists is gone and its entry is dropped on the next read. A service's
 definition -- what it takes to start it again -- is durable, in Postgres
 (`machine_services`); Redis only says which process is running it now, and
@@ -17,12 +17,15 @@ Three kinds of process, by what ends them:
 - a **service** is exempt from both: not killed at run end, restarted when
   its machine resumes (``restart: on-resume``) with a freshly minted token,
   and kept to its own idle ceiling rather than the process lifetime cap.
+
+Any may carry a GitHub credential, gone when it ends (``machine_credential_placement``):
+by its own trap, or -- killed past it -- when this lists the machine and finds
+it stopped, or when the machine starts again (``sweep_credentials``).
 """
 
 from __future__ import annotations
 
-import json
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable
 from uuid import UUID, uuid4
@@ -30,15 +33,28 @@ from uuid import UUID, uuid4
 from redis.exceptions import RedisError
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.core.config import settings
-from app.core.infrastructure.redis.client import get_redis
 from app.core.log.log import get_logger
+from app.modules.connectors.contracts.git_credentials import GitCredential
 from app.modules.workspace.config import workspace_settings
 from app.modules.workspace.domain.machine_errors import (
     MachineAccessDenied,
     MachineConflict,
 )
 from app.modules.workspace.process_output import has_stopped
+from app.modules.workspace.services.machine_process_registry import (
+    MachineProcessRegistry,
+    ProcessRecord,
+    ProcessView,
+)
+from app.modules.workspace.services.machine_credential_placement import (
+    CredentialFiles,
+    place_git_credential,
+    remove_credentials,
+    sweep_credentials,
+)
+from app.modules.workspace.services.machine_git_credentials import (
+    restart_git_credential,
+)
 from app.modules.workspace.providers.runtime_client import WorkspaceRuntimeError
 from app.modules.workspace.services.machine_services import (
     MAX_SERVICES,
@@ -56,18 +72,6 @@ from sandbox_runtime.protocol import (
 )
 
 logger = get_logger(__name__)
-
-_KEY = "machine:processes:v1:{machine_id}"
-#: Held while one start of a named service checks that none is running and
-#: records itself: without it two concurrent starts both found none and both
-#: ran. Expires on its own, so a start that died holding it blocks the name
-#: for no longer than this.
-_START_CLAIM_KEY = "machine:service-start:v1:{machine_id}:{name}"
-_START_CLAIM_SECONDS = 120
-_RELEASE_IF_OURS = (
-    "if redis.call('get', KEYS[1]) == ARGV[1] then "
-    "return redis.call('del', KEYS[1]) else return 0 end"
-)
 
 #: What one service's restart can fail with without stopping the rest: the
 #: machine or its runtime refusing, a mint or a decision that could not be
@@ -89,83 +93,6 @@ _RESTART_FAILURES: tuple[type[BaseException], ...] = (
 #: idle ceiling (`MACHINE_SERVICE_IDLE_SECONDS`): past it, it no longer keeps
 #: its machine busy, the machine is released and the service comes back with it.
 SERVICE_LIFETIME = timedelta(days=30)
-#: Entries outlive their process by this much, so a finished process's exit
-#: code can still be read by whoever was watching it.
-_ENTRY_TTL_SECONDS = 7 * 24 * 3600
-
-
-@dataclass(frozen=True, slots=True)
-class ProcessRecord:
-    process_id: str
-    command: str
-    cwd: str
-    started_at: str
-    started_by: str | None = None
-    tty: bool = False
-    run_id: str | None = None
-    service: str | None = None
-    restart_on_resume: bool = False
-
-
-_RECORD_FIELDS = frozenset(f.name for f in fields(ProcessRecord))
-
-
-@dataclass(frozen=True, slots=True)
-class ProcessView:
-    record: ProcessRecord
-    state: ProcessState
-    exit_code: int | None
-
-
-def _encoded(record: ProcessRecord) -> str:
-    """One process's record, a few hundred bytes; `_record` reads it back."""
-    return json.dumps(asdict(record))
-
-
-class MachineProcessRegistry:
-    def __init__(self, *, redis_url: str | None = None) -> None:
-        self._redis = get_redis(url=redis_url or settings.redis_url)
-
-    def _key(self, machine_id: UUID) -> str:
-        return _KEY.format(machine_id=machine_id)
-
-    async def put(self, machine_id: UUID, record: ProcessRecord) -> None:
-        key = self._key(machine_id)
-        await self._redis.hset(key, record.process_id, _encoded(record))
-        await self._redis.expire(key, _ENTRY_TTL_SECONDS)
-
-    async def get(self, machine_id: UUID, process_id: str) -> ProcessRecord | None:
-        raw = await self._redis.hget(self._key(machine_id), process_id)
-        return _record(raw) if raw else None
-
-    async def all(self, machine_id: UUID) -> list[ProcessRecord]:
-        raw = await self._redis.hgetall(self._key(machine_id))
-        records = [_record(value) for value in (raw or {}).values()]
-        return [record for record in records if record is not None]
-
-    async def drop(self, machine_id: UUID, process_ids: list[str]) -> None:
-        if process_ids:
-            await self._redis.hdel(self._key(machine_id), *process_ids)
-
-    async def claim_start(self, machine_id: UUID, name: str, token: str) -> bool:
-        """Whether this start of service ``name`` holds the name now; False
-        while another start of it is in flight."""
-        key = _START_CLAIM_KEY.format(machine_id=machine_id, name=name)
-        return bool(await self._redis.set(key, token, nx=True, ex=_START_CLAIM_SECONDS))
-
-    async def release_start(self, machine_id: UUID, name: str, token: str) -> None:
-        key = _START_CLAIM_KEY.format(machine_id=machine_id, name=name)
-        await self._redis.eval(_RELEASE_IF_OURS, 1, key, token)
-
-
-def _record(raw: object) -> ProcessRecord | None:
-    try:
-        data = json.loads(raw if isinstance(raw, str) else bytes(raw).decode())  # type: ignore[arg-type]
-        # Only the known fields: an entry written before `env` left the
-        # registry still names it, and must still read.
-        return ProcessRecord(**{k: v for k, v in data.items() if k in _RECORD_FIELDS})
-    except TypeError, ValueError:
-        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +109,8 @@ class StartProcess:
     #: What the process's token was minted for. Kept with a service, so a
     #: restart mints the same reach afresh.
     claims: TokenClaims | None = None
+    #: Written into a directory of the process's own; never kept.
+    git_credential: GitCredential | None = field(default=None, repr=False)
 
 
 class MachineProcesses:
@@ -249,20 +178,33 @@ class MachineProcesses:
                 )
             )
         )
+        client = self._client()
+        # A GitHub credential's variables after the caller's: they asked for it.
+        shell_command, git_env = await place_git_credential(
+            client, machine_id, str(operation_id), request
+        )
         environment = tuple(
             EnvironmentVariable(name=name, value=value)
-            for name, value in {**base_env, **request.env}.items()
+            for name, value in {**base_env, **request.env, **git_env}.items()
         )
-        await self._client().start_process(
-            WorkloadKind.WORKSPACE,
-            machine_id,
-            operation_id=operation_id,
-            deadline_at=now + lifetime,
-            cwd=request.cwd,
-            shell_command=request.command,
-            environment=environment,
-            tty=request.tty,
-        )
+        started = False
+        try:
+            await client.start_process(
+                WorkloadKind.WORKSPACE,
+                machine_id,
+                operation_id=operation_id,
+                deadline_at=now + lifetime,
+                cwd=request.cwd,
+                shell_command=shell_command,
+                environment=environment,
+                tty=request.tty,
+            )
+            started = True
+        finally:
+            # Nothing started, so no trap will remove what was delivered; the
+            # failure itself propagates.
+            if git_env and not started:
+                await remove_credentials(client, machine_id, str(operation_id))
         record = ProcessRecord(
             process_id=str(operation_id),
             command=request.command,
@@ -273,6 +215,7 @@ class MachineProcesses:
             run_id=request.run_id,
             service=request.service,
             restart_on_resume=request.restart_on_resume,
+            git_credentials=bool(git_env),
         )
         await self._registry.put(machine_id, record)
         if request.service:
@@ -338,19 +281,23 @@ class MachineProcesses:
 
         A process the registry knows and the runtime no longer lists finished
         while nobody looked; it is shown once as finished and then dropped.
+        One that had a GitHub credential and has stopped, or gone, has its
+        directory removed here (``_reap``): a ``SIGKILL`` or a pause ended it
+        past its own trap.
         """
         from sandbox_runtime.protocol import WorkloadKind
 
+        client = self._client()
         running = {
             str(ref.operation_id): ref
-            for ref in await self._client().list_processes(
-                WorkloadKind.WORKSPACE, machine_id
-            )
+            for ref in await client.list_processes(WorkloadKind.WORKSPACE, machine_id)
         }
         views: list[ProcessView] = []
         gone: list[str] = []
         for record in await self._registry.all(machine_id):
             ref = running.pop(record.process_id, None)
+            if record.git_credentials and (ref is None or has_stopped(ref)):
+                record = await self._reap(client, machine_id, record)
             if ref is None:
                 if record.service and record.restart_on_resume:
                     # Kept: the machine paused under it, and resuming it is
@@ -379,6 +326,25 @@ class MachineProcesses:
             )
         await self._registry.drop(machine_id, gone)
         return views
+
+    async def _reap(
+        self, client: CredentialFiles, machine_id: UUID, record: ProcessRecord
+    ) -> ProcessRecord:
+        """A stopped process's credential directory removed, and its record
+        no longer saying it has one -- so the next listing does not ask again.
+        Left saying so when the removal failed: the next listing tries again."""
+        if not await remove_credentials(client, machine_id, record.process_id):
+            return record
+        reaped = replace(record, git_credentials=False)
+        await self._registry.put(machine_id, reaped)
+        return reaped
+
+    async def sweep_credentials(self, machine_id: UUID) -> int:
+        """Every credential directory whose process is not running removed:
+        for a machine that just started or resumed, where the pause ended
+        processes without their traps (``machine_housekeeping``)."""
+        running, _ = await self._alive(machine_id)
+        return await sweep_credentials(self._client(), machine_id, running=running)
 
     async def output(
         self,
@@ -515,10 +481,14 @@ class MachineProcesses:
         *,
         may_restart: Callable[[ServiceDefinition], Awaitable[bool]],
         mint: Callable[[TokenClaims], Awaitable[dict[str, str]]] = mint_env,
+        git: Callable[
+            [UUID, ServiceDefinition], Awaitable[GitCredential | None]
+        ] = restart_git_credential,
     ) -> list[ProcessRecord]:
         """Start again every service the last pause ended, under its own name,
         with a token minted afresh for the claims the first start used. A
-        service whose claims were never recorded starts with none.
+        service whose claims were never recorded starts with none. A GitHub
+        credential it asked for is decided and minted afresh too (``git``).
 
         ``may_restart`` decides again whether its starter may use the machine
         (``machine_service_starter``): a fresh token is a fresh grant. One
@@ -532,7 +502,7 @@ class MachineProcesses:
                 continue
             try:
                 record = await self._restart_one(
-                    machine_id, definition, may_restart, mint
+                    machine_id, definition, may_restart, mint, git
                 )
             except _RESTART_FAILURES as exc:
                 logger.warning(
@@ -553,6 +523,7 @@ class MachineProcesses:
         definition: ServiceDefinition,
         may_restart: Callable[[ServiceDefinition], Awaitable[bool]],
         mint: Callable[[TokenClaims], Awaitable[dict[str, str]]],
+        git: Callable[[UUID, ServiceDefinition], Awaitable[GitCredential | None]],
     ) -> ProcessRecord | None:
         if definition.process_id:
             await self._registry.drop(machine_id, [definition.process_id])
@@ -575,6 +546,7 @@ class MachineProcesses:
                 restart_on_resume=True,
                 started_by=definition.started_by,
                 claims=definition.claims,
+                git_credential=await git(machine_id, definition),
             ),
             base_env=base_env,
         )

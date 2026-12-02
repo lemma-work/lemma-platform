@@ -64,6 +64,7 @@ jobs:
           # resolved and downloaded from scratch -- including the two gate jobs
           # that run on every pull request.
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: |
             tests/scenarios/uv.lock
             lemma-backend/uv.lock
@@ -145,6 +146,7 @@ jobs:
           # resolved and downloaded from scratch -- including the two gate jobs
           # that run on every pull request.
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: |
             tests/scenarios/uv.lock
             lemma-backend/uv.lock
@@ -220,6 +222,7 @@ jobs:
           # resolved and downloaded from scratch -- including the two gate jobs
           # that run on every pull request.
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: |
             tests/scenarios/uv.lock
             lemma-backend/uv.lock
@@ -242,8 +245,14 @@ jobs:
         uses: ./.github/actions/pull-images
         with:
           images: ${{ steps.images.outputs.list }}
+      # From the layers the e2e sandbox build caches in GHCR on main, instead
+      # of building both images cold on every run. The pull step above has
+      # already logged in to GHCR.
+      - uses: docker/setup-buildx-action@v4
       - name: Build the sandbox images
         run: make scenarios-images
+        env:
+          SCENARIOS_CACHE_REPO: ghcr.io/lemma-work/ci-cache/sandbox
       - name: Run the sandbox lane
         working-directory: tests/scenarios
         run: uv run pytest -m sandbox -q --junitxml=sandbox-results.xml
@@ -306,6 +315,7 @@ jobs:
           # resolved and downloaded from scratch -- including the two gate jobs
           # that run on every pull request.
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: |
             tests/scenarios/uv.lock
             lemma-backend/uv.lock
@@ -480,9 +490,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: |
+            lemma-typescript/package-lock.json
+            lemma-frontend/package-lock.json
       - uses: astral-sh/setup-uv@v7
         with:
           enable-cache: true
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
           cache-dependency-glob: tests/scenarios/uv.lock
       - run: npm ci
         working-directory: lemma-typescript

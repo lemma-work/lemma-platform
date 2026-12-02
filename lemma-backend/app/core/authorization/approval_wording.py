@@ -46,7 +46,9 @@ _SCOPE: dict[str, str] = {
     Permissions.SCHEDULE_UPDATE: "change any schedule",
     Permissions.SCHEDULE_DELETE: "delete any schedule",
     Permissions.CONNECTOR_USE: "use any of this Lemma's connectors",
+    Permissions.CONNECTOR_READ: "read through any of this Lemma's connectors",
     Permissions.CONNECTOR_ACCOUNT_USE: "use any account shared with this Lemma",
+    Permissions.CHANNEL_POST: "post in any group channel",
     Permissions.POD_DELETE: "delete this Lemma",
 }
 

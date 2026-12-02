@@ -6673,6 +6673,11 @@
             "output_path": {
               "type": "string",
               "description": "Optional datastore path (e.g. /me/out.tar.gz) to write the downloaded file to. If omitted, the content is returned base64-encoded."
+            },
+            "follow_redirects": {
+              "type": "boolean",
+              "default": false,
+              "description": "Follow redirects (each hop is checked, and credentials are dropped when a hop leaves the API's origin). Off, a redirect is returned as {status, location, headers}."
             }
           },
           "required": [
@@ -10508,6 +10513,11 @@
             "output_path": {
               "type": "string",
               "description": "Optional datastore path (e.g. /me/out.tar.gz) to write the downloaded file to. If omitted, the content is returned base64-encoded."
+            },
+            "follow_redirects": {
+              "type": "boolean",
+              "default": false,
+              "description": "Follow redirects (each hop is checked, and credentials are dropped when a hop leaves the API's origin). Off, a redirect is returned as {status, location, headers}."
             }
           },
           "required": [
@@ -37120,6 +37130,11 @@
             "output_path": {
               "type": "string",
               "description": "Optional datastore path (e.g. /me/out.tar.gz) to write the downloaded file to. If omitted, the content is returned base64-encoded."
+            },
+            "follow_redirects": {
+              "type": "boolean",
+              "default": false,
+              "description": "Follow redirects (each hop is checked, and credentials are dropped when a hop leaves the API's origin). Off, a redirect is returned as {status, location, headers}."
             }
           },
           "required": [

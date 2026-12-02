@@ -1,0 +1,60 @@
+"""The production plan: :class:`PlanBuilder` wired to the pod as the importer.
+
+Every port the plan asks -- the pod's resources, connectors, grants, accounts,
+outcome, installs -- built on one short unit of work and the importer's
+context, so the plan job only opens the scope and calls this.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from app.core.authorization.context import Context
+from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.modules.pod_bundle.domain.state import ImportPlan, ImportState
+from app.modules.pod_bundle.infrastructure import bundle_outcome
+from app.modules.pod_bundle.infrastructure.account_checks import (
+    ServiceAccountUsability,
+)
+from app.modules.pod_bundle.infrastructure.connector_grants import (
+    ServiceConnectorDirectory,
+)
+from app.modules.pod_bundle.infrastructure.connector_planning import (
+    ServiceConnectorLookup,
+)
+from app.modules.pod_bundle.infrastructure.grant_planning import (
+    ServiceGrantConferral,
+    ServiceHeldGrants,
+)
+from app.modules.pod_bundle.infrastructure.grant_targets import ServiceGrantTargets
+from app.modules.pod_bundle.infrastructure.install_planning import (
+    ServiceInstallLookup,
+)
+from app.modules.pod_bundle.infrastructure.plan_builder import (
+    PlanBuilder,
+    ServiceExistingResources,
+)
+
+
+async def build_service_plan(
+    uow: SqlAlchemyUnitOfWork, ctx: Context, state: ImportState, bundle_root: Path
+) -> ImportPlan:
+    """Plan ``state``'s staged bundle against its pod, as its importer."""
+    scope = {"uow": uow, "ctx": ctx, "pod_id": state.pod_id}
+    return await PlanBuilder(
+        ServiceExistingResources(**scope, user_id=state.user_id),
+        ServiceConnectorDirectory(
+            uow=uow, pod_id=state.pod_id, organization_id=ctx.organization_id
+        ),
+        connectors=ServiceConnectorLookup(**scope, user_id=state.user_id),
+        grants=ServiceGrantConferral(**scope),
+        held=ServiceHeldGrants(**scope),
+        accounts=ServiceAccountUsability(**scope),
+        outcome=bundle_outcome.owned_for_plan(state, uow.session),
+        created=state.created,  # a replan's: what it made, it finishes
+        installs=ServiceInstallLookup(**scope, user_id=state.user_id),
+        targets=ServiceGrantTargets(session=uow.session, pod_id=state.pod_id),
+    ).build_plan(bundle_root=bundle_root)
+
+
+__all__ = ["build_service_plan"]

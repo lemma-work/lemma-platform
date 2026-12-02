@@ -9,6 +9,10 @@ module creates only (``create_function_for_import``), deciding in the unit of
 work that resolves the create, and one found there is the import's own or kept.
 A function is written in the saga's last unit of work, so one that exists is
 whole.
+
+An upgrade's UPDATE step is the exception: planned only for a function the
+install made and nobody has changed since (``install_planning``), it rewrites
+the function from the new bundle, code included, through the same saga.
 """
 
 from __future__ import annotations
@@ -19,10 +23,22 @@ from uuid import UUID
 
 from lemma_pod_bundle import load_resource_payload
 
-from app.modules.function.contracts import FunctionEntity, FunctionType
-from app.modules.pod_bundle.domain.state import StepKind
+from app.modules.function.contracts import (
+    FunctionEntity,
+    FunctionType,
+    FunctionUpdateEntity,
+)
+from app.modules.pod_bundle.domain.state import StepAction, StepKind
 from app.modules.pod_bundle.infrastructure.applier import _substitute
 from app.modules.pod_bundle.infrastructure.kept_parts import CreatedParts
+
+
+def function_use_cases(uow_factory: Any) -> Any:
+    """The function module's sagas: the one way into them from this module,
+    for the step runner and for an upgrade's or uninstall's removals."""
+    from app.modules.function.api.dependencies import build_function_use_cases
+
+    return build_function_use_cases(uow_factory)
 
 
 class FunctionStepRunner:
@@ -30,13 +46,7 @@ class FunctionStepRunner:
 
     def __init__(self, *, uow_factory: Any, use_cases: Any | None = None) -> None:
         self._uow_factory = uow_factory
-        if use_cases is None:
-            from app.modules.function.api.dependencies import (
-                build_function_use_cases,
-            )
-
-            use_cases = build_function_use_cases(uow_factory)
-        self._use_cases = use_cases
+        self._use_cases = use_cases or function_use_cases(uow_factory)
 
     async def run(
         self,
@@ -76,6 +86,24 @@ class FunctionStepRunner:
             visibility=payload.get("visibility") or "POD",
             assistant_invoke=assistant_invoke is not False,
         )
+        if step.action is StepAction.UPDATE:
+            await self._use_cases.upsert_function_for_import(
+                entity=entity,
+                update_entity=FunctionUpdateEntity(
+                    description=entity.description,
+                    icon_url=entity.icon_url,
+                    code=code,
+                    config=entity.config,
+                    type=entity.type,
+                    visibility=entity.visibility,
+                    assistant_invoke=entity.assistant_invoke,
+                ),
+                code=code,
+                user_id=user_id,
+            )
+            # The install's own: its deferred grants step rewrites its access.
+            created.add(StepKind.FUNCTION, step.name)
+            return
         made = await self._use_cases.create_function_for_import(
             entity=entity, code=code, user_id=user_id
         )

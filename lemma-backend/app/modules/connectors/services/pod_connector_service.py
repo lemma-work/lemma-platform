@@ -74,6 +74,12 @@ from app.modules.connectors.infrastructure.repositories.pod_resource_grants impo
 from app.modules.connectors.services.pod_connector_notices import (
     tell_editors_connectors_lost_their_account,
 )
+from app.modules.connectors.services.connector_access import held_access
+from app.modules.connectors.services.pod_connector_reading import (
+    readable_connector,
+    readable_connectors,
+)
+from app.modules.connectors.services.pod_connector_repoint import repointed
 from app.modules.connectors.services.pod_connector_resolution import acting_person
 from app.modules.connectors.services.pod_connector_presenting import (
     present_connector,
@@ -121,28 +127,32 @@ class PodConnectorService:
     async def list_connectors(
         self, ctx: Context, pod_id: UUID
     ) -> list[PodConnectorResponse]:
-        await ctx.require(Permissions.POD_READ, ResourceRef.pod(pod_id))
+        """Every connector for a member; for a workload, the ones it holds a
+        grant on (``pod_connector_reading``)."""
         connectors = await self.pod_connectors.list_by_pod(pod_id)
-        return [await self._present_connector(c, ctx) for c in connectors]
+        return await readable_connectors(
+            ctx, pod_id, connectors, lambda c: self._present_connector(c, ctx)
+        )
 
     async def usable_connectors(
         self, ctx: Context, pod_id: UUID
     ) -> list[PodConnectorResponse]:
-        """The pod's connectors this actor may run operations through."""
+        """The pod's connectors this actor may run operations through: all of
+        them, or (``connector.read``) the read-only ones."""
         usable = [
             connector
             for connector in await self.pod_connectors.list_by_pod(pod_id)
-            if await ctx.can(
-                Permissions.CONNECTOR_USE, ResourceRef.connector(pod_id, connector.id)
-            )
+            if await held_access(ctx, connector) is not None
         ]
         return [await self._present_connector(c, ctx) for c in usable]
 
     async def get_connector(
         self, ctx: Context, pod_id: UUID, slug: str
     ) -> PodConnectorResponse:
-        await ctx.require(Permissions.POD_READ, ResourceRef.pod(pod_id))
-        return await self._present_connector(await self._connector(pod_id, slug), ctx)
+        connector = await self.pod_connectors.get_by_slug(pod_id, slug)
+        return await readable_connector(
+            ctx, pod_id, slug, connector, lambda c: self._present_connector(c, ctx)
+        )
 
     async def create_connector(
         self, ctx: Context, pod_id: UUID, data: PodConnectorCreateRequest
@@ -180,6 +190,14 @@ class PodConnectorService:
         await ctx.require(Permissions.POD_CONNECTOR_MANAGE, ResourceRef.pod(pod_id))
         connector = await self._connector(pod_id, slug)
         previous_account = connector.shared_pod_account_id
+        if data.auth_config_id is not None:
+            connector, _ = await repointed(
+                self._session,
+                auth_configs=self.auth_configs,
+                pod_accounts=self.pod_accounts,
+                connector=connector,
+                auth_config_id=data.auth_config_id,
+            )
         changes = {
             field: getattr(data, field)
             for field in ("mode", "required", "purpose", "visibility")

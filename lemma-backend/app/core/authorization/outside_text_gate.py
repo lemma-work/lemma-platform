@@ -31,6 +31,7 @@ from app.core.authorization.outside_text import (
     OUTSIDE_TEXT_REQUIRES_APPROVAL,
     has_read_outside_text,
 )
+from app.core.authorization.permission_implications import is_pure_read
 from app.core.authorization.permissions import Permissions
 
 #: What an agent may still do unasked while it reads lines from outside the pod.
@@ -52,7 +53,9 @@ async def outside_text_decision(
     delegation = ctx.delegation
     if (
         delegation is None
-        or permission_id.endswith(".read")
+        # Not `connector.read`: a read-labelled operation still runs on the
+        # pod's credentials upstream, which is what this gate holds.
+        or is_pure_read(permission_id)
         or permission_id in _UNGATED
         or (ctx.workload is not None and ctx.workload.kind is WorkloadKind.FUNCTION)
     ):

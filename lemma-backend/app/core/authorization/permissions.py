@@ -106,12 +106,21 @@ class Permissions:
     #: ``channel.write`` holds this through ``IMPLIED_PERMISSIONS``; holding
     #: this never satisfies ``channel.write``.
     CHANNEL_NOTIFY_SELF: ClassVar[str] = "channel.notify_self"
+    #: Post in one group channel, granted on that channel: how a named agent
+    #: or function writes where a team reads, without ``channel.write`` (every
+    #: member, every group). ``channel.write`` holds it through
+    #: ``IMPLIED_PERMISSIONS``; holding it never satisfies ``channel.write``.
+    CHANNEL_POST: ClassVar[str] = "channel.post"
 
     CONTACT_READ: ClassVar[str] = "contact.read"
     CONTACT_MESSAGE: ClassVar[str] = "contact.message"
 
     #: Run operations through a pod connector.
     CONNECTOR_USE: ClassVar[str] = "connector.use"
+    #: Run only the operations of a pod connector that change nothing upstream
+    #: (each operation's ``access`` label), and see the connector. Implied by
+    #: ``connector.use``; an operation with no label needs ``connector.use``.
+    CONNECTOR_READ: ClassVar[str] = "connector.read"
     #: Use a pod account: the account half of a SHARED connector's call.
     CONNECTOR_ACCOUNT_USE: ClassVar[str] = "connector_account.use"
     #: Change who a pod account serves -- its visibility and the grants on it.
@@ -368,6 +377,12 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
         "Tell the person it runs as something, in their own channel",
     ),
     PermissionDefinition(
+        Permissions.CHANNEL_POST,
+        PermissionScope.POD,
+        "channel",
+        "Post in this group channel",
+    ),
+    PermissionDefinition(
         Permissions.CONTACT_READ,
         PermissionScope.POD,
         "contact",
@@ -384,6 +399,12 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
         PermissionScope.POD,
         "connector",
         "Run operations through a pod connector",
+    ),
+    PermissionDefinition(
+        Permissions.CONNECTOR_READ,
+        PermissionScope.POD,
+        "connector",
+        "Run a pod connector's read-only operations",
     ),
     PermissionDefinition(
         Permissions.CONNECTOR_ACCOUNT_USE,

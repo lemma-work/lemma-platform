@@ -266,8 +266,6 @@ def test_entries_cover_whole_segments_only(path: str) -> None:
         ("/st", "self-authenticated"),
         ("/st/auth/signin", "self-authenticated"),
         ("/webhooks/github", "self-authenticated"),
-        ("/s/abc", "legacy alias"),
-        ("/s", "legacy alias"),
         ("/public/s/abc", "public"),
         ("/health/ready", "health and docs"),
     ],

@@ -42,6 +42,18 @@ _PK_AUTO_TYPES = {
 _SYSTEM_OVERRIDABLE_COLUMNS = {"created_at", "updated_at"}
 
 
+def sequence_backed(column: ColumnSchema) -> bool:
+    """Whether the column is a database sequence (``SERIAL``) underneath.
+
+    A SERIAL column, or an auto INTEGER, which the schema manager also creates
+    as SERIAL. A value written into one by hand is kept, and the sequence is
+    moved past it before the write (``record_sequences.advance_serials``).
+    """
+    return column.type == DatastoreDataType.SERIAL or (
+        column.type == DatastoreDataType.INTEGER and column.auto
+    )
+
+
 class RecordValidator:
     """Validates record payloads against a table's column schema."""
 
@@ -67,7 +79,37 @@ class RecordValidator:
     @staticmethod
     def _can_auto_generate_primary_key(pk_col: ColumnSchema) -> bool:
         return (
-            pk_col.auto or pk_col.default is not None or pk_col.type in _PK_AUTO_TYPES
+            pk_col.auto
+            or pk_col.default is not None
+            or pk_col.type in _PK_AUTO_TYPES
+            or pk_col.sequence is not None
+        )
+
+    def _refused_auto_value(self, col: ColumnSchema) -> str | None:
+        """Why a value given for ``col`` on create is refused.
+
+        ``""`` when it is allowed and the column's other checks still apply;
+        ``None`` when it is allowed and the column needs no further checks (an
+        override of a system column, or a hand-written number for a sequence,
+        which the write moves the sequence past); otherwise the column's kind.
+        """
+        if not col.auto or col.name == self.ctx.primary_key_column:
+            return ""
+        if self.allows_creation_override(col):
+            return None
+        if not col.system and sequence_backed(col):
+            return None
+        return "system-managed" if col.system else "auto-generated"
+
+    def _must_be_given(self, col: ColumnSchema) -> bool:
+        """Whether a create must carry a value for ``col``."""
+        return (
+            col.required
+            and col.name != self.ctx.primary_key_column
+            and not col.auto
+            and not col.computed
+            and col.default is None
+            and col.sequence is None
         )
 
     def validate_update(self, data: dict[str, Any]) -> None:
@@ -97,6 +139,11 @@ class RecordValidator:
             elif column.system and not self.allows_creation_override(column):
                 errors.append(f"Cannot provide value for system-managed column '{key}'")
                 error_details.append({"field": key, "reason": "system_managed"})
+            elif column.sequence is not None:
+                # Fixed when the row was made: a changed number is one the
+                # counter has no record of, and could hand out again.
+                errors.append(f"Cannot change numbered column '{key}'")
+                error_details.append({"field": key, "reason": "numbered"})
             else:
                 for message, detail in value_problems(key, column, value):
                     errors.append(message)
@@ -138,25 +185,16 @@ class RecordValidator:
             if col.computed and col.name in data:
                 errors.append(f"Cannot provide value for computed column '{col.name}'")
                 details.append({"field": col.name, "reason": "computed"})
-            if (
-                is_creation
-                and col.auto
-                and col.name in data
-                and col.name != ctx.primary_key_column
-            ):
-                if self.allows_creation_override(col):
+            if is_creation and col.name in data:
+                refused = self._refused_auto_value(col)
+                if refused is None:
                     continue
-                kind = "system-managed" if col.system else "auto-generated"
-                errors.append(f"Cannot provide value for {kind} column '{col.name}'")
-                details.append({"field": col.name, "reason": kind})
-            if (
-                col.required
-                and col.name not in data
-                and col.name != ctx.primary_key_column
-                and not col.auto
-                and not col.computed
-                and col.default is None
-            ):
+                if refused:
+                    errors.append(
+                        f"Cannot provide value for {refused} column '{col.name}'"
+                    )
+                    details.append({"field": col.name, "reason": refused})
+            if col.name not in data and self._must_be_given(col):
                 errors.append(f"Missing required column '{col.name}'")
                 details.append({"field": col.name, "reason": "required"})
 

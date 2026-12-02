@@ -17,6 +17,7 @@ from .errors import (
     api_error,
 )
 from .openapi_client import AuthenticatedClient
+from .openapi_client.types import Unset
 
 MISSING = object()
 
@@ -250,6 +251,7 @@ class LemmaTransport:
                 if body_model and isinstance(body, dict)
                 else body
             )
+        _settle_unset_body(endpoint, path_args, kwargs)
 
         attempt = 0
         refreshed = False
@@ -319,6 +321,8 @@ class LemmaTransport:
         download whose partial body the caller already holds.
         """
         request_kwargs = endpoint._get_kwargs(*path_args, **kwargs)
+        if isinstance(request_kwargs.get("json"), Unset):
+            request_kwargs.pop("json")
         client = self.generated.get_httpx_client()
         request = client.build_request(
             **request_kwargs, timeout=self._stream_timeout(read_timeout)
@@ -448,6 +452,36 @@ class LemmaTransport:
             if "application/json" in content_type:
                 return response.json()
             return response.text
+
+
+def _settle_unset_body(
+    endpoint: Any, path_args: tuple[Any, ...], kwargs: dict[str, Any]
+) -> None:
+    """Send no body, rather than ``UNSET``, when an optional body was left out.
+
+    The generator writes ``_kwargs["json"] = body`` for an optional *nullable*
+    body, so an omitted one reaches httpx as the ``UNSET`` sentinel and fails to
+    serialise before any request is made (``workflows.create_run`` without
+    ``about`` was the reported case). ``None`` is the value those endpoints
+    already accept for "no body": httpx sends nothing, and the server reads a
+    missing body. Asking ``_get_kwargs`` decides it from what the module would
+    actually send, so an endpoint whose generated code already skips an unset
+    body is left alone.
+    """
+    body = kwargs.get("body", MISSING)
+    if body is not MISSING and not isinstance(body, Unset):
+        return
+    build = getattr(endpoint, "_get_kwargs", None)
+    if build is None:
+        return
+    try:
+        built = build(*path_args, **kwargs)
+    except TypeError:
+        # Not this endpoint's signature (a test double, or an argument the
+        # real call will reject on its own); the call reports that, not us.
+        return
+    if isinstance(built, dict) and isinstance(built.get("json"), Unset):
+        kwargs["body"] = None
 
 
 def _endpoint_method(endpoint: Any, *path_args: Any, **kwargs: Any) -> str | None:

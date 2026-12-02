@@ -359,8 +359,14 @@ def import_records(
     rows = read_record_rows(file, fmt)
     if limit:
         rows = rows[:limit]
+    # The sentence is for a person; --output json gets the same answer as a
+    # document, since a prose line on stdout is what `| jq` chokes on.
+    as_json = state_from_ctx(ctx).output == "json"
     if not rows:
-        typer.echo("No rows to import.")
+        if as_json:
+            emit(state_from_ctx(ctx), {"table": table, "imported": 0})
+        else:
+            typer.echo("No rows to import.")
         return
 
     count = run_with_client(
@@ -369,7 +375,11 @@ def import_records(
             table, rows, intent=intent
         ),
     )
-    if count is not None:
+    if count is None:
+        return
+    if as_json:
+        emit(state_from_ctx(ctx), {"table": table, "imported": count})
+    else:
         typer.echo(f"Imported {count} record(s) into {table}.")
 
 
@@ -404,7 +414,11 @@ def export_records(
     if rows is None:
         return
     write_export_rows(output, rows, fmt)
-    typer.echo(f"Exported {len(rows)} record(s) from {table} to {output}.")
+    state = state_from_ctx(ctx)
+    if state.output == "json":
+        emit(state, {"table": table, "exported": len(rows), "path": str(output)})
+    else:
+        typer.echo(f"Exported {len(rows)} record(s) from {table} to {output}.")
 
 
 @records_app.command("get")
