@@ -10,6 +10,10 @@ from app.modules.connectors.domain.errors import (
     ConnectorConflictError,
     ConnectorDomainError,
 )
+from app.modules.connectors.domain.github_administration import (
+    Administration,
+    AdministrationCheck,
+)
 
 
 class GithubInstallationBoundElsewhereError(ConnectorConflictError):
@@ -39,17 +43,68 @@ class GithubInstallationNotAdministeredError(ConnectorDomainError):
     not enough.
     """
 
-    def __init__(self) -> None:
-        super().__init__(
-            message=(
+    def __init__(self, check: AdministrationCheck | None = None) -> None:
+        reason = check.reason if check else None
+        owner = check.owner if check else None
+        if reason is Administration.NOT_ADMIN and owner:
+            message = (
+                f"GitHub says you are not an admin of '{owner}', where this app "
+                "is installed, so you cannot connect this installation to "
+                f"Lemma. Ask an admin of '{owner}' on GitHub to connect it "
+                "first; after that, anyone in this organization can use it."
+            )
+        else:
+            message = (
                 "Only the GitHub account this app is installed on, or an admin "
                 "of that GitHub organization, can connect this installation to "
                 "Lemma. Ask them to connect it first; after that, anyone in "
                 "this organization can use it."
-            ),
+            )
+        details = {"reason": reason.value} if reason else None
+        if details is not None and owner:
+            details["owner"] = owner
+        super().__init__(
+            message=message,
             code="GITHUB_INSTALLATION_NOT_ADMINISTERED",
             status_code=403,
+            details=details,
         )
+
+
+class GithubInstallationMissingPermissionError(GithubInstallationNotAdministeredError):
+    """The installation has not accepted ``members: read``, so nothing proves it.
+
+    The claimant may well be an admin: GitHub answers the membership check
+    with 403 "Resource not accessible by integration" until an owner of the
+    GitHub organization accepts the App's updated permissions, and the
+    refusal says that rather than "you are not an admin". A subclass, so every
+    caller that leaves an unproven installation alone does the same here.
+    """
+
+    def __init__(self, owner: str | None) -> None:
+        where = f"'{owner}'" if owner else "the GitHub organization"
+        ConnectorDomainError.__init__(
+            self,
+            message=(
+                f"The Lemma app on {where} has not been granted the "
+                "'members: read' permission, so GitHub will not say who is an "
+                f"admin there. An owner of {where} has to accept the app's new "
+                "permissions on GitHub (Settings -> GitHub Apps -> Lemma -> "
+                "Review request), then bind the installation again."
+            ),
+            code="GITHUB_INSTALLATION_MISSING_PERMISSION",
+            status_code=409,
+            details={"permission": "members", "level": "read", "owner": owner},
+        )
+
+
+def not_administered_error(
+    check: AdministrationCheck | None,
+) -> GithubInstallationNotAdministeredError:
+    """The refusal for a claim GitHub did not prove, naming its fix."""
+    if check is not None and check.reason is Administration.MISSING_MEMBERS_PERMISSION:
+        return GithubInstallationMissingPermissionError(check.owner)
+    return GithubInstallationNotAdministeredError(check)
 
 
 class InstallationClaimNotPermittedError(GithubInstallationNotAdministeredError):

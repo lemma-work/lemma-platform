@@ -50,9 +50,9 @@ the Lemma token beside it lives an hour too (``machine_process_credentials``).
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -61,6 +61,9 @@ from app.core.authorization.context import Context
 from app.core.authorization.current import reset_current_context, set_current_context
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.log.log import get_logger
+from app.modules.connectors.contracts.git_app_permissions import (
+    grantable_permissions,
+)
 from app.modules.connectors.contracts.git_credentials import (
     AppGitGrant,
     GitAccess,
@@ -144,6 +147,8 @@ class GitCredentialsSpec:
     #: Who it was decided as; None when that cannot be rebuilt, and then a
     #: restart gets no credential rather than somebody else's.
     principal: GitPrincipal | None = None
+    #: Further App token permissions asked for (``git_app_permissions``).
+    permissions: Mapping[str, str] = field(default_factory=dict)
 
     def to_json(self) -> dict[str, object]:
         return {
@@ -153,6 +158,7 @@ class GitCredentialsSpec:
             "repositories": list(self.repositories),
             "pod_machine": self.pod_machine,
             "principal": self.principal.to_json() if self.principal else None,
+            "permissions": dict(self.permissions),
         }
 
     @classmethod
@@ -160,11 +166,12 @@ class GitCredentialsSpec:
         if not isinstance(data, dict):
             return None
         repositories = data.get("repositories")
-        access = data.get("access")
+        access = "write" if data.get("access") == "write" else "read"
+        permissions = data.get("permissions")
         try:
             return cls(
                 connector=str(data["connector"]),
-                access="write" if access == "write" else "read",
+                access=access,
                 pod_id=UUID(str(data["pod_id"])),
                 repositories=tuple(str(r) for r in repositories)
                 if isinstance(repositories, list)
@@ -172,6 +179,12 @@ class GitCredentialsSpec:
                 # Unknown reads as the stricter answer.
                 pod_machine=data.get("pod_machine") is not False,
                 principal=GitPrincipal.from_json(data.get("principal")),
+                # Checked again on the way back in: nothing kept with a
+                # service can widen the token its restart is minted.
+                permissions=grantable_permissions(
+                    permissions if isinstance(permissions, dict) else None,
+                    access=access,
+                ),
             )
         except KeyError, ValueError:
             return None
@@ -223,6 +236,7 @@ async def resolve_git_credential(
                 slug=spec.connector,
                 access=spec.access,
                 repositories=spec.repositories,
+                permissions=spec.permissions,
             )
         finally:
             reset_current_context(token)

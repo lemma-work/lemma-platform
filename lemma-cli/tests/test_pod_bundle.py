@@ -692,13 +692,14 @@ def test_import_pod_bundle_accepts_resource_collection_dir(tmp_path: Path):
             "pod_123",
             "triage",
             {
+                "hold_missing_tables": True,
                 "grants": [
                     {
                         "resource_type": "connector",
                         "resource_name": "slack",
                         "permission_ids": ["connector.use"],
                     }
-                ]
+                ],
             },
         )
     ]
@@ -789,13 +790,14 @@ def test_import_pod_bundle_agent_update_strips_name_and_clears_absent_schemas(
             "pod_123",
             "triage",
             {
+                "hold_missing_tables": True,
                 "grants": [
                     {
                         "resource_type": "datastore_table",
                         "resource_name": "customers_table",
                         "permission_ids": ["datastore.table.read"],
                     }
-                ]
+                ],
             },
         )
     ]
@@ -1557,6 +1559,7 @@ def test_import_pod_bundle_function_update_sends_config(tmp_path: Path):
             "pod_123",
             "sync_demo_products",
             {
+                "hold_missing_tables": True,
                 "grants": [
                     {
                         "resource_type": "datastore_table",
@@ -1566,7 +1569,7 @@ def test_import_pod_bundle_function_update_sends_config(tmp_path: Path):
                             "datastore.record.write",
                         ],
                     }
-                ]
+                ],
             },
         )
     ]

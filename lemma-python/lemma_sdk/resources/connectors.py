@@ -441,6 +441,10 @@ class BoundConnectors(BoundResource):
         A file argument takes a reference -- ``lemma_sdk.pod_file("/me/a.pdf")``
         -- which resolves in this pod.
 
+        To look before calling -- is it connected, may this run use it --
+        read the connector with :meth:`get` (``can_use``, ``can_read``,
+        ``status``); it needs only the connector's own grant, like this call.
+
         ``act_as="app"`` presents as the connector's app instead of the person
         the call runs for -- for GitHub, the Lemma App's bot, which is the only
         identity GitHub takes a check run from. Only a function run may ask
@@ -511,8 +515,26 @@ class BoundConnectors(BoundResource):
         return self._call(pod_connection_list, self._pod_uuid())
 
     def pod_connector(self, connector: str) -> PodConnectorResponse:
-        """One pod connector, by slug."""
+        """One pod connector, by slug. Same as :meth:`get`."""
         return self._call(pod_connector_get, self._pod_uuid(), connector)
+
+    def get(self, connector: str) -> PodConnectorResponse:
+        """One of the pod's connectors, by slug: what it connects to, its mode
+        and status, and what the caller may do with it.
+
+        ``can_use`` says whether :meth:`execute` may run every operation through
+        it, ``can_read`` whether at least its read-only ones. Answers a function
+        or agent run that was granted the connector (``connector.read`` or
+        ``connector.use``) without access to the rest of the pod, so a run can
+        look before it calls. A shared account's email and name are filled in
+        only for a caller who may see them.
+        """
+        return self.pod_connector(connector)
+
+    def list(self) -> PodConnectorListResponse:
+        """The connectors this pod declares, as the caller may see them. Same
+        as :meth:`pod_connectors`."""
+        return self.pod_connectors()
 
     def connector_coverage(self, connector: str) -> PodConnectorCoverage:
         """Who of the members allowed to use a required PER_MEMBER

@@ -25,7 +25,7 @@ class ColumnSchema:
     Attributes:
         name (str): Column name
         type_ (DatastoreDataType): Supported data types for datastore columns.
-        auto (bool | Unset): Whether the column is auto-generated Default: False.
+        auto (bool | Unset): Whether the column is auto-generated (SERIAL always is) Default: False.
         computed (bool | Unset): Whether this is a computed column Default: False.
         default (Any | None | Unset): Default value for the column
         description (None | str | Unset): Column description

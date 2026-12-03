@@ -21,6 +21,7 @@ The table below is generated from the committed OpenAPI specification by `script
 | `function.revision.list` | GET | `/pods/{pod_id}/functions/{function_name}/revisions` | List Function Revisions |
 | `function.revision.promote` | POST | `/pods/{pod_id}/functions/{function_name}/revisions/{revision_ref}/promote` | Promote Function Revision |
 | `function.run` | POST | `/pods/{pod_id}/functions/{function_name}/runs` | Execute Function |
+| `function.run.cancel` | POST | `/pods/{pod_id}/functions/{function_name}/runs/{run_id}/cancel` | Cancel Run |
 | `function.run.get` | GET | `/pods/{pod_id}/functions/{function_name}/runs/{run_id}` | Get Run |
 | `function.run.list` | GET | `/pods/{pod_id}/functions/{function_name}/runs` | List Runs |
 | `function.update` | PATCH | `/pods/{pod_id}/functions/{function_name}` | Update Function |

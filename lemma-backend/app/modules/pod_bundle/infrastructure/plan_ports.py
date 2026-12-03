@@ -30,18 +30,34 @@ from app.modules.pod_bundle.infrastructure.grant_targets import ServiceGrantTarg
 from app.modules.pod_bundle.infrastructure.install_planning import (
     ServiceInstallLookup,
 )
+from app.modules.pod_bundle.infrastructure.part_fingerprints import (
+    ServicePartFingerprints,
+)
 from app.modules.pod_bundle.infrastructure.plan_builder import (
     PlanBuilder,
     ServiceExistingResources,
+)
+from app.modules.pod_bundle.infrastructure.unfinished_imports import (
+    finish_unfinished_import,
+    finishing_note,
 )
 
 
 async def build_service_plan(
     uow: SqlAlchemyUnitOfWork, ctx: Context, state: ImportState, bundle_root: Path
 ) -> ImportPlan:
-    """Plan ``state``'s staged bundle against its pod, as its importer."""
+    """Plan ``state``'s staged bundle against its pod, as its importer.
+
+    The bundle's last import, when it stopped part-way, is finished by this
+    one (``unfinished_imports``): what it made joins ``state.created``."""
     scope = {"uow": uow, "ctx": ctx, "pod_id": state.pod_id}
-    return await PlanBuilder(
+    finishing = await finish_unfinished_import(
+        uow.session,
+        state,
+        bundle_root,
+        ServicePartFingerprints(**scope, user_id=state.user_id),
+    )
+    plan = await PlanBuilder(
         ServiceExistingResources(**scope, user_id=state.user_id),
         ServiceConnectorDirectory(
             uow=uow, pod_id=state.pod_id, organization_id=ctx.organization_id
@@ -55,6 +71,9 @@ async def build_service_plan(
         installs=ServiceInstallLookup(**scope, user_id=state.user_id),
         targets=ServiceGrantTargets(session=uow.session, pod_id=state.pod_id),
     ).build_plan(bundle_root=bundle_root)
+    if finishing is not None:
+        plan.warnings.append(finishing_note(finishing))
+    return plan
 
 
 __all__ = ["build_service_plan"]

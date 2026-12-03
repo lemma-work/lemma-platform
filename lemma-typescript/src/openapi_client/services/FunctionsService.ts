@@ -355,7 +355,7 @@ export class FunctionsService {
     }
     /**
      * Execute Function
-     * Execute a function. By default the call waits for the run to finish. With `wait: false` it answers 202 with the queued run at once; read it back with Get Function Run until its status is final.
+     * Execute a function. By default the call waits for the run to finish. With `wait: false` it answers 202 with the queued run at once; read it back with Get Function Run until its status is final. With `run_at` it answers 202 with a run that starts then.
      * @param podId
      * @param functionName
      * @param requestBody
@@ -398,6 +398,33 @@ export class FunctionsService {
         return __request(OpenAPI, {
             method: 'GET',
             url: '/pods/{pod_id}/functions/{function_name}/runs/{run_id}',
+            path: {
+                'pod_id': podId,
+                'function_name': functionName,
+                'run_id': runId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Cancel Run
+     * Cancel a run that has not finished. A delayed run cancelled before its `run_at` never starts. Your own run takes function.execute; anybody else's takes function.update. A finished run is a 409.
+     * @param podId
+     * @param functionName
+     * @param runId
+     * @returns FunctionRunResponse Successful Response
+     * @throws ApiError
+     */
+    public static functionRunCancel(
+        podId: string,
+        functionName: string,
+        runId: string,
+    ): CancelablePromise<FunctionRunResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/pods/{pod_id}/functions/{function_name}/runs/{run_id}/cancel',
             path: {
                 'pod_id': podId,
                 'function_name': functionName,

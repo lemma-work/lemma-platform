@@ -551,3 +551,52 @@ def test_declaring_a_connector_and_sharing_an_account_are_pod_requests() -> None
         "account_id": ACCOUNT_ID,
         "visibility": "POD",
     }
+
+
+def _pod_connector_body(slug: str, **extra: Any) -> dict[str, Any]:
+    return {
+        "auth_config_id": AUTH_CONFIG_ID,
+        "created_at": "2026-12-01T00:00:00Z",
+        "id": "00000000-0000-0000-0000-000000000009",
+        "mode": "SHARED",
+        "pod_id": POD_ID,
+        "required": False,
+        "slug": slug,
+        "status": "READY",
+        "updated_at": "2026-12-01T00:00:00Z",
+        "visibility": "POD",
+        **extra,
+    }
+
+
+def test_get_and_list_read_the_pods_connectors_by_slug() -> None:
+    """A function looks before it calls: ``get(slug)`` and ``list()`` are the
+    documented names, and hit the same pod routes as the older ones."""
+    seen: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path.endswith("/connectors"):
+            return httpx.Response(200, json={"items": [_pod_connector_body("gmail")]})
+        return httpx.Response(
+            200,
+            json=_pod_connector_body("gmail", can_read=True, can_use=False),
+        )
+
+    connectors = _pod_connectors_over(handler)
+
+    one = connectors.get("gmail")
+    listed = connectors.list()
+    assert connectors.pod_connector("gmail").slug == "gmail"
+    assert [item.slug for item in connectors.pod_connectors().items] == ["gmail"]
+
+    assert one.slug == "gmail"
+    assert one.can_read is True
+    assert one.can_use is False
+    assert [item.slug for item in listed.items] == ["gmail"]
+    assert [(r.method, r.url.path) for r in seen] == [
+        ("GET", f"/pods/{POD_ID}/connectors/gmail"),
+        ("GET", f"/pods/{POD_ID}/connectors"),
+        ("GET", f"/pods/{POD_ID}/connectors/gmail"),
+        ("GET", f"/pods/{POD_ID}/connectors"),
+    ]

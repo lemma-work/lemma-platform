@@ -35,6 +35,10 @@ import httpx
 
 from app.core.log.log import get_logger
 from app.modules.connectors.config import connector_settings
+from app.modules.connectors.domain.github_administration import (
+    Administration,
+    AdministrationCheck,
+)
 from app.modules.connectors.domain.install_binding import (
     CredentialBlob,
     bind_external_ref,
@@ -282,37 +286,98 @@ async def _listed(
 
 async def _is_the_user(
     client: httpx.AsyncClient, access_token: str, account: Installation
-) -> bool:
+) -> Administration:
     response = await client.get(f"{_API_ROOT}/user", headers=_headers(access_token))
     if response.status_code != 200:
-        return False
+        return Administration.UNVERIFIABLE
     me = response.json()
-    return (
-        isinstance(me, dict)
-        and me.get("id") is not None
-        and str(me.get("id")) == str(account.get("id"))
-    )
+    if not isinstance(me, dict) or me.get("id") is None:
+        return Administration.UNVERIFIABLE
+    if str(me.get("id")) == str(account.get("id")):
+        return Administration.ADMINISTERED
+    return Administration.NOT_ADMIN
+
+
+#: What GitHub says when an installation has not granted the App a permission
+#: the call needs -- here ``members: read``, for the membership check.
+_NOT_ACCESSIBLE_BY_INTEGRATION = "resource not accessible by integration"
+
+
+def _membership_refusal(response: httpx.Response) -> Administration:
+    """A non-200 membership answer, as the reason it is."""
+    if response.status_code == 404:
+        # Not a member at all: GitHub shows no membership to the token.
+        return Administration.NOT_ADMIN
+    if response.status_code == 403:
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        message = body.get("message") if isinstance(body, dict) else None
+        if _NOT_ACCESSIBLE_BY_INTEGRATION in str(message or "").lower():
+            return Administration.MISSING_MEMBERS_PERMISSION
+    return Administration.UNVERIFIABLE
 
 
 async def _is_org_admin(
     client: httpx.AsyncClient, access_token: str, organization: str
-) -> bool:
+) -> Administration:
     response = await client.get(
         f"{_API_ROOT}/user/memberships/orgs/{quote(organization, safe='')}",
         headers=_headers(access_token),
     )
     if response.status_code != 200:
-        return False
+        return _membership_refusal(response)
     membership = response.json()
-    return (
+    if (
         isinstance(membership, dict)
         and membership.get("role") == "admin"
         and membership.get("state") == "active"
-    )
+    ):
+        return Administration.ADMINISTERED
+    return Administration.NOT_ADMIN
 
 
-async def administers(access_token: str, installation_id: str) -> bool:
-    """Whether this token's GitHub user controls that installation (audit H4).
+def _lacks_members_permission(item: Installation) -> bool:
+    """The installation's own permission list leaves ``members`` out.
+
+    ``/user/installations`` lists what each installation granted. One installed
+    before the App asked for ``members: read`` keeps its old set until an owner
+    accepts the new one, and its membership check can only fail -- so it is
+    named up front rather than read off a 403. A listing without a
+    ``permissions`` object says nothing either way.
+    """
+    permissions = item.get("permissions")
+    if not isinstance(permissions, dict):
+        return False
+    return permissions.get("members") not in {"read", "write"}
+
+
+async def _administration(
+    client: httpx.AsyncClient, access_token: str, installation_id: str
+) -> AdministrationCheck:
+    item = await _listed(client, access_token, installation_id)
+    account = item.get("account") if item else None
+    if item is None or not isinstance(account, dict):
+        return AdministrationCheck(Administration.NOT_VISIBLE)
+    login = str(account["login"]) if account.get("login") else None
+    if account.get("type") == "User":
+        reason = await _is_the_user(client, access_token, account)
+        return AdministrationCheck(reason, owner=login)
+    if account.get("type") != _ORGANIZATION or login is None:
+        return AdministrationCheck(Administration.UNVERIFIABLE, owner=login)
+    if _lacks_members_permission(item):
+        return AdministrationCheck(
+            Administration.MISSING_MEMBERS_PERMISSION, owner=login
+        )
+    reason = await _is_org_admin(client, access_token, login)
+    return AdministrationCheck(reason, owner=login)
+
+
+async def administration(
+    access_token: str, installation_id: str
+) -> AdministrationCheck:
+    """Whether this token's GitHub user controls that installation, and why not.
 
     Seeing an installation is not controlling it: a contractor with read on one
     repository sees it in `/user/installations`. Binding an unbound installation
@@ -320,31 +385,29 @@ async def administers(access_token: str, installation_id: str) -> bool:
     repository in it, so the claimant has to be the installation's owner on
     GitHub's side -- the GitHub user it is installed on, or an admin of the
     GitHub organization it is installed on (`members: read` in the manifest is
-    what lets a user token ask). Anything else, a failed call included, is no.
+    what lets a user token ask). Anything else, a failed call included, is not
+    ``ADMINISTERED``; the reason says which, so the refusal can name the fix.
     """
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT) as client:
-            item = await _listed(client, access_token, installation_id)
-            account = item.get("account") if item else None
-            if not isinstance(account, dict):
-                administered = False
-            elif account.get("type") == "User":
-                administered = await _is_the_user(client, access_token, account)
-            elif account.get("type") == _ORGANIZATION and account.get("login"):
-                administered = await _is_org_admin(
-                    client, access_token, str(account["login"])
-                )
-            else:
-                administered = False
+            check = await _administration(client, access_token, installation_id)
     except httpx.HTTPError, ValueError:
         logger.warning(
             "connectors.github_installation.administration_unproven.degraded",
             exc_info=True,
         )
-        return False
-    if not administered:
-        logger.info("connectors.github_installation.not_administered.denied")
-    return administered
+        return AdministrationCheck(Administration.UNVERIFIABLE)
+    if not check.administered:
+        logger.info(
+            "connectors.github_installation.not_administered.denied",
+            reason=check.reason.value,
+        )
+    return check
+
+
+async def administers(access_token: str, installation_id: str) -> bool:
+    """``administration``, as the yes or no the reconciler proves with (audit H4)."""
+    return (await administration(access_token, installation_id)).administered
 
 
 async def credentials_administer(

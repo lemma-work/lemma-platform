@@ -12,10 +12,10 @@ from app.core.authorization.dependencies import PodContextDep
 from app.core.authorization.grants import (
     apply_inline_workload_grants,
     list_grantee_resource_grants,
-    normalize_pod_resource_grants,
-    replace_grantee_resource_grants,
     validate_pod_resource_grant_permissions,
 )
+from app.core.api.schemas import waiting_table_grants
+from app.core.authorization.table_grant_holds import replace_workload_grants
 from app.core.api.pagination import parse_uuid_page_token
 from app.core.helpers.slug import normalize_resource_name
 from app.modules.agent.api.dependencies import (
@@ -319,18 +319,14 @@ async def replace_agent_permissions(
     # Granting an agent a permission is conferral like any other (PS-ACCESS-010):
     # an agent acts on its grants, so handing it one the granter does not hold
     # would be a way to do through the agent what you may not do yourself.
-    grants = await normalize_pod_resource_grants(
-        uow.session,
-        pod_id=pod_id,
-        grants=data.grants,
-    )
-    await replace_grantee_resource_grants(
+    waiting = await replace_workload_grants(
         uow.session,
         ctx=ctx,
         pod_id=pod_id,
         grantee_type="AGENT",
         grantee_id=agent.id,
-        grants=grants,
+        grants=data.grants,
+        hold_missing_tables=data.hold_missing_tables,
         created_by_user_id=user.id,
         action="grant an agent permissions you could not use",
     )
@@ -353,7 +349,8 @@ async def replace_agent_permissions(
         ctx=ctx,
         created_by_user_id=user.id,
     )
-    return await _agent_permissions_response(uow, pod_id=pod_id, agent=agent)
+    response = await _agent_permissions_response(uow, pod_id=pod_id, agent=agent)
+    return response.model_copy(update={"waiting": waiting_table_grants(waiting)})
 
 
 @router.patch(

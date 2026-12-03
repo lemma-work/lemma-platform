@@ -7,11 +7,9 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from app.core.api.dependencies import UoWDep, get_uow_factory
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
-from app.core.authorization.grants import (
-    normalize_pod_resource_grants,
-    replace_grantee_resource_grants,
-    validate_pod_resource_grant_permissions,
-)
+from app.core.api.schemas import waiting_table_grants
+from app.core.authorization.grants import validate_pod_resource_grant_permissions
+from app.core.authorization.table_grant_holds import replace_workload_grants
 from app.core.api.actor_policy import require_person
 from app.core.authorization.dependencies import (
     PodContextDep,
@@ -297,18 +295,14 @@ async def replace_function_permissions(
     validate_pod_resource_grant_permissions(data.grants)
     # See the agent equivalent: a function runs on its grants, so granting one a
     # permission you do not hold is conferral (PS-ACCESS-010).
-    grants = await normalize_pod_resource_grants(
-        uow.session,
-        pod_id=pod_id,
-        grants=data.grants,
-    )
-    await replace_grantee_resource_grants(
+    waiting = await replace_workload_grants(
         uow.session,
         ctx=ctx,
         pod_id=pod_id,
         grantee_type="FUNCTION",
         grantee_id=function.id,
-        grants=grants,
+        grants=data.grants,
+        hold_missing_tables=data.hold_missing_tables,
         created_by_user_id=user.id,
         action="grant a function permissions you could not use",
     )
@@ -324,7 +318,10 @@ async def replace_function_permissions(
             function_id=function.id,
         )
     )
-    return await function_permissions_response(uow, pod_id=pod_id, function=function)
+    response = await function_permissions_response(
+        uow, pod_id=pod_id, function=function
+    )
+    return response.model_copy(update={"waiting": waiting_table_grants(waiting)})
 
 
 @router.put(
@@ -453,7 +450,8 @@ async def delete_function(
     description=(
         "Execute a function. By default the call waits for the run to finish. "
         "With `wait: false` it answers 202 with the queued run at once; read "
-        "it back with Get Function Run until its status is final."
+        "it back with Get Function Run until its status is final. With "
+        "`run_at` it answers 202 with a run that starts then."
     ),
     responses={
         status.HTTP_202_ACCEPTED: {
@@ -496,9 +494,10 @@ async def execute_function(
         user_email=user_email,
         request=request,
         revision_ref=data.revision,
-        wait=data.wait,
+        wait=data.wait and data.run_at is None,
+        run_at=data.run_at,
     )
-    if not data.wait:
+    if not data.wait or data.run_at is not None:
         response.status_code = status.HTTP_202_ACCEPTED
     return FunctionRunResponse.model_validate(run)
 

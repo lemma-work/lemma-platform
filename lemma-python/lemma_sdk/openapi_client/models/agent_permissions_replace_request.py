@@ -22,9 +22,14 @@ class AgentPermissionsReplaceRequest:
     """
     Attributes:
         grants (list[AgentResourcePermissionRequest] | Unset):
+        hold_missing_tables (bool | Unset): Hold each grant on a table the pod does not have yet, instead of refusing
+            the request: it is granted when a pod-wide table of that name is created. Held grants are replaced like the
+            rest, so a replace that no longer names the table stops waiting for it. Without it, a grant on an unknown table
+            is a 400. Default: False.
     """
 
     grants: list[AgentResourcePermissionRequest] | Unset = UNSET
+    hold_missing_tables: bool | Unset = False
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -35,11 +40,15 @@ class AgentPermissionsReplaceRequest:
                 grants_item = grants_item_data.to_dict()
                 grants.append(grants_item)
 
+        hold_missing_tables = self.hold_missing_tables
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
         if grants is not UNSET:
             field_dict["grants"] = grants
+        if hold_missing_tables is not UNSET:
+            field_dict["hold_missing_tables"] = hold_missing_tables
 
         return field_dict
 
@@ -59,8 +68,11 @@ class AgentPermissionsReplaceRequest:
 
                 grants.append(grants_item)
 
+        hold_missing_tables = d.pop("hold_missing_tables", UNSET)
+
         agent_permissions_replace_request = cls(
             grants=grants,
+            hold_missing_tables=hold_missing_tables,
         )
 
         agent_permissions_replace_request.additional_properties = d

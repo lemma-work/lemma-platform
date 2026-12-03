@@ -19,13 +19,21 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Protocol
 from uuid import UUID
 
 from lemma_pod_bundle import load_resource_payload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.authorization.context import Context, ResourceType
+from app.core.authorization.table_grant_holds import (
+    WAITING_TYPES as HOLDABLE_TYPES,
+    GrantTargets,
+    ServiceGrantTargets,
+    split_waiting_grants,
+)
+from app.core.authorization.table_grant_holds import (
+    hold_waiting_table_grants as _hold_table_grants,
+)
 from app.modules.pod_bundle.domain.errors import BundleGrantTargetsMissingError
 from app.modules.pod_bundle.domain.state import ImportPlan, PlanStep, StepKind
 from app.modules.pod_bundle.infrastructure.grants import (
@@ -35,9 +43,9 @@ from app.modules.pod_bundle.infrastructure.grants import (
 )
 
 #: The resource types a grant may wait for, by the step kind that creates one.
-WAITING_TYPES: Mapping[ResourceType, StepKind] = {
-    ResourceType.DATASTORE_TABLE: StepKind.TABLE,
-}
+WAITING_TYPES: Mapping[ResourceType, StepKind] = dict.fromkeys(
+    HOLDABLE_TYPES, StepKind.TABLE
+)
 
 #: The resource types whose missing name refuses the plan.
 CHECKED_TYPES: Mapping[ResourceType, StepKind] = {
@@ -52,38 +60,12 @@ _HOLDERS = {
 }
 
 
-class GrantTargets(Protocol):
-    """Whether the pod has a resource of this type and name, whoever can see it."""
-
-    async def exists(self, resource_type: ResourceType, name: str) -> bool: ...
-
-
 class EveryTargetExists:
     """Finds everything: the default where there is no pod to ask."""
 
     async def exists(self, resource_type: ResourceType, name: str) -> bool:
         del resource_type, name
         return True
-
-
-class ServiceGrantTargets:
-    """Production :class:`GrantTargets`: by name, blind to visibility, as the
-    grant write itself resolves names."""
-
-    def __init__(self, *, session: AsyncSession, pod_id: UUID):
-        self._session = session
-        self._pod_id = pod_id
-
-    async def exists(self, resource_type: ResourceType, name: str) -> bool:
-        from app.core.authorization.resource_names import resolve_resource_id_by_name
-
-        found = await resolve_resource_id_by_name(
-            self._session,
-            pod_id=self._pod_id,
-            resource_type=resource_type,
-            resource_name=name,
-        )
-        return found is not None
 
 
 async def plan_grant_targets(
@@ -151,22 +133,6 @@ def refuse_unresolved_grants(plan: ImportPlan) -> None:
         raise BundleGrantTargetsMissingError(missing)
 
 
-async def split_waiting_grants(
-    targets: GrantTargets, grants: Sequence[GrantInput]
-) -> tuple[list[GrantInput], list[GrantInput]]:
-    """``(grants to write now, grants on tables the pod does not have yet)``."""
-    ready: list[GrantInput] = []
-    waiting: list[GrantInput] = []
-    for grant in grants:
-        if grant.resource_type in WAITING_TYPES and not await targets.exists(
-            grant.resource_type, grant.resource_name
-        ):
-            waiting.append(grant)
-        else:
-            ready.append(grant)
-    return ready, waiting
-
-
 async def hold_waiting_table_grants(
     session: AsyncSession,
     *,
@@ -179,26 +145,13 @@ async def hold_waiting_table_grants(
 ) -> None:
     """Hold the grants on tables the pod lacks, replacing what this grantee
     waited for on tables before: the bundle's list is the whole set."""
-    from app.core.authorization.pending_grants import (
-        PendingGrant,
-        replace_grantee_pending_grants,
-    )
-
-    await replace_grantee_pending_grants(
+    await _hold_table_grants(
         session,
         ctx=ctx,
         pod_id=pod_id,
         grantee_type=grantee_type,
         grantee_id=grantee_id,
-        resource_type=ResourceType.DATASTORE_TABLE,
-        grants=[
-            PendingGrant(
-                resource_type=ResourceType.DATASTORE_TABLE,
-                resource_key=grant.resource_name,
-                permission_ids=tuple(grant.permission_ids),
-            )
-            for grant in waiting
-        ],
+        waiting=waiting,
         created_by_user_id=created_by_user_id,
         action=f"grant a bundled {grantee_type.lower()} what you could not use",
     )

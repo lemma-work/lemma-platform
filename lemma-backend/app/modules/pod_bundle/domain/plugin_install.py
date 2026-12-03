@@ -181,11 +181,9 @@ def installed_app(state: ImportState) -> str | None:
 def failure_reason(state: ImportState) -> str:
     """Why a bundle of an install stopped, for the person who picked it.
 
-    The import's own error is written for the import page -- "Step 'inbox'
-    failed: … apply this import again to continue" -- which names a page and
-    an action an app install has neither of. The failed step says what broke
-    without that, and a retry from wherever the app is shown carries on from
-    it, so that is what this says.
+    Said from the failed step, in the install's words: what broke, what
+    stayed, and that trying again -- from wherever the app is shown, which
+    retries the same import -- continues from that step.
     """
     failed = next(
         (
@@ -203,17 +201,18 @@ def failure_reason(state: ImportState) -> str:
         applied = len(state.committed_steps)
         kept = (
             f"{applied} of {len(state.plan.steps) if state.plan else applied} "
-            "parts already added stay in place. "
+            "parts already added stay in place and were not undone. "
             if applied
             else ""
         )
         return (
             f"It stopped setting up its {what} '{failed.name}': {cause}. "
-            f"{kept}Trying again carries on from there."
+            f"{kept}Trying this import again continues from step "
+            f"'{failed.name}'."
         )
     if state.error:
         return state.error.strip()
-    return "It stopped before it was set up. Trying again carries on from there."
+    return "It stopped before it was set up. Trying this import again continues it."
 
 
 def _listed(names: Sequence[str]) -> str:

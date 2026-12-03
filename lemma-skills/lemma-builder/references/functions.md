@@ -233,6 +233,7 @@ Response shapes differ by operation:
 | `records.bulk_create / bulk_update / bulk_delete`, `table.bulk_*` | integer affected-row count | use directly |
 | `pod.query(sql)` | `DatastoreQueryResponse` | `.to_dict()["items"]` |
 | `connectors.execute(...)` | `OperationExecutionResponse` | `.to_dict()["result"]` |
+| `connectors.get(slug)` / `connectors.list()` | `PodConnectorResponse` / `PodConnectorListResponse` | `.status`, `.can_use`, `.can_read`; `.items` |
 
 ### Tables and records — full CRUD
 
@@ -383,6 +384,19 @@ Operation ids and payload keys differ between connector **kinds** (`http` vs
 with no account on a PER_MEMBER connector gets `CONNECTION_REQUIRED`, and the
 SDK error carries `err.connect_url` — let it surface. The pod connector must be
 granted to the function (`resource_type: "connector"` — see Permissions below).
+
+To look before calling, read the connector with the same grant:
+`pod.connectors.get("gmail")` answers its `status` (`READY`, `NEEDS_ACCOUNT`, …),
+`can_use` (every operation) and `can_read` (only its read-only operations — what a
+`connector.read` grant gives). `pod.connectors.list()` lists the pod's connectors.
+Neither needs access to the rest of the pod, and neither shows a shared account's
+email or name to a function that may not manage the pod's connectors.
+
+```python
+gmail = pod.connectors.get("gmail")
+if not gmail.can_use:
+    raise RuntimeError(f"gmail is {gmail.status}; this function cannot send through it")
+```
 
 ### Workflows, agents, conversations
 

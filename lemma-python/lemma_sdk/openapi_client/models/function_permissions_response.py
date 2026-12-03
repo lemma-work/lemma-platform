@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from ..models.function_resource_permission_response import (
         FunctionResourcePermissionResponse,
     )
+    from ..models.waiting_table_grant_response import WaitingTableGrantResponse
 
 
 T = TypeVar("T", bound="FunctionPermissionsResponse")
@@ -25,11 +26,14 @@ class FunctionPermissionsResponse:
         function_id (UUID):
         function_name (str):
         grants (list[FunctionResourcePermissionResponse] | Unset):
+        waiting (list[WaitingTableGrantResponse] | Unset): Grants held for tables the pod does not have yet. Filled in
+            on a replace with hold_missing_tables; empty otherwise.
     """
 
     function_id: UUID
     function_name: str
     grants: list[FunctionResourcePermissionResponse] | Unset = UNSET
+    waiting: list[WaitingTableGrantResponse] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -44,6 +48,13 @@ class FunctionPermissionsResponse:
                 grants_item = grants_item_data.to_dict()
                 grants.append(grants_item)
 
+        waiting: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.waiting, Unset):
+            waiting = []
+            for waiting_item_data in self.waiting:
+                waiting_item = waiting_item_data.to_dict()
+                waiting.append(waiting_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -54,6 +65,8 @@ class FunctionPermissionsResponse:
         )
         if grants is not UNSET:
             field_dict["grants"] = grants
+        if waiting is not UNSET:
+            field_dict["waiting"] = waiting
 
         return field_dict
 
@@ -62,6 +75,7 @@ class FunctionPermissionsResponse:
         from ..models.function_resource_permission_response import (
             FunctionResourcePermissionResponse,
         )
+        from ..models.waiting_table_grant_response import WaitingTableGrantResponse
 
         d = dict(src_dict)
         function_id = UUID(d.pop("function_id"))
@@ -79,10 +93,20 @@ class FunctionPermissionsResponse:
 
                 grants.append(grants_item)
 
+        _waiting = d.pop("waiting", UNSET)
+        waiting: list[WaitingTableGrantResponse] | Unset = UNSET
+        if _waiting is not UNSET:
+            waiting = []
+            for waiting_item_data in _waiting:
+                waiting_item = WaitingTableGrantResponse.from_dict(waiting_item_data)
+
+                waiting.append(waiting_item)
+
         function_permissions_response = cls(
             function_id=function_id,
             function_name=function_name,
             grants=grants,
+            waiting=waiting,
         )
 
         function_permissions_response.additional_properties = d

@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import json
-
 from types import SimpleNamespace
 
+import pytest
 from typer.testing import CliRunner
 
 from lemma_cli.cli_core.app import app
@@ -133,6 +133,62 @@ def test_tables_create_dispatches_api(monkeypatch):
 
     assert result.exit_code == 0, result.stdout
     assert captured["request"]["name"] == "my_table"
+
+
+@pytest.mark.parametrize(
+    ("argument", "body"),
+    [
+        ([], {"name": "my_table"}),
+        ([], {"table_name": "my_table"}),
+        (["my_table"], {"name": "my_table"}),
+    ],
+)
+def test_tables_create_takes_the_name_from_either_place(monkeypatch, argument, body):
+    client, captured = _make_client_and_captured()
+    _patch(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        [
+            "tables",
+            "create",
+            *argument,
+            "--data",
+            json.dumps({**body, "columns": []}),
+            "--pod",
+            "pod-1",
+        ],
+    )
+
+    assert result.exit_code == 0, result.stderr
+    assert captured["request"]["name"] == "my_table"
+    assert "table_name" not in captured["request"]
+
+
+def test_tables_create_refuses_two_names_that_differ(monkeypatch):
+    client, captured = _make_client_and_captured()
+    _patch(monkeypatch, client)
+
+    result = runner.invoke(
+        app,
+        ["tables", "create", "a", "--data", '{"name": "b", "columns": []}'],
+    )
+
+    assert result.exit_code == 2
+    message = " ".join(result.stderr.replace("│", " ").split())
+    assert "argument 'a' and body name 'b' differ; drop one" in message
+    assert "request" not in captured
+
+
+def test_tables_create_needs_a_name_somewhere(monkeypatch):
+    client, captured = _make_client_and_captured()
+    _patch(monkeypatch, client)
+
+    result = runner.invoke(app, ["tables", "create", "--data", '{"columns": []}'])
+
+    assert result.exit_code == 2
+    assert "give the table name" in " ".join(result.stderr.replace("│", " ").split())
+    assert "request" not in captured
 
 
 def test_tables_add_column_dispatches_api(monkeypatch):

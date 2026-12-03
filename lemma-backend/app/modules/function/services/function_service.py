@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import re
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
 from uuid import UUID, uuid7
 
 from app.modules.function.config import start_window_seconds
@@ -41,6 +40,7 @@ from app.modules.function.domain.ports import (
     FunctionRunRepositoryPort,
 )
 from app.modules.function.domain.types import JsonObject
+from app.modules.function.services.delayed_runs import DelayedStart, start_deadline
 from app.modules.function.services.execution_preflight import preflight
 
 from app.modules.pod.contracts import PodRole
@@ -175,9 +175,6 @@ class FunctionService:
             return
         if user_id is not None:
             raise RuntimeError("Context is required for function authorization")
-
-    async def _validate_resources(self, function: FunctionEntity) -> None:
-        _ = function
 
     # -- Bound DB helper ---------------------------------------------------
     #
@@ -357,7 +354,6 @@ class FunctionService:
         await ctx.require(Permissions.FUNCTION_CREATE, ResourceRef.pod(entity.pod_id))
         entity.user_id = user_id
         entity.visibility = _normalize_function_visibility(entity.visibility)
-        await self._validate_resources(entity)
         return await self._create_function_checked(entity)
 
     async def _record_revision(self, function: FunctionEntity) -> None:
@@ -476,6 +472,7 @@ class FunctionService:
         ctx: Context,
         dispatch_mode: FunctionDispatchMode | None = None,
         revision_ref: str | None = None,
+        delayed: DelayedStart | None = None,
     ) -> ResolvedExecution:
         """Authorize, select a revision, and persist its PENDING run atomically."""
         function = await self._load_function_by_name(pod_id, name, ctx=ctx)
@@ -505,7 +502,11 @@ class FunctionService:
             ).resolve_for_execution(function, revision_ref, ctx=ctx)
         # Refuse the call before spending a run or sandbox lease.
         preflight(function, input_data, ctx)
-
+        if delayed is not None:
+            await self.run_repository.hold_delayed_slot(
+                function.pod_id, limit=delayed.max_pending
+            )
+            dispatch_mode = FunctionDispatchMode.ASYNCHRONOUS
         effective_mode = dispatch_mode or (
             FunctionDispatchMode.ASYNCHRONOUS
             if function.type == FunctionType.JOB
@@ -524,7 +525,8 @@ class FunctionService:
             user_email=user_email,
             input_data=input_data,
             status=FunctionRunStatus.PENDING,
-            deadline_at=datetime.now(timezone.utc) + timedelta(seconds=start_window),
+            scheduled_for=delayed.run_at if delayed else None,
+            deadline_at=start_deadline(delayed, window_seconds=start_window),
         )
         assert run_entity.id is not None
         if effective_mode == FunctionDispatchMode.ASYNCHRONOUS:

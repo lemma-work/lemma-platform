@@ -234,3 +234,46 @@ def test_ctx_pod_machines_is_ctx_machines() -> None:
     with function_invocation_scope(binding):
         assert ctx.pod.machines is ctx.machines
         assert ctx.machines._ref("pod:builder") == f"pod:{POD}:builder"
+
+
+# -- a run for later -----------------------------------------------------------
+
+
+def test_start_at_sends_run_at_as_an_instant_with_its_offset() -> None:
+    transport = _Transport(_run("PENDING"))
+    functions = _pod(transport).functions
+    when = datetime(2026, 12, 4, 9, 0, tzinfo=timezone(timedelta(hours=1)))
+
+    functions.runs.start("digest", {"x": 1}, at=when)
+    functions.runs.start("digest", at=timedelta(minutes=5))
+
+    assert transport.bodies[0]["run_at"] == "2026-12-04T09:00:00+01:00"
+    assert transport.bodies[0]["wait"] is False
+    sent = datetime.fromisoformat(transport.bodies[1]["run_at"])
+    assert (
+        timedelta(minutes=4) < sent - datetime.now(timezone.utc) <= timedelta(minutes=5)
+    )
+
+
+def test_start_at_a_naive_time_is_refused_before_any_request() -> None:
+    transport = _Transport(_run("PENDING"))
+
+    with pytest.raises(ValueError, match="timezone"):
+        _pod(transport).functions.runs.start("digest", at=datetime(2026, 12, 4, 9))  # noqa: DTZ001  the point
+    assert transport.bodies == []
+
+
+def test_cancel_posts_to_the_runs_cancel_route() -> None:
+    calls: list[tuple[str, tuple[Any, ...]]] = []
+
+    class _Cancel(_Transport):
+        def call(self, endpoint, *path_args, **kwargs):
+            calls.append((endpoint.__name__, path_args))
+            return _run("CANCELLED")
+
+    run = _pod(_Cancel(_run("PENDING"))).functions.runs.cancel("digest", RUN)
+
+    assert run.status.value == "CANCELLED"
+    [(name, path_args)] = calls
+    assert name.endswith(".function_run_cancel")
+    assert path_args == (POD, "digest", UUID(RUN))

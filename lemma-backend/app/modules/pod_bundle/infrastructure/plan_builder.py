@@ -330,14 +330,16 @@ class PlanBuilder:
         for d in _resource_subdirs(bundle_root, "surfaces"):
             payload = load_resource_payload(d, d.name, resource_type="surfaces")
             # Matched by the name the applier creates it under, and named by
-            # its directory, which the applier loads the manifest by.
-            here = _resolved_surface_name(payload, d.name) in existing_surfaces
+            # its directory, which the applier loads the manifest by. The
+            # install records it under the former (``state.record_name``).
+            resolved = _resolved_surface_name(payload, d.name)
+            here = resolved in existing_surfaces
             here = here and not self._existing.ours(StepKind.SURFACE, d.name)
-            steps.append(
-                kept_parts.create_or_keep(
-                    StepKind.SURFACE, d.name, {d.name} if here else set()
-                )
+            step = kept_parts.create_or_keep(
+                StepKind.SURFACE, d.name, {d.name} if here else set()
             )
+            step.detail = {**step.detail, "surface_name": resolved}
+            steps.append(step)
 
         # --- apps ------------------------------------------------------------
         existing_apps = await self._existing.app_names()

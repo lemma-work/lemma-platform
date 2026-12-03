@@ -193,6 +193,11 @@ class FunctionRunModel(UUIDAuditBase):
     deadline_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+    #: When a delayed run was asked to start (``run_at``); ``None`` for a run
+    #: started at once. Its ``function.run`` item waits until then.
+    scheduled_for: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     logs: Mapped[str | None] = mapped_column(Text, nullable=True)
     started_at: Mapped[datetime | None] = mapped_column(
@@ -233,6 +238,13 @@ class FunctionRunModel(UUIDAuditBase):
             "ix_function_runs_contact_id",
             "contact_id",
             postgresql_where=text("contact_id IS NOT NULL"),
+        ),
+        # A pod's delayed runs still waiting, counted against its cap at every
+        # new one. Partial: only those runs are in it.
+        Index(
+            "ix_function_runs_delayed_pending",
+            "function_id",
+            postgresql_where=text("status = 'PENDING' AND scheduled_for IS NOT NULL"),
         ),
     )
 

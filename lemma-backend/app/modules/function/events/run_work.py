@@ -28,7 +28,7 @@ run's state does not depend on it.
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -93,14 +93,17 @@ async def add_function_run_work(
     *,
     pod_id: UUID,
     run_id: UUID,
+    run_at: datetime | None = None,
     registry: WorkRegistry | None = None,
 ) -> None:
-    """Write ``function.run`` in ``session``'s transaction; one per run."""
+    """Write ``function.run`` in ``session``'s transaction; one per run. A
+    delayed run's waits until ``run_at``."""
     await WorkWriter(session, registry=registry).add(
         FUNCTION_RUN,
         pod_namespace(pod_id),
         FunctionRunWork(run_id=run_id),
         dedup_key=f"function-run:{run_id}",
+        run_at=run_at,
     )
 
 

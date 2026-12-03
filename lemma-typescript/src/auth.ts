@@ -21,6 +21,7 @@ import { ensureCookieSessionSupport } from "./supertokens.js";
 import { EmbeddedCredentials, isEmbeddedInHost } from "./embedded.js";
 import { isUnreachableStatus, probeReachable, refreshFailureKind } from "./reachability.js";
 import type { TokenSource } from "./config.js";
+import { detectDevTokenSource } from "./dev-token.js";
 
 export interface UserInfo {
   id: string;
@@ -468,12 +469,16 @@ export class AuthManager {
    *   than left lying in shared state.
    * @param tokenSource The current token and a renewed one, for a caller that
    *   refreshes its own session (`LemmaConfig.tokenSource`). Only with `token`.
+   *   Without one, a page served by `lemmaDevAuth` under `vite dev` renews
+   *   from its dev server.
    */
   constructor(apiUrl: string, authUrl: string, token?: string | null, tokenSource?: TokenSource | null) {
     this.apiUrl = apiUrl;
     this.authUrl = authUrl;
     this.injectedToken = token?.trim() || detectInjectedToken();
-    this.tokenSource = this.injectedToken ? tokenSource ?? null : null;
+    this.tokenSource = this.injectedToken
+      ? tokenSource ?? detectDevTokenSource(this.injectedToken)
+      : null;
     this.embedded = !this.injectedToken && isEmbeddedInHost() ? new EmbeddedCredentials() : null;
 
     if (!this.injectedToken && !this.embedded) {

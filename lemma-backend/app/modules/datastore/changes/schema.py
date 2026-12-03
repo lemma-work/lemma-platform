@@ -26,7 +26,10 @@ from __future__ import annotations
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from app.modules.datastore.infrastructure.query_role import withhold_statement
+from app.modules.datastore.infrastructure.query_role import (
+    grants_lock_statement,
+    withhold_statement,
+)
 
 CHANGES_TABLE = "reserved_changes"
 SUBSCRIBERS_TABLE = "reserved_change_subscribers"
@@ -162,6 +165,7 @@ async def create_change_log(conn: AsyncConnection, schema: str) -> None:
     # The role may not exist (an install whose role could not be created, or a
     # legacy schema not yet healed); then there is nothing to revoke from, and
     # the heal that creates it withholds these tables itself.
+    await conn.execute(text(grants_lock_statement(schema)))
     await conn.execute(text(withhold_statement(schema)))
 
 

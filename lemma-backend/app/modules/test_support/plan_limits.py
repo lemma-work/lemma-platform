@@ -14,7 +14,7 @@ from uuid import UUID
 import pytest_asyncio
 
 from app.core.plan_limits import declare_plan_limits, reset_plan_limits
-from app.core.ports.plan_limits import MachinePolicy, PodAllowance
+from app.core.ports.plan_limits import DelayedRunLimits, MachinePolicy, PodAllowance
 
 
 @dataclass
@@ -26,6 +26,7 @@ class SetPlan:
     members: int | None = None
     machines: MachinePolicy | None = None
     schedule_minimum_interval: int | None = None
+    delayed_runs: DelayedRunLimits | None = None
 
     async def pod_allowance(
         self, *, user_id: UUID, organization_id: UUID
@@ -47,6 +48,11 @@ class SetPlan:
         self, *, organization_id: UUID
     ) -> int | None:
         return self.schedule_minimum_interval
+
+    async def delayed_function_run_limits(
+        self, *, organization_id: UUID
+    ) -> DelayedRunLimits | None:
+        return self.delayed_runs
 
 
 @pytest_asyncio.fixture

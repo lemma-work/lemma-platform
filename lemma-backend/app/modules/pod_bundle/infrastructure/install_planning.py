@@ -36,6 +36,7 @@ from app.modules.pod_bundle.domain.state import (
     StepKind,
     StepStatus,
     part_key,
+    record_name,
 )
 from app.modules.pod_bundle.infrastructure.install_store import InstallStore
 from app.modules.pod_bundle.infrastructure.part_fingerprints import (
@@ -135,7 +136,9 @@ async def plan_upgrade(
         return UpgradePlan()
     result = UpgradePlan(upgrade=True)
     await _rewrite_owned(recorded, steps, lookup, result)
-    bundled = {(step.kind, step.name) for step in steps if step.kind in OWNED_KINDS}
+    bundled = {
+        (step.kind, record_name(step)) for step in steps if step.kind in OWNED_KINDS
+    }
     dropped = [part for part in recorded if part.key not in bundled]
     removals = await _plan_dropped(bundle_key, dropped, lookup, result)
     result.removals = [_delete_step(removal) for removal in removal_order(removals)]
@@ -158,11 +161,11 @@ async def _rewrite_owned(
     each UPDATE of an owned part somebody edited since."""
     by_key = {part.key: part for part in recorded}
     for step in steps:
-        part = by_key.get((step.kind, step.name))
+        part = by_key.get((step.kind, record_name(step)))
         if part is None or part.origin is not PartOrigin.CREATED:
             continue
         if step.action is StepAction.UPDATE:
-            current = await lookup.current(step.kind, step.name)
+            current = await lookup.current(step.kind, part.name)
             if current is None or not still_as_recorded(
                 content_hash=part.content_hash,
                 resource_id=part.resource_id,
@@ -173,7 +176,7 @@ async def _rewrite_owned(
             continue
         if step.action is not StepAction.SKIP:
             continue
-        current = await lookup.current(step.kind, step.name)
+        current = await lookup.current(step.kind, part.name)
         disposition = upgrade_disposition(
             part,
             current.content_hash if current else None,

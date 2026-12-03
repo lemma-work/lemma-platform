@@ -25,6 +25,7 @@ from dataclasses import dataclass
 
 from app.modules.connectors.domain.pod_connector_errors import (
     AppInstallationAmbiguousError,
+    AppInstallationUnprovenError,
     AppNotInstalledError,
 )
 
@@ -42,16 +43,29 @@ class AppInstallation:
     repository_selection: str | None = None
     #: GitHub was asked about it, and the three fields above are its answer.
     checked: bool = False
+    #: A claimant proved control of it (``proven_at`` set). An unproven
+    #: binding never counts; it is carried only so a call naming its owner is
+    #: told it needs binding, rather than that the App is not installed.
+    proven: bool = True
+    #: What the installation granted the App (``{"contents": "write", ...}``),
+    #: when GitHub was just asked; None when not known. Not kept on the
+    #: binding: what an owner accepts changes without a delivery to say so.
+    permissions: Mapping[str, str] | None = None
 
     @property
-    def counts(self) -> bool:
-        """Known to be on a GitHub organization: the bot may act on it."""
+    def on_organization(self) -> bool:
+        """GitHub said it is on a GitHub organization."""
         return self.checked and self.account_type == ORGANIZATION
 
     @property
+    def counts(self) -> bool:
+        """Proven and known to be on a GitHub organization: the bot may act on it."""
+        return self.proven and self.on_organization
+
+    @property
     def may_count(self) -> bool:
-        """Counts, or has not been checked yet and so might."""
-        return self.counts or not self.checked
+        """Counts, or is proven and has not been checked yet and so might."""
+        return self.counts or (self.proven and not self.checked)
 
 
 def app_is_installed(installations: tuple[AppInstallation, ...]) -> bool:
@@ -87,6 +101,25 @@ def requested_owner(payload: Mapping[str, object] | None) -> str | None:
     return None
 
 
+def _unproven(candidates: tuple[AppInstallation, ...]) -> tuple[AppInstallation, ...]:
+    """Bound here unproven, and known to be on a named GitHub organization."""
+    return tuple(
+        one
+        for one in candidates
+        if not one.proven and one.on_organization and one.account_login
+    )
+
+
+def _on(
+    installations: tuple[AppInstallation, ...], owner: str
+) -> AppInstallation | None:
+    wanted = owner.casefold()
+    for one in installations:
+        if (one.account_login or "").casefold() == wanted:
+            return one
+    return None
+
+
 def pick_installation(
     candidates: tuple[AppInstallation, ...],
     *,
@@ -100,16 +133,28 @@ def pick_installation(
     (``APP_INSTALLATION_AMBIGUOUS``) -- picking whichever came first would act
     on one organization's repositories for a call meant for another's. An
     owner no installation is on: ``APP_NOT_INSTALLED``, with where to install.
+    An owner -- or, with none named and nothing counting, any organization --
+    whose installation is bound here but unproven: ``APP_INSTALLATION_UNPROVEN``,
+    because installing again would not help; an admin of it binding it would.
     """
     counting = tuple(one for one in candidates if one.counts)
+    unproven = _unproven(candidates)
     if owner is not None:
-        wanted = owner.casefold()
-        for one in counting:
-            if (one.account_login or "").casefold() == wanted:
-                return one
+        picked = _on(counting, owner)
+        if picked is not None:
+            return picked
+        held = _on(unproven, owner)
+        if held is not None:
+            raise AppInstallationUnprovenError(
+                slug=slug, owners=[held.account_login or owner]
+            )
         raise AppNotInstalledError(slug=slug, owner=owner, install_url=install_url)
     if len(counting) == 1:
         return counting[0]
+    if not counting and unproven:
+        raise AppInstallationUnprovenError(
+            slug=slug, owners=sorted(one.account_login or "" for one in unproven)
+        )
     if not counting:
         raise AppNotInstalledError(slug=slug, owner=None, install_url=install_url)
     raise AppInstallationAmbiguousError(

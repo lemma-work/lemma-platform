@@ -13,6 +13,7 @@ from app.modules.datastore.domain.datastore_entities import (
     DatastoreDataType,
 )
 from app.modules.datastore.domain.errors import DatastoreValidationError
+from app.modules.datastore.domain.numbered_columns import sequence_backed
 from app.modules.datastore.services.record_size_policy import configured_size_errors
 from app.modules.datastore.services.table_context import TableContext
 from app.modules.datastore.services.value_converter import ValueConverter
@@ -40,18 +41,6 @@ _PK_AUTO_TYPES = {
     DatastoreDataType.SERIAL,
 }
 _SYSTEM_OVERRIDABLE_COLUMNS = {"created_at", "updated_at"}
-
-
-def sequence_backed(column: ColumnSchema) -> bool:
-    """Whether the column is a database sequence (``SERIAL``) underneath.
-
-    A SERIAL column, or an auto INTEGER, which the schema manager also creates
-    as SERIAL. A value written into one by hand is kept, and the sequence is
-    moved past it before the write (``record_sequences.advance_serials``).
-    """
-    return column.type == DatastoreDataType.SERIAL or (
-        column.type == DatastoreDataType.INTEGER and column.auto
-    )
 
 
 class RecordValidator:

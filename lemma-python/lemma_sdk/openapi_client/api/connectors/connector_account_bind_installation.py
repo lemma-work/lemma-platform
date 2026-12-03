@@ -76,7 +76,11 @@ def sync_detailed(
 ) -> Response[AccountResponseSchema | ErrorResponse]:
     """Bind Account Installation
 
-     Bind an account to one of the installations it can reach.
+     Bind an account to one of the installations it can reach. An installation no organization holds yet
+    needs GitHub's proof that the caller controls it: refused with
+    `GITHUB_INSTALLATION_NOT_ADMINISTERED` (`details.reason`, `details.owner`) when GitHub says
+    otherwise, and `GITHUB_INSTALLATION_MISSING_PERMISSION` (`details.permission`) when the installation
+    has not granted the App `members: read`, so GitHub cannot say.
 
     Args:
         organization_id (UUID):
@@ -113,7 +117,11 @@ def sync(
 ) -> AccountResponseSchema | ErrorResponse | None:
     """Bind Account Installation
 
-     Bind an account to one of the installations it can reach.
+     Bind an account to one of the installations it can reach. An installation no organization holds yet
+    needs GitHub's proof that the caller controls it: refused with
+    `GITHUB_INSTALLATION_NOT_ADMINISTERED` (`details.reason`, `details.owner`) when GitHub says
+    otherwise, and `GITHUB_INSTALLATION_MISSING_PERMISSION` (`details.permission`) when the installation
+    has not granted the App `members: read`, so GitHub cannot say.
 
     Args:
         organization_id (UUID):
@@ -145,7 +153,11 @@ async def asyncio_detailed(
 ) -> Response[AccountResponseSchema | ErrorResponse]:
     """Bind Account Installation
 
-     Bind an account to one of the installations it can reach.
+     Bind an account to one of the installations it can reach. An installation no organization holds yet
+    needs GitHub's proof that the caller controls it: refused with
+    `GITHUB_INSTALLATION_NOT_ADMINISTERED` (`details.reason`, `details.owner`) when GitHub says
+    otherwise, and `GITHUB_INSTALLATION_MISSING_PERMISSION` (`details.permission`) when the installation
+    has not granted the App `members: read`, so GitHub cannot say.
 
     Args:
         organization_id (UUID):
@@ -180,7 +192,11 @@ async def asyncio(
 ) -> AccountResponseSchema | ErrorResponse | None:
     """Bind Account Installation
 
-     Bind an account to one of the installations it can reach.
+     Bind an account to one of the installations it can reach. An installation no organization holds yet
+    needs GitHub's proof that the caller controls it: refused with
+    `GITHUB_INSTALLATION_NOT_ADMINISTERED` (`details.reason`, `details.owner`) when GitHub says
+    otherwise, and `GITHUB_INSTALLATION_MISSING_PERMISSION` (`details.permission`) when the installation
+    has not granted the App `members: read`, so GitHub cannot say.
 
     Args:
         organization_id (UUID):

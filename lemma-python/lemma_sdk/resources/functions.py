@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from ..openapi_client.api.functions import (
@@ -15,6 +16,7 @@ from ..openapi_client.api.functions import (
     function_revision_list,
     function_revision_promote,
     function_run,
+    function_run_cancel,
     function_run_get,
     function_run_list,
     function_update,
@@ -64,6 +66,20 @@ _FIRST_POLL_SECONDS = 0.25
 _MAX_POLL_SECONDS = 5.0
 
 
+def _run_at(at: datetime | timedelta | None) -> str | None:
+    """``at`` as the API reads it: an ISO 8601 instant with its offset."""
+    if at is None:
+        return None
+    if isinstance(at, timedelta):
+        return (datetime.now(timezone.utc) + at).isoformat()
+    if at.utcoffset() is None:
+        raise ValueError(
+            "at needs a timezone: datetime.now(timezone.utc) + timedelta(...), "
+            "or pass a timedelta"
+        )
+    return at.isoformat()
+
+
 def _status(run: Any) -> str:
     status = getattr(run, "status", None)
     return str(getattr(status, "value", status) or "").upper()
@@ -103,13 +119,33 @@ class FunctionRuns:
         input: FunctionInput | None = None,
         *,
         revision: str | None = None,
+        at: datetime | timedelta | None = None,
     ) -> FunctionRunResponse:
         """Queue a run and return at once, still PENDING.
 
         For a run that may outlast the caller's connection. Follow it with
         :meth:`wait`, or read it back with :meth:`get`.
+
+        ``at`` starts it later, once: a timezone-aware ``datetime``, or a
+        ``timedelta`` from now. It must be at least a few seconds away and
+        within the pod's horizon (7 days unless its plan says otherwise), and
+        a pod holds only so many such runs waiting; the server refuses each
+        with 422 (``RUN_AT_TOO_SOON``, ``RUN_AT_TOO_FAR``,
+        ``TOO_MANY_DELAYED_RUNS``). :meth:`cancel` it before then and it never
+        runs. Needs ``function.execute``, like any run.
         """
-        return self._functions._execute(name, input, revision=revision)
+        return self._functions._execute(
+            name, input, revision=revision, run_at=_run_at(at)
+        )
+
+    def cancel(self, name: str, run_id: str) -> FunctionRunResponse:
+        """Cancel a run that has not finished -- a delayed one before its time
+        never starts. Your own run takes ``function.execute``; anybody else's
+        ``function.update``. A finished run is refused (409)."""
+        functions = self._functions
+        return functions._call(
+            function_run_cancel, functions._pod_uuid(), name, as_uuid(run_id)
+        )
 
     def wait(
         self,
@@ -207,9 +243,10 @@ class PodFunctions(BoundResource):
         input: FunctionInput | None,
         *,
         revision: str | None,
+        run_at: str | None = None,
     ) -> FunctionRunResponse:
         """Queue a run (``wait: false``) and return it as the server answered."""
-        body = compact({"input_data": input, "revision": revision})
+        body = compact({"input_data": input, "revision": revision, "run_at": run_at})
         try:
             run = self._call(
                 function_run,

@@ -156,6 +156,7 @@ _NAME_TO_MODULE = {
     'ChannelResponse': 'channel_response',
     'ChannelSourceResponse': 'channel_source_response',
     'ChannelUpdateRequest': 'channel_update_request',
+    'ClaimInstallPartsRequest': 'claim_install_parts_request',
     'CodeRequest': 'code_request',
     'ColumnSchema': 'column_schema',
     'ColumnSchemaTypeParamsType0': 'column_schema_type_params_type_0',
@@ -373,6 +374,8 @@ _NAME_TO_MODULE = {
     'GenerationSettings': 'generation_settings',
     'GitCredentialsRequest': 'git_credentials_request',
     'GitCredentialsRequestAccess': 'git_credentials_request_access',
+    'GitCredentialsRequestPermissionsType0': 'git_credentials_request_permissions_type_0',
+    'GitCredentialsRequestPermissionsType0AdditionalProperty': 'git_credentials_request_permissions_type_0_additional_property',
     'GithubBot': 'github_bot',
     'GithubBotInstallation': 'github_bot_installation',
     'GoogleGenAIBackend': 'google_gen_ai_backend',
@@ -494,6 +497,7 @@ _NAME_TO_MODULE = {
     'NeedsYouItemResponse': 'needs_you_item_response',
     'NeedsYouKind': 'needs_you_kind',
     'NeedsYouResponse': 'needs_you_response',
+    'NoticeDeliveryResponse': 'notice_delivery_response',
     'NoticeRequest': 'notice_request',
     'NoticeResponse': 'notice_response',
     'NotifyLevel': 'notify_level',
@@ -892,6 +896,7 @@ _NAME_TO_MODULE = {
     'WaitUntilNodePositionType0': 'wait_until_node_position_type_0',
     'WaitUntilNodeResponse': 'wait_until_node_response',
     'WaitUntilNodeResponsePositionType0': 'wait_until_node_response_position_type_0',
+    'WaitingTableGrantResponse': 'waiting_table_grant_response',
     'WebLoginListResponse': 'web_login_list_response',
     'WebLoginResponse': 'web_login_response',
     'WebSearchRequest': 'web_search_request',
@@ -1083,6 +1088,7 @@ if TYPE_CHECKING:
     from .channel_response import ChannelResponse
     from .channel_source_response import ChannelSourceResponse
     from .channel_update_request import ChannelUpdateRequest
+    from .claim_install_parts_request import ClaimInstallPartsRequest
     from .code_request import CodeRequest
     from .column_schema import ColumnSchema
     from .column_schema_type_params_type_0 import ColumnSchemaTypeParamsType0
@@ -1300,6 +1306,8 @@ if TYPE_CHECKING:
     from .generation_settings import GenerationSettings
     from .git_credentials_request import GitCredentialsRequest
     from .git_credentials_request_access import GitCredentialsRequestAccess
+    from .git_credentials_request_permissions_type_0 import GitCredentialsRequestPermissionsType0
+    from .git_credentials_request_permissions_type_0_additional_property import GitCredentialsRequestPermissionsType0AdditionalProperty
     from .github_bot import GithubBot
     from .github_bot_installation import GithubBotInstallation
     from .google_gen_ai_backend import GoogleGenAIBackend
@@ -1421,6 +1429,7 @@ if TYPE_CHECKING:
     from .needs_you_item_response import NeedsYouItemResponse
     from .needs_you_kind import NeedsYouKind
     from .needs_you_response import NeedsYouResponse
+    from .notice_delivery_response import NoticeDeliveryResponse
     from .notice_request import NoticeRequest
     from .notice_response import NoticeResponse
     from .notify_level import NotifyLevel
@@ -1819,6 +1828,7 @@ if TYPE_CHECKING:
     from .wait_until_node_position_type_0 import WaitUntilNodePositionType0
     from .wait_until_node_response import WaitUntilNodeResponse
     from .wait_until_node_response_position_type_0 import WaitUntilNodeResponsePositionType0
+    from .waiting_table_grant_response import WaitingTableGrantResponse
     from .web_login_list_response import WebLoginListResponse
     from .web_login_response import WebLoginResponse
     from .web_search_request import WebSearchRequest
@@ -2023,6 +2033,7 @@ __all__ = [
     'ChannelResponse',
     'ChannelSourceResponse',
     'ChannelUpdateRequest',
+    'ClaimInstallPartsRequest',
     'CodeRequest',
     'ColumnSchema',
     'ColumnSchemaTypeParamsType0',
@@ -2240,6 +2251,8 @@ __all__ = [
     'GenerationSettings',
     'GitCredentialsRequest',
     'GitCredentialsRequestAccess',
+    'GitCredentialsRequestPermissionsType0',
+    'GitCredentialsRequestPermissionsType0AdditionalProperty',
     'GithubBot',
     'GithubBotInstallation',
     'GoogleGenAIBackend',
@@ -2361,6 +2374,7 @@ __all__ = [
     'NeedsYouItemResponse',
     'NeedsYouKind',
     'NeedsYouResponse',
+    'NoticeDeliveryResponse',
     'NoticeRequest',
     'NoticeResponse',
     'NotifyLevel',
@@ -2759,6 +2773,7 @@ __all__ = [
     'WaitUntilNodePositionType0',
     'WaitUntilNodeResponse',
     'WaitUntilNodeResponsePositionType0',
+    'WaitingTableGrantResponse',
     'WebLoginListResponse',
     'WebLoginResponse',
     'WebSearchRequest',

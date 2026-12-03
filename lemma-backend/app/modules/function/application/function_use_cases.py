@@ -24,6 +24,7 @@ if TYPE_CHECKING:
 from app.modules.function.config import revision_settings
 
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import Request
@@ -51,6 +52,7 @@ from app.modules.function.domain.errors import (
 from app.modules.function.domain.ports import FunctionExecutionPort
 from app.modules.function.domain.types import JsonObject
 from app.modules.function.services.contact_execution import resolve_contact_execute
+from app.modules.function.services.delayed_runs import delayed_start
 from app.modules.function.services.execution_preflight import (
     LegacyFunctionRevisionRequired,
 )
@@ -471,18 +473,21 @@ class FunctionUseCases(FunctionRevisionUseCasesMixin):
         run_as_workload: RunAsWorkload | None = None,
         revision_ref: str | None = None,
         wait: bool = True,
+        run_at: datetime | None = None,
     ) -> FunctionRunEntity:
         """Run a function for a member.
 
         ``wait=False`` queues the run -- an API function as a JOB would be, with
         the same execution budget -- and returns it still PENDING, so a caller
-        whose connection cannot outlive the run does not lose it.
+        whose connection cannot outlive the run does not lose it. ``run_at``
+        (with ``wait=False``) queues it to start then: ``services.delayed_runs``.
         """
 
         async def resolve_once() -> ResolvedExecution:
             async with pod_context_scope(
                 self._uow_factory, request=request, user_id=user_id, pod_id=pod_id
             ) as scope:
+                delayed = run_at and await delayed_start(scope.uow, pod_id, run_at)
                 return await self._build(scope.uow).resolve_execute(
                     pod_id,
                     name,
@@ -492,6 +497,7 @@ class FunctionUseCases(FunctionRevisionUseCasesMixin):
                     ctx=scope.ctx,
                     revision_ref=revision_ref,
                     dispatch_mode=(None if wait else FunctionDispatchMode.ASYNCHRONOUS),
+                    delayed=delayed,
                 )
 
         resolved = await self._resolve_with_revision_backfill(resolve_once)

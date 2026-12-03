@@ -103,6 +103,16 @@ export interface RunFunctionOptions {
    */
   revision?: string;
   /**
+   * `runs.start` only: start the run later, once -- a `Date`, an ISO 8601
+   * instant with its offset, or a number of milliseconds from now. It must be
+   * at least a few seconds away and within the pod's horizon (7 days unless
+   * its plan says otherwise); the server refuses either with 422
+   * (`RUN_AT_TOO_SOON`, `RUN_AT_TOO_FAR`), and a pod with too many waiting
+   * with `TOO_MANY_DELAYED_RUNS`. `runs.cancel` it before then and it never
+   * runs.
+   */
+  at?: Date | string | number;
+  /**
    * How long `runs.create` / `run` waits for the run to finish, in ms; it
    * then throws an `Error` named `TimeoutError` and the run goes on. Default:
    * no limit. `runs.start` does not wait and ignores it.

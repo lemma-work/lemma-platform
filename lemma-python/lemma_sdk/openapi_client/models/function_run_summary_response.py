@@ -29,6 +29,7 @@ class FunctionRunSummaryResponse:
         actor (None | str | Unset): Who the run acted for: `user:{id}` for a member, `contact:{id}` for a contact's call
             (which runs as the function itself, with no member), or `anonymous`.
         contact_id (None | Unset | UUID):
+        scheduled_for (datetime.datetime | None | Unset): When a delayed run was asked to start (`run_at`).
         user_id (None | Unset | UUID):
     """
 
@@ -40,6 +41,7 @@ class FunctionRunSummaryResponse:
     status: FunctionRunStatus
     actor: None | str | Unset = UNSET
     contact_id: None | Unset | UUID = UNSET
+    scheduled_for: datetime.datetime | None | Unset = UNSET
     user_id: None | Unset | UUID = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -82,6 +84,14 @@ class FunctionRunSummaryResponse:
         else:
             contact_id = self.contact_id
 
+        scheduled_for: None | str | Unset
+        if isinstance(self.scheduled_for, Unset):
+            scheduled_for = UNSET
+        elif isinstance(self.scheduled_for, datetime.datetime):
+            scheduled_for = self.scheduled_for.isoformat()
+        else:
+            scheduled_for = self.scheduled_for
+
         user_id: None | str | Unset
         if isinstance(self.user_id, Unset):
             user_id = UNSET
@@ -106,6 +116,8 @@ class FunctionRunSummaryResponse:
             field_dict["actor"] = actor
         if contact_id is not UNSET:
             field_dict["contact_id"] = contact_id
+        if scheduled_for is not UNSET:
+            field_dict["scheduled_for"] = scheduled_for
         if user_id is not UNSET:
             field_dict["user_id"] = user_id
 
@@ -192,6 +204,23 @@ class FunctionRunSummaryResponse:
 
         contact_id = _parse_contact_id(d.pop("contact_id", UNSET))
 
+        def _parse_scheduled_for(data: object) -> datetime.datetime | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                scheduled_for_type_0 = isoparse(data)
+
+                return scheduled_for_type_0
+            except TypeError, ValueError, AttributeError, KeyError:
+                pass
+            return cast(datetime.datetime | None | Unset, data)
+
+        scheduled_for = _parse_scheduled_for(d.pop("scheduled_for", UNSET))
+
         def _parse_user_id(data: object) -> None | Unset | UUID:
             if data is None:
                 return data
@@ -218,6 +247,7 @@ class FunctionRunSummaryResponse:
             status=status,
             actor=actor,
             contact_id=contact_id,
+            scheduled_for=scheduled_for,
             user_id=user_id,
         )
 

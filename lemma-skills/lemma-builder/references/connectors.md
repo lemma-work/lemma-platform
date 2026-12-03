@@ -486,6 +486,9 @@ pod.connectors.execute(
 ```
 
 - The response is `{"result": ...}` — unwrap with `.to_dict()["result"]`.
+- **Look before calling** with `pod.connectors.get("gmail")` (`status`, `can_use`,
+  `can_read`) or `pod.connectors.list()` — the connector grant alone is enough.
+  TypeScript: `client.connectors.pod.get("gmail")`.
 - **Nothing takes an account.** The connector's mode decides it. A member with no
   account on a PER_MEMBER connector gets `CONNECTION_REQUIRED`; the SDK error
   carries `err.connect_url` — let it surface so the person can connect.

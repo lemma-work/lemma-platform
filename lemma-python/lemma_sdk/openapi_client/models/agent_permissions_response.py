@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from ..models.agent_resource_permission_response import (
         AgentResourcePermissionResponse,
     )
+    from ..models.waiting_table_grant_response import WaitingTableGrantResponse
 
 
 T = TypeVar("T", bound="AgentPermissionsResponse")
@@ -25,11 +26,14 @@ class AgentPermissionsResponse:
         agent_id (UUID):
         agent_name (str):
         grants (list[AgentResourcePermissionResponse] | Unset):
+        waiting (list[WaitingTableGrantResponse] | Unset): Grants held for tables the pod does not have yet. Filled in
+            on a replace with hold_missing_tables; empty otherwise.
     """
 
     agent_id: UUID
     agent_name: str
     grants: list[AgentResourcePermissionResponse] | Unset = UNSET
+    waiting: list[WaitingTableGrantResponse] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -44,6 +48,13 @@ class AgentPermissionsResponse:
                 grants_item = grants_item_data.to_dict()
                 grants.append(grants_item)
 
+        waiting: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.waiting, Unset):
+            waiting = []
+            for waiting_item_data in self.waiting:
+                waiting_item = waiting_item_data.to_dict()
+                waiting.append(waiting_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -54,6 +65,8 @@ class AgentPermissionsResponse:
         )
         if grants is not UNSET:
             field_dict["grants"] = grants
+        if waiting is not UNSET:
+            field_dict["waiting"] = waiting
 
         return field_dict
 
@@ -62,6 +75,7 @@ class AgentPermissionsResponse:
         from ..models.agent_resource_permission_response import (
             AgentResourcePermissionResponse,
         )
+        from ..models.waiting_table_grant_response import WaitingTableGrantResponse
 
         d = dict(src_dict)
         agent_id = UUID(d.pop("agent_id"))
@@ -79,10 +93,20 @@ class AgentPermissionsResponse:
 
                 grants.append(grants_item)
 
+        _waiting = d.pop("waiting", UNSET)
+        waiting: list[WaitingTableGrantResponse] | Unset = UNSET
+        if _waiting is not UNSET:
+            waiting = []
+            for waiting_item_data in _waiting:
+                waiting_item = WaitingTableGrantResponse.from_dict(waiting_item_data)
+
+                waiting.append(waiting_item)
+
         agent_permissions_response = cls(
             agent_id=agent_id,
             agent_name=agent_name,
             grants=grants,
+            waiting=waiting,
         )
 
         agent_permissions_response.additional_properties = d

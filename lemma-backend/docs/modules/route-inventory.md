@@ -64,6 +64,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | DELETE | `/surfaces/me/telegram-accounts/{account_id}` | `agent.surface.unlink_my_telegram_account` | Unlink My Telegram Account |
 | GET | `/pods/{pod_id}/available-surfaces` | `agent.surface.available` | List Available Surfaces |
 | GET | `/pods/{pod_id}/channels/{channel_id}/sources/{source_id}` | `channel.source.get` | Get Source |
+| GET | `/pods/{pod_id}/members/{member}/notices/{message_id}` | `agent.notice.get` | Get Notice |
 | GET | `/pods/{pod_id}/surface-setup/slack/app-creation` | `agent.surface.slack_app_creation.list` | List Slack App Workspaces |
 | GET | `/pods/{pod_id}/surface-setup/slack/manager` | `agent.surface.slack_manager.list` | List Slack Managed Workspaces |
 | GET | `/pods/{pod_id}/surface-setup/{platform}` | `agent.surface.setup_guide` | Get Surface Setup Guide |
@@ -316,6 +317,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | POST | `/pods/{pod_id}/functions` | `function.create` | Create Function |
 | POST | `/pods/{pod_id}/functions/{function_name}/revisions/{revision_ref}/promote` | `function.revision.promote` | Promote Function Revision |
 | POST | `/pods/{pod_id}/functions/{function_name}/runs` | `function.run` | Execute Function |
+| POST | `/pods/{pod_id}/functions/{function_name}/runs/{run_id}/cancel` | `function.run.cancel` | Cancel Run |
 | PUT | `/pods/{pod_id}/functions/{function_name}/contacts` | `function.contacts.update` | Open a Function to Contacts |
 | PUT | `/pods/{pod_id}/functions/{function_name}/permissions` | `function.permissions.replace` | Replace Function Resource Permissions |
 
@@ -434,6 +436,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | POST | `/pods/{pod_id}/bundle/imports` | `pod.bundle.import.start` | Start Pod Import |
 | POST | `/pods/{pod_id}/bundle/imports/{import_id}/apply` | `pod.bundle.import.apply` | Apply Pod Import |
 | POST | `/pods/{pod_id}/bundle/imports/{import_id}/replan` | `pod.bundle.import.replan` | Re-plan Pod Import |
+| POST | `/pods/{pod_id}/bundle/installed/{bundle_key}/claim` | `pod.bundle.installed.parts.claim` | Claim Installed Bundle Parts |
 | POST | `/pods/{pod_id}/bundle/installed/{bundle_key}/uninstall` | `pod.bundle.installed.uninstall` | Uninstall Bundle |
 | POST | `/pods/{pod_id}/bundle/installs` | `pod.bundle.install.start` | Install Plugins |
 | POST | `/pods/{pod_id}/bundle/installs/{install_id}/retry` | `pod.bundle.install.retry` | Retry Failed Plugins |

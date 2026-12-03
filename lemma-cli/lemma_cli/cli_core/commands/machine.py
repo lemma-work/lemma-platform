@@ -334,7 +334,34 @@ def _exec_command_words(ctx: typer.Context, ref: str, command: list[str]) -> lis
             f"`lemma machine exec {ref} -- {shlex.join(command)}`.",
             param_hint="COMMAND",
         )
+    _refuse_exec_only_options(ref, command)
     return command
+
+
+#: Options only exec has, which no program run on a machine is likely to take.
+#: Found anywhere in the command they are almost certainly meant for exec --
+#: `exec pod:builder git clone x --repo acme/x` -- and running the command
+#: without them would clone with no credential and fail somewhere else.
+_EXEC_ONLY_OPTIONS = frozenset(
+    {"--git-credentials", "--git-permission", "--repo", "--time-limit", "--pod"}
+)
+
+
+def _refuse_exec_only_options(ref: str, command: list[str]) -> None:
+    """Refuse an exec-only option anywhere in the command, up to a ``--``."""
+    for word in command:
+        if word == "--":
+            return
+        flag = word.split("=", 1)[0]
+        if flag in _EXEC_ONLY_OPTIONS:
+            raise typer.BadParameter(
+                f"{flag} looks like an option of `lemma machine exec`, and "
+                f"options go before the ref: `lemma machine exec {flag} ... "
+                f"{ref} <command>`. If the command itself takes {flag}, put "
+                f"`--` before the command: `lemma machine exec {ref} -- "
+                f"{shlex.join(command)}`.",
+                param_hint="COMMAND",
+            )
 
 
 def _parse_env(pairs: list[str] | None) -> dict[str, str]:
@@ -347,13 +374,34 @@ def _parse_env(pairs: list[str] | None) -> dict[str, str]:
     return env
 
 
-def _git_credentials(spec: str | None, repos: list[str] | None) -> Any:
-    """``--git-credentials github:write --repo acme/api`` as the SDK's request."""
-    if spec is None:
-        if repos:
+def _git_permissions(specs: list[str] | None) -> dict[str, str]:
+    """``--git-permission issues --git-permission checks:read`` as a map;
+    a bare name is ``write``. Which names are allowed is the server's rule."""
+    permissions: dict[str, str] = {}
+    for spec in specs or []:
+        name, _, level = spec.partition(":")
+        if not name or level not in ("", "read", "write"):
             raise typer.BadParameter(
-                "--repo names what a credential is for; add --git-credentials.",
-                param_hint="--repo",
+                f"{spec!r} is not NAME, NAME:read or NAME:write.",
+                param_hint="--git-permission",
+            )
+        permissions[name] = level or "write"
+    return permissions
+
+
+def _git_credentials(
+    spec: str | None,
+    repos: list[str] | None,
+    permissions: list[str] | None = None,
+) -> Any:
+    """``--git-credentials github:write --repo acme/api --git-permission
+    issues`` as the SDK's request."""
+    if spec is None:
+        if repos or permissions:
+            hint = "--repo" if repos else "--git-permission"
+            raise typer.BadParameter(
+                f"{hint} says what a credential is for; add --git-credentials.",
+                param_hint=hint,
             )
         return None
     connector, _, access = spec.partition(":")
@@ -364,11 +412,32 @@ def _git_credentials(spec: str | None, repos: list[str] | None) -> Any:
         )
     from lemma_sdk.resources.machines import GitCredentials
 
+    extra = _git_permissions(permissions)
+    access = "write" if access == "write" else "read"
+    writes = sorted(name for name, level in extra.items() if level == "write")
+    if writes and access != "write":
+        raise typer.BadParameter(
+            f"{', '.join(writes)} at write needs a token that writes: use "
+            f"--git-credentials {connector}:write, or ask for NAME:read.",
+            param_hint="--git-permission",
+        )
     return GitCredentials(
         connector=connector,
-        access="write" if access == "write" else "read",
+        access=access,
         repositories=list(repos) if repos else None,
+        **({"permissions": extra} if extra else {}),
     )
+
+
+def _exec_ref(ref: str, pod: str | None) -> str:
+    """``pod:<name>`` in the pod --pod names. Without --pod the client's own
+    pod fills it in -- the selected one: a global ``--pod``, then
+    LEMMA_POD_ID, then the stored default (``client_session``). A ref that
+    names its pod, or is not a pod's, is already whole."""
+    if pod is None or not ref.startswith("pod:"):
+        return ref
+    named, name = split_pod_ref(ref)
+    return ref if named is not None else f"pod:{pod}:{name}"
 
 
 def _exit_code_of(stream: Any) -> int:
@@ -387,7 +456,9 @@ def _exit_code_of(stream: Any) -> int:
         "  lemma machine exec pod:builder 'npm ci && npm test'\n"
         "  lemma machine exec --cwd /home/user/src me make\n"
         "  lemma machine exec --git-credentials github --repo acme/api pod:builder \\\n"
-        "      git clone https://github.com/acme/api\n\n"
+        "      git clone https://github.com/acme/api\n"
+        "  lemma machine exec --git-credentials github:write --repo acme/api \\\n"
+        "      --git-permission issues pod:builder 'gh issue comment 1 -b done'\n\n"
         "Options go before the ref: everything after it is the command."
     ),
 )
@@ -422,17 +493,32 @@ def exec_command(
             "connector acts as the organization's GitHub App."
         ),
     ),
+    git_permissions: list[str] | None = typer.Option(
+        None,
+        "--git-permission",
+        help=(
+            "NAME[:read|:write]: a further permission for a GitHub App token "
+            "(pull_requests, checks, statuses, issues, actions, deployments); "
+            "repeatable, write by default. Write needs --git-credentials "
+            "CONNECTOR:write."
+        ),
+    ),
+    pod: str | None = typer.Option(
+        None,
+        "--pod",
+        help="The pod pod:<name> means (id or name), instead of the selected pod.",
+    ),
 ) -> None:
     """Run a command on a machine, stream its output, and exit with its code."""
     state = state_from_ctx(ctx)
     line = _command_line(_exec_command_words(ctx, ref, command))
     environment = _parse_env(env)
-    git = _git_credentials(git_credentials, repos)
+    git = _git_credentials(git_credentials, repos, git_permissions)
     as_json = state.output == "json"
 
     def call(client: Lemma, _state: CliState) -> dict[str, object]:
         stream = client.machines.exec(
-            ref,
+            _exec_ref(ref, pod),
             line,
             cwd=cwd,
             env=environment or None,

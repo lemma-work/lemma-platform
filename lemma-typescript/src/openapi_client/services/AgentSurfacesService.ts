@@ -107,10 +107,14 @@ export class AgentSurfacesService {
     }
     /**
      * Send Notice
-     * Tell another member of the pod something, in their own channel. The
-     * same `Idempotency-Key` from the same member is the same notice; sent with
-     * other text, it is refused (422). A member sends at most
-     * `NOTICES_PER_MINUTE` a minute (429).
+     * Tell another member of the pod something, in their own channel. A
+     * member holds `channel.notify_member` with `channel.write`; a function or
+     * agent needs it granted on the pod (`resource_type` `pod`, `resource_name`
+     * `/`), and says the line as an agent for the person it runs as. The same
+     * `Idempotency-Key` from the same person is the same notice; sent with other
+     * text, it is refused (422). At most `NOTICES_PER_MINUTE` a minute for the
+     * person, and fewer for one function or agent, whoever it runs for (429,
+     * with Retry-After).
      * @param podId
      * @param member The member to tell: a pod member id, user id, or email address.
      * @param requestBody
@@ -137,9 +141,41 @@ export class AgentSurfacesService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
+                403: `The request acts for nobody in this pod.`,
                 404: `Nobody in this pod is that member.`,
                 422: `Validation Error`,
                 429: `Too many notices this minute; see Retry-After.`,
+            },
+        });
+    }
+    /**
+     * Get Notice
+     * A notice the caller sent a member, and where it has gone outside
+     * Lemma: each push with its platform and status. Only a notice said for the
+     * person the request acts for is found; anybody else's is a 404, like one
+     * that does not exist.
+     * @param podId
+     * @param member The member to tell: a pod member id, user id, or email address.
+     * @param messageId
+     * @returns NoticeResponse Successful Response
+     * @throws ApiError
+     */
+    public static agentNoticeGet(
+        podId: string,
+        member: string,
+        messageId: string,
+    ): CancelablePromise<NoticeResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/pods/{pod_id}/members/{member}/notices/{message_id}',
+            path: {
+                'pod_id': podId,
+                'member': member,
+                'message_id': messageId,
+            },
+            errors: {
+                404: `No notice of the caller's to that member.`,
+                422: `Validation Error`,
             },
         });
     }

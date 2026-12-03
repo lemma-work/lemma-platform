@@ -1,6 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
+from app.core.api.schemas import WaitingTableGrantResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.authorization.context import ResourceType, ResourceVisibility
@@ -26,6 +27,16 @@ class FunctionResourcePermissionRequest(BaseModel):
 
 class FunctionPermissionsReplaceRequest(BaseModel):
     grants: list[FunctionResourcePermissionRequest] = Field(default_factory=list)
+    hold_missing_tables: bool = Field(
+        default=False,
+        description=(
+            "Hold each grant on a table the pod does not have yet, instead of "
+            "refusing the request: it is granted when a pod-wide table of that "
+            "name is created. Held grants are replaced like the rest, so a "
+            "replace that no longer names the table stops waiting for it. "
+            "Without it, a grant on an unknown table is a 400."
+        ),
+    )
 
 
 class CreateFunctionRequest(BaseModel):
@@ -142,6 +153,25 @@ class ExecuteFunctionRequest(BaseModel):
             "function is always queued, whatever this says."
         ),
     )
+    run_at: datetime | None = Field(
+        default=None,
+        description=(
+            "Start the run later, once, at this time (with a timezone): it is "
+            "queued now, PENDING until then, and the call answers 202 at once "
+            "whatever `wait` says. Its start window counts from `run_at`. It "
+            "must be at least a few seconds away (RUN_AT_TOO_SOON) and within "
+            "the pod's horizon, 7 days by default (RUN_AT_TOO_FAR); a pod has "
+            "at most so many delayed runs waiting (TOO_MANY_DELAYED_RUNS). "
+            "Cancel it before then with the run's cancel endpoint. Needs "
+            "function.execute, like any run."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _run_at_has_a_zone(self) -> "ExecuteFunctionRequest":
+        if self.run_at is not None and self.run_at.utcoffset() is None:
+            raise ValueError("run_at needs a timezone, e.g. 2026-12-03T09:00:00Z")
+        return self
 
 
 class FunctionResourcePermissionResponse(BaseModel):
@@ -154,6 +184,13 @@ class FunctionPermissionsResponse(BaseModel):
     function_id: UUID
     function_name: str
     grants: list[FunctionResourcePermissionResponse] = Field(default_factory=list)
+    waiting: list[WaitingTableGrantResponse] = Field(
+        default_factory=list,
+        description=(
+            "Grants held for tables the pod does not have yet. Filled in on a "
+            "replace with hold_missing_tables; empty otherwise."
+        ),
+    )
 
 
 class FunctionResponse(BaseModel):
@@ -323,6 +360,10 @@ class FunctionRunResponse(BaseModel):
     status: FunctionRunStatus
     user_email: str | None = None
     job_id: str | None = None
+    scheduled_for: datetime | None = Field(
+        default=None,
+        description="When a delayed run was asked to start (`run_at`).",
+    )
     error: str | None = None
     logs: str | None = None
     started_at: datetime | None
@@ -350,6 +391,10 @@ class FunctionRunSummaryResponse(BaseModel):
         ),
     )
     status: FunctionRunStatus
+    scheduled_for: datetime | None = Field(
+        default=None,
+        description="When a delayed run was asked to start (`run_at`).",
+    )
     started_at: datetime | None
     completed_at: datetime | None
     created_at: datetime | None

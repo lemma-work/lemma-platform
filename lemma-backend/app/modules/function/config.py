@@ -111,6 +111,31 @@ class FunctionSettings(BaseSettings):
             "queues instead of spending its runs' budgets waiting."
         ),
     )
+    function_delayed_run_min_lead_seconds: int = Field(
+        default=10,
+        ge=1,
+        le=3600,
+        description=(
+            "How far ahead a delayed run's `run_at` must be. Nearer than this "
+            "is a run to start now, and is refused rather than quietly started."
+        ),
+    )
+    function_delayed_run_max_horizon_seconds: int = Field(
+        default=7 * 86_400,
+        ge=60,
+        description=(
+            "How far ahead a delayed run may be asked for, unless the pod's "
+            "plan says otherwise. Further out is a schedule's job."
+        ),
+    )
+    function_delayed_runs_max_pending_per_pod: int = Field(
+        default=200,
+        ge=1,
+        description=(
+            "Delayed runs one pod may have waiting to start at once, unless "
+            "the pod's plan says otherwise."
+        ),
+    )
     function_runtime_max_concurrent_runs_per_pod: int = Field(
         default=32,
         ge=1,

@@ -142,7 +142,9 @@ class ColumnSchema(BaseModel):
     options: Optional[List[str]] = Field(
         None, description="Allowed options for ENUM columns"
     )
-    auto: bool = Field(False, description="Whether the column is auto-generated")
+    auto: bool = Field(
+        False, description="Whether the column is auto-generated (SERIAL always is)"
+    )
     system: bool = Field(
         False,
         description="Whether the column is system-managed by the backend.",
@@ -179,6 +181,7 @@ class ColumnSchema(BaseModel):
         elif self.expression:
             raise ValueError("Only computed columns can have expressions")
 
+        numbering.settle_serial(self)
         numbering.check_numbered_column(self)
         if self.type == DatastoreDataType.ENUM and not self.options:
             raise ValueError("ENUM columns must define options")
@@ -421,6 +424,7 @@ class DatastoreTableEntity(AggregateRoot):
                 f"System-managed column '{self.primary_key_column}' cannot be the primary key"
             )
         numbering.check_numbered_scopes(self.columns)
+        numbering.check_serial_defaults(self.columns)
 
     def update_config(self, config: dict[str, Any], *, actor_id: UUID) -> None:
         self.config = config
@@ -431,6 +435,7 @@ class DatastoreTableEntity(AggregateRoot):
             raise DatastoreConflictError(f"Column '{column.name}' already exists")
 
         numbering.check_numbered_scopes([*self.columns, column])
+        numbering.check_serial_defaults([column])
         self.columns = [*self.columns, column]
         self.mark_column_added(column.name, actor_id)
 

@@ -403,3 +403,72 @@ async def test_an_upgrade_keeps_a_users_column_on_the_bundles_table_an_edit(
     assert done.status_code == status.HTTP_200_OK, done.text
     kept = await client.get(f"/pods/{pod_id}/datastore/tables/orders")
     assert kept.status_code == status.HTTP_200_OK
+
+
+def _serial_bundle(tmp_path: Path) -> bytes:
+    """A bundle written the way an author would: SERIAL with no ``auto``."""
+    root = tmp_path / f"serial-{uuid4().hex[:8]}"
+    _write(root / "pod.json", {"name": "Shop", "format_version": 2})
+    _write(
+        root / "tables" / "tickets" / "tickets.json",
+        {
+            "name": "tickets",
+            "primary_key_column": "number",
+            "columns": [
+                {"name": "number", "type": "SERIAL", "required": True},
+                {"name": "line", "type": "SERIAL"},
+                {"name": "title", "type": "TEXT"},
+            ],
+        },
+    )
+    return pack_bundle(root)
+
+
+async def test_a_bundle_with_serial_columns_installs_and_reimports_unchanged(
+    authenticated_client, test_pod, worker, tmp_path
+):
+    """SERIAL is stored as auto; re-importing the same bundle plans no change.
+
+    The bundle never says ``auto``, and the stored table does: the plan diff
+    compares what a column is (type, required, unique), so the table reads as
+    the bundle's own rather than as defined differently.
+    """
+    client = authenticated_client
+    pod_id = test_pod["id"]
+    bundle = _serial_bundle(tmp_path)
+
+    import_id, planned = await _plan(client, pod_id, bundle)
+    assert planned["status"] == "AWAITING_CONFIRMATION", planned
+    assert _steps(planned["plan"])[("TABLE", "tickets")] == "CREATE"
+    await _apply(client, pod_id, import_id)
+
+    table = (await client.get(f"/pods/{pod_id}/datastore/tables/tickets")).json()
+    stored = {c["name"]: c for c in table["columns"]}
+    assert (stored["number"]["auto"], stored["number"]["required"]) == (True, True)
+    assert (stored["line"]["auto"], stored["line"]["required"]) == (True, False)
+    for title in ("first", "second"):
+        made = await client.post(
+            f"/pods/{pod_id}/datastore/tables/tickets/records",
+            json={"data": {"title": title}},
+        )
+        assert made.status_code == status.HTTP_201_CREATED, made.text
+    rows = await client.get(f"/pods/{pod_id}/datastore/tables/tickets/records")
+    assert sorted((r["number"], r["line"]) for r in rows.json()["items"]) == [
+        (1, 1),
+        (2, 2),
+    ]
+
+    import_id, planned = await _plan(client, pod_id, _serial_bundle(tmp_path))
+    [step] = [s for s in planned["plan"]["steps"] if s["name"] == "tickets"]
+    assert step["action"] == "SKIP", step
+    assert not (step.get("detail") or {}).get("columns_kept"), step
+    assert not [w for w in planned["plan"]["warnings"] if "tickets" in w]
+    await _apply(client, pod_id, import_id)
+    [part] = [
+        p
+        for p in (await client.get(f"/pods/{pod_id}/bundle/installed/shop")).json()[
+            "parts"
+        ]
+        if p["name"] == "tickets"
+    ]
+    assert part["edited"] is False
