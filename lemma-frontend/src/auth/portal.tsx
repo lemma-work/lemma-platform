@@ -12,8 +12,10 @@ import { CliLogin } from "./cli-login-screen";
 import { McpConsent } from "./mcp-consent-screen";
 import { PORTAL_PATH, asksForSignUp } from "./config";
 import { hasApiUrl } from "@/session/client";
-import { handoffAppFromSearch, holdRequestId, requestIdFromSearch, shouldUseBrowserHandoff } from "@/desktop/auth-handoff";
+import { handoffAppFromSearch, holdRequestId, requestIdFromSearch } from "@/desktop/auth-handoff";
 import { DesktopReturn, DesktopSignIn } from "@/desktop/sign-in";
+import { signInDoor } from "@/desktop/owner-sign-in";
+import { OwnerSignIn } from "@/desktop/owner-sign-in-screen";
 
 /** The portal, mounted.
  *
@@ -60,16 +62,17 @@ export function Portal({ path }: { path?: string[] }) {
     if (!ready) return <PageLoading label="Opening sign in" />;
 
     /* The desktop app on a hosted workspace signs in through the system
-       browser rather than in its own webview. */
-    const handoff = shouldUseBrowserHandoff();
+       browser rather than in its own webview; the app on this Mac's own
+       install opens as its owner, with nothing to fill in. */
+    const door = signInDoor();
     const screen = screenFor(path, window.location.search);
     /* The bare door can also be asked for sign-up in the hash; any deeper
        path already says which screen it is and keeps it. */
     const signUp = screen === "sign-in" && (path ?? []).length === 0
         && asksForSignUp(window.location.search, window.location.hash);
     switch (signUp ? "sign-up" : screen) {
-        case "sign-in": return handoff ? <DesktopSignIn mode="in" /> : <SignInUp mode="in" />;
-        case "sign-up": return handoff ? <DesktopSignIn mode="up" /> : <SignInUp mode="up" />;
+        case "sign-in": return door === "browser" ? <DesktopSignIn mode="in" /> : door === "owner" ? <OwnerSignIn emailSignIn={<SignInUp mode="in" />} /> : <SignInUp mode="in" />;
+        case "sign-up": return door === "browser" ? <DesktopSignIn mode="up" /> : door === "owner" ? <OwnerSignIn emailSignIn={<SignInUp mode="up" />} /> : <SignInUp mode="up" />;
         case "desktop": return <DesktopReturn />;
         case "reset": return <Reset />;
         case "verify": return <Verify />;

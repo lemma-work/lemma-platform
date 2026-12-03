@@ -90,6 +90,12 @@ export const WORKSPACE_COMMANDS = [
     "diagnostic_logs",
     "discover_provider_models",
     "test_server_setup",
+    /* This Mac's owner, signed in with no email or password
+       (`owner-sign-in.ts`). Refuses like the This Mac commands above. */
+    "owner_sign_in",
+    /* What the download page asked while a new install downloaded, taken
+       once by the way in (`first-run.ts`). Refuses like the commands above. */
+    "first_run_answers",
     /* Cancel on the hosted sign-in: back to the app's Cloud-or-Local chooser.
        The shell refuses it from anywhere but that page, in hosted mode. */
     "return_to_mode_chooser",

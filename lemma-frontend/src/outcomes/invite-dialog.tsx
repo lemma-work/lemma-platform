@@ -13,6 +13,7 @@ import { lemma } from "@/session/client";
 import { Modal } from "@/shell/modal";
 import { Avatar, Icon } from "./parts";
 import { peopleAdded, type PeopleAdded } from "./people-added";
+import { realEmail } from "@/auth/stand-in";
 
 /* ── what the People page and its dialogs share ───────────────────────── */
 
@@ -664,7 +665,7 @@ export function AddPeopleDialog({ pod, org, onClose }: { pod: Pod; org: Org; onC
                         <Avatar name={picked.name} size={36} />
                         <span className="ox-people-dlg__pickw">
                             <span className="ox-people-dlg__pickn">{picked.name}</span>
-                            <span className="ox-people-dlg__picks">{picked.email && picked.email !== picked.name ? picked.email + " · " : ""}{picked.orgRole} in {org.name}</span>
+                            <span className="ox-people-dlg__picks">{realEmail(picked.email) && picked.email !== picked.name ? picked.email + " · " : ""}{picked.orgRole} in {org.name}</span>
                         </span>
                         <button type="button" className="b b--s b--quiet b--icon" aria-label="Pick someone else" onClick={unpick}>
                             <Icon name="close" size={16} />
@@ -718,7 +719,7 @@ export function AddPeopleDialog({ pod, org, onClose }: { pod: Pod; org: Org; onC
                                                 <span className="ox-people-dlg__pickw">
                                                     <span className="ox-people-dlg__pickn">{candidate.name}</span>
                                                     <span className="ox-people-dlg__picks">
-                                                        {candidate.email !== candidate.name ? candidate.email : candidate.orgRole}
+                                                        {realEmail(candidate.email) && candidate.email !== candidate.name ? candidate.email : candidate.orgRole}
                                                         {here ? ` · in ${pod.name} already` : ""}
                                                     </span>
                                                 </span>

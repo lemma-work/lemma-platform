@@ -131,6 +131,7 @@ fn every_this_mac_command_checks_its_caller_first() {
         "pub(crate) async fn set_start_at_login(",
         "pub(crate) async fn set_host_execution(",
         "pub(crate) async fn test_server_setup(",
+        "pub(crate) async fn owner_sign_in(",
     ] {
         let body = function_body(&source, command);
         assert!(
@@ -530,6 +531,39 @@ fn the_setup_test_is_granted_to_the_workspace_and_registered() {
     assert!(app.contains("workspace_settings::test_server_setup"));
     let build = include_str!("../../build.rs").replace("\r\n", "\n");
     assert!(build.contains("\"test_server_setup\""));
+}
+
+#[test]
+fn the_owner_sign_in_sends_only_a_request_id() {
+    let request = owner_sign_in_request("desktop-request-123456789").unwrap();
+    assert_eq!(request["cmd"], "owner.sign-in");
+    assert_eq!(request["request_id"], "desktop-request-123456789");
+    let mut keys: Vec<&str> = request
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["cmd", "id", "request_id"]);
+    for refused in [
+        "short",
+        "desktop-request-1234/../../x",
+        &"a".repeat(129),
+        "",
+    ] {
+        assert!(owner_sign_in_request(refused).is_err(), "{refused}");
+    }
+}
+
+#[test]
+fn the_owner_sign_in_is_granted_to_the_workspace_and_registered() {
+    let capability = include_str!("../../capabilities/workspace.json").replace("\r\n", "\n");
+    assert!(capability.contains("\"allow-owner-sign-in\""));
+    let app = include_str!("../app.rs").replace("\r\n", "\n");
+    assert!(app.contains("workspace_settings::owner_sign_in"));
+    let build = include_str!("../../build.rs").replace("\r\n", "\n");
+    assert!(build.contains("\"owner_sign_in\""));
 }
 
 #[test]

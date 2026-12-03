@@ -134,3 +134,45 @@ fn two_installs_do_not_share_an_answer() {
         Some("sk-second")
     );
 }
+
+/// Two first uses of the owner key get the same key.
+///
+/// The daemon's start and the window's owner sign-in can both reach an empty
+/// vault. Each used to mint its own key; the backend kept one and the sign-in
+/// presented the other.
+#[test]
+fn concurrent_first_uses_of_the_owner_key_agree() {
+    use std::time::Duration;
+    /// Every read lingers, so each caller has read before any has written.
+    struct SlowVault(MemoryVault);
+    impl SecretVault for SlowVault {
+        fn get(&self, install: &str, name: &str) -> io::Result<Option<String>> {
+            let value = self.0.get(install, name)?;
+            std::thread::sleep(Duration::from_millis(50));
+            Ok(value)
+        }
+        fn set(&self, install: &str, name: &str, value: &str) -> io::Result<()> {
+            self.0.set(install, name, value)
+        }
+        fn delete(&self, install: &str, name: &str) -> io::Result<()> {
+            self.0.delete(install, name)
+        }
+    }
+    let root = tempdir().unwrap();
+    let store = OperatorConfigStore::load_with_vault(
+        root.path().join("operator.json"),
+        Arc::new(SlowVault(MemoryVault::default())),
+    )
+    .unwrap();
+    let keys: Vec<String> = std::thread::scope(|scope| {
+        let callers: Vec<_> = (0..4)
+            .map(|_| scope.spawn(|| store.installation_owner_key().unwrap()))
+            .collect();
+        callers
+            .into_iter()
+            .map(|caller| caller.join().unwrap())
+            .collect()
+    });
+    assert!(keys.iter().all(|key| key == &keys[0]), "{keys:?}");
+    assert_eq!(store.installation_owner_key().unwrap(), keys[0]);
+}

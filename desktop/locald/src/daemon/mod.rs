@@ -104,6 +104,7 @@ mod environment;
 mod handshake;
 mod loopback_ports;
 mod monitors;
+mod owner_ops;
 mod reset_ops;
 mod sharing_ops;
 mod shutdown;
