@@ -9,6 +9,8 @@ became a call, that succeeded.
 
 from __future__ import annotations
 
+import contextlib
+from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
@@ -23,7 +25,11 @@ from app.modules.agent.domain.calls import (
     CallRole,
 )
 from app.modules.agent.domain.entities import Message
-from app.modules.agent.domain.value_objects import AgentRunStatus, MessageKind
+from app.modules.agent.domain.value_objects import (
+    AgentRunStatus,
+    MessageKind,
+    MessageRole,
+)
 from app.modules.agent.infrastructure.db.base import UnitOfWorkRepository
 from app.modules.agent.infrastructure.models import (
     AgentRunModel,
@@ -46,6 +52,35 @@ MAX_RELAY_PAGES = 10
 
 #: The message metadata key a connection's transcript is recorded under.
 CALL_TRANSCRIPT_KEY = "call_transcript"
+
+
+#: ``(written at, message id, relay)``: a relay with what orders it.
+type _Stamped = tuple[datetime, UUID, tuple[str, str, str, str | None]]
+
+#: Tasks a reconnecting call reads back, newest kept: what its board lists.
+MAX_RESTORED_TASKS = 24
+
+
+@dataclass(frozen=True, slots=True)
+class CallTaskRow:
+    """One of the call's tasks as the store has it."""
+
+    conversation_id: UUID
+    brief: str
+    #: Its latest run's status, or None before it has run.
+    status: str | None
+    output: object
+    error: str | None
+
+
+def _voiced_ids(heard: frozenset[str]) -> list[UUID]:
+    """The message ids of the ``voiced:<message id>`` keys among ``heard``."""
+    ids: list[UUID] = []
+    for key in heard:
+        if key.startswith("voiced:"):
+            with contextlib.suppress(ValueError):
+                ids.append(UUID(key.removeprefix("voiced:")))
+    return ids
 
 
 class Calls(UnitOfWorkRepository):
@@ -235,15 +270,25 @@ class Calls(UnitOfWorkRepository):
     async def relays_since(
         self, call_id: UUID, since: datetime, *, heard: frozenset[str] = frozenset()
     ) -> list[tuple[str, str, str, str | None]]:
-        """``(tool_call_id, text, urgency, agent_run_id)`` of each relay sent
-        after ``since``,
-        oldest first: what a stream that dropped and came back may have missed.
+        """``(key, text, urgency, agent_run_id)`` of each thing the call was to
+        say since ``since``, oldest first: what a stream that dropped and came
+        back may have missed. The coordinator's relays (keyed by tool call)
+        and the reports the call says itself (``voiced:<message id>``), merged
+        in the order they were written.
 
         The ones the caller ``heard`` live are left out in the query, so no
-        number of them hides one it missed: the bound below counts unheard
-        relays only, and more than that is more than a voice could say.
+        number of them hides one it missed: the bound counts unheard ones
+        only, and more than that is more than a voice could say.
         """
-        relays: list[tuple[str, str, str, str | None]] = []
+        stamped = await self._relays_after(call_id, since, heard)
+        stamped += await self._voiced_since(call_id, since, heard)
+        stamped.sort(key=lambda row: (row[0], row[1]))
+        return [relay for _at, _id, relay in stamped]
+
+    async def _relays_after(
+        self, call_id: UUID, since: datetime, heard: frozenset[str]
+    ) -> list[_Stamped]:
+        relays: list[_Stamped] = []
         after: tuple[datetime, UUID] | None = None
         for _page in range(MAX_RELAY_PAGES):
             query = (
@@ -281,40 +326,95 @@ class Calls(UnitOfWorkRepository):
                     and isinstance(args, dict)
                     and isinstance(args.get("text"), str)
                 ):
-                    relays.append(
-                        (
-                            tool_call_id,
-                            args["text"],
-                            str(args.get("urgency") or "when_idle"),
-                            str(run_id) if run_id else None,
-                        )
+                    relay = (
+                        tool_call_id,
+                        args["text"],
+                        str(args.get("urgency") or "when_idle"),
+                        str(run_id) if run_id else None,
                     )
+                    relays.append((created_at, message_id, relay))
             if len(rows) < MAX_MISSED_RELAYS:
                 break
-        return relays + await self._voiced_since(call_id, since, heard=heard)
+        return relays
 
     async def _voiced_since(
-        self, call_id: UUID, since: datetime, *, heard: frozenset[str]
-    ) -> list[tuple[str, str, str, str | None]]:
+        self, call_id: UUID, since: datetime, heard: frozenset[str]
+    ) -> list[_Stamped]:
         """Reports the call was to say itself (``VOICED_KEY``) after ``since``,
-        keyed ``voiced:<message id>`` as the live call hears them."""
+        keyed ``voiced:<message id>`` as the live call hears them; the heard
+        ones left out before the bound, like relays."""
+        heard_ids = _voiced_ids(heard)
         rows = await self.session.execute(
-            select(MessageModel.id, MessageModel.message_metadata)
+            select(
+                MessageModel.created_at,
+                MessageModel.id,
+                MessageModel.message_metadata[VOICED_KEY].astext,
+            )
             .where(
                 MessageModel.conversation_id == call_id,
-                MessageModel.message_metadata.has_key(VOICED_KEY),
+                func.jsonb_typeof(MessageModel.message_metadata[VOICED_KEY])
+                == "string",
                 MessageModel.created_at > since,
+                *([MessageModel.id.not_in(heard_ids)] if heard_ids else []),
             )
             .order_by(MessageModel.created_at, MessageModel.id)
             .limit(MAX_MISSED_RELAYS)
         )
-        voiced: list[tuple[str, str, str, str | None]] = []
-        for message_id, metadata in rows.all():
-            key = f"voiced:{message_id}"
-            text = metadata.get(VOICED_KEY) if isinstance(metadata, dict) else None
-            if key not in heard and isinstance(text, str) and text.strip():
-                voiced.append((key, text.strip(), "when_idle", None))
-        return voiced
+        return [
+            (
+                created_at,
+                message_id,
+                (f"voiced:{message_id}", text.strip(), "when_idle", None),
+            )
+            for created_at, message_id, text in rows.all()
+            if text and text.strip()
+        ]
+
+    async def tasks(self, call_id: UUID) -> list[CallTaskRow]:
+        """The call's own tasks -- its conversation's direct sub-agents and
+        workers -- oldest first, each with the brief it was given and its
+        latest run: what a reconnecting call puts back on its board."""
+        children = await self.session.scalars(
+            select(ConversationModel.id)
+            .where(
+                ConversationModel.parent_id == call_id,
+                ConversationModel.call["call_id"].astext == str(call_id),
+            )
+            .order_by(ConversationModel.created_at.desc())
+            .limit(MAX_RESTORED_TASKS)
+        )
+        return [await self._task(child) for child in reversed(children.all())]
+
+    async def _task(self, conversation_id: UUID) -> CallTaskRow:
+        brief = await self.session.scalar(
+            select(MessageModel.text)
+            .where(
+                MessageModel.conversation_id == conversation_id,
+                MessageModel.role == MessageRole.USER.value,
+            )
+            .order_by(MessageModel.created_at, MessageModel.sequence)
+            .limit(1)
+        )
+        run = (
+            await self.session.execute(
+                select(
+                    AgentRunModel.status,
+                    AgentRunModel.output_data,
+                    AgentRunModel.error,
+                )
+                .where(AgentRunModel.conversation_id == conversation_id)
+                .order_by(AgentRunModel.created_at.desc())
+                .limit(1)
+            )
+        ).one_or_none()
+        status, output, error = run if run is not None else (None, None, None)
+        return CallTaskRow(
+            conversation_id=conversation_id,
+            brief=brief or "",
+            status=status,
+            output=output,
+            error=error,
+        )
 
     async def canvas_messages(
         self, conversation_ids: list[UUID], *, since: datetime | None = None

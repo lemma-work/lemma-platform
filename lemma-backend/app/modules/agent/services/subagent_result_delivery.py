@@ -109,13 +109,13 @@ class SubagentResultDelivery:
                     user_id=parent.user_id, pod_id=parent.pod_id
                 )
             )
-            content = combined_results([result.content for result in owed])
-            metadata = combined_metadata([result.metadata for result in owed])
-            voiced = await _said_by_the_call(uow, parent, owed)
-            if voiced is not None:
-                content = f"{VOICED_LEAD}\n\n{content}"
-                metadata[VOICED_KEY] = voiced
             try:
+                content = combined_results([result.content for result in owed])
+                metadata = combined_metadata([result.metadata for result in owed])
+                voiced = await _said_by_the_call(uow, parent, owed)
+                if voiced is not None:
+                    content = f"{VOICED_LEAD}\n\n{content}"
+                    metadata[VOICED_KEY] = voiced
                 # One message, however many finished: one turn reads them all
                 # together, instead of a turn -- and a full replay -- each.
                 await AdmitMessage.build(uow).admit(
@@ -198,8 +198,9 @@ async def _said_by_the_call(
 ) -> str | None:
     """What a live call says to the person itself, without its coordinator.
 
-    Only a lone short report, and only while nothing else in the call is
-    working: then the report is the whole news, and waiting for the
+    Only a lone short report, and only while nothing in the call is working
+    -- the coordinator included, which may be relaying something else: then
+    the report is the whole news, and waiting for the
     coordinator to read it and relay it costs the person a model step of
     silence. With other work going, or a long report, the coordinator is the
     editor that turns it into a sentence or two. Decided here, as the report
@@ -212,10 +213,8 @@ async def _said_by_the_call(
     if owed[0].voice is None:
         return None
     calls = Calls(uow)
-    others = [
-        each for each in await calls.conversations(parent.id) if each != parent.id
-    ]
-    if others and await calls.working(others):
+    # The child that reported has ended, so only other work counts here.
+    if await calls.working(await calls.conversations(parent.id)):
         return None
     return owed[0].voice
 

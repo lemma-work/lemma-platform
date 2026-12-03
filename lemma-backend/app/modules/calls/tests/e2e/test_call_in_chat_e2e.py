@@ -298,3 +298,66 @@ async def test_a_catch_up_finds_a_missed_relay_behind_rows_it_cannot_say(
     async with SessionUnitOfWorkFactory(async_session_maker)() as uow:
         found = await relays_since(uow, call_id, start - timedelta(seconds=1))
     assert found == [("missed", "India 143 for 1.", "now", None)]
+
+
+async def test_a_catch_up_says_relays_and_voiced_reports_in_the_order_written(
+    scenario,
+) -> None:
+    """Reports the call says itself are read back with the relays, oldest
+    first, and the ones heard live -- however many -- hide none it missed."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.infrastructure.db.uow_factory import SessionUnitOfWorkFactory
+    from app.modules.agent.contracts.calls import VOICED_KEY, relays_since
+    from app.modules.agent.infrastructure.db.calls import MAX_MISSED_RELAYS
+    from app.modules.agent.infrastructure.models import MessageModel
+
+    await scenario.create_org_with_pod(name_prefix="calls-voiced")
+    call_id = UUID(await _chat(scenario, "The call"))
+    start = datetime.now(UTC)
+    heard_count = MAX_MISSED_RELAYS + 5
+
+    def voiced(sequence: int, text: str, at: timedelta) -> MessageModel:
+        return MessageModel(
+            conversation_id=call_id,
+            sequence=sequence,
+            role="user",
+            kind="TEXT",
+            text="[call] The person already heard this report ...",
+            message_metadata={"source": "subagent_result", VOICED_KEY: text},
+            created_at=start + at,
+        )
+
+    heard_rows = [
+        voiced(index + 1, f"old {index}", timedelta(milliseconds=index))
+        for index in range(heard_count)
+    ]
+    report = voiced(heard_count + 1, "Sunny, 31.", timedelta(seconds=5))
+    async with async_session_maker() as session:
+        session.add_all(
+            [
+                *heard_rows,
+                report,
+                MessageModel(
+                    conversation_id=call_id,
+                    sequence=heard_count + 2,
+                    role="assistant",
+                    kind="TOOL_CALL",
+                    tool_name="relay_to_voice",
+                    tool_call_id="after",
+                    tool_args={"text": "Want tomorrow's too?", "urgency": "now"},
+                    created_at=start + timedelta(seconds=6),
+                ),
+            ]
+        )
+        await session.commit()
+
+    heard = frozenset(f"voiced:{row.id}" for row in heard_rows)
+    async with SessionUnitOfWorkFactory(async_session_maker)() as uow:
+        found = await relays_since(
+            uow, call_id, start - timedelta(seconds=1), heard=heard
+        )
+    assert found == [
+        (f"voiced:{report.id}", "Sunny, 31.", "when_idle", None),
+        ("after", "Want tomorrow's too?", "now", None),
+    ]

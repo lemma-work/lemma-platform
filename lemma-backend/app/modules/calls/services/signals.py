@@ -82,6 +82,9 @@ class TaskUpdate:
     state: TaskState
     label: str | None = None
     report: str | None = None
+    #: Read back by a connection that took the call over: put on the board,
+    #: never reported again.
+    restored: bool = False
 
 
 type AgentSignal = Relay | Shown | Working | Failed | Finished | RunStarted | TaskUpdate

@@ -291,16 +291,18 @@ class CallSession:
 
     async def _render_failed(self, control: dict[str, JsonValue]) -> None:
         error = str(control.get("error") or "")[:500]
-        title = self._screen.failed_to_draw(str(control.get("tool_call_id") or ""))
-        if title is None:
+        failed = self._screen.failed_to_draw(str(control.get("tool_call_id") or ""))
+        if failed is None:
             return
+        title, owner = failed
         # In order with the person's turns: a repair must not overtake them.
         async with self._routing:
             try:
                 async with asyncio.timeout(_DISPATCH_SECONDS):
                     await self._coordinator.repair(
                         f"[canvas] '{title}' could not be drawn on the person's "
-                        f"screen: {error}. Show a corrected one, or something else."
+                        f"screen: {error}. Show a corrected one, or something else.",
+                        owner=owner,
                     )
             except DomainError, SQLAlchemyError, OSError, TimeoutError:
                 logger.warning("calls.session.render_failed.undelivered", exc_info=True)
@@ -391,10 +393,9 @@ class CallSession:
                 )
                 return
             except SQLAlchemyError, OSError, TimeoutError:
-                # The agents did not get it, this once. The voice is told, so
-                # it does not promise work nobody is doing.
+                # The team did not get it, this once: the voice is told, and
+                # what was said stays pending, to go along when it is said again.
                 logger.warning("calls.session.dispatch.failed", exc_info=True)
-                self._sent_up_to(number)
                 await self._engine.inject(narration.not_received(), Inject.CONTEXT)
                 await self._note(
                     f'A request on this call did not reach your team: "{text}"'
@@ -504,8 +505,8 @@ class CallSession:
 
     async def _task(self, update: TaskUpdate) -> None:
         """A task moved: the voice is told the board, and a finished one goes
-        to the coordinator for what, if anything, it says of it -- beside the
-        loop, so a decision about one report holds up no other signal."""
+        to the coordinator, beside the loop: a decision about one report
+        holds up no other signal."""
         changed = self._board.update(
             update.conversation_id,
             state=update.state,
@@ -515,7 +516,7 @@ class CallSession:
         if changed:
             await self._engine.inject(self._board.note(), Inject.CONTEXT)
         task = self._board.get(update.conversation_id)
-        if update.state is not TaskState.WORKING and task is not None:
+        if update.state is not TaskState.WORKING and task and not update.restored:
             self._spawn(self._reported(update, task.label), name="calls.session.report")
 
     async def _reported(self, update: TaskUpdate, label: str) -> None:

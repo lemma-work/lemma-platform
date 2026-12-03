@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Protocol
+from uuid import UUID
 
 from app.modules.calls.services.coordinator import Handled, Say, Turn, with_unsent
 from app.modules.calls.services.gate import Route
@@ -45,7 +46,10 @@ class AgentCoordinator:
         await self._team.send_turn(with_unsent(f"[caller] {turn.text}", turn.unsent))
         return Handled.PASSED_ON
 
-    async def repair(self, text: str) -> None:
+    async def repair(self, text: str, *, owner: UUID | None) -> None:
+        # The coordinator hears it whoever showed the item: it can pass the
+        # fix to the sub-agent that drew it.
+        del owner
         await self._team.send_turn(text)
 
     async def reported(

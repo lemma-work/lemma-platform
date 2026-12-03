@@ -39,6 +39,7 @@ from app.modules.agent.contracts.calls import (
     CanvasItem,
     call_canvas,
     call_lineage,
+    call_tasks,
     call_transcripts,
     call_working,
     keep_in_call,
@@ -213,6 +214,9 @@ class CallAgents:
         async with as_caller(self._party) as scope:
             missed = await missed_relays(scope.uow, self.call_id)
             working = await call_working(scope.uow, self.call_id)
+            tasks = await call_tasks(scope.uow, self.call_id)
+        for update in self._tasks.restore(tasks):
+            offer(self._signals, update, essential=True)
         for text, urgency in missed:
             # Said at the next pause, never cutting in: it is already late.
             offer(
@@ -227,14 +231,14 @@ class CallAgents:
 
     async def watch_task(self, conversation_id: UUID, label: str) -> None:
         """Follow a task the call opened itself, and return once subscribed:
-        given its request only then, not a frame of its run is missed."""
-        self._tasks.adopt(conversation_id, label)
+        given its request only then, not a frame of its run is missed. A
+        subscription that does not come raises ``TimeoutError``, so the task
+        is never given a request nobody would hear the end of."""
+        update = self._tasks.adopt(conversation_id, label)
         self._watch(conversation_id)
-        try:
-            async with asyncio.timeout(_SUBSCRIBE_WAIT_SECONDS):
-                await self._subscribed[conversation_id].wait()
-        except TimeoutError:
-            logger.warning("calls.agents.subscribe.slow", call_id=str(self.call_id))
+        async with asyncio.timeout(_SUBSCRIBE_WAIT_SECONDS):
+            await self._subscribed[conversation_id].wait()
+        offer(self._signals, update, essential=True)
 
     async def discover(self) -> None:
         """Watch every conversation the store says is in the call: a child

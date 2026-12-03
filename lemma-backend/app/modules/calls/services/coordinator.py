@@ -24,6 +24,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Literal, Protocol
+from uuid import UUID
 
 from app.modules.calls.domain.board import TaskView
 from app.modules.calls.services.signals import TaskUpdate
@@ -74,8 +75,9 @@ class Coordinator(Protocol):
         """
         ...
 
-    async def repair(self, text: str) -> None:
-        """A canvas item could not be drawn: whoever showed it is told."""
+    async def repair(self, text: str, *, owner: UUID | None) -> None:
+        """A canvas item could not be drawn: whoever showed it -- ``owner``,
+        the conversation it was shown in, when known -- is told."""
         ...
 
     async def reported(

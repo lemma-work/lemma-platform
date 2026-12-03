@@ -8,6 +8,7 @@ told what the person is looking at and a broken item is reported once.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from uuid import UUID
 
 from pydantic import JsonValue
 
@@ -21,6 +22,8 @@ type Frame = dict[str, JsonValue]
 class Screen:
     def __init__(self) -> None:
         self._titles: dict[str, str] = {}
+        #: The conversation that showed each item: where a repair goes.
+        self._owners: dict[str, UUID] = {}
         #: Canvas items this connection has put on the screen.
         self._on_canvas: set[str] = set()
         #: Of those, the ones replayed from before it connected.
@@ -38,6 +41,7 @@ class Screen:
         self._on_canvas.add(shown.tool_call_id)
         title, caption = narration.describe(shown.args)
         self._titles[shown.tool_call_id] = title
+        self._owners[shown.tool_call_id] = shown.conversation_id
         frame: Frame = {"type": "canvas.item", "item": shown.as_frame()}
         return frame, narration.now_on_screen(title, caption)
 
@@ -56,6 +60,7 @@ class Screen:
             )
             title, caption = narration.describe(shown.args)
             self._titles[item.tool_call_id] = title
+            self._owners[item.tool_call_id] = item.conversation_id
             self._on_canvas.add(item.tool_call_id)
             self._replayed.add(item.tool_call_id)
             described.append((title, caption))
@@ -64,12 +69,13 @@ class Screen:
             )
         return frames, narration.on_screen(described) if described else None
 
-    def failed_to_draw(self, item: str) -> str | None:
-        """An item the person's screen could not draw, by its title -- once,
+    def failed_to_draw(self, item: str) -> tuple[str, UUID | None] | None:
+        """An item the person's screen could not draw: its title and who
+        showed it -- once,
         and never for one replayed from before this connection: that one was
         reported when it was first drawn, and each reconnect would otherwise
         start another run for it."""
         if not item or item in self._failures_reported or item in self._replayed:
             return None
         self._failures_reported.add(item)
-        return self._titles.get(item, "an item")
+        return self._titles.get(item, "an item"), self._owners.get(item)

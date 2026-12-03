@@ -851,14 +851,15 @@ async def test_a_delegated_task_is_named_by_its_brief_and_reports_its_last_words
     agents._read(flights, _run_frame("completed", "c1", data={}))
     agents._read(hotels, _run_frame("message", "c2", data={}))
     agents._read(hotels, _run_frame("error", "c2", data="the site is down"))
-    tasks = [s for s in _signals(agents) if isinstance(s, TaskUpdate)]
+    signals = _signals(agents)
+    tasks = [s for s in signals if isinstance(s, TaskUpdate)]
     assert (
         TaskUpdate(flights, TaskState.DONE, report="Indigo at 6:10, 4.2k each.")
         in tasks
     )
     assert TaskUpdate(hotels, TaskState.FAILED, report="the site is down") in tasks
     # A worker's failure is its task's, not the coordinator's run failing.
-    assert not any(isinstance(s, Failed) for s in _signals(agents))
+    assert not any(isinstance(s, Failed) for s in signals)
     await agents.close()
 
 
@@ -917,8 +918,78 @@ async def test_a_task_the_call_opened_is_followed_before_it_is_given_anything() 
     task = uuid4()
     await agents.watch_task(task, "Find flights")
     assert task in watched
+    # Named on the board from the start, not as "a task".
+    assert _signals(agents) == [
+        TaskUpdate(task, TaskState.WORKING, label="Find flights")
+    ]
     agents._read(task, _run_frame("message", "c1", data={}))
     assert TaskUpdate(task, TaskState.WORKING) in _signals(agents)
+    await agents.close()
+
+
+async def test_a_task_whose_stream_never_subscribes_is_not_given_its_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.modules.calls.services import agents as agents_module
+
+    monkeypatch.setattr(agents_module, "_SUBSCRIBE_WAIT_SECONDS", 0.01)
+
+    @asynccontextmanager
+    async def never(conversation_id):
+        await asyncio.Event().wait()
+        yield
+
+    agents = CallAgents(
+        call_id=uuid4(), party=Party(user_id=uuid4(), pod_id=uuid4()), stream=never
+    )
+    with pytest.raises(TimeoutError):
+        await agents.watch_task(uuid4(), "Find flights")
+    assert _signals(agents) == []
+    await agents.close()
+
+
+async def test_a_task_that_ended_before_delegate_returned_keeps_its_report() -> None:
+    # With wait="all" the return comes after its children ended.
+    agents, _ = _agents()
+    child = uuid4()
+    agents._read(
+        agents.call_id,
+        _message(
+            "TOOL_CALL",
+            "delegate",
+            "d2",
+            agent_run_id="r1",
+            tool_args={"tasks": [{"brief": "Weather in Pune"}]},
+        ),
+    )
+    agents._read(child, _run_frame("message", "c1", data={}))
+    agents._read(
+        child,
+        {
+            "type": "message",
+            "data": {
+                "agent_run_id": "c1",
+                "role": "assistant",
+                "kind": "TEXT",
+                "text": "Sunny, 31.",
+            },
+        },
+    )
+    agents._read(child, _run_frame("completed", "c1", data={}))
+    assert not any(isinstance(s, TaskUpdate) for s in _signals(agents))
+    agents._read(
+        agents.call_id,
+        _message(
+            "TOOL_RETURN",
+            "delegate",
+            "d2",
+            agent_run_id="r1",
+            tool_result={"children": [{"task": 0, "conversation_id": str(child)}]},
+        ),
+    )
+    assert TaskUpdate(
+        child, TaskState.DONE, label="Weather in Pune", report="Sunny, 31."
+    ) in _signals(agents)
     await agents.close()
 
 

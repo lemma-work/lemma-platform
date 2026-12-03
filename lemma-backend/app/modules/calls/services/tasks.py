@@ -12,11 +12,12 @@ reader stays a reader.
 from __future__ import annotations
 
 import contextlib
+from collections.abc import Sequence
 from uuid import UUID
 
 from pydantic import JsonValue
 
-from app.modules.agent.contracts.calls import VOICED_KEY
+from app.modules.agent.contracts.calls import VOICED_KEY, CallTask
 from app.modules.calls.domain.board import TaskState, label_of
 from app.modules.calls.services.signals import TaskUpdate
 
@@ -53,6 +54,10 @@ class TaskTracker:
         self._labels: dict[UUID, str] = {}
         self._last_text: dict[UUID, str] = {}
         self._state: dict[UUID, TaskState] = {}
+        #: What a conversation reported before it was known to be a task: a
+        #: child of ``delegate(wait="all")`` can end before the return that
+        #: names it arrives.
+        self._held: dict[UUID, str | None] = {}
 
     def __contains__(self, conversation_id: UUID) -> bool:
         return conversation_id in self._labels
@@ -83,18 +88,41 @@ class TaskTracker:
                 briefs[index] if isinstance(index, int) and index < len(briefs) else ""
             )
             with contextlib.suppress(ValueError):
-                update = self.adopt(UUID(raw), label_of(brief))
-                if update is not None:
-                    started.append(update)
+                started.append(self.adopt(UUID(raw), label_of(brief)))
         return started
 
-    def adopt(self, conversation_id: UUID, label: str) -> TaskUpdate | None:
-        """Make this conversation a task; an update unless it already ended."""
+    def adopt(self, conversation_id: UUID, label: str) -> TaskUpdate:
+        """Make this conversation a task: named, and as it stands -- with
+        what it reported, when it ended before it was known to be one."""
         self._labels[conversation_id] = label
         state = self._state.setdefault(conversation_id, TaskState.WORKING)
-        if state is not TaskState.WORKING:
-            return None
-        return TaskUpdate(conversation_id, TaskState.WORKING, label=label)
+        report = (
+            None
+            if state is TaskState.WORKING
+            else self._held.pop(conversation_id, None)
+        )
+        return TaskUpdate(conversation_id, state, label=label, report=report)
+
+    def restore(self, tasks: Sequence[CallTask]) -> list[TaskUpdate]:
+        """The tasks a connection that took the call over finds already there:
+        put back on its board, not reported again."""
+        restored: list[TaskUpdate] = []
+        for task in tasks:
+            if task.conversation_id in self._labels:
+                continue
+            label, state = label_of(task.brief), TaskState(task.state)
+            self._labels[task.conversation_id] = label
+            self._state.setdefault(task.conversation_id, state)
+            restored.append(
+                TaskUpdate(
+                    task.conversation_id,
+                    state,
+                    label=label,
+                    report=task.report,
+                    restored=True,
+                )
+            )
+        return restored
 
     def heard(self, conversation_id: UUID, data: dict[str, JsonValue]) -> None:
         """Keep a worker's last written words: its report, once its run ends."""
@@ -121,5 +149,6 @@ class TaskTracker:
             error if error is not None else self._last_text.pop(conversation_id, None)
         )
         if conversation_id not in self._labels:
+            self._held[conversation_id] = report
             return None
         return TaskUpdate(conversation_id, state, report=report)

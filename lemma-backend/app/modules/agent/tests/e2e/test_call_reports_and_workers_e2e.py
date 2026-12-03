@@ -25,7 +25,11 @@ from app.core.infrastructure.db.uow_factory import (
     SessionUnitOfWorkFactory,
     create_uow_from_session_maker,
 )
-from app.modules.agent.contracts.calls import open_call_worker, speak_into_worker
+from app.modules.agent.contracts.calls import (
+    call_tasks,
+    open_call_worker,
+    speak_into_worker,
+)
 from app.modules.agent.domain.calls import (
     MAX_VOICED_CHARS,
     VOICED_KEY,
@@ -146,6 +150,39 @@ async def test_a_report_with_other_work_going_waits_for_the_coordinator(
 
     [(text, voiced)] = await _reports(call)
     assert voiced is None and not text.startswith(VOICED_LEAD)
+
+
+async def test_a_report_while_the_coordinator_works_is_the_coordinators(
+    scenario,
+) -> None:
+    """A coordinator run going -- answering another turn -- may be relaying
+    something else: the report waits for it rather than talking over it."""
+    call = await _live_call(scenario)
+    first_run = await running_run(call)
+    child, child_run = await _spawn(call, first_run, "Weather in Pune now.")
+    await finish(first_run)
+    await _settle(call.conversation_id)
+    await running_run(call)
+
+    await _answers(child_run, "Sunny and 31 degrees.")
+    await _settle(child)
+
+    [(_, voiced)] = await _reports(call)
+    assert voiced is None
+
+
+async def test_a_call_taken_over_reads_back_its_tasks(scenario) -> None:
+    call = await _live_call(scenario)
+    coordinator_run = await running_run(call)
+    done, done_run = await _spawn(call, coordinator_run, "Weather in Pune\nnow")
+    going, _ = await _spawn(call, coordinator_run, "Flights to Goa")
+    await _answers(done_run, "Sunny, 31.")
+    async with owner_uow(call) as uow:
+        tasks = await call_tasks(uow, call.conversation_id)
+    by_id = {task.conversation_id: task for task in tasks}
+    assert by_id[done].state == "done" and by_id[done].report == "Sunny, 31."
+    assert by_id[done].brief.startswith("Weather in Pune")
+    assert by_id[going].state == "working" and by_id[going].report is None
 
 
 @pytest.mark.parametrize("live", [True, False])

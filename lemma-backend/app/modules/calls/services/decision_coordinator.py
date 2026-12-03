@@ -158,10 +158,11 @@ class DecisionCoordinator:
         self._focus = chosen
         return Handled.PASSED_ON
 
-    async def repair(self, text: str) -> None:
-        # Whoever drew it is told; the focused task is the best guess there is.
-        if self._focus is not None:
-            await self._workers.give(self._focus, text)
+    async def repair(self, text: str, *, owner: UUID | None) -> None:
+        # The task that drew it is told; without one, the focused task.
+        task = owner or self._focus
+        if task is not None:
+            await self._workers.give(task, text)
 
     async def reported(
         self, update: TaskUpdate, *, label: str, status: str, recent: Sequence[str]
@@ -266,9 +267,11 @@ class DecisionCoordinator:
 
 def _brief(turn: Turn) -> str:
     """What a task is given: the turn, with the call around it -- a worker sees
-    nothing of the call but what it is given."""
+    nothing of the call but what it is given. Both windows end just before
+    the turn, so the longer holds the shorter: everything not yet sent, or the
+    last few lines when that is more."""
     content = f"[caller] {turn.text}"
-    earlier = list(turn.recent)[-_CONTEXT_LINES:]
+    earlier = max(list(turn.recent)[-_CONTEXT_LINES:], list(turn.unsent), key=len)
     if earlier:
         content += "\n\nEarlier on the call, for context:\n" + "\n".join(earlier)
     return content

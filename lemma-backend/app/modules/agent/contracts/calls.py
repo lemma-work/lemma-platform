@@ -29,14 +29,18 @@ from app.modules.agent.domain.calls import (
     worker_canvas_note,
 )
 from app.modules.agent.domain.entities import Message
+from app.modules.agent.domain.subagent_results import result_text
 from app.modules.agent.domain.errors import (
     ConversationNotFoundError,
     ConversationStateError,
 )
 from app.modules.agent.domain.value_objects import (
+    ACTIVE_AGENT_RUN_STATUSES,
+    AgentRunStatus,
     ConversationOrigin,
     MessageDraft,
     MessageKind,
+    to_json_value,
 )
 from app.modules.agent.infrastructure.db.calls import CALL_TRANSCRIPT_KEY, Calls
 from app.modules.agent.infrastructure.db.conversations import Conversations
@@ -55,6 +59,19 @@ from app.modules.agent.services.runtime_availability import (
 class OpenedCall:
     conversation_id: UUID
     title: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class CallTask:
+    """One of the call's tasks as a reconnecting call reads it back."""
+
+    conversation_id: UUID
+    #: The first thing it was given: what it is for.
+    brief: str
+    #: ``working``, ``done`` or ``failed``.
+    state: str
+    #: What it reported, or why it failed; None while it works.
+    report: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -215,6 +232,26 @@ async def call_lineage(
     """The call's conversations, each with the run that spawned it: whose
     work a sub-agent is, read from the store rather than guessed from timing."""
     return await Calls(uow).lineage(call_id)
+
+
+async def call_tasks(uow: SqlAlchemyUnitOfWork, call_id: UUID) -> list[CallTask]:
+    """The call's own tasks, oldest first: its direct sub-agents and workers,
+    each with its brief and how its latest run stands. A connection that
+    takes over a call reads them so its board, and its routing, know the work
+    already going; one never given anything is not a task yet."""
+    tasks: list[CallTask] = []
+    for row in await Calls(uow).tasks(call_id):
+        if row.status is None:
+            continue
+        status = AgentRunStatus(row.status)
+        if status in ACTIVE_AGENT_RUN_STATUSES:
+            state, report = "working", None
+        elif status is AgentRunStatus.FAILED:
+            state, report = "failed", row.error or "The work failed."
+        else:
+            state, report = "done", result_text(to_json_value(row.output)) or None
+        tasks.append(CallTask(row.conversation_id, row.brief, state, report))
+    return tasks
 
 
 async def call_working(uow: SqlAlchemyUnitOfWork, call_id: UUID) -> bool:
@@ -389,11 +426,13 @@ def _shown(result: JsonValue) -> bool:
 __all__ = [
     "CALL_TRANSCRIPT_KEY",
     "VOICED_KEY",
+    "CallTask",
     "CanvasItem",
     "OpenedCall",
     "call_canvas",
     "call_conversations",
     "call_lineage",
+    "call_tasks",
     "call_transcripts",
     "call_working",
     "held_call",

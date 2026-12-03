@@ -711,12 +711,14 @@ class Scripted:
         self.says = says
         self.turns: list[Turn] = []
         self.reports: list[tuple[TaskUpdate, str]] = []
+        self.repairs: list[tuple[str, UUID | None]] = []
 
     async def take(self, turn: Turn) -> Handled:
         self.turns.append(turn)
         return self.handled
 
-    async def repair(self, text: str) -> None: ...
+    async def repair(self, text: str, *, owner: UUID | None) -> None:
+        self.repairs.append((text, owner))
 
     async def reported(
         self, update: TaskUpdate, *, label: str, status: str, recent: Sequence[str]
@@ -802,5 +804,72 @@ async def test_nothing_running_means_no_task_is_still_shown_working() -> None:
     # The task's end was lost; the call hears only that nothing runs.
     await agents.signals_in.put(Working(running=False))
     await _until(lambda: any('"Weather": done' in text for text, _ in voice.injected))
+    caller.inbox.put_nowait(None)
+    await running
+
+
+async def test_a_task_read_back_on_reconnect_is_listed_not_reported_again() -> None:
+    caller, voice, agents = Caller(), Voice(), Agents()
+    coordinator = Scripted(Handled.PASSED_ON, says=[Say("again", "now")])
+    running = asyncio.create_task(_with(caller, voice, agents, coordinator).run())
+    task = uuid4()
+    await agents.signals_in.put(
+        TaskUpdate(task, TaskState.DONE, label="Weather", report="sunny", restored=True)
+    )
+    await _until(lambda: any('"Weather": done: sunny' in t for t, _ in voice.injected))
+    await voice.out.put(Heard("and tomorrow?", final=True))
+    await _until(lambda: coordinator.turns)
+    assert [view.label for view in coordinator.turns[0].tasks] == ["Weather"]
+    assert coordinator.reports == []
+    caller.inbox.put_nowait(None)
+    await running
+
+
+async def test_a_request_that_did_not_reach_the_team_keeps_what_was_said() -> None:
+    caller, voice = Caller(), Voice()
+
+    class Flaky(Agents):
+        async def send_turn(self, content: str) -> None:
+            if not self.notes:
+                raise ConnectionError("database unavailable")
+            await super().send_turn(content)
+
+    agents = Flaky()
+    gate = _gate({"for twelve people": Route.VOICE})
+    running = asyncio.create_task(_session(caller, voice, agents, gate).run())
+    await voice.out.put(Heard("for twelve people", final=True))
+    await voice.out.put(Heard("find flights", final=True))
+    await _until(lambda: agents.notes)
+    await voice.out.put(Heard("find flights to Goa", final=True))
+    await _until(lambda: agents.turns)
+    # Said again, it carries what the lost one would have.
+    assert "Caller: for twelve people" in agents.turns[0]
+    caller.inbox.put_nowait(None)
+    await running
+
+
+async def test_a_broken_item_is_reported_to_whoever_showed_it() -> None:
+    caller, voice, agents = Caller(), Voice(), Agents()
+    coordinator = Scripted(Handled.PASSED_ON)
+    running = asyncio.create_task(_with(caller, voice, agents, coordinator).run())
+    worker = uuid4()
+    await agents.signals_in.put(
+        Shown(
+            conversation_id=worker,
+            tool_call_id="item-1",
+            tool_name="display_resource",
+            args=CHART,
+            result={"success": True},
+        )
+    )
+    await _until(lambda: caller.of("canvas.item"))
+    caller.inbox.put_nowait(
+        json.dumps(
+            {"type": "canvas.render_failed", "tool_call_id": "item-1", "error": "x"}
+        )
+    )
+    await _until(lambda: coordinator.repairs)
+    [(text, owner)] = coordinator.repairs
+    assert owner == worker and "Venue prices" in text
     caller.inbox.put_nowait(None)
     await running

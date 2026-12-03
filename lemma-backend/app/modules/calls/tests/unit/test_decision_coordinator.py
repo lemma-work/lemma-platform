@@ -241,3 +241,27 @@ async def test_a_report_with_nothing_new_is_dropped_and_one_undecided_is_said() 
     failing = _coordinator(Decide(DecisionUnavailableError("timeout")), Workers())
     [say] = await failing.reported(update, label="x", status="", recent=[])
     assert say.urgency == "when_idle"
+
+
+async def test_a_task_is_given_everything_said_since_the_team_last_heard() -> None:
+    decide = Decide(_result(action=Answer("new", 0.9)))
+    workers = Workers()
+    unsent = [f"Caller: line {index}" for index in range(12)]
+    turn = Turn(
+        text="so book it", recent=unsent[-10:], unsent=unsent, status="", tasks=()
+    )
+    await _coordinator(decide, workers).take(turn)
+    [(_, brief)] = workers.given
+    # Twelve unsent lines, though only ten are recent.
+    assert "Caller: line 0" in brief and "Caller: line 11" in brief
+
+
+async def test_a_broken_item_goes_to_the_task_that_drew_it() -> None:
+    workers = Workers()
+    coordinator = _coordinator(Decide(), workers)
+    drew = uuid4()
+    await coordinator.repair("[canvas] fix it", owner=drew)
+    assert workers.given == [(drew, "[canvas] fix it")]
+    # Not knowing who drew it, and with no task in focus, nobody is told.
+    await coordinator.repair("[canvas] fix it", owner=None)
+    assert len(workers.given) == 1
