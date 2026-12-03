@@ -2,9 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readSnapshot, type OperatorAi, type SectionPayload, type ThisMacSnapshot } from "../src/desktop/this-mac.ts";
 import {
-    AI_PRESETS, CAPABILITIES, aiDraftFrom, aiDraftProblem, aiSectionPayload, capabilityStatus, checklistDismissed,
-    dismissChecklist, emailDraftFrom, emailDraftProblem, emailPayloads, needsKey, needsSetup, presetFor, probeKey,
-    showChecklist, suggestModels, testFailure,
+    AI_PRESETS, CAPABILITIES, aiDraftFrom, aiDraftProblem, aiSectionPayload, capabilityStatus,
+    emailDraftFrom, emailDraftProblem, emailPayloads, needsKey, needsSetup, presetFor, probeKey,
+    suggestModels, testFailure,
 } from "../src/desktop/server-setup.ts";
 import { sendTestEmail } from "../src/desktop/server-setup-email.ts";
 
@@ -169,26 +169,6 @@ test("the test email reports the backend's own sentence either way", async () =>
     await assert.rejects(sendTestEmail(async () => ({ ok: false, message: "Resend refused the sender." })), /Resend refused/);
 });
 
-/* ── the checklist ─────────────────────────────────────────────────── */
-
-test("the checklist shows once where This Mac is shown, until it is put away", () => {
-    const data = snapshot();
-    assert.equal(showChecklist({ shown: true, snapshot: data, dismissed: false }), true);
-    assert.equal(showChecklist({ shown: false, snapshot: data, dismissed: false }), false);
-    assert.equal(showChecklist({ shown: true, snapshot: null, dismissed: false }), false);
-    assert.equal(showChecklist({ shown: true, snapshot: data, dismissed: true }), false);
-
-    const kept = new Map<string, string>();
-    const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) };
-    assert.equal(checklistDismissed(storage), false);
-    dismissChecklist(storage);
-    assert.equal(checklistDismissed(storage), true);
-    // A storage that throws only means the checklist shows once more.
-    const broken = { getItem: () => { throw new Error("denied"); }, setItem: () => { throw new Error("denied"); } };
-    assert.equal(checklistDismissed(broken), false);
-    assert.doesNotThrow(() => dismissChecklist(broken));
-});
-
 test("a failed test reads as a sentence", () => {
     assert.equal(testFailure(new Error("Error: telegram rejected the key.")), "Telegram rejected the key.");
     assert.equal(testFailure(""), "The test didn’t work.");
@@ -199,7 +179,7 @@ test("the no-model notice waits for both answers, and a provider key anywhere si
     const none = snapshot();
     assert.equal(noModelAnywhere(none, undefined), false, "still reading the organization's list");
     assert.equal(noModelAnywhere(none, []), true);
-    assert.equal(noModelAnywhere(none, [{ kind: "agent", archived: false }]), true, "a coding agent is not a model");
+    assert.equal(noModelAnywhere(none, [{ kind: "agent", archived: false }]), false, "a coding agent answers for its Lemma");
     assert.equal(noModelAnywhere(none, [{ kind: "key", archived: true }]), true, "a retired key is not one either");
     assert.equal(noModelAnywhere(none, [{ kind: "key", archived: false }]), false);
     assert.equal(noModelAnywhere(snapshot({ readiness: { ai: "ready" } }), []), false);

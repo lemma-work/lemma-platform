@@ -58,6 +58,11 @@ fn other_phrasings_of_the_same_failure_are_recognised() {
         "authentication_failed",
         "Error: not logged in",
         "request failed: 401 unauthorized, session invalid",
+        // ACP's own auth_required error, as a signed-out Cursor sends it.
+        concat!(
+            "Authentication required: {\n  \"message\": \"Authentication required. ",
+            "Please run 'agent login' first, then call authenticate() with methodId 'cursor_login'.\"\n}"
+        ),
     ] {
         assert!(
             authentication_hint("OpenCode", raw).is_some(),
@@ -235,6 +240,13 @@ fn an_unfamiliar_failure_is_left_exactly_as_it_came() {
         "adapter executable opencode was not found",
         "provider process exited with status 1",
         "ACP probe timed out",
+        // A proxy refusing the agent's traffic: signing in to the agent
+        // would not help, so it must not read as signed out.
+        "Process exited with exit status: 1: request failed: 407 Proxy Authentication Required",
+        // One of the agent's MCP servers wanting a sign-in, in the stderr an
+        // exited agent leaves: the agent itself is signed in, and telling the
+        // person to sign in to it again would send them the wrong way.
+        "Process exited with exit status: 1: starting\nMCP server linear: Authentication required\npanic: boom",
     ] {
         assert!(authentication_hint("OpenCode", raw).is_none(), "{raw:?}");
     }

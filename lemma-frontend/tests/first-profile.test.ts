@@ -2,7 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { UserResponse } from "lemma-sdk";
 import {
-    asksFirstProfile, canDismissFirstProfile, firstProfileNeeds, needsTimezoneSync, NEW_ACCOUNT_MS, settledKey, syncDetectedTimezone,
+    asksFirstProfile, canDismissFirstProfile, firstProfileNeeds, forgetPendingName, keepPendingName, keepUnsavedName, needsTimezoneSync, NEW_ACCOUNT_MS,
+    onPendingName, pendingName, settledKey, syncDetectedTimezone,
 } from "../src/session/first-profile.ts";
 
 const NOW = Date.parse("2026-09-25T12:00:00Z");
@@ -191,4 +192,57 @@ test("cleanup ignores a stale timezone save and prevents its retries", async con
     context.mock.timers.tick(10_000);
     assert.equal(calls, 2);
     assert.equal(cacheUpdates, 0);
+});
+
+test("a carried name that did not save is offered to the dialog, for that person alone", () => {
+    const items = new Map<string, string>();
+    const store = {
+        getItem: (key: string) => items.get(key) ?? null,
+        setItem: (key: string, value: string) => { items.set(key, value); },
+        removeItem: (key: string) => { items.delete(key); },
+    } as unknown as Storage;
+    // The way in's save failed after the person moved past the name step.
+    keepPendingName("u1", "  Ada  ", store);
+    assert.equal(pendingName("u1", store), "Ada");
+    assert.equal(pendingName("u2", store), "", "somebody else at this Mac is not offered it");
+    // Saved from the dialog: not offered again.
+    forgetPendingName("u1", store);
+    assert.equal(pendingName("u1", store), "");
+    keepPendingName("u1", "   ", store);
+    assert.equal(pendingName("u1", store), "", "nothing kept for a blank name");
+});
+
+test("a carried name whose save fails late still reaches the dialog, open or not, and its account", async () => {
+    const items = new Map<string, string>();
+    const store = {
+        getItem: (key: string) => items.get(key) ?? null,
+        setItem: (key: string, value: string) => { items.set(key, value); },
+        removeItem: (key: string) => { items.delete(key); },
+    } as unknown as Storage;
+
+    // The person has moved on and the profile dialog is open, its field read
+    // empty, when the save finally fails.
+    const heard: Array<[string, string]> = [];
+    const stop = onPendingName((userId, name) => heard.push([userId, name]));
+    let fail!: () => void;
+    const saveFailed = new Promise<void>((resolve) => { fail = resolve; });
+    const kept = saveFailed.then(() => keepUnsavedName(
+        "Ada",
+        // Nothing on the page had read who is signed in yet: asked for now.
+        null,
+        async () => "u1",
+        store,
+    ));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(heard, [], "nothing to offer before the save has failed");
+    fail();
+    await kept;
+    stop();
+
+    assert.deepEqual(heard, [["u1", "Ada"]], "the open dialog is told");
+    assert.equal(pendingName("u1", store), "Ada", "and a later one finds it");
+
+    // Who is signed in cannot be found: nothing is kept for anybody.
+    await keepUnsavedName("Ada", null, async () => { throw new Error("offline"); }, store);
+    assert.equal(pendingName("u2", store), "");
 });

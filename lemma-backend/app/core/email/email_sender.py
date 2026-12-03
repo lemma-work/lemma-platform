@@ -13,6 +13,7 @@ from typing import Literal, Optional
 from datetime import datetime, timezone
 
 from app.core.config import reveal_secret, settings
+from app.core.email.undeliverable import is_undeliverable
 from app.core.log.log import get_logger
 
 logger = get_logger(__name__)
@@ -209,6 +210,13 @@ class EmailSender:
         Returns:
             True if email was sent successfully, False otherwise
         """
+        if is_undeliverable(to_email):
+            # A stand-in this installation made up (`undeliverable.py`): there
+            # is nobody behind it, so not sending is the delivery.
+            logger.info("email.send.skipped_undeliverable")
+            if raise_on_failure:
+                raise EmailDeliveryError("This address receives no mail")
+            return False
         try:
             if self.transport == "filesystem":
                 self._write_filesystem_email(

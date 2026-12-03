@@ -7,6 +7,7 @@ import { lemma } from "@/session/client";
 import { useSession } from "@/session/session";
 import { Calm, Problem } from "@/outcomes/calm";
 import { Icon } from "@/outcomes/parts";
+import { shownEmail } from "@/auth/stand-in";
 
 /** How often a waiting page asks whether the answer has come. */
 const WAITING_POLL_MS = 15_000;
@@ -153,7 +154,7 @@ export function NotYours({
        in memory. */
     const switchAccount = () => void session.leave(window.location.pathname + window.location.search);
     const otherAccount = <button type="button" className="b b--m b--secondary" onClick={switchAccount}>Use another account</button>;
-    const signedInAs = email ? <>Signed in as {email}</> : null;
+    const signedInAs = email ? <>Signed in as {shownEmail(email)}</> : null;
 
     let calm: ReactNode;
     if (nowhere) {

@@ -77,8 +77,29 @@ pub(crate) fn capabilities_from_acp(value: &Value) -> HarnessCapabilities {
 /// so anything unfamiliar still travels verbatim rather than being flattened
 /// into a guess.
 pub(crate) fn authentication_hint(harness: &str, error: &str) -> Option<String> {
-    let normalized = error.to_ascii_lowercase();
+    // A proxy's `407 Proxy Authentication Required`, which an agent's stderr
+    // can carry into this text, is not the agent signed out: signing in to it
+    // fixes nothing, and saying so would hide the proxy. Taken out before the
+    // phrase below is looked for.
+    let normalized = error
+        .to_ascii_lowercase()
+        .replace("proxy authentication required", "");
+    // "Authentication required" is ACP's own error for this (`auth_required`,
+    // -32000), and the one Cursor sends when nobody ran `agent login`. Without
+    // it, a signed-out Cursor was published as PROBE_FAILED -- "Could not
+    // start, check the log" -- when the fix was one command.
+    //
+    // Only as the protocol's own error, though, never from the stderr an
+    // exited agent leaves behind (`AgentProcess::explain`): that is every line
+    // the agent printed, and "MCP server linear: Authentication required" is
+    // one of its MCP servers wanting a sign-in, not the agent.
+    let protocol_error = normalized
+        .split("process exited with")
+        .next()
+        .unwrap_or_default();
     let looks_like_auth = normalized.contains("authentication_failed")
+        || protocol_error.contains("authentication required")
+        || protocol_error.contains("auth_required")
         || normalized.contains("failed to authenticate")
         || normalized.contains("oauth session expired")
         || normalized.contains("not logged in")
