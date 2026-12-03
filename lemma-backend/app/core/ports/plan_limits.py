@@ -1,6 +1,5 @@
 """What a deployment's plans allow: how many organizations, pods and members,
-which machines, how often a schedule may fire, and how far ahead (and how
-many) one-off delayed function runs may wait.
+which machines, and how often a schedule may fire.
 
 Three modules enforce these -- `pod` when a pod is made, `identity` when an
 organization is made or someone joins or is invited, `workspace` when a machine
@@ -80,15 +79,6 @@ class MachinePolicy:
     max_running: int | None = None
 
 
-@dataclass(frozen=True, slots=True)
-class DelayedRunLimits:
-    """How far ahead a pod's functions may be asked to run once, and how many
-    such runs may wait at once. ``None`` keeps the deployment's setting."""
-
-    max_horizon_seconds: int | None = None
-    max_pending: int | None = None
-
-
 class PlanLimits(Protocol):
     """Answers what a person or organization is allowed. ``None`` is unlimited,
     or for machines, the deployment's own default policy."""
@@ -123,14 +113,6 @@ class PlanLimits(Protocol):
         Optional for a provider: one written before this question existed is
         read as answering ``None`` (see ``schedule.time_schedule_policy``).
         """
-        ...
-
-    async def delayed_function_run_limits(
-        self, *, organization_id: UUID
-    ) -> DelayedRunLimits | None:
-        """The delayed-run horizon and cap in ``organization_id``'s pods.
-        ``None`` is the deployment's own settings. Optional, like the
-        schedule floor (see ``function.services.delayed_runs``)."""
         ...
 
 

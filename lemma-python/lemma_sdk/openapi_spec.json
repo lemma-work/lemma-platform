@@ -10376,19 +10376,6 @@
             "description": "Run a specific revision instead of the live one -- a revision number ('r12') or a hash prefix. Requires function.update: running a superseded build is an authoring action, not an execution one.",
             "title": "Revision"
           },
-          "run_at": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Start the run later, once, at this time (with a timezone): it is queued now, PENDING until then, and the call answers 202 at once whatever `wait` says. Its start window counts from `run_at`. It must be at least a few seconds away (RUN_AT_TOO_SOON) and within the pod's horizon, 7 days by default (RUN_AT_TOO_FAR); a pod has at most so many delayed runs waiting (TOO_MANY_DELAYED_RUNS). Cancel it before then with the run's cancel endpoint. Needs function.execute, like any run.",
-            "title": "Run At"
-          },
           "wait": {
             "default": true,
             "description": "Wait for the run to finish and answer with it (200). False queues the run and answers at once with it still pending (202): read it back with the run endpoint until its status is final. A JOB function is always queued, whatever this says.",
@@ -12900,19 +12887,6 @@
             ],
             "title": "Revision Hash"
           },
-          "scheduled_for": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "When a delayed run was asked to start (`run_at`).",
-            "title": "Scheduled For"
-          },
           "started_at": {
             "anyOf": [
               {
@@ -13035,19 +13009,6 @@
             "format": "uuid",
             "title": "Id",
             "type": "string"
-          },
-          "scheduled_for": {
-            "anyOf": [
-              {
-                "format": "date-time",
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "When a delayed run was asked to start (`run_at`).",
-            "title": "Scheduled For"
           },
           "started_at": {
             "anyOf": [
@@ -54482,7 +54443,7 @@
         }
       },
       "post": {
-        "description": "Execute a function. By default the call waits for the run to finish. With `wait: false` it answers 202 with the queued run at once; read it back with Get Function Run until its status is final. With `run_at` it answers 202 with a run that starts then.",
+        "description": "Execute a function. By default the call waits for the run to finish. With `wait: false` it answers 202 with the queued run at once; read it back with Get Function Run until its status is final.",
         "operationId": "function.run",
         "parameters": [
           {
@@ -54630,79 +54591,6 @@
           "resource": "function.run",
           "result": "entity",
           "verb": "get"
-        }
-      }
-    },
-    "/pods/{pod_id}/functions/{function_name}/runs/{run_id}/cancel": {
-      "post": {
-        "description": "Cancel a run that has not finished. A delayed run cancelled before its `run_at` never starts. Your own run takes function.execute; anybody else's takes function.update. A finished run is a 409.",
-        "operationId": "function.run.cancel",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "pod_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Pod Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "function_name",
-            "required": true,
-            "schema": {
-              "title": "Function Name",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "run_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Run Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/FunctionRunResponse"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Cancel Run",
-        "tags": [
-          "Functions"
-        ],
-        "x-lemma": {
-          "invalidates": [
-            "function.run"
-          ],
-          "kind": "mutation",
-          "paginates": false,
-          "resource": "function.run",
-          "result": "entity",
-          "verb": "cancel"
         }
       }
     },

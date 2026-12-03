@@ -26,7 +26,7 @@ execution service or fallback path.
 | --- | --- |
 | `functions` | Pod-scoped definition: name, description, input/output/config schemas, code path, and the revision hash currently promoted |
 | `function_revisions` | One built, executable revision. The artifact and source bytes were always content-addressed; this row is what makes them findable, and it snapshots the schemas so promoting an old revision restores the contract its code actually implements |
-| `function_runs` | One durable attempt: input/output, status, logs, error, deadline, job handle, and `scheduled_for` for a delayed run. The foreign key to `functions` is `SET NULL`, because a run is the record of what the function did and must outlive the definition; the delete path refuses while any run is still in flight |
+| `function_runs` | One durable attempt: input/output, status, logs, error, deadline, and job handle. The foreign key to `functions` is `SET NULL`, because a run is the record of what the function did and must outlive the definition; the delete path refuses while any run is still in flight |
 
 A new revision's schemas are read by the pod's function runtime
 (`application/function_schema_dispatcher.py`). A dead or moved runtime (a
@@ -41,7 +41,7 @@ A function whose code does not load is refused at once.
 | --- | --- | --- | --- |
 | `function.run` (JOB) | automation | The transaction that creates an asynchronous run | Starts it under the pod's gate and invokes the sandbox |
 | `function.deadline` (FAST) | events | The start (and the creation of a synchronous run) | Fails a run still open past its deadline plus the callback grace |
-| `function.cancel` (JOB) | automation | Cancelling a started run (a workflow, or `POST .../runs/{id}/cancel`) | Asks the sandbox to stop it |
+| `function.cancel` (JOB) | automation | Cancelling a started run from a workflow | Asks the sandbox to stop it |
 
 The per-pod gate is the RUNNING rows: the start counts the pod's running runs
 under a lock on the pod and refuses past
@@ -52,18 +52,6 @@ at most the run's start window. Once a run is RUNNING it is never invoked
 again: a reclaimed item finds it started and leaves it to its callback or its
 deadline. Every terminal transition emits `FunctionRunFinished`
 (`contracts/run_facts.py`) in its own transaction.
-
-A run asked for later (`run_at` on an execute; migration 0081) is written at
-once, PENDING, with `scheduled_for` set and its `function.run` item due at
-`run_at`; its start window counts from `run_at`. `services/delayed_runs.py`
-refuses one nearer than `FUNCTION_DELAYED_RUN_MIN_LEAD_SECONDS`
-(`RUN_AT_TOO_SOON`), further than the horizon (`RUN_AT_TOO_FAR`, default 7
-days) or past the pod's cap of waiting delayed runs (`TOO_MANY_DELAYED_RUNS`,
-default 200, counted under a lock on the pod); the plan may set the horizon and
-the cap (`PlanLimits.delayed_function_run_limits`). `POST .../runs/{id}/cancel`
-(`function_run_controller.py`) cancels it before then, and its item then finds
-nothing to start: the caller's own run with `function.execute`, anybody else's
-with `function.update`.
 
 The table list is inventory, not a runtime contract. Attempt, retry, queue, and
 artifact rules live in the canonical design set above.

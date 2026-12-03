@@ -153,25 +153,6 @@ class ExecuteFunctionRequest(BaseModel):
             "function is always queued, whatever this says."
         ),
     )
-    run_at: datetime | None = Field(
-        default=None,
-        description=(
-            "Start the run later, once, at this time (with a timezone): it is "
-            "queued now, PENDING until then, and the call answers 202 at once "
-            "whatever `wait` says. Its start window counts from `run_at`. It "
-            "must be at least a few seconds away (RUN_AT_TOO_SOON) and within "
-            "the pod's horizon, 7 days by default (RUN_AT_TOO_FAR); a pod has "
-            "at most so many delayed runs waiting (TOO_MANY_DELAYED_RUNS). "
-            "Cancel it before then with the run's cancel endpoint. Needs "
-            "function.execute, like any run."
-        ),
-    )
-
-    @model_validator(mode="after")
-    def _run_at_has_a_zone(self) -> "ExecuteFunctionRequest":
-        if self.run_at is not None and self.run_at.utcoffset() is None:
-            raise ValueError("run_at needs a timezone, e.g. 2026-12-03T09:00:00Z")
-        return self
 
 
 class FunctionResourcePermissionResponse(BaseModel):
@@ -360,10 +341,6 @@ class FunctionRunResponse(BaseModel):
     status: FunctionRunStatus
     user_email: str | None = None
     job_id: str | None = None
-    scheduled_for: datetime | None = Field(
-        default=None,
-        description="When a delayed run was asked to start (`run_at`).",
-    )
     error: str | None = None
     logs: str | None = None
     started_at: datetime | None
@@ -391,10 +368,6 @@ class FunctionRunSummaryResponse(BaseModel):
         ),
     )
     status: FunctionRunStatus
-    scheduled_for: datetime | None = Field(
-        default=None,
-        description="When a delayed run was asked to start (`run_at`).",
-    )
     started_at: datetime | None
     completed_at: datetime | None
     created_at: datetime | None

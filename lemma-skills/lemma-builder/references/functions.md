@@ -130,7 +130,11 @@ Rules:
   code, `TimeoutError` in sync code — and fails as timed out with what it printed so
   far. Check `ctx.remaining_seconds()` in long loops and stop early instead.
 - Each run gets its own `TMPDIR` (also `tempfile.gettempdir()`), deleted when the run
-  ends. Anything worth keeping goes to pod files or a table.
+  ends, and **starts in it**: a relative path such as `open("out.csv", "w")` lands
+  there too. Anything worth keeping goes to pod files or a table.
+- The deadline defaults to 2 minutes for an `API` function and 10 for a `JOB` (a
+  deployment may change both; read `ctx.deadline`). Work longer than that belongs on
+  a pod machine (`ctx.machines`, below).
 - A result is capped at 8 MiB of JSON; past that the run fails saying so. Return a
   file path or record id for anything large.
 - Keep input/output models small and JSON-serializable. Return ids and compact
@@ -410,15 +414,22 @@ if run.active_wait and run.active_wait.wait_type == "HUMAN":
 run = pod.workflows.create_run("prepare-meeting", about=("meetings_work", rid))
 conv = pod.conversations.create_for_agent("triage-agent", title="Triage")
 pod.conversations.send(str(conv.id), "Classify ticket " + rid)
-# Tell the person this function runs as (needs pod:/:channel.notify_self):
+# Tell the person this function runs as (needs pod:/:notify-self):
 pod.channels.notify_me("Three meetings tomorrow; briefs are ready.")
-# Post in one group channel (needs channel:<channel id>:channel.post):
-pod.channels.post(digest_channel_id, "Today's digest is ready.")
+# Tell one other member: a pod member id, user id or email (needs pod:/:notify-member):
+sent = pod.channels.notify(to=oncall_user_id, text="INC-0042 is open. Ack it in the app.")
+# Where it was pushed: each delivery's status is PENDING, SENT, FAILED, SKIPPED or DEAD
+pod.channels.notice(oncall_user_id, sent.message_id).deliveries
+# Post in one group channel (needs channel:<channel id>:post); mention kinds are
+# MEMBER, AGENT or CONTACT, in any case:
+pod.channels.post(digest_channel_id, "Today's digest is ready.",
+                  mentions=[{"kind": "MEMBER", "id": lead_user_id}])
 ```
 
-Both are said by the pod's agent on the run's person's behalf, share a limit of
-20 a minute, and are refused to a person-less run; see
-`authorization-model.md` ("Telling people something").
+All are said by the pod's agent on the run's person's behalf, share a limit of
+20 a minute per person (a function also has its own 10 notices to members a
+minute), and are refused to a person-less run; see `authorization-model.md`
+("Telling people something") and `modelling-patterns.md` §3.
 
 ### Machines (`ctx.machines`)
 
@@ -749,4 +760,6 @@ lemma functions runs get save_expense <run-id> # logs/error on a failure
 - Documents/RAG the function reads → `files.md` · external apps it calls →
   `connectors.md`
 - Calling a function from an agent → `agents.md` · from a graph → `workflows.md`
+- Running a function on a timer or an event (a schedule cannot target one) →
+  `modelling-patterns.md` §1
 - Operate an existing pod's functions → the `lemma-user` skill

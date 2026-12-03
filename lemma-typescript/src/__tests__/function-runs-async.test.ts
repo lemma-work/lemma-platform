@@ -78,43 +78,6 @@ describe("function runs", () => {
     expect(spy.mock.calls[0][2]).toMatchObject({ wait: false });
   });
 
-  it("start with `at` sends run_at as an instant, from a Date, a string or ms from now", async () => {
-    const { adapter } = recordingAdapter();
-    const spy = vi.spyOn(FunctionsService, "functionRun").mockResolvedValue(run("PENDING") as never);
-    const functions = new FunctionsNamespace(adapter, () => "pod1");
-
-    await functions.runs.start("digest", { at: new Date("2026-12-04T09:00:00Z") });
-    await functions.runs.start("digest", { at: "2026-12-04T10:00:00+01:00" });
-    const before = Date.now();
-    await functions.runs.start("digest", { at: 60_000 });
-
-    expect(spy.mock.calls[0][2]).toMatchObject({ run_at: "2026-12-04T09:00:00.000Z", wait: false });
-    expect(spy.mock.calls[1][2]).toMatchObject({ run_at: "2026-12-04T10:00:00+01:00" });
-    const later = Date.parse(String((spy.mock.calls[2][2] as { run_at: string }).run_at));
-    expect(later - before).toBeGreaterThanOrEqual(60_000);
-    expect(later - before).toBeLessThan(65_000);
-  });
-
-  it("create refuses `at`, which never waits", async () => {
-    const { adapter } = recordingAdapter();
-    const spy = vi.spyOn(FunctionsService, "functionRun");
-
-    await expect(
-      new FunctionsNamespace(adapter, () => "pod1").runs.create("digest", { at: 60_000 }),
-    ).rejects.toThrow(/runs.start/);
-    expect(spy).not.toHaveBeenCalled();
-  });
-
-  it("cancel posts to the run's cancel route", async () => {
-    const { adapter } = recordingAdapter();
-    const spy = vi.spyOn(FunctionsService, "functionRunCancel").mockResolvedValue(run("CANCELLED") as never);
-
-    const cancelled = await new FunctionsNamespace(adapter, () => "pod1").runs.cancel("digest", "run-1");
-
-    expect(cancelled).toMatchObject({ status: "CANCELLED" });
-    expect(spy).toHaveBeenCalledWith("pod1", "digest", "run-1");
-  });
-
   it("wait reads the run back until it finishes", async () => {
     const { adapter } = recordingAdapter();
     const reads = [run("PENDING"), run("RUNNING"), run("COMPLETED", { output_data: { ok: true } })];

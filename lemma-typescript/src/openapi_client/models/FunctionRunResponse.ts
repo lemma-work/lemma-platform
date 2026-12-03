@@ -23,10 +23,6 @@ export type FunctionRunResponse = {
     logs?: (string | null);
     output_data?: (JsonObject | null);
     revision_hash?: (string | null);
-    /**
-     * When a delayed run was asked to start (`run_at`).
-     */
-    scheduled_for?: (string | null);
     started_at: (string | null);
     status: FunctionRunStatus;
     user_email?: (string | null);

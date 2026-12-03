@@ -82,8 +82,7 @@ def sync_detailed(
     """Execute Function
 
      Execute a function. By default the call waits for the run to finish. With `wait: false` it answers
-    202 with the queued run at once; read it back with Get Function Run until its status is final. With
-    `run_at` it answers 202 with a run that starts then.
+    202 with the queued run at once; read it back with Get Function Run until its status is final.
 
     Args:
         pod_id (UUID):
@@ -121,8 +120,7 @@ def sync(
     """Execute Function
 
      Execute a function. By default the call waits for the run to finish. With `wait: false` it answers
-    202 with the queued run at once; read it back with Get Function Run until its status is final. With
-    `run_at` it answers 202 with a run that starts then.
+    202 with the queued run at once; read it back with Get Function Run until its status is final.
 
     Args:
         pod_id (UUID):
@@ -155,8 +153,7 @@ async def asyncio_detailed(
     """Execute Function
 
      Execute a function. By default the call waits for the run to finish. With `wait: false` it answers
-    202 with the queued run at once; read it back with Get Function Run until its status is final. With
-    `run_at` it answers 202 with a run that starts then.
+    202 with the queued run at once; read it back with Get Function Run until its status is final.
 
     Args:
         pod_id (UUID):
@@ -192,8 +189,7 @@ async def asyncio(
     """Execute Function
 
      Execute a function. By default the call waits for the run to finish. With `wait: false` it answers
-    202 with the queued run at once; read it back with Get Function Run until its status is final. With
-    `run_at` it answers 202 with a run that starts then.
+    202 with the queued run at once; read it back with Get Function Run until its status is final.
 
     Args:
         pod_id (UUID):

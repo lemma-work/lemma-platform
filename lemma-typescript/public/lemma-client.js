@@ -13798,7 +13798,7 @@ var LemmaClient = (() => {
     }
     /**
      * Execute Function
-     * Execute a function. By default the call waits for the run to finish. With `wait: false` it answers 202 with the queued run at once; read it back with Get Function Run until its status is final. With `run_at` it answers 202 with a run that starts then.
+     * Execute a function. By default the call waits for the run to finish. With `wait: false` it answers 202 with the queued run at once; read it back with Get Function Run until its status is final.
      * @param podId
      * @param functionName
      * @param requestBody
@@ -13833,29 +13833,6 @@ var LemmaClient = (() => {
       return request(OpenAPI, {
         method: "GET",
         url: "/pods/{pod_id}/functions/{function_name}/runs/{run_id}",
-        path: {
-          "pod_id": podId,
-          "function_name": functionName,
-          "run_id": runId
-        },
-        errors: {
-          422: `Validation Error`
-        }
-      });
-    }
-    /**
-     * Cancel Run
-     * Cancel a run that has not finished. A delayed run cancelled before its `run_at` never starts. Your own run takes function.execute; anybody else's takes function.update. A finished run is a 409.
-     * @param podId
-     * @param functionName
-     * @param runId
-     * @returns FunctionRunResponse Successful Response
-     * @throws ApiError
-     */
-    static functionRunCancel(podId, functionName, runId) {
-      return request(OpenAPI, {
-        method: "POST",
-        url: "/pods/{pod_id}/functions/{function_name}/runs/{run_id}/cancel",
         path: {
           "pod_id": podId,
           "function_name": functionName,
@@ -13925,7 +13902,6 @@ var LemmaClient = (() => {
          * CANCELLED.
          */
         create: async (name, options = {}) => {
-          if (options.at !== void 0) throw new Error("`at` starts a run later: use runs.start, then runs.wait");
           const started = await this.queue(name, options);
           const status = normalizeRunStatus(started.status);
           if (isTerminalFunctionStatus(status)) {
@@ -13935,13 +13911,8 @@ var LemmaClient = (() => {
           return this.runs.wait(name, started.id, { timeoutMs: options.timeoutMs, signal: options.signal });
         },
         /** Queue a run and return at once, still pending -- for a run that may
-         *  outlast the caller's connection. Follow it with `runs.wait`. With
-         *  `at`, it starts then, once. */
+         *  outlast the caller's connection. Follow it with `runs.wait`. */
         start: (name, options = {}) => this.queue(name, options),
-        /** Cancel a run that has not finished -- a delayed one before its time
-         *  never starts. Your own run takes `function.execute`; anybody else's
-         *  `function.update`. A finished run is refused (409). */
-        cancel: (name, runId) => this.client.request(() => FunctionsService.functionRunCancel(this.podId(), name, runId)),
         /**
          * Read a run back until it finishes, and return it. Throws
          * `FunctionRunFailedError` when it finished FAILED or CANCELLED, and an
@@ -14019,8 +13990,7 @@ var LemmaClient = (() => {
         // Runs a specific built revision instead of the live one. Requires
         // function.update -- running a superseded build is an authoring
         // action, not an execution one.
-        revision: options.revision,
-        run_at: runAt(options.at)
+        revision: options.revision
       };
       try {
         return await this.client.request(
@@ -14035,12 +14005,6 @@ var LemmaClient = (() => {
   function mentionsWait(error) {
     var _a;
     return `${error.message} ${JSON.stringify((_a = error.details) != null ? _a : null)}`.includes("wait");
-  }
-  function runAt(at) {
-    if (at === void 0) return void 0;
-    if (typeof at === "number") return new Date(Date.now() + at).toISOString();
-    if (typeof at === "string") return at;
-    return at.toISOString();
   }
 
   // src/openapi_client/services/IconsService.ts

@@ -107,7 +107,6 @@ export class FunctionsNamespace {
       // function.update -- running a superseded build is an authoring
       // action, not an execution one.
       revision: options.revision,
-      run_at: runAt(options.at),
     };
     try {
       return await this.client.request(() =>
@@ -131,7 +130,6 @@ export class FunctionsNamespace {
      * CANCELLED.
      */
     create: async (name: string, options: RunFunctionOptions = {}): Promise<FunctionRunResponse> => {
-      if (options.at !== undefined) throw new Error("`at` starts a run later: use runs.start, then runs.wait");
       const started = await this.queue(name, options);
       const status = normalizeRunStatus(started.status);
       if (isTerminalFunctionStatus(status)) {
@@ -142,15 +140,8 @@ export class FunctionsNamespace {
     },
 
     /** Queue a run and return at once, still pending -- for a run that may
-     *  outlast the caller's connection. Follow it with `runs.wait`. With
-     *  `at`, it starts then, once. */
+     *  outlast the caller's connection. Follow it with `runs.wait`. */
     start: (name: string, options: RunFunctionOptions = {}) => this.queue(name, options),
-
-    /** Cancel a run that has not finished -- a delayed one before its time
-     *  never starts. Your own run takes `function.execute`; anybody else's
-     *  `function.update`. A finished run is refused (409). */
-    cancel: (name: string, runId: string) =>
-      this.client.request(() => FunctionsService.functionRunCancel(this.podId(), name, runId)),
 
     /**
      * Read a run back until it finishes, and return it. Throws
@@ -194,12 +185,4 @@ export class FunctionsNamespace {
 
 function mentionsWait(error: ApiError): boolean {
   return `${error.message} ${JSON.stringify(error.details ?? null)}`.includes("wait");
-}
-
-/** `at` as the API reads it: an ISO 8601 instant, or undefined to start now. */
-export function runAt(at: Date | string | number | undefined): string | undefined {
-  if (at === undefined) return undefined;
-  if (typeof at === "number") return new Date(Date.now() + at).toISOString();
-  if (typeof at === "string") return at;
-  return at.toISOString();
 }

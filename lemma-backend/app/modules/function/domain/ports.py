@@ -151,8 +151,6 @@ class FunctionRunRepositoryPort(Protocol):
         self, function_id: UUID, limit: int = 100, cursor: str | None = None
     ) -> tuple[list[FunctionRunEntity], str | None]: ...
 
-    async def hold_delayed_slot(self, pod_id: UUID, *, limit: int) -> None: ...
-
 
 class FunctionStorageDeletionPort(Protocol):
     """Storage cleanup operations shared by retention and staged-upload cleanup."""

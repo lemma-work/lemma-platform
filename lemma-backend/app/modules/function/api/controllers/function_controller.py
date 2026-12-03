@@ -450,8 +450,7 @@ async def delete_function(
     description=(
         "Execute a function. By default the call waits for the run to finish. "
         "With `wait: false` it answers 202 with the queued run at once; read "
-        "it back with Get Function Run until its status is final. With "
-        "`run_at` it answers 202 with a run that starts then."
+        "it back with Get Function Run until its status is final."
     ),
     responses={
         status.HTTP_202_ACCEPTED: {
@@ -494,10 +493,9 @@ async def execute_function(
         user_email=user_email,
         request=request,
         revision_ref=data.revision,
-        wait=data.wait and data.run_at is None,
-        run_at=data.run_at,
+        wait=data.wait,
     )
-    if not data.wait or data.run_at is not None:
+    if not data.wait:
         response.status_code = status.HTTP_202_ACCEPTED
     return FunctionRunResponse.model_validate(run)
 

@@ -16,10 +16,6 @@ export type FunctionRunSummaryResponse = {
     created_at: (string | null);
     function_id: string;
     id: string;
-    /**
-     * When a delayed run was asked to start (`run_at`).
-     */
-    scheduled_for?: (string | null);
     started_at: (string | null);
     status: FunctionRunStatus;
     user_id?: (string | null);

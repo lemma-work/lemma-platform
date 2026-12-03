@@ -294,8 +294,6 @@ class FunctionRunEntity(BaseModel):
     user_email: str | None = None
     job_id: str | None = None
     deadline_at: datetime | None = None
-    #: A delayed run's requested start; ``None`` for a run started at once.
-    scheduled_for: datetime | None = None
     error: str | None = None
     logs: str | None = None
     started_at: datetime | None = None

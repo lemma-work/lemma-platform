@@ -36,6 +36,9 @@ Two organization-level things, two pod-level ones:
    - `SHARED` — every call runs as **one pod account** its owner shared: a team
      inbox, a telemetry key. A pod editor points the connector at it, choosing
      only among accounts their owners already shared.
+   - `APP` (GitHub only) — every call acts as the **organization's GitHub App**
+     on the installation of the repository's owner. Nobody's account: a bot that
+     keeps working when people leave. See *GitHub* below.
    Operations run **only** through a pod connector; nothing takes an account id.
 5. **Pod account** — one org account in use in the pod, owned by its owner:
    `PERSONAL` (their own calls only), `POD` or `RESTRICTED` (shared). **Only the
@@ -383,7 +386,8 @@ three ways:
 - **A function's calls act as the person, or as the App when it asks** with
   `act_as="app"` — the way to post a check run or a bot review from code. See
   *Delegated identity* above.
-- **A machine's `git`/`gh` get a token only from your own account** — or from a
+- **On a person's own machine, `git`/`gh` get a token only from their own account**
+  (a pod machine takes only an `APP` connector's token, below) — or from a
   SHARED `github` connector's account whose **owner** ticked "allow use inside
   sandboxes" (`PATCH /pods/{pod}/connector-accounts/{id}` with
   `{"allow_sandbox_use": true}`, owner only, on an account already shared with the
@@ -391,6 +395,30 @@ three ways:
   `SHARED_ACCOUNT_NOT_FOR_SANDBOX`: a token in a sandbox is readable by every later
   command, so sharing an account for operations does not by itself hand it to a
   shell. Use the GitHub connector operations instead, or a PER_MEMBER `github`.
+
+**A bot: the connector in `APP` mode.** Declare it with `"mode": "APP"` in
+`connectors/github/github.json` (or `lemma connectors pod-update github --mode
+APP`) and every call acts as the App, whoever runs it:
+
+- The App's installation on the GitHub organization must be **bound and
+  proven** before it is used: an admin of that GitHub organization who manages
+  connectors in Lemma connects their GitHub account and chooses the
+  installation. Until then a call is refused `APP_INSTALLATION_UNPROVEN` (409).
+- Proof asks GitHub who the organization's admins are, which needs the App's
+  `members: read` permission. Binding without it is refused
+  `GITHUB_INSTALLATION_MISSING_PERMISSION`: an owner of the GitHub organization
+  accepts the App's updated permissions on GitHub, then binds again.
+- A call names its owner (`owner`, `org`, or `repository` as `owner/name`);
+  with the App on several organizations and none named, `APP_INSTALLATION_AMBIGUOUS`.
+- On a pod machine, `lemma machine exec --git-credentials github:write --repo
+  acme/api --git-permission pull_requests pod:builder '...'` hands git and `gh`
+  an App token for the named repositories, for an hour. `:read` is the default;
+  `--git-permission` adds one of `pull_requests`, `checks`, `statuses`,
+  `issues`, `actions`, `deployments`. A connector that runs as a person's account
+  is refused on a pod machine (`GIT_CREDENTIALS_ACCOUNT_ON_POD_MACHINE`), by
+  design: anyone who can use the machine could read the token.
+
+Worked through in `modelling-patterns.md` §6.
 
 The rest is ordinary: `connector:github:use` on the workload, operation ids from
 `operations search`, triggers wired through a `WEBHOOK` schedule.

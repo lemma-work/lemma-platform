@@ -266,8 +266,6 @@ async def test_run_lists_are_latest_first_page_to_older_and_return_summaries(
         "started_at",
         "completed_at",
         "created_at",
-        # When a delayed run was asked to start; null for one started now.
-        "scheduled_for",
     }
     function_next = await authenticated_client.get(
         f"/pods/{pod_id}/functions/{function_name}/runs",

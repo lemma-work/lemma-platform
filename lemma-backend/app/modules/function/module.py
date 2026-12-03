@@ -18,11 +18,7 @@ def _routers():
         router as function_runtime,
     )
 
-    from app.modules.function.api.controllers.function_run_controller import (
-        router as function_run,
-    )
-
-    return [function, function_revision, function_run, function_runtime]
+    return [function, function_revision, function_runtime]
 
 
 def _register_periodic_work() -> None:

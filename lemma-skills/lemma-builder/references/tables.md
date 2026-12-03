@@ -76,7 +76,7 @@ Common names from other databases are accepted and stored as these:
 - `foreign_key`: `{ "references": "other_table.id" }`
 - `max_length` (TEXT / FILE_PATH) — characters, not bytes; independent of the value size limit below
 - `options` — required for ENUM, only valid on ENUM
-- `auto` — backend-generated; supported for INTEGER, SERIAL, UUID, USER
+- `auto` — backend-generated; supported for INTEGER, SERIAL, UUID, USER. A `SERIAL` column is always `auto`, whether or not you say so
 - `computed` + `expression` — SQL-computed column (cannot be required/auto/unique/FK)
 - `sequence` — a numbered column (TEXT or INTEGER) that gives each new row the
   next number itself: `{ "prefix": "INV-", "pad": 5, "scope_column": null }`
@@ -225,5 +225,6 @@ lemma query run "select count(*) from tickets"
 ## See also
 
 - The model → `pod-model.md` · documents/RAG → `files.md`
+- Numbering, member columns and other needs mapped to columns → `modelling-patterns.md` §4
 - A table in an app (live refresh, RLS) → `app-recipes/rls-table.md`
 - Roles & write permissions → `pod-design.md` · operate → the `lemma-user` skill

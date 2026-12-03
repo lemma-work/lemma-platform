@@ -12,19 +12,15 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, func, select, text
+from sqlalchemy import delete, select
 from sqlalchemy.orm import load_only
 
-from app.core.infrastructure.db.transaction_locks import mark_transaction_scoped_lock
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.function.domain.entities import (
     FunctionRunEntity,
     FunctionRunStatus,
 )
-from app.modules.function.domain.errors import (
-    FunctionDomainError,
-    FunctionRunNotFoundError,
-)
+from app.modules.function.domain.errors import FunctionRunNotFoundError
 from app.modules.function.domain.ports import FunctionRunRepositoryPort
 from app.modules.function.events.run_deadline import add_function_deadline
 from app.modules.function.events.run_work import add_function_run_work
@@ -70,45 +66,10 @@ class FunctionRunRepository(FunctionRunRepositoryPort):
         if pod_id is None:
             return
         if run.job_id is not None:
-            # A delayed run's item waits for its time; its start window, in
-            # ``deadline_at``, already counts from then.
-            await add_function_run_work(
-                self.session, pod_id=pod_id, run_id=run.id, run_at=run.scheduled_for
-            )
+            await add_function_run_work(self.session, pod_id=pod_id, run_id=run.id)
         elif run.deadline_at is not None:
             await add_function_deadline(
                 self.session, pod_id=pod_id, run_id=run.id, deadline_at=run.deadline_at
-            )
-
-    async def hold_delayed_slot(self, pod_id: UUID, *, limit: int) -> None:
-        """Take one of the pod's ``limit`` places for a delayed run, or refuse.
-
-        Counted under a lock on the pod's delayed runs, held to the commit that
-        writes the new one, so two requests at once cannot both take the last
-        place.
-        """
-        await self.session.execute(
-            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-            {"key": f"function-delayed:{pod_id}"},
-        )
-        mark_transaction_scoped_lock(self.session)
-        waiting = await self.session.scalar(
-            select(func.count())
-            .select_from(FunctionRunModel)
-            .join(FunctionModel, FunctionModel.id == FunctionRunModel.function_id)
-            .where(
-                FunctionModel.pod_id == pod_id,
-                FunctionRunModel.status == FunctionRunStatus.PENDING,
-                FunctionRunModel.scheduled_for.is_not(None),
-            )
-        )
-        if int(waiting or 0) >= limit:
-            raise FunctionDomainError(
-                f"This pod already has {limit} delayed runs waiting to start; "
-                "cancel one or wait for one to start.",
-                code="TOO_MANY_DELAYED_RUNS",
-                status_code=422,
-                details={"limit": limit},
             )
 
     async def update_run_and_collect(
@@ -204,7 +165,6 @@ class FunctionRunRepository(FunctionRunRepositoryPort):
                     FunctionRunModel.user_id,
                     FunctionRunModel.contact_id,
                     FunctionRunModel.status,
-                    FunctionRunModel.scheduled_for,
                     FunctionRunModel.started_at,
                     FunctionRunModel.completed_at,
                     FunctionRunModel.created_at,
@@ -231,7 +191,6 @@ class FunctionRunRepository(FunctionRunRepositoryPort):
                 user_id=m.user_id,
                 contact_id=m.contact_id,
                 status=m.status,
-                scheduled_for=m.scheduled_for,
                 started_at=m.started_at,
                 completed_at=m.completed_at,
                 created_at=m.created_at,

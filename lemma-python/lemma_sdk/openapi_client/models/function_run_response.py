@@ -39,7 +39,6 @@ class FunctionRunResponse:
         logs (None | str | Unset):
         output_data (JsonObject | None | Unset):
         revision_hash (None | str | Unset):
-        scheduled_for (datetime.datetime | None | Unset): When a delayed run was asked to start (`run_at`).
         user_email (None | str | Unset):
         user_id (None | Unset | UUID):
     """
@@ -58,7 +57,6 @@ class FunctionRunResponse:
     logs: None | str | Unset = UNSET
     output_data: JsonObject | None | Unset = UNSET
     revision_hash: None | str | Unset = UNSET
-    scheduled_for: datetime.datetime | None | Unset = UNSET
     user_email: None | str | Unset = UNSET
     user_id: None | Unset | UUID = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
@@ -144,14 +142,6 @@ class FunctionRunResponse:
         else:
             revision_hash = self.revision_hash
 
-        scheduled_for: None | str | Unset
-        if isinstance(self.scheduled_for, Unset):
-            scheduled_for = UNSET
-        elif isinstance(self.scheduled_for, datetime.datetime):
-            scheduled_for = self.scheduled_for.isoformat()
-        else:
-            scheduled_for = self.scheduled_for
-
         user_email: None | str | Unset
         if isinstance(self.user_email, Unset):
             user_email = UNSET
@@ -194,8 +184,6 @@ class FunctionRunResponse:
             field_dict["output_data"] = output_data
         if revision_hash is not UNSET:
             field_dict["revision_hash"] = revision_hash
-        if scheduled_for is not UNSET:
-            field_dict["scheduled_for"] = scheduled_for
         if user_email is not UNSET:
             field_dict["user_email"] = user_email
         if user_id is not UNSET:
@@ -356,23 +344,6 @@ class FunctionRunResponse:
 
         revision_hash = _parse_revision_hash(d.pop("revision_hash", UNSET))
 
-        def _parse_scheduled_for(data: object) -> datetime.datetime | None | Unset:
-            if data is None:
-                return data
-            if isinstance(data, Unset):
-                return data
-            try:
-                if not isinstance(data, str):
-                    raise TypeError()
-                scheduled_for_type_0 = isoparse(data)
-
-                return scheduled_for_type_0
-            except TypeError, ValueError, AttributeError, KeyError:
-                pass
-            return cast(datetime.datetime | None | Unset, data)
-
-        scheduled_for = _parse_scheduled_for(d.pop("scheduled_for", UNSET))
-
         def _parse_user_email(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -414,7 +385,6 @@ class FunctionRunResponse:
             logs=logs,
             output_data=output_data,
             revision_hash=revision_hash,
-            scheduled_for=scheduled_for,
             user_email=user_email,
             user_id=user_id,
         )

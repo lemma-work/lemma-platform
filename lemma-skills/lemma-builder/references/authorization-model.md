@@ -197,6 +197,13 @@ friendly verbs, or raw permission ids when you need one the presets don't cover.
 > `app:<name>:use` is the pre-rename spelling of a **connector** grant and still
 > works, with a note. Write `connector:<name>:use`. Bare `app:` now means a Lemma app.
 
+The pod (`/`) takes only three grants: `channel.notify_self`,
+`channel.notify_member` and `agent.execute` (its assistant). Anything else a person does
+on the pod as a whole is not grantable to a named agent or a function:
+`schedule.create` among them, so such a workload cannot make schedules (the
+pod's own assistant can, with its person's access). Model "do this later" inside
+a workflow instead (`modelling-patterns.md` §1 and §2).
+
 ### Connectors: the grant names the pod connector
 
 A workload is granted a **pod connector**, by its slug, and nothing else:
@@ -291,6 +298,10 @@ their own account once. A **pod** uses them through rows of its own:
     `connect_url`.
   - **SHARED** — every call runs as **one** pod account its owner shared. A
     shared mailbox, a telemetry key, a bot.
+  - **APP** (GitHub only) — every call acts as the organization's GitHub App,
+    on an installation an admin of that GitHub organization has bound and
+    proven. No account is involved, so nothing stops when a person leaves
+    (`connectors.md`, `modelling-patterns.md` §6).
 - **Pod account** — one org account in use in the pod, owned by its owner,
   `PERSONAL` (only the owner's own calls), `POD` (shared with the pod) or
   `RESTRICTED` (shared with some members or roles).
