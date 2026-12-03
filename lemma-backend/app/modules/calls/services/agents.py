@@ -195,11 +195,13 @@ class CallAgents:
             )
 
     async def start(self) -> list[TaskUpdate]:
-        """Subscribe to everyone in the call, then read back what a reconnect
-        missed: relays, whether anything runs, and the call's tasks, returned
-        for the board before the first turn is routed."""
+        """Subscribe to everyone in the call -- a task still working however
+        old -- then read back what a reconnect missed: relays, whether anything
+        runs, and the call's tasks, returned for the board before any turn."""
         async with as_caller(self._party) as scope:
             known = self._lineage.learn(await call_lineage(scope.uow, self.call_id))
+            tasks = await call_tasks(scope.uow, self.call_id)
+        known += [task.conversation_id for task in tasks if task.state == "working"]
         for conversation_id in known:
             self._watch(conversation_id)
         # Subscribed first, really: ``_watch`` only starts the subscribing
@@ -210,10 +212,14 @@ class CallAgents:
                 await asyncio.gather(*waits)
         except TimeoutError:
             logger.warning("calls.agents.subscribe.slow", call_id=str(self.call_id))
+        seen = self._observed
         async with as_caller(self._party) as scope:
             missed = await missed_relays(scope.uow, self.call_id)
             working = await call_working(scope.uow, self.call_id)
             tasks = await call_tasks(scope.uow, self.call_id)
+        if seen != self._observed:
+            # A run started or ended during the read: the frames are newer.
+            working = bool(self._running)
         restored = self._tasks.restore(tasks)
         for update in restored:
             if not update.restored:
@@ -221,14 +227,8 @@ class CallAgents:
         for text, urgency, run_id in missed:
             # Said at the next pause, never cutting in: it is already late.
             self._relayed(run_id)
-            offer(
-                self._signals,
-                Relay(
-                    text=text,
-                    urgency="context" if urgency == "context" else "when_idle",
-                ),
-                essential=True,
-            )
+            late = "context" if urgency == "context" else "when_idle"
+            offer(self._signals, Relay(text=text, urgency=late), essential=True)
         offer(self._signals, Working(running=working), essential=True)
         return restored
 
