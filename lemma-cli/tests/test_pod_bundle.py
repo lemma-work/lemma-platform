@@ -1683,7 +1683,7 @@ def test_import_pod_bundle_dry_run_flags_declared_system_column(tmp_path: Path):
 
     assert result["ok"] is False
     assert any(
-        "system-managed" in err["message"] and "user_id" in err["message"]
+        "reserved for the row owner" in err["message"] and "user_id" in err["message"]
         for err in result["errors"]
     )
 
@@ -1705,6 +1705,22 @@ def test_import_pod_bundle_allows_user_id_without_rls(tmp_path: Path):
     )
 
     assert result["ok"] is True
+
+
+def test_import_pod_bundle_creates_user_id_without_rls(tmp_path: Path):
+    # The import used to drop it as the row owner: the table was made without
+    # the column and every write naming it failed afterwards.
+    _reserved_column_bundle(tmp_path, enable_rls=False)
+    created: list[dict[str, object]] = []
+    client = _no_resources_client()
+    client.tables.create = lambda pod_id, payload: (
+        created.append(_plain(payload)) or {"name": _plain(payload)["name"]}
+    )
+
+    result = import_pod_bundle(client, pod_id="pod_123", source_dir=tmp_path)
+
+    assert result["ok"] is True
+    assert [c["name"] for c in created[0]["columns"]] == ["user_id", "status"]
 
 
 def test_import_pod_bundle_dry_run_reports_validation_errors(tmp_path: Path):

@@ -129,7 +129,7 @@ class BundleApplier:
         columns = [
             ColumnSchema.model_validate(c)
             for c in payload.get("columns") or []
-            if not _is_system_column(c)
+            if not _is_system_column(c, payload)
         ]
         existing = await tables.get_table(
             self._uow, pod_id=self._pod_id, name=step.name, ctx=self._ctx
@@ -501,10 +501,10 @@ class BundleApplier:
 # --- module helpers ----------------------------------------------------------
 
 
-def _is_system_column(column: dict[str, Any]) -> bool:
+def _is_system_column(column: dict[str, Any], table: dict[str, Any]) -> bool:
     from lemma_pod_bundle.diff import _is_system_table_column
 
-    return _is_system_table_column(column)
+    return _is_system_table_column(column, enable_rls=table.get("enable_rls", True))
 
 
 def _read_json_file(path: Path, *, label: str, warnings: list[str]) -> dict[str, Any]:

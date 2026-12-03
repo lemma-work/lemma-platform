@@ -18,6 +18,10 @@ from app.modules.datastore.domain.errors import (
     DatastoreValidationError,
 )
 from app.modules.datastore.domain import numbered_columns as numbering
+from app.modules.datastore.domain.reserved_columns import (
+    is_platform_column,
+    refuse_reserved_columns,
+)
 
 RESERVED_TABLE_PREFIX = "reserved_"
 SYSTEM_COLUMNS = {"created_at", "updated_at", "user_id"}
@@ -234,23 +238,15 @@ def materialize_table_columns(
     columns: list[ColumnSchema],
     *,
     enable_rls: bool,
+    table_name: str,
 ) -> list[ColumnSchema]:
-    """Return the full physical table schema, including implicit/system columns."""
+    """Return the full physical table schema, including implicit/system columns.
+
+    A declared column may not take a reserved name (``reserved_columns``); on a
+    table without RLS, ``user_id`` is not reserved and stays the author's own."""
     materialized = list(columns)
     existing_names = {column.name for column in materialized}
-
-    reserved_system_names = {"created_at", "updated_at"}
-    conflicting_system_names = existing_names & reserved_system_names
-    if conflicting_system_names:
-        raise DatastoreValidationError(
-            "System-managed columns must not be declared explicitly: "
-            + ", ".join(sorted(conflicting_system_names))
-        )
-
-    if enable_rls and "user_id" in existing_names:
-        raise DatastoreValidationError(
-            "System-managed column 'user_id' must not be declared explicitly when RLS is enabled"
-        )
+    refuse_reserved_columns(table_name, existing_names, enable_rls=enable_rls)
 
     if primary_key_column == "id" and "id" not in existing_names:
         materialized.insert(
@@ -431,6 +427,9 @@ class DatastoreTableEntity(AggregateRoot):
         self.mark_updated(actor_id)
 
     def add_column(self, column: ColumnSchema, *, actor_id: UUID) -> None:
+        refuse_reserved_columns(
+            self.table_name, [column.name], enable_rls=self.enable_rls
+        )
         if any(c.name == column.name for c in self.columns):
             raise DatastoreConflictError(f"Column '{column.name}' already exists")
 
@@ -443,7 +442,7 @@ class DatastoreTableEntity(AggregateRoot):
         if column_name == self.primary_key_column:
             raise DatastoreValidationError("Primary key column cannot be removed")
 
-        if column_name in SYSTEM_COLUMNS:
+        if is_platform_column(column_name, enable_rls=self.enable_rls):
             raise DatastoreReservedResourceError(
                 f"System column '{column_name}' cannot be removed"
             )

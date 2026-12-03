@@ -382,18 +382,18 @@ async def _plan_from_staging(worker_ctx, store, staging, state: ImportState) -> 
         except ValueError as exc:
             raise BundleInvalidError(str(exc)) from exc
         publish_manifest.prepare_published_bundle(bundle_root)
+        from app.modules.pod_bundle.infrastructure import plan_ports
+
+        digests = await plan_ports.bundle_app_digests(bundle_root)  # no session yet
 
         async with uow_scope(worker_ctx.uow_factory) as uow:
             ctx = await AuthorizationDataService(uow.session).build_user_context(
                 user_id=state.user_id, pod_id=state.pod_id
             )
             async with context_scope(ctx):
-                from app.modules.pod_bundle.infrastructure.plan_ports import (
-                    build_service_plan,
+                plan = await plan_ports.build_service_plan(
+                    uow, ctx, state, bundle_root, digests
                 )
-
-                plan = await build_service_plan(uow, ctx, state, bundle_root)
-
     await _raise_if_cancelled(store, import_id)
     state.plan = plan
     state.progress.total = len(plan.steps)

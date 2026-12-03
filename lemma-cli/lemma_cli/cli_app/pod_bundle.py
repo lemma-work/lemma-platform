@@ -73,7 +73,6 @@ from lemma_pod_bundle.layout import (
 )
 from lemma_pod_bundle.normalize import (
     _AGENT_CLEARABLE_SCHEMA_FIELDS,
-    _SEED_STRIP_COLUMNS,
     BundleValidationIssue,
     _attach_permissions_payload,
     _declared_reserved_columns,
@@ -98,6 +97,9 @@ from lemma_pod_bundle.normalize import (
     _validate_function_payload,
     _validate_machine_payload,
     referenced_connector_slugs,
+    reserved_column_message,
+    reserved_column_refusal,
+    seed_strip_columns,
 )
 from lemma_pod_bundle.portability import (
     _MEMBER_REF_FIELDS as _MEMBER_REF_FIELDS,
@@ -491,6 +493,17 @@ def _rows_typed_by_schema(
     return retyped
 
 
+def _bundled_table_columns(table_name: str, resource_dir: Path) -> list[Any]:
+    """The columns the bundle's own table manifest declares; none when it does
+    not load (the manifest pass reports that)."""
+    try:
+        payload = load_resource_payload(resource_dir, table_name)
+    except OSError, ValueError:
+        return []
+    columns = payload.get("columns") if isinstance(payload, dict) else None
+    return columns if isinstance(columns, list) else []
+
+
 def _import_table_data(pod_sdk: Any, table_name: str, resource_dir: Path) -> int:
     """Seed a table from a bundled ``data.{csv,jsonl,json}`` file via bulk create.
     Returns the number of rows sent (0 when there is no data file)."""
@@ -504,8 +517,9 @@ def _import_table_data(pod_sdk: Any, table_name: str, resource_dir: Path) -> int
     )
     if data_file is None:
         return 0
+    strip = seed_strip_columns(_bundled_table_columns(table_name, resource_dir))
     rows = [
-        {key: value for key, value in row.items() if key not in _SEED_STRIP_COLUMNS}
+        {key: value for key, value in row.items() if key not in strip}
         for row in read_record_rows(data_file, None)
     ]
     if data_file.suffix.lower() == ".csv":
@@ -1473,11 +1487,7 @@ def _build_import_plan(
                     issues.append(
                         BundleValidationIssue(
                             path=str(resource_dir / f"{resource_name}.json"),
-                            message=(
-                                f"Column '{column_name}' is system-managed and must not "
-                                "be declared explicitly — Lemma adds it automatically. "
-                                "Remove it from the table's columns."
-                            ),
+                            message=reserved_column_message(resource_name, column_name),
                         )
                     )
             manifest_path = str(resource_dir / f"{resource_name}.json")
@@ -3164,13 +3174,9 @@ def import_pod_bundle(
     ):
         table_name = resource_dir.name
         raw_payload = load_resource_payload(resource_dir, table_name)
-        declared_reserved = _declared_reserved_columns(raw_payload)
-        if declared_reserved:
-            raise ValueError(
-                f"Table {table_name} declares system-managed column(s): "
-                f"{', '.join(declared_reserved)}. Lemma adds these automatically — "
-                "remove them from the table's columns."
-            )
+        refusal = reserved_column_refusal(table_name, raw_payload)
+        if refusal is not None:
+            raise ValueError(refusal)
         payload = _sanitize_table_payload_for_import(raw_payload)
         payload["columns"] = canonical_columns(payload.get("columns") or [])
         existing = existing_tables.get(table_name)

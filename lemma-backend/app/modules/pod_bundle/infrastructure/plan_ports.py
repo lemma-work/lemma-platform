@@ -7,12 +7,14 @@ context, so the plan job only opens the scope and calls this.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 from app.core.authorization.context import Context
+from app.core.concurrency.offload import run_blocking
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.pod_bundle.domain.state import ImportPlan, ImportState
-from app.modules.pod_bundle.infrastructure import bundle_outcome
+from app.modules.pod_bundle.infrastructure import app_source, bundle_outcome
 from app.modules.pod_bundle.infrastructure.account_checks import (
     ServiceAccountUsability,
 )
@@ -44,7 +46,11 @@ from app.modules.pod_bundle.infrastructure.unfinished_imports import (
 
 
 async def build_service_plan(
-    uow: SqlAlchemyUnitOfWork, ctx: Context, state: ImportState, bundle_root: Path
+    uow: SqlAlchemyUnitOfWork,
+    ctx: Context,
+    state: ImportState,
+    bundle_root: Path,
+    app_digests: Mapping[str, str | None] | None = None,
 ) -> ImportPlan:
     """Plan ``state``'s staged bundle against its pod, as its importer.
 
@@ -70,10 +76,20 @@ async def build_service_plan(
         created=state.created,  # a replan's: what it made, it finishes
         installs=ServiceInstallLookup(**scope, user_id=state.user_id),
         targets=ServiceGrantTargets(session=uow.session, pod_id=state.pod_id),
-    ).build_plan(bundle_root=bundle_root)
+    ).build_plan(bundle_root=bundle_root, app_digests=app_digests)
     if finishing is not None:
         plan.warnings.append(finishing_note(finishing))
     return plan
 
 
-__all__ = ["build_service_plan"]
+async def bundle_app_digests(bundle_root: Path) -> dict[str, str | None]:
+    """Each bundled app's source digest, for ``build_service_plan``.
+
+    Zipping an app to digest it holds no database connection, so it runs
+    before the planning session opens, off the event loop."""
+    return await run_blocking(
+        app_source.bundle_source_digests, bundle_root, limiter="cpu_bound"
+    )
+
+
+__all__ = ["bundle_app_digests", "build_service_plan"]

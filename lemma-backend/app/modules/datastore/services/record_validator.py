@@ -14,6 +14,8 @@ from app.modules.datastore.domain.datastore_entities import (
 )
 from app.modules.datastore.domain.errors import DatastoreValidationError
 from app.modules.datastore.domain.numbered_columns import sequence_backed
+from app.modules.datastore.domain.reserved_columns import reserved_column_names
+from app.modules.datastore.domain.row_security import CONTACT_COLUMN
 from app.modules.datastore.services.record_size_policy import configured_size_errors
 from app.modules.datastore.services.table_context import TableContext
 from app.modules.datastore.services.value_converter import ValueConverter
@@ -65,6 +67,37 @@ class RecordValidator:
             )
         }
 
+    def unknown_columns(
+        self, data: dict[str, Any]
+    ) -> tuple[list[str], list[dict[str, object]]]:
+        """A finding for every key the table has no column for.
+
+        Checked before the database sees the row: Postgres names an unknown
+        column in an INSERT as ``column "x" of relation "t" does not exist``,
+        which used to come back as the table not existing.
+        """
+        ctx = self.ctx
+        known = {column.name for column in ctx.columns} | {ctx.primary_key_column}
+        known |= reserved_column_names(enable_rls=ctx.enable_rls)
+        if ctx.contact_owned:
+            known.add(CONTACT_COLUMN)
+        unknown = [key for key in data if key not in known]
+        if not unknown:
+            return [], []
+        columns = sorted(column.name for column in ctx.columns if not column.system)
+        listed = ", ".join(columns) or "none"
+        return (
+            [
+                f"No column '{key}' on table '{ctx.table_name}'; "
+                f"its columns are: {listed}"
+                for key in unknown
+            ],
+            [
+                {"field": key, "reason": "unknown_column", "known_columns": columns}
+                for key in unknown
+            ],
+        )
+
     @staticmethod
     def _can_auto_generate_primary_key(pk_col: ColumnSchema) -> bool:
         return (
@@ -112,8 +145,7 @@ class RecordValidator:
         different things depending on which way a row is written.
         """
         ctx = self.ctx
-        errors: list[str] = []
-        error_details: list[dict[str, Any]] = []
+        errors, error_details = self.unknown_columns(data)
 
         for key, value in data.items():
             column = ctx.get_column(key)
@@ -162,8 +194,7 @@ class RecordValidator:
         :class:`DatastoreValidationError`.
         """
         ctx = self.ctx
-        errors: list[str] = []
-        details: list[dict[str, Any]] = []
+        errors, details = self.unknown_columns(data)
         column_map = {col.name: col for col in ctx.columns}
         pk_col = ctx.get_primary_key_schema() if is_creation else None
         pk_auto_capable = (

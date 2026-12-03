@@ -36,6 +36,24 @@ from app.core.concurrency.offload import run_blocking
 
 logger = structlog.get_logger()
 
+_SOURCE_PREFIX = "source/"
+
+
+def source_archive_path(source_digest: str) -> str:
+    """Where a source archive is stored: under the sha256 of its bytes, then a
+    fresh generation, so a re-upload never overwrites a stored one."""
+    return f"{_SOURCE_PREFIX}{source_digest}/{uuid7()}/archive.zip"
+
+
+def source_digest_of(path: str | None) -> str | None:
+    """The digest a stored source archive's path names (:func:`source_archive_path`),
+    or ``None`` for no path, or one not laid out that way."""
+    if not path or not path.startswith(_SOURCE_PREFIX):
+        return None
+    digest, _, rest = path.removeprefix(_SOURCE_PREFIX).partition("/")
+    return digest if digest and rest else None
+
+
 mimetypes.add_type("application/javascript", ".js")
 mimetypes.add_type("application/wasm", ".wasm")
 mimetypes.add_type("image/svg+xml", ".svg")
@@ -190,7 +208,7 @@ class AppStoragePhase:
                 source_version = await run_blocking(
                     upload_source_sha256, source_archive_bytes
                 )
-                source_path = f"source/{source_version}/{uuid7()}/archive.zip"
+                source_path = source_archive_path(source_version)
                 await storage.write_file(source_path, source_archive_bytes)
             if plan.needs_dist_write and dist_archive_bytes is not None:
                 bundle = await run_blocking(load_app_dist_bundle, dist_archive_bytes)

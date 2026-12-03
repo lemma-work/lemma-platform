@@ -484,7 +484,7 @@ class BundleExporter:
         budget (a 10k-row table can still be huge). Consumes the bytes actually
         written. Returns ``(rows_written, total_available)`` so the caller can
         warn on row- or byte-driven truncation."""
-        from lemma_pod_bundle.normalize import _SEED_STRIP_COLUMNS
+        from lemma_pod_bundle.normalize import seed_strip_columns
 
         from app.modules.datastore.contracts.provisioning import read_table_rows
 
@@ -508,11 +508,9 @@ class BundleExporter:
         if not rows:
             return 0, available
         # Drop audit/ownership columns so a re-import re-owns rows to the importer,
-        # matching the CLI seed contract.
-        cleaned = [
-            {k: v for k, v in row.items() if k not in _SEED_STRIP_COLUMNS}
-            for row in rows
-        ]
+        # matching the CLI seed contract -- but not a `user_id` of the table's own.
+        strip = seed_strip_columns([c.model_dump() for c in table.columns])
+        cleaned = [{k: v for k, v in row.items() if k not in strip} for row in rows]
         csv_text, kept = _csv_within_bytes(cleaned, data_budget.item_cap())
         if kept == 0:
             return 0, max(available, len(cleaned))

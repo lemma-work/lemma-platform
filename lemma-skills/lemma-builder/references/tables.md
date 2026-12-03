@@ -30,7 +30,7 @@ Every table automatically gets these, populated by Lemma. **Do not put them in `
 - **`created_at`, `updated_at`** — `DATETIME`, stamped by the backend: `created_at` on insert, `updated_at` on every insert **and** update. They are **not user-writable** — passing them in a create/update payload is ignored or rejected, and you can't model your own (use these for sorting, SLAs, "stale since", activity feeds).
 - **`user_id`** — the row owner (`USER`), added **only when `enable_rls: true`** and auto-filled with the acting user's id on insert; you can't set it, and you can't set it to another user (see RLS below).
 
-Declaring any of them is a hard error — e.g. `System-managed columns must not be declared explicitly: created_at`. Define only your own business columns; Lemma materializes the system ones.
+Declaring a reserved one is a hard error that names the table — e.g. `Column 'user_id' on table 'tasks' is reserved for the row owner on tables with row-level security; rename it, e.g. 'member_user_id'.` `created_at` and `updated_at` are reserved on every table; `user_id` only when `enable_rls: true` — on a table without RLS it is an ordinary column you may declare (e.g. a `USER` column for the member a row is about). Define only your own business columns; Lemma materializes the system ones.
 
 ## RLS vs shared tables
 

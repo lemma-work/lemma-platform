@@ -163,31 +163,71 @@ def _is_connection_error(lower: str) -> bool:
     return any(marker in lower for marker in _CONNECTION_MARKERS)
 
 
+#: SQLSTATEs of an unknown column and an unknown table (or other relation).
+_UNDEFINED_COLUMN = "42703"
+_UNDEFINED_TABLE = "42P01"
+_UNKNOWN_COLUMN_RE = re.compile(
+    r'column "([^"]+)"(?: of relation "([^"]+)")? does not exist'
+)
+
+
+def _sqlstate(orig: object) -> str | None:
+    """The driver's SQLSTATE, under either name asyncpg and its adapter use."""
+    code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    return code if isinstance(code, str) else None
+
+
+def _unknown_column(
+    match: re.Match[str] | None,
+    table_name: str | None,
+    columns: list[ColumnSchema] | None,
+) -> tuple[str, dict[str, object] | None, type]:
+    """Name the column, the table it is missing from, and the table's columns."""
+    column = match.group(1) if match else "?"
+    table = table_name or (match.group(2) if match else None)
+    known = sorted(c.name for c in columns or [] if not c.system)
+    hint = f"; its columns are: {', '.join(known)}" if known else ""
+    message = (
+        f"Table '{table}' has no column '{column}'{hint}."
+        if table
+        else f"Column '{column}' does not exist."
+    )
+    details: dict[str, object] = {"field": column, "reason": "unknown_column"}
+    if known:
+        details["known_columns"] = known
+    return message, details, DatastoreValidationError
+
+
 def _undefined_identifier_error(
-    raw: str, lower: str, table_name: str | None
+    orig: object,
+    raw: str,
+    lower: str,
+    table_name: str | None,
+    columns: list[ColumnSchema] | None,
 ) -> tuple[str, dict[str, Any] | None, type] | None:
     """Clean message for an unknown column/table, or ``None`` if not that error.
 
-    Postgres phrases these as ``column "x" does not exist`` / ``relation "y"
-    does not exist``. Without a dedicated branch they fell to the fallback and
-    leaked the ``<class 'asyncpg…'>`` prefix.
+    Postgres phrases an unknown column in an INSERT as ``column "x" of relation
+    "t" does not exist``: the relation is named there only to say whose column
+    is missing. Matching ``relation "t" does not exist`` first read that as the
+    table being gone, so a write naming one unknown column was told its table
+    did not exist. The SQLSTATE decides when the driver gives one (42703 is a
+    column, 42P01 a table); the wording decides only when it does not.
     """
-    if "does not exist" not in lower or not ("column" in lower or "relation" in lower):
+    code = _sqlstate(orig)
+    if code not in {_UNDEFINED_COLUMN, _UNDEFINED_TABLE} and (
+        "does not exist" not in lower or not ("column" in lower or "relation" in lower)
+    ):
         return None
-    col_m = re.search(r'column "([^"]+)" does not exist', raw)
-    if col_m:
-        col_name = col_m.group(1)
-        suffix = f" on table '{table_name}'." if table_name else "."
-        return (
-            f"Column '{col_name}' does not exist{suffix}",
-            {"field": col_name},
-            DatastoreValidationError,
-        )
+    col_m = _UNKNOWN_COLUMN_RE.search(raw)
+    if code == _UNDEFINED_COLUMN or (col_m and code != _UNDEFINED_TABLE):
+        return _unknown_column(col_m, table_name, columns)
     rel_m = re.search(r'relation "([^"]+)" does not exist', raw)
-    if rel_m:
+    if rel_m or code == _UNDEFINED_TABLE:
+        relation = rel_m.group(1) if rel_m else table_name
         return (
-            f"Table or relation '{rel_m.group(1)}' does not exist.",
-            {"relation": rel_m.group(1)},
+            f"Table or relation '{relation}' does not exist.",
+            {"relation": relation},
             DatastoreValidationError,
         )
     return None
@@ -355,7 +395,7 @@ def parse_db_error(
         )
 
     # --- Undefined column / table (unknown identifier in the query) -----------
-    undefined = _undefined_identifier_error(raw, lower, table_name)
+    undefined = _undefined_identifier_error(orig, raw, lower, table_name, columns)
     if undefined is not None:
         return undefined
 

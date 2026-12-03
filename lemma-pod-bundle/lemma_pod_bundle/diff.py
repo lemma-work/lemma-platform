@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .layout import SYSTEM_TABLE_COLUMNS, load_resource_payload
+from .layout import ROW_OWNER_COLUMN, SYSTEM_TABLE_COLUMNS, load_resource_payload
 
 
 @dataclass
@@ -58,11 +58,22 @@ def _option_changes(
     return ([*have, *added] if added else None), only_here
 
 
-def _is_system_table_column(column: dict[str, Any]) -> bool:
-    return (
-        bool(column.get("system"))
-        or str(column.get("name") or "") in SYSTEM_TABLE_COLUMNS
-    )
+def _is_system_table_column(column: dict[str, Any], *, enable_rls: bool = True) -> bool:
+    """A column the platform adds to the table, not one its author declared.
+
+    Flagged ``system`` by the backend, or one of the reserved names: the
+    timestamps on every table, and ``user_id`` (the row owner) only on a table
+    with row-level security. On a table without it ``user_id`` is an ordinary
+    column, and treating it as the platform's dropped it from the table.
+    """
+    if column.get("system"):
+        return True
+    name = str(column.get("name") or "")
+    return name in SYSTEM_TABLE_COLUMNS and (name != ROW_OWNER_COLUMN or enable_rls)
+
+
+def _table_rls(payload: dict[str, Any]) -> bool:
+    return bool(payload.get("enable_rls", True))
 
 
 def _normalize_column_for_diff(
@@ -94,13 +105,14 @@ def diff_table_columns(existing: dict[str, Any], desired: dict[str, Any]) -> Tab
     primary_key = str(
         existing.get("primary_key_column") or desired.get("primary_key_column") or "id"
     )
+    existing_rls, desired_rls = _table_rls(existing), _table_rls(desired)
     existing_columns = {
         str(column.get("name")): _normalize_column_for_diff(
             column,
             primary_key=str(column.get("name")) == primary_key,
         )
         for column in existing.get("columns") or []
-        if not _is_system_table_column(column)
+        if not _is_system_table_column(column, enable_rls=existing_rls)
     }
     desired_columns = {
         str(column.get("name")): _normalize_column_for_diff(
@@ -108,12 +120,12 @@ def diff_table_columns(existing: dict[str, Any], desired: dict[str, Any]) -> Tab
             primary_key=str(column.get("name")) == primary_key,
         )
         for column in desired.get("columns") or []
-        if not _is_system_table_column(column)
+        if not _is_system_table_column(column, enable_rls=desired_rls)
     }
     desired_columns_raw = {
         str(column.get("name")): column
         for column in desired.get("columns") or []
-        if not _is_system_table_column(column)
+        if not _is_system_table_column(column, enable_rls=desired_rls)
     }
 
     to_add = [
@@ -129,7 +141,7 @@ def diff_table_columns(existing: dict[str, Any], desired: dict[str, Any]) -> Tab
     existing_columns_raw = {
         str(column.get("name")): column
         for column in existing.get("columns") or []
-        if not _is_system_table_column(column)
+        if not _is_system_table_column(column, enable_rls=existing_rls)
     }
     incompatible: list[str] = []
     options_to_add: dict[str, list[str]] = {}
