@@ -703,7 +703,6 @@ export type { VariableSpecResponse } from './models/VariableSpecResponse.js';
 export type { VerifyRequest } from './models/VerifyRequest.js';
 export type { VerifyTokenResponse } from './models/VerifyTokenResponse.js';
 export { Visibility } from './models/Visibility.js';
-export type { WaitingTableGrantResponse } from './models/WaitingTableGrantResponse.js';
 export type { WaitUntilNode } from './models/WaitUntilNode.js';
 export type { WaitUntilNodeConfig } from './models/WaitUntilNodeConfig.js';
 export type { WaitUntilNodeResponse } from './models/WaitUntilNodeResponse.js';

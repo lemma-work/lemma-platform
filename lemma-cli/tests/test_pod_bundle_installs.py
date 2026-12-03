@@ -15,7 +15,7 @@ import pytest
 from lemma_sdk.errors import LemmaAPIError, LemmaNotFoundError
 from typer.testing import CliRunner
 
-from lemma_cli.cli_app.pod_bundle import held_table_grants, import_pod_bundle
+from lemma_cli.cli_app.pod_bundle import import_pod_bundle
 from lemma_cli.cli_app.pod_bundle_installs import (
     edited_parts,
     overwrite_note,
@@ -713,11 +713,3 @@ def test_an_import_that_stops_part_way_records_what_it_wrote(tmp_path: Path):
             None,
         )
     ]
-
-
-def test_held_table_grants_are_read_off_the_replace():
-    assert held_table_grants(
-        {"waiting": [{"resource_name": "later", "permission_ids": ["x"]}]}
-    ) == ["later"]
-    assert held_table_grants({"grants": []}) == []
-    assert held_table_grants(None) == []

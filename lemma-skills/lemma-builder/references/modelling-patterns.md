@@ -302,9 +302,13 @@ Two ways in, with different rules:
   as the pod's own when the bundle had made it, hand it back with
   `lemma pods installed claim <key> --all` (or `--part KIND:name`), then import
   again.
-- **A grant on a table that does not exist yet is held**, by both paths, and
-  lands when a pod-wide table of that name is created. A grant on a missing
-  function, agent or workflow is a mistake and is refused.
+- **Every grant must name something that exists when the import runs**: in
+  the bundle itself (its tables are made before any grant), or already in the
+  pod. A grant on a table, function, agent or workflow that is in neither is
+  refused before anything is written, by both paths. Nothing waits for a table
+  made later: when one bundle grants on a table another brings, install that
+  bundle first (or create the table, then import). Only an optional connector
+  the organization has not installed yet waits for its grant.
 - Look and undo: `lemma pods installed [<key>]`, `lemma pods uninstall <key>
   --dry-run`, then `--yes` (tables kept unless `--drop-data`).
 

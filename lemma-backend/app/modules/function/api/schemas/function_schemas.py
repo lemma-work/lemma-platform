@@ -1,7 +1,6 @@
 from datetime import datetime
 from uuid import UUID
 
-from app.core.api.schemas import WaitingTableGrantResponse
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.core.authorization.context import ResourceType, ResourceVisibility
@@ -27,16 +26,6 @@ class FunctionResourcePermissionRequest(BaseModel):
 
 class FunctionPermissionsReplaceRequest(BaseModel):
     grants: list[FunctionResourcePermissionRequest] = Field(default_factory=list)
-    hold_missing_tables: bool = Field(
-        default=False,
-        description=(
-            "Hold each grant on a table the pod does not have yet, instead of "
-            "refusing the request: it is granted when a pod-wide table of that "
-            "name is created. Held grants are replaced like the rest, so a "
-            "replace that no longer names the table stops waiting for it. "
-            "Without it, a grant on an unknown table is a 400."
-        ),
-    )
 
 
 class CreateFunctionRequest(BaseModel):
@@ -165,13 +154,6 @@ class FunctionPermissionsResponse(BaseModel):
     function_id: UUID
     function_name: str
     grants: list[FunctionResourcePermissionResponse] = Field(default_factory=list)
-    waiting: list[WaitingTableGrantResponse] = Field(
-        default_factory=list,
-        description=(
-            "Grants held for tables the pod does not have yet. Filled in on a "
-            "replace with hold_missing_tables; empty otherwise."
-        ),
-    )
 
 
 class FunctionResponse(BaseModel):

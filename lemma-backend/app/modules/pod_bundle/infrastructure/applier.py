@@ -42,11 +42,9 @@ from app.modules.pod_bundle.infrastructure.surface_apply import apply_surface
 from app.modules.pod_bundle.domain.state import PlanStep, StepAction, StepKind
 from app.modules.pod_bundle.infrastructure import kept_parts
 from app.modules.pod_bundle.infrastructure.table_columns import sync_existing_columns
-from app.modules.pod_bundle.infrastructure.grant_targets import (
-    apply_grants_holding_tables,
-)
 from app.modules.pod_bundle.infrastructure.grants import (
     GrantInput as _GrantInput,
+    apply_grants as _apply_resource_grants,
     grants_from_payload as _grants_from_payload,
     has_grants as _has_grants,
 )
@@ -427,7 +425,7 @@ class BundleApplier:
             bundle_root=self._root,
             waiting=waiting,
         )
-        await apply_grants_holding_tables(
+        await _apply_resource_grants(
             self._uow.session,
             ctx=self._ctx,
             pod_id=self._pod_id,

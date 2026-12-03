@@ -7,9 +7,11 @@ from fastapi import APIRouter, Depends, Query, Request, Response, status
 
 from app.core.api.dependencies import UoWDep, get_uow_factory
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
-from app.core.api.schemas import waiting_table_grants
-from app.core.authorization.grants import validate_pod_resource_grant_permissions
-from app.core.authorization.table_grant_holds import replace_workload_grants
+from app.core.authorization.grants import (
+    normalize_pod_resource_grants,
+    replace_grantee_resource_grants,
+    validate_pod_resource_grant_permissions,
+)
 from app.core.api.actor_policy import require_person
 from app.core.authorization.dependencies import (
     PodContextDep,
@@ -295,14 +297,18 @@ async def replace_function_permissions(
     validate_pod_resource_grant_permissions(data.grants)
     # See the agent equivalent: a function runs on its grants, so granting one a
     # permission you do not hold is conferral (PS-ACCESS-010).
-    waiting = await replace_workload_grants(
+    grants = await normalize_pod_resource_grants(
+        uow.session,
+        pod_id=pod_id,
+        grants=data.grants,
+    )
+    await replace_grantee_resource_grants(
         uow.session,
         ctx=ctx,
         pod_id=pod_id,
         grantee_type="FUNCTION",
         grantee_id=function.id,
-        grants=data.grants,
-        hold_missing_tables=data.hold_missing_tables,
+        grants=grants,
         created_by_user_id=user.id,
         action="grant a function permissions you could not use",
     )
@@ -318,10 +324,7 @@ async def replace_function_permissions(
             function_id=function.id,
         )
     )
-    response = await function_permissions_response(
-        uow, pod_id=pod_id, function=function
-    )
-    return response.model_copy(update={"waiting": waiting_table_grants(waiting)})
+    return await function_permissions_response(uow, pod_id=pod_id, function=function)
 
 
 @router.put(

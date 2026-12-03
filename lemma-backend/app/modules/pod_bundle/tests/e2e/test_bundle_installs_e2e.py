@@ -258,9 +258,12 @@ async def test_recording_parts_merges_and_refuses_what_the_pod_lacks(
     assert nowhere.status_code == status.HTTP_404_NOT_FOUND, nowhere.text
 
 
-async def test_a_grant_on_a_table_nobody_has_waits_for_it(
+async def test_a_grant_on_a_table_nobody_has_refuses_until_it_exists(
     authenticated_client, test_pod, worker, tmp_path
 ):
+    """No grant is held for a table that might take the name later: the apply
+    is refused with the pod untouched, and goes through once the table is
+    there -- made by hand, or by the bundle that brings it."""
     client = authenticated_client
     pod_id = test_pod["id"]
     grant = {
@@ -277,7 +280,11 @@ async def test_a_grant_on_a_table_nobody_has_waits_for_it(
     )
     import_id, planned = await _plan(client, pod_id, bundle)
     assert any("'later'" in w for w in planned["plan"]["warnings"])
-    await _apply(client, pod_id, import_id)
+    res = await client.post(f"/pods/{pod_id}/bundle/imports/{import_id}/apply", json={})
+    assert res.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT, res.text
+    assert res.json()["code"] == "POD_BUNDLE_GRANT_TARGET_MISSING"
+    assert "datastore_table 'later'" in res.json()["details"]["missing"][0]
+    assert (await client.get(f"/pods/{pod_id}/agents/reader")).status_code == 404
 
     made = await client.post(
         f"/pods/{pod_id}/datastore/tables",
@@ -288,6 +295,8 @@ async def test_a_grant_on_a_table_nobody_has_waits_for_it(
         },
     )
     assert made.status_code == status.HTTP_201_CREATED, made.text
+    import_id, _planned = await _plan(client, pod_id, bundle)
+    await _apply(client, pod_id, import_id)
     grants = (await client.get(f"/pods/{pod_id}/agents/reader/permissions")).json()
     assert ("datastore_table", "later") in {
         (g["resource_type"], g["resource_name"]) for g in grants["grants"]

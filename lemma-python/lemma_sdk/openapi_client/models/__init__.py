@@ -896,7 +896,6 @@ _NAME_TO_MODULE = {
     'WaitUntilNodePositionType0': 'wait_until_node_position_type_0',
     'WaitUntilNodeResponse': 'wait_until_node_response',
     'WaitUntilNodeResponsePositionType0': 'wait_until_node_response_position_type_0',
-    'WaitingTableGrantResponse': 'waiting_table_grant_response',
     'WebLoginListResponse': 'web_login_list_response',
     'WebLoginResponse': 'web_login_response',
     'WebSearchRequest': 'web_search_request',
@@ -1828,7 +1827,6 @@ if TYPE_CHECKING:
     from .wait_until_node_position_type_0 import WaitUntilNodePositionType0
     from .wait_until_node_response import WaitUntilNodeResponse
     from .wait_until_node_response_position_type_0 import WaitUntilNodeResponsePositionType0
-    from .waiting_table_grant_response import WaitingTableGrantResponse
     from .web_login_list_response import WebLoginListResponse
     from .web_login_response import WebLoginResponse
     from .web_search_request import WebSearchRequest
@@ -2773,7 +2771,6 @@ __all__ = [
     'WaitUntilNodePositionType0',
     'WaitUntilNodeResponse',
     'WaitUntilNodeResponsePositionType0',
-    'WaitingTableGrantResponse',
     'WebLoginListResponse',
     'WebLoginResponse',
     'WebSearchRequest',

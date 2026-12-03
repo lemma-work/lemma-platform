@@ -5,7 +5,6 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from app.core.api.schemas import WaitingTableGrantResponse
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -75,16 +74,6 @@ class AgentResourcePermissionRequest(BaseModel):
 
 class AgentPermissionsReplaceRequest(BaseModel):
     grants: list[AgentResourcePermissionRequest] = Field(default_factory=list)
-    hold_missing_tables: bool = Field(
-        default=False,
-        description=(
-            "Hold each grant on a table the pod does not have yet, instead of "
-            "refusing the request: it is granted when a pod-wide table of that "
-            "name is created. Held grants are replaced like the rest, so a "
-            "replace that no longer names the table stops waiting for it. "
-            "Without it, a grant on an unknown table is a 400."
-        ),
-    )
 
 
 class AgentResourcePermissionResponse(BaseModel):
@@ -97,13 +86,6 @@ class AgentPermissionsResponse(BaseModel):
     agent_id: UUID
     agent_name: str
     grants: list[AgentResourcePermissionResponse] = Field(default_factory=list)
-    waiting: list[WaitingTableGrantResponse] = Field(
-        default_factory=list,
-        description=(
-            "Grants held for tables the pod does not have yet. Filled in on a "
-            "replace with hold_missing_tables; empty otherwise."
-        ),
-    )
 
 
 class AgentActionResponse(AgentResponse):

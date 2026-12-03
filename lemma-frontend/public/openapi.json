@@ -1397,12 +1397,6 @@
             },
             "title": "Grants",
             "type": "array"
-          },
-          "hold_missing_tables": {
-            "default": false,
-            "description": "Hold each grant on a table the pod does not have yet, instead of refusing the request: it is granted when a pod-wide table of that name is created. Held grants are replaced like the rest, so a replace that no longer names the table stops waiting for it. Without it, a grant on an unknown table is a 400.",
-            "title": "Hold Missing Tables",
-            "type": "boolean"
           }
         },
         "title": "AgentPermissionsReplaceRequest",
@@ -1424,14 +1418,6 @@
               "$ref": "#/components/schemas/AgentResourcePermissionResponse"
             },
             "title": "Grants",
-            "type": "array"
-          },
-          "waiting": {
-            "description": "Grants held for tables the pod does not have yet. Filled in on a replace with hold_missing_tables; empty otherwise.",
-            "items": {
-              "$ref": "#/components/schemas/WaitingTableGrantResponse"
-            },
-            "title": "Waiting",
             "type": "array"
           }
         },
@@ -12295,12 +12281,6 @@
             },
             "title": "Grants",
             "type": "array"
-          },
-          "hold_missing_tables": {
-            "default": false,
-            "description": "Hold each grant on a table the pod does not have yet, instead of refusing the request: it is granted when a pod-wide table of that name is created. Held grants are replaced like the rest, so a replace that no longer names the table stops waiting for it. Without it, a grant on an unknown table is a 400.",
-            "title": "Hold Missing Tables",
-            "type": "boolean"
           }
         },
         "title": "FunctionPermissionsReplaceRequest",
@@ -12322,14 +12302,6 @@
               "$ref": "#/components/schemas/FunctionResourcePermissionResponse"
             },
             "title": "Grants",
-            "type": "array"
-          },
-          "waiting": {
-            "description": "Grants held for tables the pod does not have yet. Filled in on a replace with hold_missing_tables; empty otherwise.",
-            "items": {
-              "$ref": "#/components/schemas/WaitingTableGrantResponse"
-            },
-            "title": "Waiting",
             "type": "array"
           }
         },
@@ -30753,28 +30725,6 @@
           "config"
         ],
         "title": "WaitUntilNodeResponse",
-        "type": "object"
-      },
-      "WaitingTableGrantResponse": {
-        "description": "A workload's grant on a table the pod does not have yet: held under the\ntable's name, and granted when a pod-wide table of that name is created.",
-        "properties": {
-          "permission_ids": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Permission Ids",
-            "type": "array"
-          },
-          "resource_name": {
-            "description": "The table the grant waits for.",
-            "title": "Resource Name",
-            "type": "string"
-          }
-        },
-        "required": [
-          "resource_name"
-        ],
-        "title": "WaitingTableGrantResponse",
         "type": "object"
       },
       "WebLoginListResponse": {

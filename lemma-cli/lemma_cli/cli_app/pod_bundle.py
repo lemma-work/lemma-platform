@@ -532,19 +532,6 @@ def _import_table_data(pod_sdk: Any, table_name: str, resource_dir: Path) -> int
     return len(rows)
 
 
-def held_table_grants(replaced: object) -> list[str]:
-    """The tables a permissions replace held grants for (its ``waiting``):
-    ones the pod does not have yet, granted when they are created."""
-    waiting = replaced.get("waiting") if isinstance(replaced, Mapping) else None
-    if not isinstance(waiting, list):
-        return []
-    return [
-        str(item["resource_name"])
-        for item in waiting
-        if isinstance(item, Mapping) and item.get("resource_name")
-    ]
-
-
 def _surface_upsert_body(payload: dict[str, Any]) -> dict[str, Any]:
     return {key: payload[key] for key in SURFACE_APPLY_FIELDS if key in payload}
 
@@ -1879,6 +1866,16 @@ def _bundle_file_keys(files_root: Path) -> set[str]:
 #: of its own, so "not in my listing" does not mean "not in the pod". A grant
 #: naming one is an advisory, not a failure; the server resolves the name
 #: without regard to who imports, and refuses it then if it really is missing.
+#: Refused before anything is written when the importer cannot see one, as
+#: the server's import refuses them: what is hidden from you is not yours to
+#: grant (the conferral bound), so the permissions step would fail anyway --
+#: last, with the pod already changed. No grant waits for one made later.
+_REFUSED_UNSEEN_TYPES = frozenset({"datastore_table", "function", "agent", "workflow"})
+_UNSEEN_NOTE = (
+    " If another bundle brings it, install that bundle first. If it exists but "
+    "is hidden from you, it is not yours to grant: ask its owner to share it."
+)
+
 _VISIBILITY_SCOPED_GRANT_TYPES = frozenset(
     {
         "datastore_table",
@@ -2157,17 +2154,7 @@ def _validate_grant_references(
                     continue
                 if found:
                     continue
-                if rtype == "datastore_table":
-                    advisories.append(
-                        f"{kind[:-1]} '{resource_dir.name}': grant names table "
-                        f"'{rname}', which this bundle does not create and you "
-                        "cannot see in the pod. If it exists but is hidden from "
-                        "you, the grant applies; if it does not exist, the grant "
-                        "is held and applies when a pod-wide table of that name "
-                        "is created."
-                    )
-                    continue
-                if rtype in _VISIBILITY_SCOPED_GRANT_TYPES:
+                if rtype in _VISIBILITY_SCOPED_GRANT_TYPES - _REFUSED_UNSEEN_TYPES:
                     advisories.append(
                         f"{kind[:-1]} '{resource_dir.name}': grant names {rtype} "
                         f"'{rname}', which this bundle does not create and you "
@@ -2182,6 +2169,7 @@ def _validate_grant_references(
                         message=(
                             f"Grant references unknown {rtype} '{rname}' — not "
                             f"created by this bundle or present in the pod. {detail}"
+                            + (_UNSEEN_NOTE if rtype in _REFUSED_UNSEEN_TYPES else "")
                         ),
                     )
                 )
@@ -3753,19 +3741,9 @@ def import_pod_bundle(
             context=f"{kind} {resource_name} permissions",
             strict=True,
         )
-        # A grant on a table the pod does not have yet waits for it, as the
-        # server's import holds it, instead of refusing the whole replace.
-        request["hold_missing_tables"] = True
         api = pod_sdk.functions if kind == "function" else pod_sdk.agents
-        replaced = to_plain(api.replace_permissions(resource_name, request))
+        api.replace_permissions(resource_name, request)
         summary[f"{kind}s"].append(f"permissions:{resource_name}:{len(grants)}")
-        for held in held_table_grants(replaced):
-            note = (
-                f"{kind} '{resource_name}': its grant on table '{held}' is held "
-                f"until table '{held}' is created in the pod."
-            )
-            console.print(f"[yellow]advisory[/yellow] {note}")
-            advisories.append(note)
         _progress_done(
             kind, resource_name, f"replaced permissions ({len(grants)} grant(s))"
         )

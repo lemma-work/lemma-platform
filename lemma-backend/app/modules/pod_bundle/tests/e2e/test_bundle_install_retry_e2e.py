@@ -6,8 +6,6 @@ the fixed bundle again finishes them -- grants set, seed rows loaded -- and an
 upgrade and an uninstall treat them as the bundle's. Retrying the failed
 import itself resumes it. A part an old import kept as the pod's own is handed
 to the bundle by claiming it. A CLI-recorded install upgrades on the server.
-And a function or agent's permissions may hold a grant on a table the pod
-does not have yet, the way the CLI's import asks for it.
 """
 
 from __future__ import annotations
@@ -19,9 +17,7 @@ from uuid import uuid4
 import pytest
 from fastapi import status
 
-from app.modules.datastore.tests.e2e.harness import auth_headers, invite_to_pod
 from app.modules.test_support.e2e.waiters import wait_for_status
-from app.modules.test_support.e2e_authz import signup_user
 from lemma_pod_bundle import pack_bundle
 
 pytestmark = [pytest.mark.e2e, pytest.mark.worker]
@@ -378,78 +374,3 @@ async def test_a_cli_recorded_install_upgrades_on_the_server_and_back(
     v3 = _bundle(tmp_path, instruction="Four.", grants=[_READ_ORDERS], version="3")
     _import_id, planned = await _start(client, pod_id, v3)
     assert _steps(planned["plan"])[("AGENT", "helper")] == "UPDATE"
-
-
-async def test_permissions_hold_a_grant_on_a_table_the_pod_lacks(
-    authenticated_client, async_client, fixed_test_org, test_pod
-):
-    client = authenticated_client
-    pod_id = test_pod["id"]
-    await _make_agent(client, pod_id, "reader")
-    url = f"/pods/{pod_id}/agents/reader/permissions"
-
-    def later(name: str, permission: str = "datastore.table.read") -> dict:
-        return {
-            "resource_type": "datastore_table",
-            "resource_name": name,
-            "permission_ids": [permission],
-        }
-
-    refused = await client.put(url, json={"grants": [later("later")]})
-    assert refused.status_code == status.HTTP_400_BAD_REQUEST, refused.text
-
-    held = await client.put(
-        url, json={"grants": [later("later")], "hold_missing_tables": True}
-    )
-    assert held.status_code == status.HTTP_200_OK, held.text
-    assert held.json()["waiting"] == [
-        {"resource_name": "later", "permission_ids": ["datastore.table.read"]}
-    ]
-    assert ("datastore_table", "later") not in {
-        (g["resource_type"], g["resource_name"]) for g in held.json()["grants"]
-    }
-
-    await _make_table(client, pod_id, "later")
-    assert ("datastore_table", "later") in await _grants(
-        client, pod_id, "agents", "reader"
-    )
-
-    # A replace without the table stops waiting for it.
-    await client.put(url, json={"grants": [later("gone")], "hold_missing_tables": True})
-    cleared = await client.put(url, json={"grants": []})
-    assert cleared.status_code == status.HTTP_200_OK, cleared.text
-    assert cleared.json()["waiting"] == []
-    await _make_table(client, pod_id, "gone")
-    assert ("datastore_table", "gone") not in await _grants(
-        client, pod_id, "agents", "reader"
-    )
-
-    # Only a pod-wide table settles it, never a personal one.
-    await client.put(url, json={"grants": [later("mine")], "hold_missing_tables": True})
-    await _make_table(client, pod_id, "mine", visibility="PERSONAL")
-    assert ("datastore_table", "mine") not in await _grants(
-        client, pod_id, "agents", "reader"
-    )
-
-    # Held like any grant: only what the writer could use themselves.
-    editor = await signup_user(async_client, f"hold-editor-{uuid4().hex[:6]}")
-    await invite_to_pod(
-        client,
-        async_client,
-        org_id=fixed_test_org["id"],
-        pod_id=pod_id,
-        user=editor,
-        role="POD_EDITOR",
-    )
-    headers = auth_headers(editor["token"])
-    await _make_agent(async_client, pod_id, "theirs", headers=headers)
-    beyond = await async_client.put(
-        f"/pods/{pod_id}/agents/theirs/permissions",
-        json={
-            "grants": [later("someday", "datastore.table.delete")],
-            "hold_missing_tables": True,
-        },
-        headers=headers,
-    )
-    assert beyond.status_code == status.HTTP_403_FORBIDDEN, beyond.text
-    assert beyond.json()["code"] == "CONFERRAL_EXCEEDS_HOLDER"
