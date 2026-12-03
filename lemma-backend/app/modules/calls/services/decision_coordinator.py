@@ -156,6 +156,7 @@ class DecisionCoordinator:
         if route.target is not None:
             chosen = targets[route.target].conversation_id
         else:
+            _room_for_another(turn.tasks)
             chosen = await self._workers.open_task(label_of(turn.text))
         await self._workers.give(chosen, _brief(turn))
         self._focus = chosen
@@ -266,6 +267,27 @@ class DecisionCoordinator:
         except _UNDECIDED:
             logger.warning("calls.decisions.undecided.degraded", exc_info=True)
             return None
+
+
+class TooManyTasks(DomainError):
+    """A call already running as many tasks as routing can name."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            f"{MAX_WORKING_TARGETS} tasks are already running on this call; a "
+            "new one can start once some of them finish.",
+            code="CALL_TOO_MANY_TASKS",
+            status_code=429,
+        )
+
+
+def _room_for_another(tasks: Sequence[TaskView]) -> None:
+    """Refuse a new task past ``MAX_WORKING_TARGETS`` working ones: routing
+    names at most that many, so one more would push the oldest out of reach,
+    and a request for it would open a duplicate. Refused, the voice says so."""
+    working = sum(task.state is TaskState.WORKING for task in tasks)
+    if working >= MAX_WORKING_TARGETS:
+        raise TooManyTasks()
 
 
 def _offered(tasks: Sequence[TaskView]) -> list[TaskView]:

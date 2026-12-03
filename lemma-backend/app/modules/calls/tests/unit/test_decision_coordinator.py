@@ -304,3 +304,26 @@ async def test_every_working_task_can_be_routed_to_however_many_there_are() -> N
     # All 25 working, the oldest first; no room left for the finished one.
     assert [task["task"] for task in evidence["tasks"]] == [t.label for t in working]
     assert workers.given[0][0] == working[0].conversation_id
+
+
+async def test_a_call_running_as_many_tasks_as_routing_can_name_opens_no_more() -> None:
+    from app.modules.calls.services.decision_coordinator import (
+        MAX_WORKING_TARGETS,
+        TooManyTasks,
+    )
+
+    # Past the cap, the oldest would be out of reach: a request for it would
+    # open a duplicate. So no new task opens; the voice is told why.
+    for count in (MAX_WORKING_TARGETS, MAX_WORKING_TARGETS + 1):
+        working = [_task(f"research {index}") for index in range(count)]
+        decide = Decide(_result(action=Answer("new", 0.9)))
+        workers = Workers()
+        with pytest.raises(TooManyTasks):
+            await _coordinator(decide, workers).take(_turn("one more", *working))
+        assert workers.opened == [] and workers.given == []
+    # Routing to one already going still works at the cap.
+    working = [_task(f"research {index}") for index in range(MAX_WORKING_TARGETS)]
+    decide = Decide(_result(action=Answer("existing", 0.9), target=Answer("t0", 0.9)))
+    workers = Workers()
+    await _coordinator(decide, workers).take(_turn("the first one", *working))
+    assert workers.given[0][0] == working[0].conversation_id
