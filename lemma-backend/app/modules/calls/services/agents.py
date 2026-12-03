@@ -224,11 +224,11 @@ class CallAgents:
         for update in restored:
             if not update.restored:
                 offer(self._signals, update, essential=True)
-        for text, urgency, run_id in missed:
-            # Said at the next pause, never cutting in: it is already late.
+        for _key, _text, _urgency, run_id in missed:
             self._relayed(run_id)
-            late = "context" if urgency == "context" else "when_idle"
-            offer(self._signals, Relay(text=text, urgency=late), essential=True)
+        # Late already, and said once: one heard live meanwhile is passed over.
+        for signal in resent(missed, [], self._heard_relays):
+            offer(self._signals, signal, essential=True)
         offer(self._signals, Working(running=working), essential=True)
         return restored
 

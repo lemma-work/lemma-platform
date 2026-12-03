@@ -1074,3 +1074,16 @@ def test_a_start_up_read_trusts_the_streams_only_to_add_a_run(
     from app.modules.calls.services.tasks import working_after
 
     assert working_after(stored, moved=moved, streams=streams) is expected
+
+
+def test_a_task_that_ended_unheard_keeps_the_report_the_store_has() -> None:
+    # It wrote its answer before this connection listened, and ended after.
+    from app.modules.agent.contracts.calls import CallTask
+    from app.modules.calls.services.tasks import TaskTracker
+
+    tracker, task = TaskTracker(), uuid4()
+    tracker.ended(task, error=None)
+    [update] = tracker.restore([CallTask(task, "Weather", "done", "Sunny, 31.")])
+    assert update == TaskUpdate(
+        task, TaskState.DONE, label="Weather", report="Sunny, 31."
+    )

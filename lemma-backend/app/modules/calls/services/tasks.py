@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 from collections.abc import Sequence
+from dataclasses import replace
 from uuid import UUID
 
 from pydantic import JsonValue
@@ -125,7 +126,11 @@ class TaskTracker:
                 continue
             label = label_of(task.brief)
             if task.conversation_id in self._held:
-                restored.append(self.adopt(task.conversation_id, label))
+                update = self.adopt(task.conversation_id, label)
+                if update.report is None and update.state.value == task.state:
+                    # Its words came before this connection listened.
+                    update = replace(update, report=task.report)
+                restored.append(update)
                 continue
             self._labels[task.conversation_id] = label
             # A run heard starting since subscribing is newer than the store.

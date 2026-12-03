@@ -177,9 +177,10 @@ async def test_a_resumed_call_reads_back_its_whole_tree_and_what_it_missed(
         assert {str(row[0]) for row in lineage} == {call_id, child, grandchild}
         # Made outside a run here: no spawning run, and so no place it ran.
         assert all(row[1] is None and row[2] is None for row in lineage)
-        assert await missed_relays(uow, UUID(call_id)) == [
-            ("Found three venues.", "now", None)
-        ]
+        assert [
+            (text, urgency, run)
+            for _key, text, urgency, run in await missed_relays(uow, UUID(call_id))
+        ] == [("Found three venues.", "now", None)]
         await set_call_live(uow, UUID(call_id), live=True)
         await set_call_live(uow, UUID(call_id), live=False, held_for=90.0)
     async with unit() as uow:
@@ -419,7 +420,10 @@ async def test_a_resumed_call_says_reports_nobody_was_connected_to_hear(
 
     async with SessionUnitOfWorkFactory(async_session_maker)() as uow:
         found = await missed_relays(uow, call_id)
-    assert found == [
+    # Keyed as the live call hears them, so one heard meanwhile is not said twice.
+    assert [key for key, *_ in found] == [found[0][0], "r1"]
+    assert found[0][0].startswith("voiced:")
+    assert [relay[1:] for relay in found] == [
         ("Sunny, 31.", "when_idle", None),
         ("Want tomorrow's too?", "now", None),
     ]

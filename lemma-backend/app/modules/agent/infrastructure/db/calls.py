@@ -278,11 +278,12 @@ class Calls(UnitOfWorkRepository):
 
     async def relays_since_last_transcript(
         self, call_id: UUID
-    ) -> list[tuple[str, str, str | None]]:
-        """``(text, urgency, agent_run_id)`` of each relay sent, and each
+    ) -> list[tuple[str, str, str, str | None]]:
+        """``(key, text, urgency, agent_run_id)`` of each relay sent, and each
         report the call was to say itself, since the call's last transcript
-        was written, oldest first; none when there is no transcript. With its
-        run, so a run already heard from is not announced as finished."""
+        was written, oldest first; none when there is no transcript. Keyed as
+        the live call hears them, and with its run, so a run already heard
+        from is not announced as finished."""
         last = await self.session.scalar(
             select(MessageModel.created_at)
             .where(
@@ -300,9 +301,7 @@ class Calls(UnitOfWorkRepository):
         # connection's transcript, was heard by nobody either.
         stamped += await self._voiced_since(call_id, last, frozenset())
         stamped.sort(key=lambda row: (row[0], row[1]))
-        return [(text, urgency, run) for _at, _id, (_, text, urgency, run) in stamped][
-            :MAX_MISSED_RELAYS
-        ]
+        return [relay for _at, _id, relay in stamped][:MAX_MISSED_RELAYS]
 
     async def _relays_since_transcript(
         self, call_id: UUID, last: datetime
@@ -313,6 +312,7 @@ class Calls(UnitOfWorkRepository):
                 MessageModel.id,
                 MessageModel.tool_args,
                 MessageModel.agent_run_id,
+                MessageModel.tool_call_id,
             )
             .where(
                 MessageModel.conversation_id == call_id,
@@ -328,13 +328,13 @@ class Calls(UnitOfWorkRepository):
                 at,
                 message_id,
                 (
-                    "",
+                    tool_call_id or f"relay:{message_id}",
                     args["text"],
                     str(args.get("urgency") or "when_idle"),
                     str(run_id) if run_id else None,
                 ),
             )
-            for at, message_id, args, run_id in rows.all()
+            for at, message_id, args, run_id, tool_call_id in rows.all()
             if isinstance(args, dict) and isinstance(args.get("text"), str)
         ]
         return stamped
