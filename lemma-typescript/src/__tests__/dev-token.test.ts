@@ -66,6 +66,14 @@ describe("lemmaDevAuth", () => {
     expect(answer.headers["cache-control"]).toBe("no-store");
   });
 
+  it("runs the configured command without a shell", async () => {
+    // A shell would expand $(echo injected); without one it is a plain word.
+    const command = `${process.execPath} -e process.stdout.write(process.argv[1]) $(echo injected)`;
+    const { handler } = serve(lemmaDevAuth({ command }));
+    const answer = await call(handler!, { host: "127.0.0.1:5173", "sec-fetch-site": "same-origin" });
+    expect(answer).toMatchObject({ status: 200, body: "$(echo" });
+  });
+
   it.each([
     ["a foreign Host (DNS rebinding)", { host: "evil.test:5173" }],
     ["another port", { host: "127.0.0.1:9999" }],

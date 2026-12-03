@@ -21,7 +21,7 @@
  * needs no `vite` to compile and accepts any Vite whose plugin API has these
  * hooks (5 and later).
  */
-import { exec } from "node:child_process";
+import { execFile } from "node:child_process";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -44,8 +44,11 @@ const DEV_TOKEN_COMMAND_TIMEOUT_MS = 15_000;
 export interface LemmaDevAuthOptions {
   /**
    * The command that prints a token. Defaults to `lemma auth print-token`; an
-   * empty string turns the plugin off. A template passes
-   * `env.VITE_LEMMA_DEV_TOKEN_CMD` so a `.env` file can override it.
+   * empty string turns the plugin off. It runs without a shell: words split on
+   * whitespace, and "double" or 'single' quotes group one word; pipes,
+   * redirects and `$VARS` are passed through as plain text.
+   * A template passes `env.VITE_LEMMA_DEV_TOKEN_CMD` so a `.env` file can
+   * override it.
    */
   command?: string;
   /** @internal Runs `command`; replaced in tests. */
@@ -149,9 +152,21 @@ function singleFlight(command: string, run: (command: string) => Promise<string>
   };
 }
 
+// The command's words: whitespace splits them, and a quoted stretch is part of
+// one word with its quotes removed. Nothing else is interpreted.
+export function commandWords(command: string): string[] {
+  const words: string[] = [];
+  for (const match of command.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)) {
+    words.push(match[1] ?? match[2] ?? match[3]);
+  }
+  return words;
+}
+
+// Without a shell, so nothing in the configured command is ever expanded.
 function runCommand(command: string): Promise<string> {
+  const [file, ...args] = commandWords(command);
   return new Promise((resolve, reject) => {
-    exec(command, { encoding: "utf8", timeout: DEV_TOKEN_COMMAND_TIMEOUT_MS }, (error, stdout) =>
+    execFile(file, args, { encoding: "utf8", timeout: DEV_TOKEN_COMMAND_TIMEOUT_MS }, (error, stdout) =>
       error ? reject(error) : resolve(stdout),
     );
   });
