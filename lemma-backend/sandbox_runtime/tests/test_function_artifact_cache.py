@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 from io import BytesIO
 import json
+from pathlib import Path
 from uuid import uuid4
 import zipfile
 
@@ -142,5 +143,8 @@ async def test_cache_root_is_outside_tmp_by_default(monkeypatch) -> None:
     """systemd-tmpfiles ages /tmp out after ten days in the E2B template."""
 
     monkeypatch.delenv("LEMMA_FUNCTION_CACHE_ROOT", raising=False)
+    monkeypatch.setenv("HOME", "/home/user")
 
-    assert not runner._default_cache_root().is_relative_to("/tmp")
+    assert runner._default_cache_root() == Path(
+        "/home/user/.cache/lemma-function-cache"
+    )
