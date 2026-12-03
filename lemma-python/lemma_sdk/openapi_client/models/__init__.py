@@ -376,6 +376,8 @@ _NAME_TO_MODULE = {
     'GitCredentialsRequestAccess': 'git_credentials_request_access',
     'GithubBot': 'github_bot',
     'GithubBotInstallation': 'github_bot_installation',
+    'GithubInstallationHolderSchema': 'github_installation_holder_schema',
+    'GithubInstallationHoldersSchema': 'github_installation_holders_schema',
     'GithubInstallationOffer': 'github_installation_offer',
     'GithubWait': 'github_wait',
     'GoogleGenAIBackend': 'google_gen_ai_backend',
@@ -1306,6 +1308,8 @@ if TYPE_CHECKING:
     from .git_credentials_request_access import GitCredentialsRequestAccess
     from .github_bot import GithubBot
     from .github_bot_installation import GithubBotInstallation
+    from .github_installation_holder_schema import GithubInstallationHolderSchema
+    from .github_installation_holders_schema import GithubInstallationHoldersSchema
     from .github_installation_offer import GithubInstallationOffer
     from .github_wait import GithubWait
     from .google_gen_ai_backend import GoogleGenAIBackend
@@ -2249,6 +2253,8 @@ __all__ = [
     'GitCredentialsRequestAccess',
     'GithubBot',
     'GithubBotInstallation',
+    'GithubInstallationHolderSchema',
+    'GithubInstallationHoldersSchema',
     'GithubInstallationOffer',
     'GithubWait',
     'GoogleGenAIBackend',

@@ -46,7 +46,7 @@ from app.modules.connectors.services.auth.github_app import (
     GitHubAppUnavailable,
     app_jwt,
 )
-from app.modules.connectors.services.auth.github_bindings import GITHUB, held
+from app.modules.connectors.services.auth.github_bindings import GITHUB
 
 logger = get_logger(__name__)
 
@@ -116,7 +116,6 @@ async def bound_app_installations(
             ConnectorInstallation.connector_id == GITHUB,
             ConnectorInstallation.organization_id == organization_id,
             ConnectorInstallation.proven_at.is_not(None),
-            held(),
         )
         .order_by(ConnectorInstallation.created_at, ConnectorInstallation.id)
         .limit(_MAX_INSTALLATIONS)
@@ -137,7 +136,6 @@ async def installations_to_check(
             ConnectorInstallation.connector_id == GITHUB,
             ConnectorInstallation.organization_id == organization_id,
             ConnectorInstallation.proven_at.is_not(None),
-            held(),
         )
         .order_by(ConnectorInstallation.created_at, ConnectorInstallation.id)
         .limit(_MAX_INSTALLATIONS)
@@ -156,11 +154,12 @@ async def record_app_installations(
     """Keep what GitHub said of each installation on its bindings.
 
     Merged into each organization's row in place: one installation has a row
-    per organization holding it, and each row keeps its own other keys --
-    whether that organization let go of it, above all.
+    per organization holding it, and each row keeps its own other keys. In
+    installation order, so two organizations refreshing the same installations
+    take their rows' locks in the same order and cannot deadlock.
     """
     stamp = datetime.now(UTC).isoformat()
-    for installation in found:
+    for installation in sorted(found, key=lambda one: one.installation_id):
         said = {
             _ACCOUNT_KEY: {
                 "login": installation.account_login,

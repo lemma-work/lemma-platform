@@ -73,8 +73,8 @@ def sync_detailed(
 
      This organization lets go of a GitHub App installation it holds. Other organizations holding the
     same installation keep theirs. Its accounts naming the installation forget it, and its schedules on
-    it are switched off, with the reason. Reading an account does not take it back; picking it on an
-    account, or connecting through it, does. Needs `org.installation.manage`.
+    it are switched off, with the reason. Only connecting through it again, or picking it on an account,
+    takes it back, and that switches those schedules on again. Needs `org.installation.manage`.
 
     Args:
         organization_id (UUID):
@@ -110,8 +110,8 @@ def sync(
 
      This organization lets go of a GitHub App installation it holds. Other organizations holding the
     same installation keep theirs. Its accounts naming the installation forget it, and its schedules on
-    it are switched off, with the reason. Reading an account does not take it back; picking it on an
-    account, or connecting through it, does. Needs `org.installation.manage`.
+    it are switched off, with the reason. Only connecting through it again, or picking it on an account,
+    takes it back, and that switches those schedules on again. Needs `org.installation.manage`.
 
     Args:
         organization_id (UUID):
@@ -142,8 +142,8 @@ async def asyncio_detailed(
 
      This organization lets go of a GitHub App installation it holds. Other organizations holding the
     same installation keep theirs. Its accounts naming the installation forget it, and its schedules on
-    it are switched off, with the reason. Reading an account does not take it back; picking it on an
-    account, or connecting through it, does. Needs `org.installation.manage`.
+    it are switched off, with the reason. Only connecting through it again, or picking it on an account,
+    takes it back, and that switches those schedules on again. Needs `org.installation.manage`.
 
     Args:
         organization_id (UUID):
@@ -177,8 +177,8 @@ async def asyncio(
 
      This organization lets go of a GitHub App installation it holds. Other organizations holding the
     same installation keep theirs. Its accounts naming the installation forget it, and its schedules on
-    it are switched off, with the reason. Reading an account does not take it back; picking it on an
-    account, or connecting through it, does. Needs `org.installation.manage`.
+    it are switched off, with the reason. Only connecting through it again, or picking it on an account,
+    takes it back, and that switches those schedules on again. Needs `org.installation.manage`.
 
     Args:
         organization_id (UUID):

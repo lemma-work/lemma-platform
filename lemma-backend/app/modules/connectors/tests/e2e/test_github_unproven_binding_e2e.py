@@ -4,16 +4,18 @@ Audit H4's backfill bound every installation exactly one organization carried
 to that organization, so an installation somebody squatted on before the fix
 stayed theirs. Such a binding is *unproven* (``proven_at`` NULL): it keeps
 working for its holder's accounts, the bot (APP mode) never acts on it, and
-the holder's own next proven claim stamps it. Another organization's proven
-claim -- a GitHub admin of the installation who may install apps for their
-Lemma organization -- binds it there and ends the derived binding, as if its
-organization had let go of it: its accounts forget the installation and its
-schedules on it are switched off. A proven binding elsewhere is its own
-organization's and is left be. An unproven claim binds nothing.
+the holder's own next proven claim stamps it.
+
+Another organization's proven claim binds the installation there too and
+leaves the derived binding alone: no organization's claim reaches into
+another's. Whether a derived binding is backed by anybody is the daily backing
+check's question, which ends it if nobody in its organization is a GitHub
+admin of the installation (``test_github_binding_backing_e2e``). An unproven
+claim binds nothing.
 
 A binding is seeded the way the migration leaves one; the claims run against
-Postgres, and GitHub is answered at the HTTP boundary for the two journeys
-that go through the setup callback and the reconciler.
+Postgres, and GitHub is answered at the HTTP boundary for the journeys that go
+through the setup callback and the reconciler.
 """
 
 from __future__ import annotations
@@ -49,7 +51,6 @@ from app.modules.connectors.tests.e2e.test_github_installation_binding_e2e impor
     github,  # fixture
     github_sees,  # fixture
 )
-from app.modules.test_support.e2e.waiters import eventually
 from app.modules.test_support.e2e_authz import auth_headers, invite_org_member
 
 pytestmark = pytest.mark.e2e
@@ -100,27 +101,28 @@ async def _squatter_and_claimant(scenario):
     return squatter, scenario.owner_user, scenario.owner_client, scenario.org_id
 
 
-async def test_a_proven_claim_from_another_org_ends_the_unproven_binding(
+async def test_a_proven_claim_from_another_org_leaves_the_unproven_binding_alone(
     scenario, db_session
 ):
-    """Review of #1259: with several holders allowed, nothing ended a binding
-    nobody proved, so its organization kept the App's tokens and webhooks on
-    the installation beside the owner's for good."""
+    """Review of #1259: a claim used to end every other organization's
+    unproven binding -- its accounts forgot the installation and its schedules
+    stood down, decided by somebody outside that organization. A claim now
+    binds its own organization and nothing else."""
     installation_id = _installation_id()
-    person, headers, squatter = await _org_of_someone_else(scenario, "h4-squatter")
+    person, headers, holder = await _org_of_someone_else(scenario, "h4-derived")
     await scenario.create_org(name_prefix="H4 claimant")
     claimant, org_id = scenario.owner_user, scenario.org_id
-    await _derived_binding(db_session, installation_id, squatter, proven=False)
+    await _derived_binding(db_session, installation_id, holder, proven=False)
     await _github_connector(db_session)
-    squatter_account = await _account_in(
+    holder_account = await _account_in(
         db_session,
-        org_id=squatter,
+        org_id=holder,
         user_id=person["id"],
         external_ref=installation_id,
     )
-    squatter_schedule = await _github_schedule(
+    holder_schedule = await _github_schedule(
         db_session,
-        pod_id=await _pod_in(scenario, headers, squatter, "Squatter"),
+        pod_id=await _pod_in(scenario, headers, holder, "Derived"),
         user_id=person["id"],
         installation_id=installation_id,
     )
@@ -134,97 +136,14 @@ async def test_a_proven_claim_from_another_org_ends_the_unproven_binding(
     )
     await db_session.commit()
 
-    assert await _holders(db_session, installation_id) == {UUID(org_id)}
     assert await _bindings(db_session, installation_id) == {
-        UUID(squatter): (False, None),
+        UUID(holder): (False, None),
         UUID(org_id): (True, UUID(claimant["id"])),
     }
-    [account] = await _accounts_on(db_session, squatter)
-    assert str(account.id) == squatter_account
-    assert account.external_ref is None
-    assert await _schedule_standing(db_session, squatter_schedule) == (
-        False,
-        "github_installation_released",
-    )
-
-
-async def test_a_binding_proven_while_another_org_claims_is_left_standing(
-    scenario, db_session, db_manager
-):
-    """Review of #1259: the claim reads which bindings elsewhere are unproven,
-    then releases them. The holder proves its own while that runs: its
-    transaction holds the row, the claim's release waits on it, and once the
-    proof commits the release must find the row proven and leave it be."""
-    import asyncio
-
-    from sqlalchemy import func, text, update
-
-    installation_id = _installation_id()
-    person, _, holder = await _org_of_someone_else(scenario, "h4-proves-late")
-    await scenario.create_org(name_prefix="H4 claimant")
-    claimant, org_id = scenario.owner_user, scenario.org_id
-    await _derived_binding(db_session, installation_id, holder, proven=False)
-    await _github_connector(db_session)
-    account = await _account_in(
-        db_session,
-        org_id=holder,
-        user_id=person["id"],
-        external_ref=installation_id,
-    )
-
-    async with (
-        db_manager.session_factory() as proving,
-        db_manager.session_factory() as claiming,
-    ):
-        await proving.execute(
-            update(ConnectorInstallation)
-            .where(
-                ConnectorInstallation.external_id == installation_id,
-                ConnectorInstallation.organization_id == UUID(holder),
-            )
-            .values(proven_at=func.now())
-        )
-
-        async def claim() -> None:
-            await claim_installation(
-                claiming,
-                installation_id=installation_id,
-                organization_id=UUID(org_id),
-                user_id=UUID(claimant["id"]),
-                administered=True,
-            )
-            await claiming.commit()
-
-        claimed = asyncio.create_task(claim())
-
-        # The claim has read the row as unproven and is waiting on its lock.
-        async def lock_waits() -> int:
-            waiting = await db_session.scalar(
-                text(
-                    "select count(*) from pg_stat_activity "
-                    "where wait_event_type = 'Lock' and datname = current_database()"
-                )
-            )
-            await db_session.rollback()
-            return int(waiting or 0)
-
-        await eventually(
-            label="the claim waits on the row the proof holds",
-            probe=lock_waits,
-            done=lambda waiting: waiting > 0 or claimed.done(),
-            timeout_seconds=10,
-        )
-        assert not claimed.done(), "the claim never reached the row the proof holds"
-        await proving.commit()
-        await claimed
-
-    assert await _bindings(db_session, installation_id) == {
-        UUID(holder): (True, None),
-        UUID(org_id): (True, UUID(claimant["id"])),
-    }
-    [kept] = await _accounts_on(db_session, holder)
-    assert str(kept.id) == str(account)
-    assert kept.external_ref == installation_id
+    [account] = await _accounts_on(db_session, holder)
+    assert str(account.id) == holder_account
+    assert account.external_ref == installation_id
+    assert await _schedule_standing(db_session, holder_schedule) == (True, None)
 
 
 async def test_a_proven_claim_beside_a_proven_binding_binds_it_there_too(
@@ -251,7 +170,7 @@ async def test_a_proven_claim_beside_a_proven_binding_binds_it_there_too(
 
 async def test_the_holders_proven_claim_stamps_its_binding(scenario, db_session):
     """Its unproven claim changes nothing -- the binding already works for it
-    -- and its proven one makes the binding final."""
+    -- and its proven one stamps it, and names who backs it."""
     installation_id = _installation_id()
     await scenario.create_org(name_prefix="H4 holder")
     holder, owner_id = scenario.org_id, scenario.owner_user["id"]
@@ -267,7 +186,7 @@ async def test_the_holders_proven_claim_stamps_its_binding(scenario, db_session)
         )
         await db_session.commit()
         assert await _bindings(db_session, installation_id) == {
-            UUID(holder): (administered, None)
+            UUID(holder): (administered, UUID(owner_id) if administered else None)
         }
 
 
@@ -312,7 +231,7 @@ async def test_a_github_admin_binds_a_squatted_installation_through_setup(
 ):
     """The installation's real admin comes back from GitHub's install page
     naming it, and their organization holds it, proven, from then on. The
-    squatter's derived binding, never proven, ends there."""
+    squatter's derived binding is the backing check's to end, not theirs."""
     installation_id = _installation_id()
     squatter, _, _, org_id = await _squatter_and_claimant(scenario)
     await _derived_binding(db_session, installation_id, squatter, proven=False)
@@ -332,7 +251,10 @@ async def test_a_github_admin_binds_a_squatted_installation_through_setup(
     assert claimed.status_code == 200, claimed.text
     bindings = await _bindings(db_session, installation_id)
     assert bindings[UUID(org_id)][0] is True
-    assert await _holders(db_session, installation_id) == {UUID(org_id)}
+    assert await _holders(db_session, installation_id) == {
+        UUID(org_id),
+        UUID(squatter),
+    }
     [account] = await _accounts_on(db_session, org_id)
     assert account.external_ref == installation_id
 

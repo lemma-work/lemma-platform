@@ -281,6 +281,8 @@ export type { GenerationSettings } from './models/GenerationSettings.js';
 export { GitCredentialsRequest } from './models/GitCredentialsRequest.js';
 export type { GithubBot } from './models/GithubBot.js';
 export type { GithubBotInstallation } from './models/GithubBotInstallation.js';
+export type { GithubInstallationHolderSchema } from './models/GithubInstallationHolderSchema.js';
+export type { GithubInstallationHoldersSchema } from './models/GithubInstallationHoldersSchema.js';
 export type { GithubInstallationOffer } from './models/GithubInstallationOffer.js';
 export { GithubWait } from './models/GithubWait.js';
 export { GoogleGenAIBackend } from './models/GoogleGenAIBackend.js';

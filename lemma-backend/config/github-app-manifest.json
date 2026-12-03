@@ -33,6 +33,7 @@
     "check_suite",
     "check_run",
     "release",
-    "dependabot_alert"
+    "dependabot_alert",
+    "organization"
   ]
 }

@@ -270,6 +270,14 @@ class ConnectorService:
         if not has_access:
             raise OrganizationConnectorsNotFoundError(str(organization_id))
 
+    async def require_organization_permission(
+        self, *, user_id: UUID, organization_id: UUID, permission: str
+    ) -> None:
+        """Refuse, as not found, a person without ``permission`` here."""
+        await self._require_org_member(
+            user_id=user_id, organization_id=organization_id, permission=permission
+        )
+
     async def may_read_install_config(
         self, *, user_id: UUID, organization_id: UUID
     ) -> bool:

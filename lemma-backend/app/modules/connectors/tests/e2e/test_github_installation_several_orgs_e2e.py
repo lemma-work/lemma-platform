@@ -3,7 +3,9 @@
 GitHub allows one installation of an App per GitHub account, so a GitHub
 organization worked on from two Lemma organizations is one installation. Each
 Lemma organization binds it on its own proof -- its claimant is an admin of the
-GitHub organization and may install apps for the Lemma one -- and from then on:
+GitHub organization and may install apps for the Lemma one -- by an explicit
+act: the connect callback, or picking it on an account. Reading never binds;
+it offers. From then on:
 
 - each organization's accounts mint App tokens for it, and its APP connector
   may act on it;
@@ -11,7 +13,10 @@ GitHub organization and may install apps for the Lemma one -- and from then on:
   and of no other;
 - GitHub's ``installation.deleted`` lets go of it everywhere;
 - an organization can let go of its own binding, and the others keep theirs;
-  its schedules on the installation are switched off, theirs keep running.
+  its schedules on the installation are switched off, theirs keep running,
+  and taking it back switches them on again;
+- a GitHub admin of the installation sees every organization holding it, and
+  can end one's hold without uninstalling the App for all of them.
 
 What a plain member, a contractor who only sees a repository, or a forged
 state can do is unchanged, and covered in ``test_github_installation_binding_e2e``.
@@ -34,7 +39,9 @@ from app.modules.connectors.services.auth.github_bindings import (
     claim_installation,
     routable_external_ref,
 )
-from app.modules.schedule.contracts.retirement import deactivate_matching_schedules
+from app.modules.schedule.contracts.retirement import (
+    stand_down_organization_schedules,
+)
 from app.modules.connectors.tests.e2e.test_github_installation_binding_e2e import (  # noqa: F401
     _account_in,
     _accounts_on,
@@ -78,8 +85,8 @@ async def _second_org(scenario) -> str:
 
 async def _both_hold(scenario, db_session, see, installation_id):
     """Org A binds through the setup callback; the same GitHub admin's second
-    Lemma organization picks it up by reconciling, as the connectors page
-    does. Returns org B and its account."""
+    Lemma organization is offered it on reading the account, and picks it.
+    Returns org B and its account."""
     await _org_a_binds(scenario, db_session, see, installation_id)
     org_b = await _second_org(scenario)
     account_id = await _account_in(
@@ -93,8 +100,18 @@ async def _both_hold(scenario, db_session, see, installation_id):
         params={"refresh": True},
     )
     assert seen.status_code == 200, seen.text
-    assert seen.json()["install_state"] == "READY", seen.json()
-    assert seen.json()["installation_id"] == installation_id
+    assert seen.json()["install_state"] == "CHOOSE_INSTALL", seen.json()
+    assert [one["installation_id"] for one in seen.json()["choices"]] == [
+        installation_id
+    ]
+    assert UUID(org_b) not in await _holders(db_session, installation_id), (
+        "reading the account bound the installation"
+    )
+    picked = await scenario.owner_client.post(
+        f"/organizations/{org_b}/connectors/accounts/{account_id}/github/installations",
+        json={"installation_id": installation_id},
+    )
+    assert picked.status_code == 200, picked.text
     return org_b, account_id
 
 
@@ -333,7 +350,7 @@ async def test_switching_one_orgs_schedules_off_keeps_the_requests_unit_of_work(
     would hang on an object nobody commits."""
     request_uow = SqlAlchemyUnitOfWork(db_session)
 
-    await deactivate_matching_schedules(
+    await stand_down_organization_schedules(
         db_session,
         criteria={"source": "github", "installation_id": _installation_id()},
         reason="github_installation_released",
@@ -351,10 +368,19 @@ async def test_letting_go_outlives_a_read_and_only_a_pick_takes_it_back(
     """The person who let go is still the GitHub organization's admin, and
     their account still sees the installation. Reading the account used to
     bind it straight back on their proof. Now it is offered and nothing is
-    held; picking it is the explicit claim that takes it back."""
+    held; picking it is the explicit claim that takes it back -- and switches
+    on again the schedules letting go switched off."""
     installation_id = _installation_id()
     org_b, b_account = await _both_hold(
         scenario, db_session, github_sees, installation_id
+    )
+    b_schedule = await _github_schedule(
+        db_session,
+        pod_id=await _pod_in(
+            scenario, auth_headers(scenario.owner_user), org_b, "Take back B"
+        ),
+        user_id=scenario.owner_user["id"],
+        installation_id=installation_id,
     )
     released = await scenario.owner_client.delete(
         f"/organizations/{org_b}/connectors/github/installations/{installation_id}"
@@ -385,6 +411,7 @@ async def test_letting_go_outlives_a_read_and_only_a_pick_takes_it_back(
     normalized = await _verified_delivery(installation_id)
     assert normalized is not None
     assert normalized.organization_ids == frozenset({scenario.org_id, org_b})
+    assert await _schedule_standing(db_session, b_schedule) == (True, None)
 
 
 async def test_only_someone_who_manages_installations_may_let_go(
@@ -466,3 +493,86 @@ async def test_the_bot_acts_in_each_org_only_on_a_binding_proven_there(
     assert await _bot_sees(org_a) == [installation_id]
     assert await _bot_sees(org_b) == [installation_id]
     assert await _bot_sees(org_derived) == []
+
+
+async def test_a_github_admin_sees_every_org_holding_it_and_ends_one(
+    scenario,
+    db_session,
+    github_sees,  # noqa: F811
+):
+    """The installation's owner on GitHub must not have to uninstall the App
+    -- ending every organization's use, their own included -- to stop one
+    Lemma organization using it. From any organization they connected GitHub
+    in, they see each holder and end one's hold; the others keep theirs."""
+    installation_id = _installation_id()
+    org_b, b_account = await _both_hold(
+        scenario, db_session, github_sees, installation_id
+    )
+    b_schedule = await _github_schedule(
+        db_session,
+        pod_id=await _pod_in(
+            scenario, auth_headers(scenario.owner_user), org_b, "Revoked B"
+        ),
+        user_id=scenario.owner_user["id"],
+        installation_id=installation_id,
+    )
+    [a_account] = await _accounts_on(db_session, scenario.org_id)
+    base = (
+        f"/organizations/{scenario.org_id}/connectors/github/installations/"
+        f"{installation_id}/holders"
+    )
+    asking = {"account_id": str(a_account.id)}
+
+    listed = await scenario.owner_client.get(base, params=asking)
+
+    assert listed.status_code == 200, listed.text
+    holders = {UUID(one["organization_id"]): one for one in listed.json()["items"]}
+    assert set(holders) == {UUID(scenario.org_id), UUID(org_b)}
+    assert holders[UUID(scenario.org_id)]["is_this_organization"] is True
+    assert holders[UUID(org_b)]["proven"] is True
+
+    ended = await scenario.owner_client.delete(f"{base}/{org_b}", params=asking)
+
+    assert ended.status_code == 200, ended.text
+    assert await _holders(db_session, installation_id) == {UUID(scenario.org_id)}
+    assert await _routable(db_session, b_account) is None
+    assert await _schedule_standing(db_session, b_schedule) == (
+        False,
+        "github_installation_revoked",
+    )
+    again = await scenario.owner_client.delete(f"{base}/{org_b}", params=asking)
+    assert again.status_code == 404, again.text
+
+
+async def test_only_a_github_admin_of_it_sees_or_ends_its_holders(
+    scenario,
+    db_session,
+    github_sees,  # noqa: F811
+):
+    """Somebody who only sees a repository in the installation -- even an
+    owner of the Lemma organization -- is neither shown which organizations
+    hold it nor able to end one's hold."""
+    installation_id = _installation_id()
+    org_b, _ = await _both_hold(scenario, db_session, github_sees, installation_id)
+    sees_only = await _account_in(
+        db_session,
+        org_id=scenario.org_id,
+        user_id=scenario.owner_user["id"],
+        token="gho_mallory",
+    )
+    base = (
+        f"/organizations/{scenario.org_id}/connectors/github/installations/"
+        f"{installation_id}/holders"
+    )
+    asking = {"account_id": sees_only}
+
+    listed = await scenario.owner_client.get(base, params=asking)
+    ended = await scenario.owner_client.delete(f"{base}/{org_b}", params=asking)
+
+    for refused in (listed, ended):
+        assert refused.status_code == 403, refused.text
+        assert refused.json()["code"] == "GITHUB_INSTALLATION_ADMIN_REQUIRED"
+    assert await _holders(db_session, installation_id) == {
+        UUID(scenario.org_id),
+        UUID(org_b),
+    }

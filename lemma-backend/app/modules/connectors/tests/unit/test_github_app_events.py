@@ -14,6 +14,7 @@ import httpx
 import pytest
 
 from app.modules.connectors.infrastructure.webhook_sources.github import (
+    APP_EVENTS,
     SUPPORTED_EVENTS,
 )
 from app.modules.connectors.services.auth.github_app_events import (
@@ -42,12 +43,17 @@ def _sign() -> str:
 
 
 def test_what_is_missing_is_named_in_order():
-    subscribed = sorted(SUPPORTED_EVENTS - {"check_run", "pull_request_review"})
+    subscribed = sorted(
+        (SUPPORTED_EVENTS | APP_EVENTS) - {"check_run", "pull_request_review"}
+    )
     assert missing_events([*subscribed, "star"]) == [
         "check_run",
         "pull_request_review",
     ]
-    assert missing_events(SUPPORTED_EVENTS) == []
+    assert missing_events(SUPPORTED_EVENTS | APP_EVENTS) == []
+    # The App's own events count: without ``organization`` nobody hears that
+    # a GitHub admin backing a binding left.
+    assert missing_events(SUPPORTED_EVENTS) == ["organization"]
 
 
 def test_an_installation_delivery_missing_events_is_warned_about(caplog):
@@ -68,7 +74,7 @@ def test_an_installation_delivery_missing_events_is_warned_about(caplog):
 @pytest.mark.parametrize(
     "payload",
     [
-        {"installation": {"id": 42, "events": sorted(SUPPORTED_EVENTS)}},
+        {"installation": {"id": 42, "events": sorted(SUPPORTED_EVENTS | APP_EVENTS)}},
         # A trigger delivery names its installation without the event list:
         # that says nothing, not "everything is missing".
         {"installation": {"id": 42}},

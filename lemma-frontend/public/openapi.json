@@ -13415,6 +13415,76 @@
         "title": "GithubBotInstallation",
         "type": "object"
       },
+      "GithubInstallationHolderSchema": {
+        "description": "One Lemma organization holding a GitHub App installation.",
+        "properties": {
+          "backing_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was last checked that one of the organization's installation managers is still an admin of it on GitHub.",
+            "title": "Backing Checked At"
+          },
+          "bound_at": {
+            "format": "date-time",
+            "title": "Bound At",
+            "type": "string"
+          },
+          "is_this_organization": {
+            "title": "Is This Organization",
+            "type": "boolean"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "organization_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organization Name"
+          },
+          "proven": {
+            "description": "Whether somebody proved control of it for this organization. False only for a binding derived before proof existed.",
+            "title": "Proven",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "organization_id",
+          "bound_at",
+          "proven",
+          "is_this_organization"
+        ],
+        "title": "GithubInstallationHolderSchema",
+        "type": "object"
+      },
+      "GithubInstallationHoldersSchema": {
+        "description": "Every Lemma organization a GitHub App installation serves.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GithubInstallationHolderSchema"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "GithubInstallationHoldersSchema",
+        "type": "object"
+      },
       "GithubInstallationOffer": {
         "properties": {
           "installation_id": {
@@ -38343,7 +38413,7 @@
     },
     "/organizations/{organization_id}/connectors/github/installations/{installation_id}": {
       "delete": {
-        "description": "This organization lets go of a GitHub App installation it holds. Other organizations holding the same installation keep theirs. Its accounts naming the installation forget it, and its schedules on it are switched off, with the reason. Reading an account does not take it back; picking it on an account, or connecting through it, does. Needs `org.installation.manage`.",
+        "description": "This organization lets go of a GitHub App installation it holds. Other organizations holding the same installation keep theirs. Its accounts naming the installation forget it, and its schedules on it are switched off, with the reason. Only connecting through it again, or picking it on an account, takes it back, and that switches those schedules on again. Needs `org.installation.manage`.",
         "operationId": "connector.github_installation.release",
         "parameters": [
           {
@@ -38385,7 +38455,7 @@
                 }
               }
             },
-            "description": "This organization does not hold that installation"
+            "description": "That organization does not hold that installation"
           },
           "422": {
             "content": {
@@ -38413,6 +38483,175 @@
           "resource": "connector.github_installation",
           "result": "void",
           "verb": "release"
+        }
+      }
+    },
+    "/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders": {
+      "get": {
+        "description": "Every Lemma organization holding this GitHub App installation, for an admin of it on GitHub: its GitHub user, or an admin of the GitHub organization it is installed on. GitHub is asked with `account_id`'s token; anyone else is refused.",
+        "operationId": "connector.github_installation.holders",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "title": "Installation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.",
+            "in": "query",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "description": "A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.",
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubInstallationHoldersSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Organizations Using A GitHub Installation",
+        "tags": [
+          "Connectors"
+        ],
+        "x-lemma": {
+          "kind": "query",
+          "paginates": false,
+          "resource": "connector.github_installation",
+          "result": "entity",
+          "verb": "holders"
+        }
+      }
+    },
+    "/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders/{holder_organization_id}": {
+      "delete": {
+        "description": "An admin of this GitHub App installation on GitHub ends one Lemma organization's use of it, without uninstalling the App: that organization's accounts forget it and its schedules on it are switched off; every other organization keeps its own. GitHub is asked with `account_id`'s token. The organization can connect it again only on fresh proof.",
+        "operationId": "connector.github_installation.revoke_holder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "title": "Installation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "holder_organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Holder Organization Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.",
+            "in": "query",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "description": "A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.",
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponseSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "That organization does not hold that installation"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "End An Organization's Use Of A GitHub Installation",
+        "tags": [
+          "Connectors"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "connector.github_installation",
+            "connector.account",
+            "schedule"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "connector.github_installation",
+          "result": "void",
+          "verb": "revoke_holder"
         }
       }
     },

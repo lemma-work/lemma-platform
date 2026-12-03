@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from app.modules.connectors.infrastructure.webhook_sources.github import (
+    APP_EVENTS,
     SUPPORTED_EVENTS,
 )
 
@@ -37,8 +38,11 @@ def _manifest() -> dict:
 
 def test_it_subscribes_to_exactly_the_events_with_triggers():
     """No more, because GitHub rejects unsubscribable ones; no fewer, because a
-    trigger nobody subscribed to never fires and says nothing about why."""
-    assert sorted(_manifest()["default_events"]) == sorted(SUPPORTED_EVENTS)
+    trigger nobody subscribed to never fires and says nothing about why. Plus
+    the App's own: ``organization``, for whether a binding is still backed."""
+    assert sorted(_manifest()["default_events"]) == sorted(
+        SUPPORTED_EVENTS | APP_EVENTS
+    )
 
 
 def test_it_asks_for_no_installation_event():

@@ -177,18 +177,16 @@ async def _setup_callback(
 
 
 async def _holders(db_session: AsyncSession, installation_id: str) -> set[UUID]:
-    """Every organization the installation is bound to, and has not let go of."""
+    """Every organization the installation is bound to."""
     from app.modules.connectors.infrastructure.models.connector_installation import (
         ConnectorInstallation,
     )
-    from app.modules.connectors.services.auth.github_bindings import held
 
     db_session.expire_all()
     rows = await db_session.scalars(
         select(ConnectorInstallation.organization_id).where(
             ConnectorInstallation.connector_id == "github",
             ConnectorInstallation.external_id == installation_id,
-            held(),
         )
     )
     return set(rows.all())
@@ -314,8 +312,10 @@ async def _account_in(
     token: str = "gho_mallory",
     auth_config_id: UUID | None = None,
     credentials: dict[str, str] | None = None,
+    login: str | None = None,
 ) -> str:
-    """An account of ``user_id``'s, on a new install unless one is named."""
+    """An account of ``user_id``'s, on a new install unless one is named.
+    ``login``: the GitHub login the account was connected as."""
     if auth_config_id is None:
         install = AuthConfig(
             organization_id=UUID(org_id),
@@ -342,6 +342,7 @@ async def _account_in(
             is_default=True,
             credentials=credentials or {"access_token": token},
             external_ref=external_ref,
+            provider_account_id=login,
         )
     )
     await db_session.commit()

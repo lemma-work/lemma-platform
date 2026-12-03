@@ -58,6 +58,22 @@ class InstallationClaimNotPermittedError(GithubInstallationNotAdministeredError)
         )
 
 
+class GithubInstallationAdminRequiredError(ConnectorDomainError):
+    """Only an admin of the installation on GitHub sees which Lemma
+    organizations use it, or ends one's use of it."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            message=(
+                "Only the GitHub account this app is installed on, or an admin "
+                "of that GitHub organization, can see or change which Lemma "
+                "organizations use it."
+            ),
+            code="GITHUB_INSTALLATION_ADMIN_REQUIRED",
+            status_code=403,
+        )
+
+
 class GithubInstallationNotHeldError(ConnectorDomainError):
     """The organization holds no binding to that installation to let go of."""
 

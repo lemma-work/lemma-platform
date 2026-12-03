@@ -57,6 +57,11 @@ SUPPORTED_EVENTS = frozenset(
     }
 )
 
+#: Events the App subscribes to for itself, not for any trigger: who is in a
+#: GitHub organization decides whether a Lemma organization's hold on its
+#: installation is still backed (``github_binding_backing``).
+APP_EVENTS = frozenset({"organization"})
+
 # Events whose subject is one pull request, and so whose branch is its head.
 _PULL_REQUEST_EVENTS = frozenset(
     {"pull_request", "pull_request_review", "pull_request_review_comment"}
@@ -365,10 +370,13 @@ class GitHubWebhookSource:
             from app.modules.connectors.services.auth import github_app_events as e
 
             e.warn_on_missing_events(verified.payload)  # every trigger subscribed?
-        if event != "installation" or action not in {"deleted", "suspend"}:
-            return
         installation_id = (verified.payload.get("installation") or {}).get("id")
         if installation_id is None:
+            return
+        if (event, action) in _BACKING_MAY_HAVE_CHANGED:
+            await _recheck_backing(str(installation_id))
+            return
+        if event != "installation" or action not in {"deleted", "suspend"}:
             return
         await _retire_installation(str(installation_id), action=str(action))
 
@@ -557,6 +565,31 @@ async def _bound_organizations(payload: WebhookPayload) -> frozenset[str]:
     async with uow_scope(get_uow_factory()) as uow:
         organization_ids = await bound_organizations(uow.session, str(installation_id))
     return frozenset(str(one) for one in organization_ids)
+
+
+#: Deliveries after which who backs a Lemma organization's hold on the
+#: installation may have changed: somebody left or joined the GitHub
+#: organization, or an owner just accepted Members: read, without which
+#: nobody's control could be checked (``github_binding_backing``).
+_BACKING_MAY_HAVE_CHANGED = frozenset(
+    {
+        ("organization", "member_removed"),
+        ("organization", "member_added"),
+        ("installation", "new_permissions_accepted"),
+    }
+)
+
+
+async def _recheck_backing(installation_id: str) -> None:
+    """Have every organization's hold on the installation checked on the
+    backing job's next run, rather than up to a day later."""
+    from app.core.api.dependencies import get_uow_factory
+    from app.core.authorization.scope import uow_scope
+    from app.modules.connectors.services.auth.github_bindings import mark_due
+
+    async with uow_scope(get_uow_factory()) as uow:
+        await mark_due(uow.session, installation_id=installation_id)
+        await uow.commit()
 
 
 async def _retire_installation(installation_id: str, *, action: str) -> None:
