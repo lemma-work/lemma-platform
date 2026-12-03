@@ -423,3 +423,94 @@ async def test_a_resumed_call_says_reports_nobody_was_connected_to_hear(
         ("Sunny, 31.", "when_idle", None),
         ("Want tomorrow's too?", "now", None),
     ]
+
+
+async def test_a_run_whose_relay_a_resumed_call_reads_back_is_not_announced_again(
+    scenario,
+) -> None:
+    """A relay sent while nobody was connected is said on resume; when the run
+    that sent it ends, it is not announced as finished on top of it."""
+    from contextlib import asynccontextmanager
+    from datetime import UTC, datetime, timedelta
+    from uuid import uuid4
+
+    from app.modules.agent.contracts.calls import CALL_TRANSCRIPT_KEY
+    from app.modules.agent.infrastructure.models import (
+        AgentRunModel,
+        MessageModel,
+    )
+    from app.modules.calls.services.agents import CallAgents
+    from app.modules.calls.services.caller import Party
+    from app.modules.calls.services.signals import Finished, Relay
+
+    await scenario.create_org_with_pod(name_prefix="calls-resume-run")
+    call_id = UUID(await _chat(scenario, "The call"))
+    async with async_session_maker() as session:
+        chat = await session.get(ConversationModel, call_id)
+        assert chat is not None
+        start = datetime.now(UTC)
+        run = AgentRunModel(
+            id=uuid4(),
+            conversation_id=call_id,
+            agent_id=chat.agent_id,
+            status="running",
+            started_at=start,
+        )
+        session.add(run)
+        await session.flush()
+        session.add_all(
+            [
+                MessageModel(
+                    conversation_id=call_id,
+                    sequence=1,
+                    role="system",
+                    kind="NOTIFICATION",
+                    text="Caller: weather?",
+                    message_metadata={CALL_TRANSCRIPT_KEY: "t1"},
+                    created_at=start,
+                ),
+                MessageModel(
+                    conversation_id=call_id,
+                    agent_run_id=run.id,
+                    sequence=2,
+                    role="assistant",
+                    kind="TOOL_CALL",
+                    tool_name="relay_to_voice",
+                    tool_call_id="r1",
+                    tool_args={"text": "Sunny, 31.", "urgency": "when_idle"},
+                    created_at=start + timedelta(seconds=1),
+                ),
+            ]
+        )
+        await session.commit()
+
+    @asynccontextmanager
+    async def quiet(conversation_id):
+        async def nothing():
+            return
+            yield
+
+        yield nothing()
+
+    party = Party(
+        user_id=UUID(scenario.owner_user["id"]), pod_id=UUID(str(scenario.pod_id))
+    )
+    agents = CallAgents(call_id=call_id, party=party, stream=quiet)
+    await agents.start()
+    agents._read(
+        call_id,
+        {
+            "type": "message",
+            "agent_run_id": str(run.id),
+            "data": {"role": "assistant", "kind": "TEXT", "text": "Told them."},
+        },
+    )
+    agents._read(
+        call_id, {"type": "completed", "agent_run_id": str(run.id), "data": {}}
+    )
+    signals = []
+    while not agents._signals.empty():
+        signals.append(agents._signals.get_nowait())
+    await agents.close()
+    assert Relay(text="Sunny, 31.", urgency="when_idle") in signals
+    assert not any(isinstance(signal, Finished) for signal in signals)

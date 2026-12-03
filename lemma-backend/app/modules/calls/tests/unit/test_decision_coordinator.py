@@ -265,3 +265,20 @@ async def test_a_broken_item_goes_to_the_task_that_drew_it() -> None:
     # Not knowing who drew it, and with no task in focus, nobody is told.
     await coordinator.repair("[canvas] fix it", owner=None)
     assert len(workers.given) == 1
+
+
+async def test_an_old_task_still_working_can_still_be_routed_to() -> None:
+    from app.modules.calls.services.decision_coordinator import MAX_TARGETS
+
+    old = _task("Long research", TaskState.WORKING)
+    newer = [_task(f"lookup {index}", TaskState.DONE) for index in range(MAX_TARGETS)]
+    decide = Decide(_result(action=Answer("existing", 0.9), target=Answer("t0", 0.9)))
+    workers = Workers()
+    await _coordinator(decide, workers).take(
+        _turn("how's the research going", old, *newer)
+    )
+    # Offered first and routed to, not replaced by a duplicate.
+    assert workers.opened == []
+    assert workers.given[0][0] == old.conversation_id
+    evidence = decide.asked[0].evidence
+    assert isinstance(evidence, dict) and len(evidence["tasks"]) == MAX_TARGETS

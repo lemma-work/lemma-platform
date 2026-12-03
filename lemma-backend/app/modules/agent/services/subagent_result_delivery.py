@@ -212,10 +212,9 @@ async def _said_by_the_call(
         return None
     if owed[0].voice is None:
         return None
-    calls = Calls(uow)
-    # The child that reported has ended, so only other work counts here. The
-    # coordinator by name too: a call's conversation list is capped.
-    if await calls.working([parent.id, *await calls.conversations(parent.id)]):
+    # The child that reported has ended, so only other work counts here: the
+    # coordinator and every other conversation in the call, however many.
+    if await Calls(uow).call_working(parent.id):
         return None
     return owed[0].voice
 

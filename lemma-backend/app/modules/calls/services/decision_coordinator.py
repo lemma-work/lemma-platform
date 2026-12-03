@@ -144,7 +144,7 @@ class DecisionCoordinator:
         self._focus: UUID | None = None
 
     async def take(self, turn: Turn) -> Handled:
-        targets = list(turn.tasks)[-MAX_TARGETS:]
+        targets = _offered(turn.tasks)
         route = route_from(await self._route(turn, targets), len(targets))
         if route.to is Destination.VOICE:
             return Handled.VOICE
@@ -263,6 +263,19 @@ class DecisionCoordinator:
         except _UNDECIDED:
             logger.warning("calls.decisions.undecided.degraded", exc_info=True)
             return None
+
+
+def _offered(tasks: Sequence[TaskView]) -> list[TaskView]:
+    """The tasks a turn may be routed to, oldest first: every one still
+    working, however old -- a request for it must not open a duplicate --
+    then the newest of the rest, up to ``MAX_TARGETS`` in all."""
+    working = [task for task in tasks if task.state is TaskState.WORKING]
+    working = working[-MAX_TARGETS:]
+    room = MAX_TARGETS - len(working)
+    rest = [task for task in tasks if task.state is not TaskState.WORKING]
+    chosen = working + (rest[-room:] if room else [])
+    keep = {task.conversation_id for task in chosen}
+    return [task for task in tasks if task.conversation_id in keep]
 
 
 def _brief(turn: Turn) -> str:

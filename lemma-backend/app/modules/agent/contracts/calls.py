@@ -257,8 +257,7 @@ async def call_tasks(uow: SqlAlchemyUnitOfWork, call_id: UUID) -> list[CallTask]
 async def call_working(uow: SqlAlchemyUnitOfWork, call_id: UUID) -> bool:
     """Whether anyone in the call -- the coordinator or a sub-agent -- has a
     run going, read when the voice cannot have been told."""
-    calls = Calls(uow)
-    return await calls.working(await calls.conversations(call_id))
+    return await Calls(uow).call_working(call_id)
 
 
 async def missed_relays(

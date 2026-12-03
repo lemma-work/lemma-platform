@@ -27,6 +27,7 @@ from app.core.infrastructure.db.uow_factory import (
 )
 from app.modules.agent.contracts.calls import (
     call_tasks,
+    call_working,
     open_call_worker,
     speak_into_worker,
 )
@@ -278,3 +279,17 @@ async def test_a_call_that_is_not_live_opens_no_worker(scenario) -> None:
                 user_id=call.user_id,
                 pod_id=call.pod_id,
             )
+
+
+async def test_anyone_working_anywhere_in_the_call_counts(scenario) -> None:
+    """Asked of the database in one question, so no cap on the call's list of
+    conversations leaves a working one out: a sub-agent's own sub-agent too."""
+    call = await _live_call(scenario)
+    coordinator_run = await running_run(call)
+    child, child_run = await _spawn(call, coordinator_run, "Research")
+    await finish(coordinator_run)
+    async with owner_uow(call) as uow:
+        assert await call_working(uow, call.conversation_id)
+    await _answers(child_run, "Done.")
+    async with owner_uow(call) as uow:
+        assert not await call_working(uow, call.conversation_id)

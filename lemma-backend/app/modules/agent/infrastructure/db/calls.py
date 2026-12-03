@@ -224,6 +224,29 @@ class Calls(UnitOfWorkRepository):
             )
         )
 
+    async def call_working(self, call_id: UUID) -> bool:
+        """Whether anyone in the call -- its own conversation or any of its
+        sub-agents, at any depth and however many -- has a run going: one
+        question to the database, so no cap on the call's list leaves one out."""
+        in_call = or_(
+            ConversationModel.id == call_id,
+            ConversationModel.call["call_id"].astext == str(call_id),
+        )
+        return bool(
+            await self.session.scalar(
+                select(
+                    exists().where(
+                        ConversationModel.pod_id
+                        == select(ConversationModel.pod_id)
+                        .where(ConversationModel.id == call_id)
+                        .scalar_subquery(),
+                        in_call,
+                        _has_a_run_going(),
+                    )
+                )
+            )
+        )
+
     async def retire_if_empty(self, call_id: UUID) -> bool:
         """Archive the call's conversation when it has no message and no
         sub-agent at all."""
