@@ -17,7 +17,8 @@ import { source } from "@/data";
 import { sessionStatus, doorFor, unreachableRetryDelay, type SessionStatus } from "./auth-state";
 import { LemmaLogo } from "@/ui/icons";
 import { signedOutOfThisComputer } from "@/desktop/auto-connect";
-import { rememberOwnerSignedOut } from "@/desktop/owner-sign-in";
+import { leaveOnPurpose } from "./leaving";
+import { shownEmail } from "@/auth/stand-in";
 import { openedTranscripts } from "@/thread/opened-transcripts";
 import { forgetOnDevice } from "./device-cache";
 
@@ -159,7 +160,7 @@ export function useSession(): Session {
     }, []);
 
     /* What leaving means on this side of the wire, whatever the server said. */
-    const forgetHere = useCallback(async (destination: string, beforeLeaving?: () => void) => {
+    const forgetHere = useCallback(async () => {
         resetAnalyticsIdentity();
         /* This computer's pairing of the person leaving stops taking work,
            so the next person at this Mac is not running theirs. */
@@ -170,15 +171,12 @@ export function useSession(): Session {
         /* Waited for, unlike the rest: the page is about to go, and a wipe
            still in flight could go with it. */
         await forgetOnDevice();
-        /* Last, after the clean-up: what it freed may be the very space a full
-           store refused a note for, and the load below must find the note. */
-        beforeLeaving?.();
-        /* A full document load, deliberately: it is the only thing that drops
-           every in-memory copy of what the last person could see — the query
-           cache, the session hook, the mounted app frames. A soft navigation
-           keeps all three. */
-        window.location.assign(destination);
     }, [cache]);
+    /* A full document load, deliberately: it is the only thing that drops
+       every in-memory copy of what the last person could see — the query
+       cache, the session hook, the mounted app frames. A soft navigation
+       keeps all three. */
+    const go = useCallback((destination: string) => window.location.assign(destination), []);
 
     const signOut = useCallback(async () => {
         leaving = true;
@@ -192,9 +190,8 @@ export function useSession(): Session {
         }
         /* In the app on this Mac, the next screen would otherwise open as the
            owner straight away and undo the sign-out. */
-        rememberOwnerSignedOut();
-        await forgetHere("/", rememberOwnerSignedOut);
-    }, [client, forgetHere]);
+        await leaveOnPurpose("/", { forget: forgetHere, go });
+    }, [client, forgetHere, go]);
 
     const leave = useCallback(async (destination: string) => {
         leaving = true;
@@ -202,9 +199,8 @@ export function useSession(): Session {
         if (client) await client.auth.signOut().catch(() => false);
         /* Leaving is on purpose too -- "Use another account" most of all --
            so the app on this Mac must not open as its owner again at once. */
-        rememberOwnerSignedOut();
-        await forgetHere(destination, rememberOwnerSignedOut);
-    }, [client, forgetHere]);
+        await leaveOnPurpose(destination, { forget: forgetHere, go });
+    }, [client, forgetHere, go]);
 
     const retry = useCallback(() => {
         if (client) void client.auth.checkAuth().catch(() => undefined);
@@ -358,7 +354,7 @@ function SignedOut({ email, signIn, otherAccount }: { email: string | null; sign
                 <>
                     <button type="button" className="b b--l b--primary" onClick={signIn}>Sign in again</button>
                     <p className="kout__note">
-                        {email ? <>Last signed in as {email} · </> : null}
+                        {email ? <>Last signed in as {shownEmail(email)} · </> : null}
                         <button type="button" className="kout__link" onClick={otherAccount}>Use another account</button>
                     </p>
                 </>

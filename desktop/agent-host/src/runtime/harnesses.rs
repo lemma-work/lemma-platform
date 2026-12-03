@@ -88,8 +88,18 @@ pub(crate) fn authentication_hint(harness: &str, error: &str) -> Option<String> 
     // -32000), and the one Cursor sends when nobody ran `agent login`. Without
     // it, a signed-out Cursor was published as PROBE_FAILED -- "Could not
     // start, check the log" -- when the fix was one command.
+    //
+    // Only as the protocol's own error, though, never from the stderr an
+    // exited agent leaves behind (`AgentProcess::explain`): that is every line
+    // the agent printed, and "MCP server linear: Authentication required" is
+    // one of its MCP servers wanting a sign-in, not the agent.
+    let protocol_error = normalized
+        .split("process exited with")
+        .next()
+        .unwrap_or_default();
     let looks_like_auth = normalized.contains("authentication_failed")
-        || normalized.contains("authentication required")
+        || protocol_error.contains("authentication required")
+        || protocol_error.contains("auth_required")
         || normalized.contains("failed to authenticate")
         || normalized.contains("oauth session expired")
         || normalized.contains("not logged in")

@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { source, type Org, type Pod } from "@/data";
 import { lemma } from "@/session/client";
+import { nameFromEmail } from "@/auth/stand-in";
 import { key } from "@/session/storage";
 import { readAddress } from "@/shell/address";
 import { move } from "./move";
@@ -141,7 +142,7 @@ function failedLine(error: unknown): string {
 }
 
 export function nameOf(me: Me | undefined): string {
-    return [me?.first_name, me?.last_name].filter(Boolean).join(" ").trim() || me?.email?.split("@")[0] || "You";
+    return [me?.first_name, me?.last_name].filter(Boolean).join(" ").trim() || nameFromEmail(me?.email) || "You";
 }
 
 /** Views that fill the main area and scroll inside themselves: a chat, and

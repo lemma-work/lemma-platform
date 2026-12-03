@@ -59,6 +59,7 @@ const COMMANDS: &[&str] = &[
     "test_server_setup",
     "owner_sign_in",
     "remember_first_run",
+    "hold_first_run_open",
     "first_run_answers",
     "delete_update_backup",
     "free_up_disk_space",

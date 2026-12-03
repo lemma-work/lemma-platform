@@ -1,5 +1,5 @@
 import { onApi } from "@/auth/config";
-import { awaitSession, challengeFor, createVerifier } from "./auth-handoff";
+import { awaitSession, challengeFor, createVerifier, shouldUseBrowserHandoff } from "./auth-handoff";
 import { desktopBridgeAvailable, desktopInfo, invoke } from "./bridge";
 
 /** This Mac's owner, signed in by the app: no email, no password.
@@ -32,6 +32,26 @@ const SIGNED_OUT_KEY = "lemma.owner.signed-out";
  *  hosted site in the app, and a shared link all sign in the usual way. */
 export function ownerSignInAvailable(): boolean {
     return desktopBridgeAvailable() && desktopInfo()?.mode !== "hosted";
+}
+
+/** Which sign-in the portal opens with: the system browser for the app on a
+ *  hosted workspace, the owner's for the app on its own install, the email
+ *  form everywhere else. */
+export function signInDoor(): "browser" | "owner" | "email" {
+    if (shouldUseBrowserHandoff()) return "browser";
+    return ownerSignInAvailable() ? "owner" : "email";
+}
+
+/** The shell cannot sign the owner in at all: it predates `owner_sign_in`.
+ *  locald updates the frontend pack apart from the app, so a pack newer than
+ *  its shell is ordinary, and that shell refuses the command as not granted
+ *  (or, built without the grant check, as not found). Nothing the person
+ *  presses changes that, so the email sign-in is the way in, not an error. */
+export class ShellLacksOwnerSignIn extends Error {}
+
+/** Whether `said` is a shell's refusal of a command it does not have. */
+export function refusesUnknownCommand(said: string): boolean {
+    return /owner_sign_in not allowed by ACL|Command owner_sign_in not found|owner_sign_in not allowed\. Command not found/i.test(said);
 }
 
 /* The marker is all that stands between leaving and being signed straight
@@ -145,7 +165,9 @@ export async function signInAsOwner(
     try {
         await shell("owner_sign_in", { requestId });
     } catch (error) {
-        throw new Error(typeof error === "string" ? error : error instanceof Error ? error.message : "Lemma on this Mac couldn’t sign you in.");
+        const said = typeof error === "string" ? error : error instanceof Error ? error.message : "";
+        if (refusesUnknownCommand(said)) throw new ShellLacksOwnerSignIn(said);
+        throw new Error(said || "Lemma on this Mac couldn’t sign you in.");
     }
     await awaitSession(
         { requestId, verifier, browserUrl: "", expiresAt: Date.now() + REQUEST_LIFETIME_MS },

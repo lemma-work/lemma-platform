@@ -9,7 +9,8 @@ from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.exc import IntegrityError
-from fastapi import HTTPException
+from fastapi import FastAPI, HTTPException
+from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
 from app.core.email.email_sender import EmailDeliveryError, EmailSender
@@ -17,6 +18,8 @@ from app.core.email.undeliverable import MAC_OWNER_EMAIL_DOMAIN, is_undeliverabl
 from app.modules.identity.api.controllers.auth_controller import (
     DesktopOwnerRequest,
     complete_desktop_owner_request,
+    require_owner_key,
+    router as auth_router,
 )
 from app.modules.identity.config import IdentitySettings, identity_settings
 from app.modules.identity.domain.errors import UserConflictError
@@ -26,6 +29,7 @@ from app.modules.identity.domain.email_domains import (
 )
 from app.modules.identity.services.desktop_auth_handoff import (
     DesktopAuthRequestNotFound,
+    get_desktop_auth_handoff_store,
 )
 from app.modules.identity.services.mac_owner import (
     MAC_OWNER_EMAIL,
@@ -33,6 +37,7 @@ from app.modules.identity.services.mac_owner import (
     MacOwnerUnavailable,
     _sign_up,
     ensure_mac_owner,
+    get_mac_owner_lookup,
     owner_key_matches,
 )
 
@@ -102,31 +107,39 @@ async def _must_not_look_up():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("presented", [None, "wrong-" + KEY])
 async def test_the_route_is_a_404_without_the_key(owner_key, presented):
-    store = _Store()
-
     with pytest.raises(HTTPException) as exc:
-        await complete_desktop_owner_request(
-            DesktopOwnerRequest(request_id=REQUEST_ID),
-            _request(presented),
-            store,
-            _must_not_look_up,
-        )
-
+        await require_owner_key(_request(presented))
     assert exc.value.status_code == 404
-    assert store.completed == []
 
 
 @pytest.mark.asyncio
 async def test_the_route_is_a_404_where_no_key_is_configured(monkeypatch):
     monkeypatch.setattr(identity_settings, "lemma_local_owner_key", None)
     with pytest.raises(HTTPException) as exc:
-        await complete_desktop_owner_request(
-            DesktopOwnerRequest(request_id=REQUEST_ID),
-            _request(KEY),
-            _Store(),
-            _must_not_look_up,
-        )
+        await require_owner_key(_request(KEY))
     assert exc.value.status_code == 404
+
+
+def _owner_route_app() -> FastAPI:
+    app = FastAPI()
+    app.include_router(auth_router)
+    app.dependency_overrides[get_desktop_auth_handoff_store] = _Store
+    app.dependency_overrides[get_mac_owner_lookup] = lambda: _must_not_look_up
+    return app
+
+
+@pytest.mark.parametrize(
+    "body", [{}, {"request_id": "short"}, {"request_id": REQUEST_ID}]
+)
+def test_the_key_is_checked_before_the_body(owner_key, body):
+    """Without the key, even a malformed body is the route that isn't there.
+
+    Validated first, the body would answer 422, and say the route exists on a
+    deployment where it is meant to look absent.
+    """
+    with TestClient(_owner_route_app()) as client:
+        response = client.post("/auth/desktop/owner", json=body)
+    assert response.status_code == 404, response.text
 
 
 @pytest.mark.asyncio
@@ -135,7 +148,7 @@ async def test_the_key_completes_the_request_for_the_owner(owner_key):
     store = _Store()
 
     completed = await complete_desktop_owner_request(
-        DesktopOwnerRequest(request_id=REQUEST_ID), _request(KEY), store, _owner(owner)
+        DesktopOwnerRequest(request_id=REQUEST_ID), store, _owner(owner)
     )
 
     assert completed.status == "complete"
@@ -150,7 +163,6 @@ async def test_no_owner_to_sign_in_is_a_409(owner_key):
     with pytest.raises(HTTPException) as exc:
         await complete_desktop_owner_request(
             DesktopOwnerRequest(request_id=REQUEST_ID),
-            _request(KEY),
             _Store(),
             none_available,
         )
@@ -162,7 +174,6 @@ async def test_an_expired_request_is_a_404(owner_key):
     with pytest.raises(HTTPException) as exc:
         await complete_desktop_owner_request(
             DesktopOwnerRequest(request_id=REQUEST_ID),
-            _request(KEY),
             _Store(DesktopAuthRequestNotFound()),
             _owner(uuid4()),
         )
@@ -199,7 +210,7 @@ async def _no_orphan(_email) -> UUID | None:
 def _no_accounts(gate: _Gate, make_account, adopt_orphaned_login=_no_orphan):
     """`ensure_mac_owner`'s collaborators for an installation with no accounts."""
     return {
-        "oldest_active_user": _nobody,
+        "existing_owner": _nobody,
         "lease": _lease,
         "signup_gate": lambda: gate,
         "make_account": make_account,
@@ -220,10 +231,24 @@ async def test_an_installation_with_an_account_signs_in_its_oldest():
 
     assert (
         await ensure_mac_owner(
-            oldest_active_user=first, make_account=_must_not_make_account
+            existing_owner=first, make_account=_must_not_make_account
         )
         == oldest
     )
+
+
+@pytest.mark.asyncio
+async def test_an_installation_whose_first_account_is_gone_makes_no_owner():
+    """The lookup refuses when only teammates' accounts are left: no owner is
+    made beside them, and none of theirs is opened."""
+
+    async def refused():
+        raise MacOwnerUnavailable()
+
+    with pytest.raises(MacOwnerUnavailable):
+        await ensure_mac_owner(
+            existing_owner=refused, make_account=_must_not_make_account
+        )
 
 
 @pytest.mark.asyncio
@@ -300,7 +325,7 @@ async def test_a_sign_up_that_loses_to_an_adoption_finds_the_adopted_owner():
         return None
 
     accounts = _no_accounts(_Gate(), lost, _must_not_adopt)
-    accounts["oldest_active_user"] = oldest
+    accounts["existing_owner"] = oldest
     assert await ensure_mac_owner(**accounts) == adopted
 
 

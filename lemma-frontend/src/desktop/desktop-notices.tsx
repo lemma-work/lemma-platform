@@ -3,8 +3,10 @@
 import "@/styles/desktop.css";
 import { CheckCircleIcon, CloseIcon, WarningIcon } from "@/ui/icons";
 import { LoadingIndicator } from "@/ui/loading";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { source } from "@/data";
+import { onlineAgentsFound } from "@/data/runtimes";
 import { useAutoConnectThisComputer } from "./auto-connect";
 import { desktopBridgeAvailable } from "./bridge";
 import { useSandboxImageNotice } from "./sandbox-images";
@@ -40,14 +42,22 @@ export function DesktopNotices({ orgId = null }: { orgId?: string | null }) {
 export function ConnectThisComputer() {
     useAutoConnectThisComputer();
     const local = desktopBridgeAvailable();
+    const [since] = useState(() => Date.now());
     useQuery({
         queryKey: ["computers"],
         queryFn: () => source.listComputers(),
         enabled: local,
-        refetchInterval: (query) => ((query.state.data ?? []).some((one) => one.agents.length > 0) ? false : 4_000),
+        /* Counted as the step counts them, online only, and for as long as
+           pairing and a first scan take: the way in can stay open for an
+           hour, and the step reads the list again itself once it is asked. */
+        refetchInterval: (query) =>
+            onlineAgentsFound(query.state.data ?? []) || Date.now() - since > WARM_FOR_MS ? false : 4_000,
     });
     return null;
 }
+
+/** How long the way in warms the list of computers for the "ai" step. */
+const WARM_FOR_MS = 2 * 60_000;
 
 function SandboxNotice({ notice, dismiss }: ReturnType<typeof useSandboxImageNotice>) {
     if (notice.kind === "none") return null;

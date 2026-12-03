@@ -7,13 +7,23 @@
 //!
 //! Now the download screen asks the two questions that need no server: what
 //! to call you, and what you do. This keeps the answers until the workspace
-//! can use them:
+//! has used them:
 //!
 //! - `remember_first_run`: the bundled download page saves them. Only that
 //!   page may (`require_local_native_window`), and only in the shape below.
-//! - `first_run_answers`: the local workspace takes them once, and the file
+//! - `hold_first_run_open`: the same page asks the shell not to open the
+//!   workspace over a question still being answered. Only the splash in the
+//!   main window may, and the hold lapses on its own (`HOLD_LIMIT`).
+//! - `first_run_answers`: the local workspace reads them, as often as it
+//!   loads, until it says (`forget: true`) it has applied them, and the file
 //!   goes. Only this installation's own workspace on its loopback origin may
 //!   (`require_local_settings_caller`), like every This Mac command.
+//!
+//! Read and forgotten separately because the read happens as the way in
+//! loads, and a reload or a crash between the read and the name being saved
+//! would otherwise have lost the answers with nobody having used them. The
+//! file also goes when the setup it belongs to does: choosing Lemma Cloud or
+//! another server, and a full reinstall.
 //!
 //! Nothing here is a secret, but it is about the person, so it is written
 //! readable by its owner alone and removed as soon as it has been used.
@@ -117,9 +127,10 @@ pub(crate) fn write_first_run(support: &Path, answers: &Value) -> Result<(), Str
     std::fs::rename(&staged, &path).map_err(|error| error.to_string())
 }
 
-/// The answers, once: read and removed. `null` when there are none, or when
-/// what is there no longer reads as answers.
-pub(crate) fn take_first_run(support: &Path) -> Value {
+/// The answers, if any: `null` when there are none, or when what is there no
+/// longer reads as answers -- and then it is removed, since nothing will ever
+/// read it.
+pub(crate) fn read_first_run(support: &Path) -> Value {
     let _one_at_a_time = ANSWERS
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -127,11 +138,106 @@ pub(crate) fn take_first_run(support: &Path) -> Value {
     let Ok(raw) = std::fs::read_to_string(&path) else {
         return Value::Null;
     };
-    let _ = std::fs::remove_file(&path);
-    serde_json::from_str::<Value>(&raw)
+    let answers = serde_json::from_str::<Value>(&raw)
         .ok()
-        .and_then(|value| first_run_answers_from(&value).ok())
-        .unwrap_or(Value::Null)
+        .and_then(|value| first_run_answers_from(&value).ok());
+    if answers.is_none() {
+        let _ = std::fs::remove_file(&path);
+    }
+    answers.unwrap_or(Value::Null)
+}
+
+/// The answers have been used, or the setup they belong to is gone.
+pub(crate) fn forget_first_run(support: &Path) {
+    let _one_at_a_time = ANSWERS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _ = std::fs::remove_file(first_run_file(support));
+}
+
+/// How long a hold keeps the workspace from opening without being renewed.
+///
+/// The page renews it with each question it shows and releases it when the
+/// questions end, go, or the page does. This is for a page that can do none of
+/// those -- one that hung or crashed mid-question -- so that a broken page
+/// costs a long wait rather than a window that never leaves the splash. Long,
+/// because cutting somebody off mid-answer is the thing the hold is for.
+pub(crate) const HOLD_LIMIT: Duration = Duration::from_secs(10 * 60);
+
+/// Should the shell leave the main window where it is, rather than opening
+/// the workspace that just became ready?
+///
+/// Only over the splash, where the questions are, and only while a hold is in
+/// force. The splash opens the workspace itself when the person is done, once
+/// the last answer has landed; the shell opening it first is what took the
+/// window away mid-answer and let a save land after the workspace had read.
+pub(crate) fn ready_open_waits(on_splash: bool, held_until: Option<Instant>, now: Instant) -> bool {
+    on_splash && held_until.is_some_and(|until| now < until)
+}
+
+/// Is a hold keeping the main window on the splash right now?
+pub(crate) fn holds_main_window(app: &AppHandle) -> bool {
+    let on_splash = app
+        .get_webview("main")
+        .and_then(|window| window.url().ok())
+        .is_some_and(|url| native_splash_url(&url));
+    let held_until = *app.state::<Shell>().first_run_hold.lock_or_recover();
+    ready_open_waits(on_splash, held_until, Instant::now())
+}
+
+/// Hold, renew or release. A new hold starts the watch that ends it if the
+/// page never does.
+pub(crate) fn set_hold(app: &AppHandle, holding: bool) {
+    let newly_held = {
+        let shell: State<Shell> = app.state();
+        let mut hold = shell.first_run_hold.lock_or_recover();
+        let was_held = hold.is_some();
+        *hold = holding.then(|| Instant::now() + HOLD_LIMIT);
+        holding && !was_held
+    };
+    if newly_held {
+        let app = app.clone();
+        std::thread::spawn(move || watch_hold(&app));
+    }
+}
+
+/// Sleep until the hold's deadline, following each renewal, and when one is
+/// reached unrenewed, release it and open the workspace if it is ready.
+fn watch_hold(app: &AppHandle) {
+    loop {
+        let held_until = *app.state::<Shell>().first_run_hold.lock_or_recover();
+        let Some(until) = held_until else {
+            return;
+        };
+        let now = Instant::now();
+        if now < until {
+            std::thread::sleep(until - now);
+            continue;
+        }
+        {
+            let shell: State<Shell> = app.state();
+            let mut hold = shell.first_run_hold.lock_or_recover();
+            // Renewed between the read above and this lock: keep watching.
+            if hold.is_some_and(|current| current != until) {
+                continue;
+            }
+            *hold = None;
+        }
+        append_install_log("[first-run] the download page held the workspace too long; opening it");
+        open_ready_workspace(app);
+        return;
+    }
+}
+
+/// The splash, in the main window, and nothing else.
+fn require_splash(window: &Webview) -> Result<(), String> {
+    let url = window
+        .url()
+        .map_err(|error| format!("could not inspect the window: {error}"))?;
+    if window.label() != "main" || !native_splash_url(&url) {
+        return Err("only Lemma's download page can hold the workspace".into());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -145,10 +251,38 @@ pub(crate) async fn remember_first_run(window: Webview, answers: Value) -> Resul
 }
 
 #[tauri::command]
-/// The way in takes what the download page asked, once.
-pub(crate) async fn first_run_answers(window: Webview, app: AppHandle) -> Result<Value, String> {
+/// The download page is asking something: do not open the workspace over it.
+pub(crate) async fn hold_first_run_open(
+    window: Webview,
+    app: AppHandle,
+    holding: bool,
+) -> Result<(), String> {
+    require_splash(&window)?;
+    set_hold(&app, holding);
+    Ok(())
+}
+
+#[tauri::command]
+/// The way in reads what the download page asked -- or, with `forget`, says
+/// it has used them, and they go.
+///
+/// One command rather than two so that the workspace's grant, and what may
+/// call it, stay exactly what they were: the same page, the same guard.
+pub(crate) async fn first_run_answers(
+    window: Webview,
+    app: AppHandle,
+    forget: Option<bool>,
+) -> Result<Value, String> {
     require_local_settings_caller(&window, &app)?;
-    tauri::async_runtime::spawn_blocking(move || take_first_run(&app_support_dir()))
-        .await
-        .map_err(|error| error.to_string())
+    tauri::async_runtime::spawn_blocking(move || {
+        let support = app_support_dir();
+        if forget == Some(true) {
+            forget_first_run(&support);
+            Value::Null
+        } else {
+            read_first_run(&support)
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())
 }

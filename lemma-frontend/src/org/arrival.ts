@@ -1,3 +1,5 @@
+import { MAC_OWNER_EMAIL_DOMAIN } from "@/auth/stand-in";
+
 /** The first morning, before there is anywhere to stand.
  *
  *  Somebody signing in for the first time is in one of three situations, and
@@ -42,8 +44,10 @@ export const OPEN_TO_ANYONE: ReadonlySet<string> = new Set([
     "qq.com", "163.com", "126.com", "sina.com", "naver.com", "daum.net",
     "rediffmail.com", "duck.com", "hushmail.com", "inbox.com",
     /* The stand-in a Mac's owner has until they give a real address
-       (`lemma-backend/app/core/email/undeliverable.py`): it names a person. */
-    "this-mac.example.com",
+       (`lemma-backend/app/core/email/undeliverable.py`): it names a person.
+       The test that holds this list to the server's compares values, so the
+       constant is checked against the server's literal there as well. */
+    MAC_OWNER_EMAIL_DOMAIN,
 ]);
 
 /** The domain half of an address, lowercased. Empty for anything that is not

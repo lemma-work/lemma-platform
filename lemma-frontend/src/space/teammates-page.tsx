@@ -4,6 +4,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefO
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { initialsOf, source, type Org, type Pod, type PodDetail } from "@/data";
 import { lemma } from "@/session/client";
+import { MAC_OWNER_NAME, isStandInEmail } from "@/auth/stand-in";
 import { isForbidden } from "@/session/auth-state";
 import { MATE, MATES, NEW_MATE } from "@/copy";
 import { Mark, markTint } from "@/shell/mark";
@@ -159,7 +160,8 @@ async function cardMembers(pod: Pod): Promise<{ id: string; name: string; initia
         const items = Array.isArray(listed) ? listed : listed.items ?? [];
         return items.map((raw) => {
             const m = raw as { pod_member_id?: string; user_id?: string; user_name?: string | null; email?: string; user_email?: string };
-            const name = m.user_name?.trim() || m.email || m.user_email || "Member";
+            const email = m.email || m.user_email;
+            const name = m.user_name?.trim() || (isStandInEmail(email) ? MAC_OWNER_NAME : email) || "Member";
             return { id: m.pod_member_id ?? m.user_id ?? name, name, initials: initialsOf(name) };
         });
     } catch (problem) {

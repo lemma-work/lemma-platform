@@ -143,9 +143,12 @@
 
   <!-- While a new local install downloads: the two questions that need no
        server, kept by the shell (`desktop/src/first_run.rs`) until the way in
-       takes them, so the minutes of downloading are not minutes of waiting. -->
-  <section class="while-you-wait" id="while-you-wait" aria-labelledby="wait-name-label" hidden>
-    <p class="setup-kicker">While Lemma sets up</p>
+       takes them, so the minutes of downloading are not minutes of waiting.
+       Named for whichever question is showing (splash.js, WAIT_LABELS), and
+       focusable so that finishing them does not drop the keyboard on the
+       page. -->
+  <section class="while-you-wait" id="while-you-wait" aria-labelledby="wait-name-label" tabindex="-1" hidden>
+    <p class="setup-kicker" id="wait-kicker">While Lemma sets up</p>
     <form id="wait-name" novalidate>
       <label class="wait-question" id="wait-name-label" for="wait-first-name">What should I call you?</label>
       <div class="server-row">

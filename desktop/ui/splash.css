@@ -724,6 +724,8 @@ pre.log {
 }
 /* `display` would otherwise win over the hidden attribute. */
 .while-you-wait[hidden], .while-you-wait form[hidden] { display: none; }
+/* Focused only by script, to keep a keyboard in place; it is not a control. */
+.while-you-wait:focus { outline: none; }
 .while-you-wait form { display: grid; gap: 12px; }
 .while-you-wait .setup-kicker { margin: 0; color: var(--w-ink-3); font: 500 12px var(--w-face); letter-spacing: 0; text-transform: none; }
 .wait-question { margin: 0; color: var(--w-ink); font-size: 20px; font-weight: 500; letter-spacing: -0.01em; }

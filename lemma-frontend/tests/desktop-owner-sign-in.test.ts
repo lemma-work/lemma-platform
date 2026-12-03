@@ -1,8 +1,11 @@
-import test from "node:test";
+import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { challengeFor } from "../src/desktop/auth-handoff.ts";
-import { asksBeforeOwnerSignIn, markSignedOutIn, signInAsOwner, signedOutIn } from "../src/desktop/owner-sign-in.ts";
-import { isStandInEmail, shownEmail } from "../src/auth/stand-in.ts";
+import {
+    ShellLacksOwnerSignIn, asksBeforeOwnerSignIn, markSignedOutIn, ownerSignInAvailable, ownerSignedOutOnPurpose, signInAsOwner, signInDoor, signedOutIn,
+} from "../src/desktop/owner-sign-in.ts";
+import { leaveOnPurpose } from "../src/session/leaving.ts";
+import { isStandInEmail, nameFromEmail, realEmail, shownEmail } from "../src/auth/stand-in.ts";
 
 /** The app opens as this Mac's owner over the desktop hand-off: the page
  *  opens a request, the shell vouches for the owner, and the page redeems the
@@ -56,6 +59,14 @@ test("the owner's stand-in address is never shown as an address", () => {
     assert.ok(!isStandInEmail(null));
     assert.equal(shownEmail("owner@this-mac.example.com"), "this Mac’s owner");
     assert.equal(shownEmail("sam@acme.com"), "sam@acme.com");
+    // Where an address is a detail beside a name, the stand-in is none.
+    assert.equal(realEmail("owner@this-mac.example.com"), "");
+    assert.equal(realEmail("sam@acme.com"), "sam@acme.com");
+    assert.equal(realEmail(undefined), "");
+    // Nor is its local part a name.
+    assert.equal(nameFromEmail("owner@this-mac.example.com"), "This Mac’s owner");
+    assert.equal(nameFromEmail("sam@acme.com"), "sam");
+    assert.equal(nameFromEmail(""), "");
 });
 
 /* ── leaving on purpose ─────────────────────────────────────────────── */
@@ -100,7 +111,9 @@ test("a sign-out no store would keep still is not undone by the reload after it"
 });
 
 test("a sign-out refused by full stores is noted once the clean-up frees them", async () => {
-    // Both stores full at sign-out: the first note is refused.
+    // The app on this Mac's own install: the owner signs in by themselves.
+    page({ shell: () => null, info: { version: "0.11.0", mode: "local" } });
+    // Both of the page's stores full at sign-out: the first note is refused.
     let full = true;
     const store = (): Storage => {
         const items = new Map<string, string>();
@@ -117,21 +130,106 @@ test("a sign-out refused by full stores is noted once the clean-up frees them", 
         };
     };
     const stores = [store(), store()];
-    assert.equal(markSignedOutIn(stores), false);
-    // The clean-up frees space; the second note, made just before the page
-    // goes, lands -- so the reload asks instead of signing the owner in.
-    full = false;
-    assert.equal(markSignedOutIn(stores), true);
-    assert.equal(asksBeforeOwnerSignIn(stores), true);
+    const win = (globalThis as unknown as { window: Record<string, unknown> }).window;
+    win.localStorage = stores[0];
+    win.sessionStorage = stores[1];
 
-    // And sign-out and leave do make that second note, after the clean-up.
-    const { readFile } = await import("node:fs/promises");
-    const session = await readFile(new URL("../src/session/session.tsx", import.meta.url), "utf8");
-    assert.match(session, /forgetHere\("\/", rememberOwnerSignedOut\)/);
-    assert.match(session, /forgetHere\(destination, rememberOwnerSignedOut\)/);
-    assert.ok(
-        session.indexOf("beforeLeaving?.();") < session.indexOf("window.location.assign(destination);")
-            && session.indexOf("await forgetOnDevice();") < session.indexOf("beforeLeaving?.();"),
-        "after the clean-up, before the page goes",
+    const steps: string[] = [];
+    let askedAtLoad: boolean | null = null;
+    await leaveOnPurpose("/", {
+        forget: async () => {
+            steps.push("forget");
+            // The clean-up frees space.
+            full = false;
+        },
+        go: (destination) => {
+            steps.push("go " + destination);
+            askedAtLoad = ownerSignedOutOnPurpose();
+        },
+    });
+    // The note made after the clean-up landed before the page went, so the
+    // load that follows asks instead of signing the owner straight back in.
+    assert.deepEqual(steps, ["forget", "go /"]);
+    assert.equal(signedOutIn(stores), true);
+    assert.equal(askedAtLoad, true);
+});
+
+test("leaving notes it before the clean-up and again after, then goes", async () => {
+    const steps: string[] = [];
+    await leaveOnPurpose("/delete-account?deleted=1", {
+        forget: async () => { steps.push("forget"); },
+        go: (destination) => steps.push("go " + destination),
+        note: () => steps.push("note"),
+    });
+    assert.deepEqual(steps, ["note", "forget", "note", "go /delete-account?deleted=1"]);
+});
+
+/* ── where it is offered ───────────────────────────────────────────── */
+
+/** Install a `window` shaped like the one this runs in: a browser when
+ *  `shell` is omitted, the desktop app when it is given. */
+function page({ shell, info, deployment = "local", hostname = "app.lemma.localhost" }: {
+    shell?: (command: string, args?: Record<string, unknown>) => unknown;
+    info?: Record<string, unknown>;
+    deployment?: string;
+    hostname?: string;
+} = {}) {
+    const win: Record<string, unknown> = {
+        __LEMMA_SITE__: { analyticsKey: "", analyticsHost: "", deployment },
+        location: { hostname },
+    };
+    if (shell) win.__TAURI__ = { core: { invoke: async (command: string, args?: Record<string, unknown>) => shell(command, args) } };
+    if (info) win.__LEMMA_DESKTOP__ = info;
+    (globalThis as { window?: unknown }).window = win;
+}
+
+afterEach(() => {
+    delete (globalThis as { window?: unknown }).window;
+});
+
+test("a browser signs in with an email", () => {
+    page({ deployment: "local" });
+    assert.equal(ownerSignInAvailable(), false);
+    assert.equal(signInDoor(), "email");
+    page({ deployment: "hosted", hostname: "lemma.work" });
+    assert.equal(ownerSignInAvailable(), false);
+    assert.equal(signInDoor(), "email");
+});
+
+test("the app on a hosted workspace signs in through the system browser", () => {
+    page({ shell: () => null, deployment: "hosted", hostname: "lemma.work", info: { version: "0.11.0", mode: "hosted" } });
+    assert.equal(ownerSignInAvailable(), false);
+    assert.equal(signInDoor(), "browser");
+});
+
+test("the app on its own install opens as this Mac's owner", () => {
+    page({ shell: () => null, info: { version: "0.11.0", mode: "local" } });
+    assert.equal(ownerSignInAvailable(), true);
+    assert.equal(signInDoor(), "owner");
+    // Its window moved to a shared address has no shell to vouch for anyone.
+    page({ shell: () => null, hostname: "192.168.1.20", info: { version: "0.11.0", mode: "local" } });
+    assert.equal(ownerSignInAvailable(), false);
+    assert.equal(signInDoor(), "email");
+});
+
+test("a shell older than the page has no owner sign-in, and says so as that", async () => {
+    // What Tauri answers for a command the shell never granted, or never had.
+    for (const refusal of [
+        "Command owner_sign_in not allowed by ACL",
+        "Command owner_sign_in not found",
+        "owner_sign_in not allowed. Command not found",
+    ]) {
+        const { fetcher } = recordingFetch([200]);
+        await assert.rejects(
+            signInAsOwner(fetcher, async () => { throw refusal; }),
+            (error: unknown) => error instanceof ShellLacksOwnerSignIn,
+            refusal,
+        );
+    }
+    // A refusal the shell does have words for is still an error to show.
+    const { fetcher } = recordingFetch([200]);
+    await assert.rejects(
+        signInAsOwner(fetcher, async () => { throw "Lemma on this Mac isn’t running"; }),
+        (error: unknown) => error instanceof Error && !(error instanceof ShellLacksOwnerSignIn),
     );
 });

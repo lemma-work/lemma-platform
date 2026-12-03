@@ -54,8 +54,9 @@ fn the_workspace_origin_reaches_local_settings_and_nothing_else() {
                 // This Mac's owner, signed in by locald; refuses anywhere but
                 // the local workspace (`require_local_settings_caller`).
                 | "allow-owner-sign-in"
-                // What the download page asked, taken once by the way in;
-                // refuses anywhere but the local workspace.
+                // What the download page asked, read by the way in and
+                // forgotten once used; refuses anywhere but the local
+                // workspace.
                 | "allow-first-run-answers"
                 | "allow-repair-runtime"
                 | "allow-open-logs"

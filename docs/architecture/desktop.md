@@ -869,6 +869,9 @@ origin. It is saved as `hostedServer` in the desktop config only after
 then on it *is* the hosted site for every rule below: `hosted_url()` returns
 it, so pairing, the sign-in Cancel and navigation all follow it.
 - **settings**: `require_settings_caller` — control, or local workspace.
+- **native page**: `require_local_native_window` — the `main` or `control`
+  webview on a bundled page. **splash** is narrower: `require_splash`, the
+  `main` webview on the bundled `index.html`.
 - **agent host**: `require_agent_host_caller` — control, the splash, or the
   workspace on the origin this app navigated to: the hosted site in hosted
   mode, and in local mode only a shipped loopback workspace host (the same
@@ -896,6 +899,10 @@ it, so pairing, the sign-in Cancel and navigation all follow it.
 | `discover_provider_models` | workspace | agent host | Provider model discovery for the Models suggestions; the workspace saves the `ai` section through `apply_local_settings` |
 | `agent_host_*`, `sandbox_image_status`, conversation folders | workspace | agent host (folders also local mode) | See [Agent Host](agent-host.md#the-privilege-boundary) |
 | `app_frame_url` | workspace | local workspace | The address to frame a pod app at: its locald alias on macOS, its own URL elsewhere. Refuses anything but this install's own apps; see §6.2 |
+| `owner_sign_in` | workspace | local workspace | Sends locald `owner.sign-in` with the page's desktop auth request id, so the backend completes it for this Mac's owner; see [the owner's sign-in](#10-local-authentication-and-configuration) |
+| `first_run_answers` | workspace | local workspace | Reads the answers the download page kept (`first-run.json`, below) and leaves them; with `forget: true` removes them once the way in has used them |
+| `remember_first_run` | main | native page | The download page saves the name and jobs asked while the runtime downloads; only a first name, known job ids and a short "other", and refused when nothing was answered |
+| `hold_first_run_open` | main | splash | `holding: true` while a question is on screen, `false` when the questions end; see below |
 | `open_control_center` | main, workspace | page name validated | |
 | `return_to_mode_chooser` | workspace | hosted sign-in page | Cancel on the hosted sign-in: `mode_chooser_return_allowed` refuses unless the caller is the `main` webview, the app is in hosted mode, and the page is the hosted origin's `/auth` or `/auth/…` (not `/auth/desktop`). Clears the saved mode and rebuilds the window on the splash, which shows the chooser |
 | `sharing_action` | control | control | Local settings' sharing: the same request builder and native questions as `local_sharing` |
@@ -964,6 +971,33 @@ separate install action; returning to the choices performs no installation.
 The shell owns automatic startup on launch and mode changes. Loading or
 reloading the splash only observes state, so it cannot race a second start
 against the shell. Start and Retry remain explicit user actions.
+
+**While it downloads.** After "Install local services" the splash asks the
+two questions that need no server — what to call you, and what you do — and
+the way in skips them later. `desktop/src/first_run.rs` holds the rules:
+
+- Each answer is saved as it is given (`remember_first_run`) to
+  `first-run.json` in the app support directory (`~/Library/Application
+  Support/Lemma` on macOS), written through a staging file created `0600`, so
+  it is never readable by anyone but its owner, even for a moment.
+- The way in reads it (`first_run_answers`) each time it loads and asks the
+  shell to forget it (`forget: true`) once the answers are applied, so a
+  reload in between finds them again. It is also removed when the mode
+  becomes hosted or undecided (`set_mode`), and by a full reinstall
+  (`clear_reinstall_files`). A file that does not read as answers is removed
+  when read.
+- The shell opens a ready local workspace by itself. While a question is on
+  screen the splash asks it not to (`hold_first_run_open`), so nobody loses
+  what they were typing and no save lands after the workspace has read. The
+  splash releases the hold when the questions end, once the last save has
+  landed, or when it is left, and then opens the workspace itself. A hold
+  that is not renewed lapses after ten minutes (`HOLD_LIMIT`), and the shell
+  then opens the workspace, so a page that stopped working cannot keep the
+  window on the splash. A rebuilt window starts with no hold.
+- What has been asked so far is also kept in the splash's `localStorage`,
+  because choosing local rebuilds the window and the page loads again. A page
+  that leaves marks it, and a load more than fifteen seconds later discards
+  it; going back to the chooser clears it.
 
 On macOS, host services reach the private VM over virtio vsock, not over its
 network address. PostgreSQL, Redis and SuperTokens each have a vsock port that
@@ -1140,10 +1174,13 @@ exchange, with locald completing the request instead of a browser:
    `LEMMA_LOCAL_OWNER_KEY`; the sharing gateway strips that header from
    anything arriving through a shared link. Without the key the route is a
    404.
-4. The backend completes the request for the owner: the installation's oldest
-   active account, or, on a new install, one it makes through the ordinary
-   signup recipe and gate with a stand-in address on `this-mac.example.com`
-   (which mail is never sent to) and a password nobody keeps.
+4. The backend completes the request for the owner: the account on the
+   stand-in address if there is one, else the installation's first account.
+   On a new install it makes one through the ordinary signup recipe and gate,
+   with a stand-in address on `this-mac.example.com` (which mail is never sent
+   to) and a password nobody keeps. If the first account was deactivated or
+   deleted while teammates' accounts are active, it refuses (409) rather than
+   open one of theirs; the window then offers email sign-in.
 5. The page redeems the request with its verifier (`POST
    /auth/desktop/session`), which sets its session cookies.
 

@@ -3,13 +3,16 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { source } from "@/data";
-import { agentFix, agentLabel, agentLogo, type Computer, type LocalAgent } from "@/data/runtimes";
+import { agentFix, agentLabel, agentLogo, onlineAgentsFound, type Computer } from "@/data/runtimes";
 import { agentHost } from "@/desktop/agent-host";
 import { aiProfile, aiReady, aiSectionPayload, testFailure } from "@/desktop/server-setup";
 import { useThisComputer } from "@/desktop/this-computer";
 import { useCheckAgain, useThisHostId } from "@/desktop/this-computer-card";
-import { detectLocalServers, friendlyError, isConfigConflict, operatorProvider, thisMac, type DetectedServer } from "@/desktop/this-mac";
-import { KEYED_PRESETS, draftForPreset, draftForServer, draftWithModels, keyProblem, presetForKey, rereadSettings } from "./ai-choice";
+import { detectLocalServers, friendlyError, isConfigConflict, operatorProvider, thisMac } from "@/desktop/this-mac";
+import {
+    KEYED_PRESETS, automaticPick, draftForPreset, draftForServer, draftWithModels, keyProblem, presetChoice, presetForKey, rereadSettings, samePick,
+    type AiPick,
+} from "./ai-choice";
 
 /** "Which AI should I work with?" -- Lemma Desktop's own install only.
  *
@@ -18,11 +21,6 @@ import { KEYED_PRESETS, draftForPreset, draftForServer, draftWithModels, keyProb
  *  answering here, or a key. `ai-choice.ts` has the decisions; this is the
  *  screen. Saving a key or a server restarts this Mac's server, which is why
  *  this comes before the step where the picked apps start going in. */
-
-type AiPick =
-    | { kind: "agent"; agent: LocalAgent; computer: Computer }
-    | { kind: "server"; server: DetectedServer }
-    | { kind: "key" };
 
 /** How long to keep looking for coding agents: pairing this Mac and scanning
  *  for agents both happen on their own after sign-in, and take a moment. */
@@ -62,14 +60,21 @@ export function AiStep({ name, orgId, podId, onDone }: {
             if (now < recheckUntil) return 3_000;
             /* Online only, as the list below draws them: an offline computer's
                agents are not on screen, and must not end the looking. */
-            if (!list.some((one) => one.online && one.agents.length > 0)) return now - since < LOOK_FOR_MS ? 3_000 : false;
+            if (!onlineAgentsFound(list)) return now - since < LOOK_FOR_MS ? 3_000 : false;
             return stillSettingUp(list) && now - since < SETTLE_FOR_MS ? 3_000 : false;
         },
     });
     const agents = (computers.data ?? [])
         .filter((computer) => computer.online)
         .flatMap((computer) => computer.agents.map((agent) => ({ agent, computer })));
-    const looking = !computers.isError && agents.length === 0 && Date.now() - since < LOOK_FOR_MS;
+    /* Polling stops when the look does, and nothing else would draw the
+       screen again to take "Looking…" away: a timer ends it. */
+    const [lookOver, setLookOver] = useState(false);
+    useEffect(() => {
+        const timer = setTimeout(() => setLookOver(true), Math.max(0, since + LOOK_FOR_MS - Date.now()));
+        return () => clearTimeout(timer);
+    }, [since]);
+    const looking = !computers.isError && agents.length === 0 && !lookOver;
 
     /* Which of the computers is this one, so its agents are said to be "on
        this Mac" -- with the command to type here -- rather than on "that
@@ -82,6 +87,9 @@ export function AiStep({ name, orgId, podId, onDone }: {
     const couldNotStart = fixableHere.some(({ agent }) => agent.health === "PROBE_FAILED");
 
     const [pick, setPick] = useState<AiPick | null>(null);
+    /* Picked by them, rather than for them: only a pick made for them gives
+       way to an agent that turns ready later. */
+    const [byHand, setByHand] = useState(false);
     const [key, setKey] = useState("");
     const [chosenPreset, setChosenPreset] = useState<string | null>(null);
     const [said, setSaid] = useState<string | null>(null);
@@ -95,19 +103,19 @@ export function AiStep({ name, orgId, podId, onDone }: {
         setSaid(outcome.said);
     };
 
-    /* The first ready agent is picked for them, as the apps step picks its
-       first two: one press to go on. Until they pick themselves. */
+    /* Something is picked for them until they pick themselves
+       (`automaticPick`). */
     const alreadySet = Boolean(snapshot.data && aiReady(snapshot.data));
     /* Keyed on the ready agent, not on how many there are: an agent that was
        still being set up turns ready without the list growing. */
     const firstReady = agents.find((one) => one.agent.ready) ?? null;
     useEffect(() => {
-        if (pick || alreadySet) return;
-        if (firstReady) setPick({ kind: "agent", ...firstReady });
-        else if (servers.data?.[0]) setPick({ kind: "server", server: servers.data[0] });
-    }, [pick, alreadySet, firstReady, servers.data]);
+        const next = automaticPick(pick, { byHand, alreadySet, firstReady, servers: servers.data ?? [] });
+        if (next !== pick) setPick(next);
+    }, [pick, byHand, alreadySet, firstReady, servers.data]);
 
-    const preset = presetForKey(key) ?? KEYED_PRESETS.find((one) => one.id === chosenPreset) ?? null;
+    const preset = presetChoice(key, chosenPreset);
+    const guessed = presetForKey(key);
 
     const use = useMutation({
         mutationFn: async (chosen: AiPick) => {
@@ -163,10 +171,8 @@ export function AiStep({ name, orgId, podId, onDone }: {
 
     const who = name.trim() ? `, ${name.trim()}` : "";
     const configured = snapshot.data && aiReady(snapshot.data) ? operatorProvider(snapshot.data) : null;
-    const chose = (next: AiPick) => { setSaid(null); setPick(next); };
-    const on = (candidate: AiPick) => pick?.kind === candidate.kind
-        && (candidate.kind !== "agent" || (pick.kind === "agent" && pick.agent.id === candidate.agent.id))
-        && (candidate.kind !== "server" || (pick.kind === "server" && pick.server.id === candidate.server.id));
+    const chose = (next: AiPick) => { setSaid(null); setByHand(true); setPick(next); };
+    const on = (candidate: AiPick) => samePick(pick, candidate);
 
     if (configured && !pick) {
         return (
@@ -208,7 +214,7 @@ export function AiStep({ name, orgId, podId, onDone }: {
                     const here = hereFor(computer);
                     const fix = agent.ready ? "" : agentFix(agent, here);
                     return (
-                        <label key={agent.id} className="arx__opt" data-on={on(candidate) ? "yes" : undefined}>
+                        <label key={computer.id + " " + agent.id} className="arx__opt" data-on={on(candidate) ? "yes" : undefined}>
                             <span className="arx__row">
                                 <AgentMark harness={agent.harness} />
                                 <span className="ar__said">
@@ -241,7 +247,7 @@ export function AiStep({ name, orgId, podId, onDone }: {
                         <KeyMark />
                         <span className="ar__said">
                             <span className="ar__name">Your own API key</span>
-                            <span className="ar__line">Anthropic, OpenAI, OpenRouter and others · you pay them as you go</span>
+                            <span className="ar__line">Anthropic, OpenAI or OpenRouter · you pay them as you go</span>
                         </span>
                         <input type="radio" name="ai" checked={pick?.kind === "key"} onChange={() => chose({ kind: "key" })} />
                     </span>
@@ -259,13 +265,22 @@ export function AiStep({ name, orgId, podId, onDone }: {
                             autoComplete="off"
                             spellCheck={false}
                             placeholder="Paste it here"
-                            onChange={(event) => { setSaid(null); setKey(event.target.value); }}
+                            onChange={(event) => {
+                                setSaid(null);
+                                /* A choice made for one key is not one for the
+                                   next: a key whose prefix says otherwise is
+                                   tried as what it says. */
+                                if (presetForKey(event.target.value)?.id !== guessed?.id) setChosenPreset(null);
+                                setKey(event.target.value);
+                            }}
                         />
                     </label>
-                    {key.trim() && !presetForKey(key) && (
+                    {/* Shown with the guess already chosen, since a prefix
+                        can be wrong. */}
+                    {key.trim() && (
                         <div className="ar__chips" role="group" aria-label="Who the key is from">
                             {KEYED_PRESETS.map((one) => (
-                                <button key={one.id} type="button" className="ar__chip" aria-pressed={chosenPreset === one.id} onClick={() => setChosenPreset(one.id)}>
+                                <button key={one.id} type="button" className="ar__chip" aria-pressed={preset?.id === one.id} onClick={() => setChosenPreset(one.id)}>
                                     {one.name}
                                 </button>
                             ))}
@@ -275,6 +290,7 @@ export function AiStep({ name, orgId, podId, onDone }: {
                         {preset?.keyUrl
                             ? <>It stays on this Mac. <a className="ar__quiet" href={preset.keyUrl} target="_blank" rel="noreferrer">Get a {preset.name} key</a></>
                             : "It stays on this Mac."}
+                        {" "}A key from another provider goes in Settings › This Mac, which takes its address.
                     </p>
                 </>
             )}

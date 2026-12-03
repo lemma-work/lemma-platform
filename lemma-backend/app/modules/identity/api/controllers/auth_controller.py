@@ -553,15 +553,22 @@ async def create_desktop_auth_session(
     )
 
 
+async def require_owner_key(request: Request) -> None:
+    """The owner key, checked before the body: in the handler, a keyless
+    malformed body would get a 422 and show the route exists."""
+    if not owner_key_matches(request.headers.get(OWNER_KEY_HEADER)):
+        raise HTTPException(status_code=404, detail="Not Found")
+
+
 @router.post(
     "/desktop/owner",
     include_in_schema=False,
     operation_id="auth.desktop.owner.complete",
     response_model=DesktopAuthCompleteResponse,
+    dependencies=[Depends(require_owner_key)],
 )
 async def complete_desktop_owner_request(
     body: DesktopOwnerRequest,
-    request: Request,
     store: DesktopAuthHandoffStore = Depends(get_desktop_auth_handoff_store),
     find_owner: MacOwnerLookup = Depends(get_mac_owner_lookup),
 ) -> DesktopAuthCompleteResponse:
@@ -569,10 +576,8 @@ async def complete_desktop_owner_request(
 
     Called by Lemma Desktop's background service alone, with the owner key;
     `services/mac_owner.py` has the whole exchange. A wrong or missing key, or
-    a deployment with none, is the same 404 as a route that does not exist.
+    a deployment with none, is a 404 from `require_owner_key`.
     """
-    if not owner_key_matches(request.headers.get(OWNER_KEY_HEADER)):
-        raise HTTPException(status_code=404, detail="Not Found")
     try:
         owner_id = await find_owner()
     except (MacOwnerUnavailable, SignupNotAllowedError) as exc:

@@ -8,6 +8,11 @@
  *  theirs, or a mistake. */
 export const MAC_OWNER_EMAIL_DOMAIN = "this-mac.example.com";
 
+/** What the owner is called where a name would go and they have not given
+ *  one: by the people they share the Mac's Lemma with as much as by
+ *  themselves, so it says whose Mac rather than "you". */
+export const MAC_OWNER_NAME = "This Mac’s owner";
+
 export function isStandInEmail(email: string | null | undefined): boolean {
     return (email ?? "").trim().toLowerCase().endsWith("@" + MAC_OWNER_EMAIL_DOMAIN);
 }
@@ -16,4 +21,20 @@ export function isStandInEmail(email: string | null | undefined): boolean {
  *  after "Signed in as". */
 export function shownEmail(email: string): string {
     return isStandInEmail(email) ? "this Mac’s owner" : email;
+}
+
+/** `email` where it is an address somebody could write to, "" for the
+ *  stand-in. For the places an address is a detail beside a name, where words
+ *  in its place would only repeat the name. */
+export function realEmail(email: string | null | undefined): string {
+    const said = email ?? "";
+    return isStandInEmail(said) ? "" : said;
+}
+
+/** A name read off an address, the part before the "@", for somebody who has
+ *  given no other -- except the stand-in, whose "owner" is no name of theirs. */
+export function nameFromEmail(email: string | null | undefined): string {
+    const said = (email ?? "").trim();
+    if (!said) return "";
+    return isStandInEmail(said) ? MAC_OWNER_NAME : said.split("@")[0];
 }

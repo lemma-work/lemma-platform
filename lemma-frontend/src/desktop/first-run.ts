@@ -5,9 +5,11 @@ import { desktopBridgeAvailable, invoke } from "./bridge";
  *  downloaded: the person's name and what they do.
  *
  *  The shell keeps the answers (`desktop/src/first_run.rs`) until the way in
- *  takes them, once, here; the way in then skips the name step and starts the
- *  apps step with those jobs picked. Read once per page load and remembered,
- *  because taking them removes them: a second read would find nothing. */
+ *  has used them; the way in then skips the name step and starts the apps
+ *  step with those jobs picked. Reading leaves them where they are, so a
+ *  reload before they were used finds them again; `forgetFirstRunAnswers`
+ *  removes them once they have been. Read once per page load and remembered,
+ *  so the way in's steps all see the same answers. */
 export interface FirstRunAnswers {
     firstName: string;
     jobs: JobId[];
@@ -32,4 +34,24 @@ export function takeFirstRunAnswers(): Promise<FirstRunAnswers | null> {
     if (!desktopBridgeAvailable()) return Promise.resolve(null);
     taken ??= invoke<unknown>("first_run_answers").then(readFirstRunAnswers).catch(() => null);
     return taken;
+}
+
+let forgotten: Promise<void> | null = null;
+
+/** The answers have been used: the name saved, the way in done. Called once
+ *  they are, so a later load of the way in does not offer them again.
+ *
+ *  Never throws. A forget that fails leaves the answers for the next load to
+ *  find and forget, which costs an answer already given being offered again
+ *  -- the same as before this existed -- and so is not worth an error. It is
+ *  not remembered, so a later call tries again. */
+export function forgetFirstRunAnswers(): Promise<void> {
+    if (!desktopBridgeAvailable()) return Promise.resolve();
+    forgotten ??= invoke<unknown>("first_run_answers", { forget: true }).then(
+        () => undefined,
+        () => {
+            forgotten = null;
+        },
+    );
+    return forgotten;
 }

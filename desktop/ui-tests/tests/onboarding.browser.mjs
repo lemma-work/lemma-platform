@@ -275,6 +275,129 @@ test('while it downloads, the name and what you do are asked and kept', async t 
   assert.deepEqual(await deploymentCalls(page), [{ command: 'set_connection_mode', args: { mode: 'local' } }]);
 });
 
+async function holds(page) {
+  return page.evaluate(() => window.__fixture.calls
+    .filter(call => call.command === 'hold_first_run_open').map(call => call.args.holding));
+}
+
+const DOWNLOADING = { mode: 'local', phaseKey: 'download', status: 'downloading', progress: 20, running: true, ready: false, error: false, setup: true };
+
+// The shell opens a ready workspace on its own, and that used to take the
+// window from somebody mid-answer: what they were typing went, and a save
+// could land after the workspace had already read the answers. The page
+// therefore asks the shell to hold while a question is up, and lets go only
+// once the last answer has landed.
+test('the shell is asked not to open the workspace while a question is on screen', async t => {
+  const page = await onboarding(t, { initialState: DOWNLOADING });
+  await page.evaluate(() => localStorage.setItem('lemma.first-run.asking', JSON.stringify({ stage: 'name', first_name: '' })));
+  await page.reload();
+  const name = page.getByRole('textbox', { name: 'What should I call you?' });
+  await name.waitFor();
+  assert.deepEqual(await holds(page), [true], 'a question on screen holds the open');
+  await name.fill('Ada');
+  await page.getByRole('button', { name: 'Next', exact: true }).click();
+  assert.deepEqual(await holds(page), [true, true], 'each question renews the hold');
+  await page.evaluate(() => { window.__fixture.holdSaves = true; });
+  await page.getByRole('button', { name: 'Sales', exact: true }).click();
+  await page.getByRole('button', { name: 'Done', exact: true }).click();
+  await page.waitForFunction(() => window.__fixture.releaseSaves.length === 1);
+  await page.waitForTimeout(300);
+  assert.deepEqual(await holds(page), [true, true], 'still held while the last answer lands');
+  await page.evaluate(() => window.__fixture.releaseSaves.forEach(release => release()));
+  await page.waitForFunction(() => window.__fixture.calls.some(call =>
+    call.command === 'hold_first_run_open' && call.args.holding === false));
+  assert.deepEqual(await holds(page), [true, true, false]);
+});
+
+test('going back to the choice ends the questions, their hold and what was kept of them', async t => {
+  const page = await onboarding(t);
+  await page.getByRole('button', { name: 'Set up on this Mac', exact: true }).click();
+  await page.evaluate(() => { window.__fixture.rejectInstall = true; });
+  await page.getByRole('button', { name: 'Install local services', exact: true }).click();
+  await page.getByText('Not enough disk space for the local runtime.', { exact: false }).waitFor();
+  assert.equal(await page.locator('#while-you-wait').isVisible(), false);
+  assert.equal(await page.evaluate(() => localStorage.getItem('lemma.first-run.asking')), null);
+  assert.deepEqual(await holds(page), [true, false]);
+  await page.getByRole('button', { name: 'Back', exact: true }).click();
+  await page.locator('#choose').waitFor({ state: 'visible' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('lemma.first-run.asking')), null);
+});
+
+test('the chooser clears questions kept for a setup that is not happening', async t => {
+  const page = await onboarding(t);
+  await page.evaluate(() => localStorage.setItem('lemma.first-run.asking', JSON.stringify({ stage: 'work', first_name: 'Ada' })));
+  await page.reload();
+  await page.locator('#choose').waitFor({ state: 'visible' });
+  assert.equal(await page.evaluate(() => localStorage.getItem('lemma.first-run.asking')), null);
+  assert.equal(await page.locator('#while-you-wait').isVisible(), false);
+});
+
+test('questions left behind by a page that went to the workspace do not come back later', async t => {
+  const page = await onboarding(t, { initialState: DOWNLOADING });
+  // Left a minute ago: the page went to the workspace, and this is a later start.
+  await page.evaluate(() => localStorage.setItem('lemma.first-run.asking',
+    JSON.stringify({ stage: 'work', first_name: 'Ada', left_at: Date.now() - 60_000 })));
+  await page.reload();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('#while-you-wait').isVisible(), false);
+  assert.equal(await page.evaluate(() => localStorage.getItem('lemma.first-run.asking')), null);
+  assert.deepEqual(await holds(page), []);
+});
+
+test('leaving the page lets go of the hold and marks the questions as left', async t => {
+  const page = await onboarding(t, { initialState: DOWNLOADING });
+  await page.evaluate(() => localStorage.setItem('lemma.first-run.asking', JSON.stringify({ stage: 'work', first_name: 'Ada' })));
+  await page.reload();
+  await page.getByText("What do you do? I'll pick the apps that fit.").waitFor();
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+  assert.deepEqual(await holds(page), [true, false]);
+  const kept = await page.evaluate(() => JSON.parse(localStorage.getItem('lemma.first-run.asking')));
+  assert.equal(kept.stage, 'work');
+  assert.equal(typeof kept.left_at, 'number');
+  // A reload is the rebuilt window coming straight back: it carries on.
+  await page.reload();
+  await page.getByText("What do you do? I'll pick the apps that fit.").waitFor();
+  assert.equal(
+    (await page.evaluate(() => JSON.parse(localStorage.getItem('lemma.first-run.asking')))).left_at,
+    undefined,
+    'picked up again, it is no longer left',
+  );
+});
+
+test('the questions are named for the one showing, and finishing them keeps the keyboard in place', async t => {
+  const page = await onboarding(t, { initialState: DOWNLOADING });
+  await page.evaluate(() => localStorage.setItem('lemma.first-run.asking', JSON.stringify({ stage: 'name', first_name: '' })));
+  await page.reload();
+  const region = page.locator('#while-you-wait');
+  const name = page.getByRole('textbox', { name: 'What should I call you?' });
+  await name.waitFor();
+  assert.equal(await region.getAttribute('aria-labelledby'), 'wait-name-label');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'wait-first-name');
+  await name.fill('Ada');
+  await name.press('Enter');
+  assert.equal(await region.getAttribute('aria-labelledby'), 'wait-work-label');
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.job), 'SALES');
+  await page.getByRole('button', { name: 'Skip', exact: true }).click();
+  assert.equal(await region.getAttribute('aria-labelledby'), 'wait-kicker');
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'while-you-wait',
+    'the button pressed has gone; focus must not fall to the page');
+  // Showing, and still empty, before its words arrive: a live region that
+  // appears already holding them is not announced.
+  const thanks = page.locator('#wait-thanks');
+  assert.equal(await thanks.getAttribute('role'), 'status');
+  assert.equal(await thanks.evaluate(line => line.hidden), false);
+  assert.equal(await thanks.textContent(), '');
+  await page.getByText('Thanks, Ada. Your Lemma will be ready when this finishes.').waitFor();
+});
+
+test('choosing local does not focus a field the rebuilt window is about to replace', async t => {
+  const page = await onboarding(t);
+  await page.getByRole('button', { name: 'Set up on this Mac', exact: true }).click();
+  await page.getByRole('button', { name: 'Install local services', exact: true }).click();
+  await page.getByRole('textbox', { name: 'What should I call you?' }).waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement?.id), 'while-you-wait');
+});
+
 test('the questions come back where they stopped after the window is rebuilt for local mode', async t => {
   // Choosing local rebuilds the app's window, so the page loads again into a
   // local start a moment after "Install local services".

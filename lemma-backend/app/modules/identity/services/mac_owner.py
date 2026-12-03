@@ -29,16 +29,26 @@ It reuses the desktop hand-off (`desktop_auth_handoff.py`) unchanged:
 So a request id alone is still worth nothing: the verifier never left the
 window that opened it.
 
-**Who the owner is.** The installation's oldest active account. Desktop
+**Who the owner is.** The account on the stand-in address, once there is one:
+only this route makes it. Before that, the installation's first account. Desktop
 onboarding creates the first account before sharing can be turned on, so that
 is whoever installed it -- and an installation set up before this existed keeps
 the account its owner made with a password; the app now opens it without one.
+
+The first account, never merely the oldest one still active. Once sharing is
+on, the accounts after the first are teammates'. If the first is deactivated
+or deleted while theirs are active, "the oldest active account" would be one of
+them, and the person at this Mac would be opened into a teammate's account with
+no password. So that case is refused, and the person signs in with an email
+like anyone else.
+
 A new installation has no account yet, so one is made: an ordinary
 email-and-password sign-up, through the same recipe and the same signup gate as
 any other, with a stand-in address (`app/core/email/undeliverable.py`) and a
 random password that is thrown away. Nobody can sign in with that password, and
 no mail is ever sent to that address. The way in asks the owner's name next;
-an address, only when something needs one.
+an address, only when something needs one. The same goes for an installation
+whose accounts are all gone: there is nobody else to be, so a new owner is made.
 """
 
 from __future__ import annotations
@@ -52,6 +62,7 @@ from uuid import UUID
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
 from supertokens_python.recipe.emailpassword.asyncio import sign_up
 from supertokens_python.recipe.emailpassword.interfaces import SignUpOkResult
 
@@ -110,14 +121,46 @@ def owner_key_matches(
     return hmac.compare_digest(presented.encode(), expected.encode())
 
 
-async def _oldest_active_user() -> UUID | None:
-    async with async_session_maker() as session:
-        return await session.scalar(
-            select(User.id)
-            .where(User.is_active.is_(True), User.is_deleted.is_(False))
+_ACTIVE = (User.is_active.is_(True), User.is_deleted.is_(False))
+
+
+async def owner_in(session: AsyncSession) -> UUID | None:
+    """The owner's account, or None when one may be made.
+
+    Raises `MacOwnerUnavailable` when the first account is gone but others are
+    active: any of those is somebody else's (the module docstring says why).
+    A deleted account keeps its row (`UserEntity.erase`), so "first" still
+    means the first ever made.
+
+    Takes its session so a test can run it inside a transaction it rolls back.
+    """
+    stand_in = await session.scalar(
+        select(User.id)
+        .where(func.lower(User.email) == MAC_OWNER_EMAIL, *_ACTIVE)
+        .limit(1)
+    )
+    if stand_in is not None:
+        return stand_in
+    first = (
+        await session.execute(
+            select(User.id, User.is_active, User.is_deleted)
             .order_by(User.created_at, User.id)
             .limit(1)
         )
+    ).first()
+    if first is None:
+        return None
+    if first.is_active and not first.is_deleted:
+        return first.id
+    if await session.scalar(select(User.id).where(*_ACTIVE).limit(1)) is not None:
+        logger.warning("identity.mac_owner.first_account_gone")
+        raise MacOwnerUnavailable()
+    return None
+
+
+async def _existing_owner() -> UUID | None:
+    async with async_session_maker() as session:
+        return await owner_in(session)
 
 
 _SignUp = Callable[[str, str, str], Awaitable[object]]
@@ -213,7 +256,7 @@ class _Gate(Protocol):
 
 async def ensure_mac_owner(
     *,
-    oldest_active_user: Callable[[], Awaitable[UUID | None]] = _oldest_active_user,
+    existing_owner: Callable[[], Awaitable[UUID | None]] = _existing_owner,
     lease: Callable[[str], AbstractAsyncContextManager[_Lease]] = identity_lease,
     signup_gate: Callable[[], _Gate] = get_signup_gate,
     make_account: Callable[[str, str], Awaitable[UUID | None]] = _sign_up,
@@ -227,11 +270,11 @@ async def ensure_mac_owner(
     The collaborators are parameters so a test hands in its own rather than
     patching this module's names.
     """
-    existing = await oldest_active_user()
+    existing = await existing_owner()
     if existing is not None:
         return existing
     async with lease("mac-owner") as held:
-        existing = await oldest_active_user()
+        existing = await existing_owner()
         if existing is not None:
             return existing
         # The same gate every sign-up passes. On an installation with no
@@ -244,9 +287,7 @@ async def ensure_mac_owner(
             # The address is taken. Perhaps by the owner, written a moment ago
             # by an adoption this sign-up lost to; or by a login an earlier
             # attempt left without its account, which is written now.
-            made = await oldest_active_user() or await adopt_orphaned_login(
-                MAC_OWNER_EMAIL
-            )
+            made = await existing_owner() or await adopt_orphaned_login(MAC_OWNER_EMAIL)
         if made is None:
             # The stand-in is taken by an account that is no longer active.
             # Reviving it is the person's call, not this route's.

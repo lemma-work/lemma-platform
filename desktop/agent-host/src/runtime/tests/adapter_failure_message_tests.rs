@@ -243,6 +243,10 @@ fn an_unfamiliar_failure_is_left_exactly_as_it_came() {
         // A proxy refusing the agent's traffic: signing in to the agent
         // would not help, so it must not read as signed out.
         "Process exited with exit status: 1: request failed: 407 Proxy Authentication Required",
+        // One of the agent's MCP servers wanting a sign-in, in the stderr an
+        // exited agent leaves: the agent itself is signed in, and telling the
+        // person to sign in to it again would send them the wrong way.
+        "Process exited with exit status: 1: starting\nMCP server linear: Authentication required\npanic: boom",
     ] {
         assert!(authentication_hint("OpenCode", raw).is_none(), "{raw:?}");
     }

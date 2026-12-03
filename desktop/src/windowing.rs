@@ -562,6 +562,10 @@ pub(crate) fn rebuild_main_window_for_mode(app: &AppHandle, mode: &str) {
     close_pod_app_window(app);
     let shell: State<Shell> = app.state();
     shell.swapping_window.store(true, Ordering::Release);
+    // The page that held the workspace for its questions is going. The new one
+    // holds again if it asks them again; a hold left from the old one would
+    // keep a window that asks nothing from opening.
+    crate::first_run::set_hold(app, false);
     let _reset = ExitGuard(app.clone());
     // Read while there is still a window to read it from.
     let placement = placement_of(&existing);

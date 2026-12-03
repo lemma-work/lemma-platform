@@ -12,8 +12,47 @@
  *
  *  Kept apart from the step so the decisions are testable without a page. */
 
+import type { Computer, LocalAgent } from "@/data/runtimes";
 import { AI_PRESETS, suggestModels, type AiDraft, type AiPreset } from "@/desktop/server-setup";
 import type { DetectedServer } from "@/desktop/this-mac";
+
+export type AiPick =
+    | { kind: "agent"; agent: LocalAgent; computer: Computer }
+    | { kind: "server"; server: DetectedServer }
+    | { kind: "key" };
+
+/** Whether `a` and `b` are the same choice. An agent is one harness on one
+ *  computer: two computers online with Claude Code are two choices. */
+export function samePick(a: AiPick | null, b: AiPick): boolean {
+    if (!a || a.kind !== b.kind) return false;
+    if (a.kind === "agent" && b.kind === "agent") return a.computer.id === b.computer.id && a.agent.id === b.agent.id;
+    if (a.kind === "server" && b.kind === "server") return a.server.id === b.server.id;
+    return true;
+}
+
+/** What is picked for somebody who has not picked, as the apps step picks
+ *  its first two: one press to go on.
+ *
+ *  A ready coding agent first, a model server answering here next. The
+ *  servers answer within a second and the agents take most of a minute, so a
+ *  server picked for them while the agents were still being found gives way
+ *  to the first agent that turns ready. Nothing changes once they chose
+ *  themselves, or when this Mac already has an AI. Returns `current` itself
+ *  when nothing changes. */
+export function automaticPick(
+    current: AiPick | null,
+    { byHand, alreadySet, firstReady, servers }: {
+        byHand: boolean;
+        alreadySet: boolean;
+        firstReady: { agent: LocalAgent; computer: Computer } | null;
+        servers: readonly DetectedServer[];
+    },
+): AiPick | null {
+    if (byHand || alreadySet || current?.kind === "agent") return current;
+    if (firstReady) return { kind: "agent", ...firstReady };
+    if (!current && servers[0]) return { kind: "server", server: servers[0] };
+    return current;
+}
 
 /** The provider a pasted key belongs to, read off its prefix, or null when
  *  the key does not say. Longest prefix first: an Anthropic key also starts
@@ -27,8 +66,16 @@ export function presetForKey(key: string): AiPreset | null {
     return null;
 }
 
-/** The presets a key can be for, when its prefix does not say. */
+/** The presets a key can be for: the ones its prefix can name. Any other
+ *  provider is added in Settings, which takes a base URL. */
 export const KEYED_PRESETS: AiPreset[] = AI_PRESETS.filter((one) => one.keyUrl !== null);
+
+/** The provider a key is tried against: the one the person chose, else the
+ *  prefix's guess. A guess can be wrong -- an OpenAI-compatible provider of
+ *  some other kind also issues "sk-" keys -- so choosing beats it. */
+export function presetChoice(key: string, chosen: string | null): AiPreset | null {
+    return KEYED_PRESETS.find((one) => one.id === chosen) ?? presetForKey(key);
+}
 
 function emptyDraft(preset: Pick<AiPreset, "protocol" | "baseUrl">): AiDraft {
     return {

@@ -20,7 +20,7 @@ import { nextStep, statusAt, stepsFor, type ArrivalStepId, type WorkspaceEntry }
 import { firstWorkspaceWanted } from "./first-workspace";
 import { workspaceNameFor } from "./workspace-name";
 import { AiStep } from "./ai-step";
-import { takeFirstRunAnswers } from "@/desktop/first-run";
+import { forgetFirstRunAnswers, takeFirstRunAnswers } from "@/desktop/first-run";
 import { keepUnsavedName, nameAskedKey, settledKey } from "@/session/first-profile";
 import { localTimezone } from "@/session/profile-edit";
 import { desktopBridgeAvailable } from "@/desktop/bridge";
@@ -170,15 +170,21 @@ export function ArrivalFlow({ start, asksWork: asksNow, asksName = false, onEnte
             : stepsFor({ name: !carriedName || carriedUnsaved, team: company !== null, ai: asksAi });
     const [at, setAt] = useState<ArrivalStepId>(() => steps[0]);
 
-    /* The name the download page took, kept as the name step would keep it,
-       and that step passed. */
-    const tookName = useRef(false);
-    useEffect(() => {
-        if (tookName.current || !carriedName) return;
-        tookName.current = true;
+    /* The name the download page took passes the name step in the render
+       that learns it, not in an effect after: an effect would paint the
+       name step for a frame first. */
+    const [tookName, setTookName] = useState(false);
+    if (carriedName && !tookName) {
+        setTookName(true);
         setName(carriedName);
+        if (at === "name") setAt(steps[0]);
+    }
+    /* And it is kept as the name step would keep it. */
+    const keptName = useRef(false);
+    useEffect(() => {
+        if (keptName.current || !carriedName) return;
+        keptName.current = true;
         const first = steps[0];
-        if (at === "name") setAt(first);
         const zone = localTimezone();
         void lemma().users.upsertProfile({ first_name: carriedName, ...(zone ? { timezone: zone } : {}) })
             .then((next) => {
@@ -215,6 +221,10 @@ export function ArrivalFlow({ start, asksWork: asksNow, asksName = false, onEnte
     const land = useCallback((where: { podId?: string | null; app?: string | null; ask?: string | null } = {}) => {
         if (left.current) return;
         left.current = true;
+        /* The answers the download page took are used by now -- the name
+           kept, the jobs picked from -- so the shell lets them go. Not before:
+           a reload partway through must find them again. */
+        void forgetFirstRunAnswers();
         void onEntered({ orgId: made?.orgId ?? workOrg ?? null, podId: where.podId ?? podId, app: where.app ?? null, ask: where.ask ?? null });
     }, [onEntered, made, workOrg, podId]);
     const advance = (from: ArrivalStepId) => {
@@ -342,7 +352,7 @@ export function ArrivalFlow({ start, asksWork: asksNow, asksName = false, onEnte
                         if (renamed && made) setMade({ ...made, orgName: renamed.org, podName: renamed.org });
                         advance("lemma");
                     }}
-                    onStartNew={() => onEntered({ orgId: made?.orgId ?? null, podId: null, startNew: true })}
+                    onStartNew={() => { void forgetFirstRunAnswers(); void onEntered({ orgId: made?.orgId ?? null, podId: null, startNew: true }); }}
                     onPart={setPart}
                 />
             </ArrivalShell>

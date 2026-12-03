@@ -113,10 +113,22 @@ fi
 #
 # The helper takes its runtime path in argv, so unlike locald it can be matched
 # without risking the real install's VM.
-if pgrep -f "lemma-vz .*${dev_locald_root}" >/dev/null 2>&1; then
+vz_pattern="lemma-vz .*${dev_locald_root}"
+if pgrep -f "${vz_pattern}" >/dev/null 2>&1; then
   echo "Retiring an orphaned dev VM helper." >&2
-  pkill -f "lemma-vz .*${dev_locald_root}" >/dev/null 2>&1 || true
-  sleep 1
+  pkill -f "${vz_pattern}" >/dev/null 2>&1 || true
+  # pkill only asks, and a VM shutting down takes its time over the disk. One
+  # still going would hold it against the next start, or write into the root
+  # `--fresh` is about to remove. Waited for, then refused rather than raced,
+  # as for the Agent Host below.
+  for _ in $(seq 1 20); do
+    pgrep -f "${vz_pattern}" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+  if pgrep -f "${vz_pattern}" >/dev/null 2>&1; then
+    echo "A dev VM helper for ${dev_locald_root} is still stopping; run this again in a moment." >&2
+    exit 1
+  fi
 fi
 
 # --fresh: a first run again, from nothing. Done here rather than as an

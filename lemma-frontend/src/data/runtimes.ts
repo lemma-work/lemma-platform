@@ -133,6 +133,12 @@ export interface Computer {
     pairedAt: string;
 }
 
+/** Whether a computer that is online has found any coding agent. An offline
+ *  one's agents are not offered anywhere, so they end no looking. */
+export function onlineAgentsFound(computers: readonly Computer[]): boolean {
+    return computers.some((computer) => computer.online && computer.agents.length > 0);
+}
+
 /** A stored choice: which runtime, and which of its models.
  *
  *  `model` may be empty, which is not the same as unset — it means "whatever

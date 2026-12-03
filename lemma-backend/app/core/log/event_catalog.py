@@ -1047,6 +1047,7 @@ EVENT_CATALOG: dict[str, EventSpec] = {
     'identity.jwks_guard.install_failed.degraded': EventSpec('warning', frozenset()),
     'identity.jwks_guard.unknown_kid_cache_full.degraded': EventSpec('warning', frozenset()),
     'identity.mac_owner.created': EventSpec('info', frozenset()),
+    'identity.mac_owner.first_account_gone': EventSpec('warning', frozenset()),
     'identity.mac_owner.orphan_login_adopted': EventSpec('warning', frozenset()),
     'identity.mac_owner.sign_up_refused': EventSpec('info', frozenset({'result'})),
     'identity.mac_owner.unavailable': EventSpec('warning', frozenset()),
