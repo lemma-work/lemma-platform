@@ -482,7 +482,17 @@ def _csv_setting_or_empty(value: str) -> list[str]:
 
 
 def _display_model_name(model_name: str) -> str:
-    return model_name.replace("-", " ").replace("_", " ").title()
+    """A system model's name as people read it: its id, as written.
+
+    Title-casing the id was the only rewrite anywhere, and it was wrong for
+    every name with its own capitals -- ``deepseek`` became "Deepseek", ``glm``
+    "Glm" -- while the same model read as its id in the "Default (...)" label
+    beside it. Getting the capitals right needs knowing each vendor's brand,
+    which is a registry this code does not keep; the id is what the operator
+    configured, what discovered and harness models already show, and the one
+    spelling that is the same everywhere.
+    """
+    return model_name
 
 
 def agent_host_model_catalog(

@@ -6,6 +6,7 @@ import { lemma } from "@/session/client";
 import { useSession } from "@/session/session";
 import { Modal } from "@/shell/modal";
 import {
+    confirmationFor,
     confirmsAccount,
     DELETED_PATH,
     DELETION_CONSEQUENCES,
@@ -35,6 +36,7 @@ export function DeleteAccountForm({ email, onCancel, onBusyChange }: {
     const [busy, setBusyHere] = useState(false);
     const [refusal, setRefusal] = useState<DeletionRefusal | null>(null);
     const confirmed = confirmsAccount(typed, email);
+    const asked = confirmationFor(email);
 
     function setBusy(value: boolean) {
         setBusyHere(value);
@@ -45,7 +47,10 @@ export function DeleteAccountForm({ email, onCancel, onBusyChange }: {
         setBusy(true);
         setRefusal(null);
         try {
-            await lemma().users.deleteAccount({ confirm_email: typed.trim() });
+            /* The API still wants the address. For a Mac's owner it is the
+               stand-in they were never shown, so it is sent for them once they
+               have typed the phrase instead. */
+            await lemma().users.deleteAccount({ confirm_email: asked === email ? typed.trim() : email });
         } catch (problem) {
             setRefusal(deletionRefusal(problem));
             setBusy(false);
@@ -67,7 +72,7 @@ export function DeleteAccountForm({ email, onCancel, onBusyChange }: {
                 {DELETION_CONSEQUENCES.map((line) => <li key={line}>{line}</li>)}
             </ul>
             <label className="field" htmlFor={inputId}>
-                <span>Type <span className="delete-account__email">{email}</span> to confirm</span>
+                <span>Type <span className="delete-account__email">{asked}</span> to confirm</span>
                 <input
                     id={inputId}
                     value={typed}
@@ -75,8 +80,8 @@ export function DeleteAccountForm({ email, onCancel, onBusyChange }: {
                     autoComplete="off"
                     autoCapitalize="off"
                     spellCheck={false}
-                    inputMode="email"
-                    placeholder={email}
+                    inputMode={asked === email ? "email" : "text"}
+                    placeholder={asked}
                     disabled={busy}
                 />
             </label>

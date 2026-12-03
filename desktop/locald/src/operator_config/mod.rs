@@ -48,6 +48,11 @@ pub(crate) const SECRET_NAMES: [&str; 23] = [
     "email.smtp_password",
 ];
 
+/// Not one of `SECRET_NAMES`: nobody types it, Server setup never shows it,
+/// and `config.apply` cannot replace or remove it. locald mints it, presents it
+/// and hands it to the backend (`OperatorConfigStore::owner_key`).
+pub(crate) const OWNER_KEY_NAME: &str = "secret.owner_key";
+
 mod apply;
 mod backend_env;
 mod config;

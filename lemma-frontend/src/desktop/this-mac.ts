@@ -1092,6 +1092,13 @@ export async function addToWorkspace(
 /* ── errors ────────────────────────────────────────────────────────── */
 
 /** Daemon and shell errors, said in a way a person can act on. */
+/** Whether a save was refused because the settings changed since they were
+ *  read: the daemon wants them read again before anything is saved. */
+export function isConfigConflict(reason: unknown): boolean {
+    const message = reason instanceof Error ? reason.message : String(reason ?? "");
+    return /config-conflict|revision/i.test(message);
+}
+
 export function friendlyError(reason: unknown): string {
     const message = reason instanceof Error ? reason.message : String(reason ?? "");
     if (/not allowed by ACL|only the Lemma workspace on/i.test(message)) {
@@ -1103,7 +1110,7 @@ export function friendlyError(reason: unknown): string {
     if (/another local operation is running|busy|still finishing/i.test(message)) {
         return "Lemma is already doing something. Wait for it to finish and try again.";
     }
-    if (/config-conflict|revision/i.test(message)) {
+    if (isConfigConflict(reason)) {
         return "These settings changed somewhere else. Reopen them to see the current values.";
     }
     return message.replace(/^Error:\s*/, "") || "That didn’t work.";

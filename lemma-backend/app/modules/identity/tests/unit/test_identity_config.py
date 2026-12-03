@@ -57,6 +57,7 @@ EXPECTED = [
     ("session_cookie_older_domain", "SESSION_COOKIE_OLDER_DOMAIN", None),
     ("session_cookie_same_site", "SESSION_COOKIE_SAME_SITE", None),
     ("session_cookie_secure", "SESSION_COOKIE_SECURE", None),
+    ("lemma_local_owner_key", "LEMMA_LOCAL_OWNER_KEY", None),
     ("signup_mode", "SIGNUP_MODE", None),
     ("supertokens_api_base_path", "SUPERTOKENS_API_BASE_PATH", "/auth"),
     ("supertokens_api_gateway_path", "SUPERTOKENS_API_GATEWAY_PATH", "/st"),

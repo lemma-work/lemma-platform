@@ -24,6 +24,9 @@ from app.modules.calls.domain.voice import (
     TurnDone,
     VoiceEvent,
 )
+from app.modules.calls.domain.board import TaskState
+from app.modules.calls.services.agent_coordinator import AgentCoordinator
+from app.modules.calls.services.coordinator import Handled, Say, Turn
 from app.modules.calls.services.agents import CallAgents
 from app.modules.calls.services.signals import (
     AgentSignal,
@@ -32,6 +35,7 @@ from app.modules.calls.services.signals import (
     Relay,
     RunStarted,
     Shown,
+    TaskUpdate,
     Working,
 )
 from app.modules.calls.services.gate import Route
@@ -95,11 +99,13 @@ class Agents:
         self.recorded: list[str] = []
         self.started = False
         self.working = False
+        self.restored: list[TaskUpdate] = []
         self.signals_in: asyncio.Queue[AgentSignal] = asyncio.Queue()
         self._canvas = canvas or []
 
-    async def start(self) -> None:
+    async def start(self) -> list[TaskUpdate]:
         self.started = True
+        return self.restored
 
     async def still_working(self) -> bool:
         return self.working
@@ -127,9 +133,11 @@ class Gate:
     def __init__(self, answers: dict[str, Route]) -> None:
         self.answers = answers
         self.asked: list[str] = []
+        self.statuses: list[str] = []
 
-    async def __call__(self, turn: str, recent: Sequence[str]) -> Route:
+    async def __call__(self, turn: str, recent: Sequence[str], status: str) -> Route:
         self.asked.append(turn)
+        self.statuses.append(status)
         return self.answers.get(turn, Route.TEAM)
 
 
@@ -152,7 +160,7 @@ def _session(caller: Caller, voice: Voice, agents: Agents, gate) -> CallSession:
         socket=caller,
         engine=voice,  # type: ignore[arg-type]
         agents=agents,  # type: ignore[arg-type]
-        gate=gate,
+        coordinator=AgentCoordinator(team=agents, gate=gate),
         limits=CallLimits(max_seconds=30, quiet_window_ms=0),
     )
 
@@ -359,7 +367,9 @@ async def test_a_turn_heard_while_another_is_routed_is_not_called_handled() -> N
     release = asyncio.Event()
 
     class Slow(Gate):
-        async def __call__(self, turn: str, recent: Sequence[str]) -> Route:
+        async def __call__(
+            self, turn: str, recent: Sequence[str], status: str
+        ) -> Route:
             self.asked.append(turn)
             if turn == "find venues":
                 await release.wait()
@@ -570,7 +580,7 @@ async def test_a_call_held_elsewhere_ends_here() -> None:
         socket=caller,
         engine=voice,  # type: ignore[arg-type]
         agents=agents,  # type: ignore[arg-type]
-        gate=_gate({}),
+        coordinator=AgentCoordinator(team=agents, gate=_gate({})),
         limits=CallLimits(max_seconds=30, quiet_window_ms=0),
         holding=Lost(),
         guard_seconds=0.01,
@@ -671,7 +681,7 @@ async def test_a_run_the_streams_never_announced_is_found_by_the_recheck(
         socket=caller,
         engine=voice,  # type: ignore[arg-type]
         agents=agents,  # type: ignore[arg-type]
-        gate=_gate({}),
+        coordinator=AgentCoordinator(team=agents, gate=_gate({})),
         limits=CallLimits(max_seconds=30, quiet_window_ms=0),
         guard_seconds=0.01,
     )
@@ -690,5 +700,197 @@ async def test_the_chat_beside_the_call_is_told_when_the_call_writes_into_it() -
     for index in range(9):
         await voice.out.put(Said(f"line {index}", final=True))
     await _until(lambda: agents.recorded and caller.of("chat"))
+    caller.inbox.put_nowait(None)
+    await running
+
+
+class Scripted:
+    """A coordinator that answers every turn alike and says what it is told
+    to of each report: the session's side of the contract, nothing else."""
+
+    def __init__(self, handled: Handled, says: Sequence[Say] = ()) -> None:
+        self.handled = handled
+        self.says = says
+        self.turns: list[Turn] = []
+        self.reports: list[tuple[TaskUpdate, str]] = []
+        self.repairs: list[tuple[str, UUID | None]] = []
+
+    async def take(self, turn: Turn) -> Handled:
+        self.turns.append(turn)
+        return self.handled
+
+    async def repair(self, text: str, *, owner: UUID | None) -> None:
+        self.repairs.append((text, owner))
+
+    async def reported(
+        self, update: TaskUpdate, *, label: str, status: str, recent: Sequence[str]
+    ) -> Sequence[Say]:
+        self.reports.append((update, label))
+        return self.says
+
+
+def _with(caller: Caller, voice: Voice, agents: Agents, coordinator) -> CallSession:
+    return CallSession(
+        socket=caller,
+        engine=voice,  # type: ignore[arg-type]
+        agents=agents,  # type: ignore[arg-type]
+        coordinator=coordinator,
+        limits=CallLimits(max_seconds=30, quiet_window_ms=0),
+    )
+
+
+async def test_the_voice_and_the_gate_are_told_what_each_task_is_doing() -> None:
+    caller, voice, agents = Caller(), Voice(), Agents()
+    gate = _gate({"is the flight search done": Route.VOICE})
+    running = asyncio.create_task(_session(caller, voice, agents, gate).run())
+    flights = uuid4()
+    await agents.signals_in.put(
+        TaskUpdate(flights, TaskState.WORKING, label="Find flights to Goa")
+    )
+    await agents.signals_in.put(
+        TaskUpdate(flights, TaskState.DONE, report="Indigo at 6:10, 4.2k each.")
+    )
+    done = '"Find flights to Goa": done: Indigo at 6:10, 4.2k each.'
+    await _until(lambda: any(done in text for text, _ in voice.injected))
+    note = next(text for text, _ in voice.injected if done in text)
+    assert (note, Inject.CONTEXT) in voice.injected
+    # The status question is judged against the same note, so it can stay
+    # with the voice, which already has the answer.
+    await voice.out.put(Heard("is the flight search done", final=True))
+    await _until(lambda: gate.statuses)
+    assert done in gate.statuses[0]
+    assert agents.turns == []
+    caller.inbox.put_nowait(None)
+    await running
+
+
+async def test_a_finished_task_is_said_as_its_coordinator_decides() -> None:
+    caller, voice, agents = Caller(), Voice(), Agents()
+    coordinator = Scripted(
+        Handled.PASSED_ON, says=[Say('"Weather" is done: sunny, 31.', "when_idle")]
+    )
+    running = asyncio.create_task(_with(caller, voice, agents, coordinator).run())
+    task = uuid4()
+    await agents.signals_in.put(TaskUpdate(task, TaskState.WORKING, label="Weather"))
+    await agents.signals_in.put(TaskUpdate(task, TaskState.DONE, report="sunny, 31"))
+    said = ('[team] "Weather" is done: sunny, 31.', Inject.SPEAK)
+    await _until(lambda: said in voice.injected)
+    assert [(update.state, label) for update, label in coordinator.reports] == [
+        (TaskState.DONE, "Weather")
+    ]
+    caller.inbox.put_nowait(None)
+    await running
+
+
+async def test_an_unclear_request_is_asked_about_not_promised() -> None:
+    caller, voice, agents = Caller(), Voice(), Agents()
+    coordinator = Scripted(Handled.CLARIFY)
+    running = asyncio.create_task(_with(caller, voice, agents, coordinator).run())
+    await voice.out.put(Heard("hey", final=True))
+    await voice.out.put(Heard("cancel it", final=True))
+    await _until(lambda: len(coordinator.turns) == 2)
+    await _until(lambda: any("Not passed on yet" in text for text, _ in voice.injected))
+    assert not any("Passed on to your team" in text for text, _ in voice.injected)
+    # Nothing reached the team, so what was said still goes with the next turn.
+    assert coordinator.turns[1].unsent == ["Caller: hey"]
+    caller.inbox.put_nowait(None)
+    await running
+
+
+async def test_nothing_running_means_no_task_is_still_shown_working() -> None:
+    caller, voice, agents = Caller(), Voice(), Agents()
+    running = asyncio.create_task(_session(caller, voice, agents, _gate({})).run())
+    task = uuid4()
+    await agents.signals_in.put(TaskUpdate(task, TaskState.WORKING, label="Weather"))
+    await agents.signals_in.put(Working(running=True))
+    # The task's end was lost; the call hears only that nothing runs.
+    await agents.signals_in.put(Working(running=False))
+    await _until(lambda: any('"Weather": done' in text for text, _ in voice.injected))
+    caller.inbox.put_nowait(None)
+    await running
+
+
+async def test_a_task_read_back_on_reconnect_is_listed_not_reported_again() -> None:
+    caller, voice, agents = Caller(), Voice(), Agents()
+    coordinator = Scripted(Handled.PASSED_ON, says=[Say("again", "now")])
+    running = asyncio.create_task(_with(caller, voice, agents, coordinator).run())
+    task = uuid4()
+    await agents.signals_in.put(
+        TaskUpdate(task, TaskState.DONE, label="Weather", report="sunny", restored=True)
+    )
+    await _until(lambda: any('"Weather": done: sunny' in t for t, _ in voice.injected))
+    await voice.out.put(Heard("and tomorrow?", final=True))
+    await _until(lambda: coordinator.turns)
+    assert [view.label for view in coordinator.turns[0].tasks] == ["Weather"]
+    assert coordinator.reports == []
+    caller.inbox.put_nowait(None)
+    await running
+
+
+async def test_a_request_that_did_not_reach_the_team_keeps_what_was_said() -> None:
+    caller, voice = Caller(), Voice()
+
+    class Flaky(Agents):
+        async def send_turn(self, content: str) -> None:
+            if not self.notes:
+                raise ConnectionError("database unavailable")
+            await super().send_turn(content)
+
+    agents = Flaky()
+    gate = _gate({"for twelve people": Route.VOICE})
+    running = asyncio.create_task(_session(caller, voice, agents, gate).run())
+    await voice.out.put(Heard("for twelve people", final=True))
+    await voice.out.put(Heard("find flights", final=True))
+    await _until(lambda: agents.notes)
+    await voice.out.put(Heard("find flights to Goa", final=True))
+    await _until(lambda: agents.turns)
+    # Said again, it carries what the lost one would have.
+    assert "Caller: for twelve people" in agents.turns[0]
+    caller.inbox.put_nowait(None)
+    await running
+
+
+async def test_a_broken_item_is_reported_to_whoever_showed_it() -> None:
+    caller, voice, agents = Caller(), Voice(), Agents()
+    coordinator = Scripted(Handled.PASSED_ON)
+    running = asyncio.create_task(_with(caller, voice, agents, coordinator).run())
+    worker = uuid4()
+    await agents.signals_in.put(
+        Shown(
+            conversation_id=worker,
+            tool_call_id="item-1",
+            tool_name="display_resource",
+            args=CHART,
+            result={"success": True},
+        )
+    )
+    await _until(lambda: caller.of("canvas.item"))
+    caller.inbox.put_nowait(
+        json.dumps(
+            {"type": "canvas.render_failed", "tool_call_id": "item-1", "error": "x"}
+        )
+    )
+    await _until(lambda: coordinator.repairs)
+    [(text, owner)] = coordinator.repairs
+    assert owner == worker and "Venue prices" in text
+    caller.inbox.put_nowait(None)
+    await running
+
+
+async def test_the_first_turn_after_a_takeover_is_routed_with_the_tasks_read_back() -> (
+    None
+):
+    caller, voice, agents = Caller(), Voice(), Agents()
+    task = uuid4()
+    agents.restored = [
+        TaskUpdate(task, TaskState.WORKING, label="Flights to Goa", restored=True)
+    ]
+    coordinator = Scripted(Handled.PASSED_ON)
+    running = asyncio.create_task(_with(caller, voice, agents, coordinator).run())
+    # Said at once: the board has it before any signal is read.
+    await voice.out.put(Heard("is that done yet", final=True))
+    await _until(lambda: coordinator.turns)
+    assert [view.label for view in coordinator.turns[0].tasks] == ["Flights to Goa"]
+    assert any('"Flights to Goa": still working' in t for t, _ in voice.injected)
     caller.inbox.put_nowait(None)
     await running

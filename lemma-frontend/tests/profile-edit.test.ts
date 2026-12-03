@@ -139,3 +139,9 @@ test("a zone saved under its old name is shown by its current one", () => {
     assert.equal(draftOf(user({ timezone: "Asia/Calcutta" })).timezone, "Asia/Kolkata");
     assert.equal(draftOf(user({ timezone: "Europe/London" })).timezone, "Europe/London");
 });
+
+test("a Mac's owner with no name is not called by their stand-in's local part", () => {
+    // "owner" read off owner@this-mac.example.com is nobody's name.
+    assert.equal(displayName(user({ first_name: null, last_name: null, email: "owner@this-mac.example.com" })), "This Mac’s owner");
+    assert.equal(displayName(user({ first_name: "Asha", email: "owner@this-mac.example.com" })), "Asha");
+});
