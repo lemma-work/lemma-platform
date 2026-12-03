@@ -22,9 +22,15 @@ Both ask here which credential that is, so the rule is one rule:
 - an APP connector (the organization's GitHub App) has no account. For a
   process it mints an installation token narrowed to the repositories named
   and to ``contents: read``, or ``contents`` and ``pull_requests: write``
-  (so `gh pr create` works); reading needs only ``connector.read``. The
-  agent bridge still refuses it (``APP_CONNECTOR_UNSUPPORTED``): a
-  conversation names no repositories.
+  (so `gh pr create` works); reading needs only ``connector.read``. For the
+  agent bridge it mints the same write token (``app_sandbox_token``), on the
+  installation of the conversation's repository owner and narrowed to that
+  repository when there is one, else on the pod's only installation; several
+  with no repository named is refused (``APP_INSTALLATION_AMBIGUOUS``). It
+  needs ``connector.use``, as every operation on the App does, and signs
+  commits as ``{slug}[bot]``. A caller that must ask GitHub as a person --
+  the repository picker -- passes ``as_app=False`` and is refused
+  (``APP_CONNECTOR_UNSUPPORTED``).
 
 Where a credential may go is the caller's rule, not this one's: a process on
 a pod machine takes only an App token (``workspace``'s
@@ -42,7 +48,7 @@ import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol, cast
 from uuid import UUID
 
 from pydantic import SecretStr
@@ -62,7 +68,6 @@ from app.modules.connectors.contracts.pod_connectors import (
     acting_person,
     authorize_connector_access,
     get_pod_connector,
-    resolve_pod_connector,
 )
 
 # Re-exported: rendering is part of this contract, kept on a page of its own.
@@ -76,6 +81,10 @@ from app.modules.connectors.contracts.git_credential_files import (
 )
 
 if TYPE_CHECKING:
+    from app.modules.connectors.contracts.git_app_credentials import (
+        MintAppToken,
+        NamedRepository,
+    )
     from app.modules.connectors.services.auth.github_app import InstallationToken
 
 #: The pod connector slug the sandbox's git and gh run through by default.
@@ -165,6 +174,9 @@ class GitCredential:
     borrower_user_id: UUID | None = None
     # Which connector the account is on, when the resolver said.
     connector_id: str | None = None
+    # The token is the organization's GitHub App's, not a person's: an APP
+    # connector, which has no account.
+    acts_as_app: bool = False
 
     def __post_init__(self) -> None:
         token: object = self.access_token
@@ -197,23 +209,63 @@ async def github_credential_as(
     slug: str = GITHUB_POD_CONNECTOR_SLUG,
     resolve_connector: ResolveConnector | None = None,
     refresh_credentials: RefreshCredentials | None = None,
+    repository: NamedRepository | None = None,
+    mint_app_token: MintAppToken | None = None,
+    as_app: bool = True,
 ) -> GitCredential | GitCredentialRefusal | None:
-    """The account token a machine would hold for whoever ``auth_ctx`` is.
+    """The token a machine would hold for whoever ``auth_ctx`` is.
 
     The rule with the caller choosing the authority: a run's tools pass the
     run's delegated context, a conversation being opened in a repository
     passes the person opening it, a process passes its caller. Bound to
     ``auth_ctx`` by the caller, who owns the unit of work. ``connector.use``
     is asked by the resolver.
+
+    ``repository`` is the conversation's, when it has one: for an APP
+    connector it picks the installation and narrows the token to it.
+    ``as_app=False`` is for a caller that must ask GitHub as a person -- the
+    repository picker reads ``/user/installations`` -- and refuses an APP
+    connector before anything is minted.
     """
     if resolve_connector is None:
-        resolve_connector = resolve_pod_connector
+        resolve_connector = cast(ResolveConnector, resolve_pod_connector_or_app)
     if refresh_credentials is None:
         refresh_credentials = _refreshed_credentials
     try:
         resolved = await resolve_connector(uow, auth_ctx, pod_id=pod_id, slug=slug)
     except DomainError as refused:
         return refusal_of(refused)
+    if isinstance(resolved, PodConnectorApp):
+        # The App's half is its own page; imported here because it renders
+        # into this module's types.
+        from app.modules.connectors.contracts.git_app_credentials import (
+            app_credential,
+            app_needs_a_person,
+        )
+
+        if not as_app:
+            return app_needs_a_person(slug)
+        return await app_credential(uow, resolved, repository, mint_app_token)
+    return await _account_credential(
+        uow,
+        auth_ctx,
+        resolved,
+        slug=slug,
+        user_id=user_id,
+        refresh=refresh_credentials,
+    )
+
+
+async def _account_credential(
+    uow: SqlAlchemyUnitOfWork,
+    auth_ctx: Context,
+    resolved: ResolvedConnector,
+    *,
+    slug: str,
+    user_id: UUID,
+    refresh: RefreshCredentials,
+) -> GitCredential | GitCredentialRefusal | None:
+    """The token of the account the connector resolved to, if it may be lent."""
     borrowed = resolved.owner_user_id != acting_person(auth_ctx)
     if borrowed and not resolved.allow_sandbox_use:
         return GitCredentialRefusal(
@@ -232,7 +284,7 @@ async def github_credential_as(
     # Refreshed if it is due, exactly like every connector operation: an
     # expired token written onto a machine is a dead one.
     try:
-        credentials = await refresh_credentials(uow, account, user_id)
+        credentials = await refresh(uow, account, user_id)
     except DomainError as refused:
         return refusal_of(refused)
     access_token = (credentials or {}).get("access_token")
@@ -346,6 +398,9 @@ async def git_credential_source(
         pod_id=pod_id,
         user_id=acting_person(ctx) or ctx.user_id,
         slug=slug,
+        # Re-declared as APP since the mode was read: refused, not minted
+        # unnarrowed. The next start sees the new mode and narrows it.
+        as_app=False,
     )
     if (
         isinstance(credential, GitCredential)

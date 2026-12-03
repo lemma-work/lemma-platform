@@ -11,9 +11,12 @@ an APP connector and the usual ``PodConnectorAccount`` for any other.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 from dataclasses import dataclass
+from datetime import datetime
 from uuid import UUID
 
+from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.authorization.context import Context
@@ -85,6 +88,98 @@ def pick_app_installation(app: PodConnectorApp, *, owner: str | None) -> str:
     return pick_installation(
         app.installations, owner=owner, slug=app.slug, install_url=install_url()
     ).installation_id
+
+
+if TYPE_CHECKING:
+    from app.modules.connectors.services.auth.github_app import (
+        BotIdentity,
+        InstallationToken,
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class AppSandboxToken:
+    """The App's token for a sandbox's `git`/`gh`, and how it signs commits."""
+
+    #: A ``SecretStr`` so a repr, a log line or a traceback prints it masked.
+    token: SecretStr
+    expires_at: datetime
+    installation_id: str
+    #: ``{slug}[bot]``; None when the deployment does not name its App.
+    login: str | None
+    #: GitHub's numeric id for the bot, for the noreply commit address.
+    user_id: str | None
+
+
+async def _sandbox_mint(
+    installation_id: str, *, repository: str | None
+) -> InstallationToken:
+    from app.modules.connectors.contracts.git_credentials import (
+        app_token_permissions,
+    )
+    from app.modules.connectors.services.auth.github_app import (
+        scoped_installation_token,
+    )
+
+    return await scoped_installation_token(
+        installation_id,
+        repositories=(repository,) if repository else (),
+        permissions=app_token_permissions("write"),
+    )
+
+
+async def _bot_identity(token: str) -> BotIdentity:
+    from app.modules.connectors.services.auth.github_app import app_bot_identity
+
+    return await app_bot_identity(token)
+
+
+async def app_sandbox_token(
+    app: PodConnectorApp,
+    *,
+    owner: str | None,
+    repository: str | None,
+    mint: Callable[..., Awaitable[InstallationToken]] | None = None,
+    identify: Callable[[str], Awaitable[BotIdentity]] | None = None,
+) -> AppSandboxToken:
+    """A token a sandbox's `git`/`gh` signs in to GitHub with, as the App.
+
+    The installation is picked as for any APP call -- the one on ``owner``, or
+    the only one there is -- so a personal GitHub account's installation is
+    never put in a sandbox, and several with no owner named is refused
+    (``APP_INSTALLATION_AMBIGUOUS``) rather than guessed. The token is minted
+    for the sandbox alone and never cached, narrowed to what a process on a
+    machine gets to write (``app_token_permissions("write")``: code and pull
+    requests) and to ``repository`` when one is named.
+
+    The caller has resolved the connector for the person acting, which is
+    where ``connector.use`` was asked. Touches no database: call it with the
+    connection released.
+    """
+    from app.modules.connectors.domain.app_identity import (
+        TOKEN_REFUSED,
+        AppIdentityUnavailableError,
+    )
+    from app.modules.connectors.services.auth.github_app import GitHubAppUnavailable
+
+    installation_id = pick_app_installation(app, owner=owner)
+    try:
+        minted = await (mint or _sandbox_mint)(installation_id, repository=repository)
+    except GitHubAppUnavailable as refused:
+        raise AppIdentityUnavailableError(
+            str(refused), code=TOKEN_REFUSED, slug=app.slug
+        ) from None
+    token = minted.token
+    if not isinstance(token, SecretStr):
+        token = SecretStr(str(token))
+    identity = await (identify or _bot_identity)(token.get_secret_value())
+    return AppSandboxToken(
+        token=token,
+        expires_at=minted.expires_at,
+        installation_id=installation_id,
+        login=identity.login,
+        user_id=identity.user_id,
+    )
 
 
 def _present_app(resolved: ResolvedAppConnector) -> PodConnectorApp:
@@ -187,7 +282,9 @@ __all__ = [
     "bind_pod_connector_or_app",
     "AppInstallationAmbiguousError",
     "AppNotInstalledError",
+    "AppSandboxToken",
     "PodConnectorApp",
+    "app_sandbox_token",
     "pick_app_installation",
     "resolve_pod_connector_or_app",
     "requested_owner",
