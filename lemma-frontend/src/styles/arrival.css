@@ -1237,6 +1237,30 @@ button.ast__slot[data-state="empty"]:hover .ast__tile {
     list-style: none;
 }
 
+/* The same list as a set of radio choices: a fieldset, drawn without its
+   frame. */
+.arx__choices {
+    min-width: 0;
+    border: 0;
+}
+
+.arx__choices input[type="radio"] {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin: 0;
+    accent-color: var(--ar-pick-ink);
+}
+
+.arx__opt:has(input[type="radio"]) {
+    cursor: pointer;
+}
+
+.arx__opt:has(input[type="radio"]:disabled) {
+    cursor: default;
+    opacity: 0.7;
+}
+
 .arx__opt {
     padding: 12px 14px;
     border: 1px solid var(--line-2);

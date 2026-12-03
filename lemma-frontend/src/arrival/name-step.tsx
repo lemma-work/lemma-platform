@@ -12,9 +12,11 @@ import { localTimezone, timezones } from "@/session/profile-edit";
  *  The time zone is read off the browser and said once here, with a way to
  *  change it. Saved, the profile is settled: nothing asks the name or the
  *  time zone again over the Lemma they land in. */
-export function NameStep({ firstName, onDone, onType }: { firstName: string; onDone: (name: string) => void; onType?: () => void }) {
+/** `firstName` is the name the profile already has; `offered`, one given
+ *  somewhere else that is not saved yet -- shown filled in, and saved. */
+export function NameStep({ firstName, offered, onDone, onType }: { firstName: string; offered?: string; onDone: (name: string) => void; onType?: () => void }) {
     const queryClient = useQueryClient();
-    const [name, setName] = useState(firstName);
+    const [name, setName] = useState(offered || firstName);
     const zones = useMemo(() => timezones(), []);
     const [zone, setZone] = useState(() => localTimezone());
     const [changingZone, setChangingZone] = useState(false);

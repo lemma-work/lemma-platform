@@ -105,6 +105,7 @@ fn validate(request: &Request) -> io::Result<()> {
         || request.install_id.contains([':', '\0'])
         || !(crate::operator_config::SECRET_NAMES.contains(&request.name.as_str())
             || request.name == "secret.encryption_keyset"
+            || request.name == crate::operator_config::OWNER_KEY_NAME
             || request.name == crate::credential_vault::MASTER_KEY_NAME)
     {
         return Err(invalid_message());

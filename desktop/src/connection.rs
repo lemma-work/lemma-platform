@@ -84,7 +84,7 @@ pub(crate) fn normalize_server_url(raw: &str) -> Result<String, String> {
     // the alias ports happening to serve plain http today.
     if host.ends_with(".localhost") {
         return Err(format!(
-            "{host} is this computer's own Lemma. Choose Use Local Lemma instead."
+            "{host} is this computer's own Lemma. Choose Set up on {THIS_COMPUTER} instead."
         ));
     }
     let loopback = matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]");
@@ -239,6 +239,12 @@ pub(crate) fn set_mode(app: &AppHandle, mode: &str) -> Result<(), String> {
     telemetry::note(telemetry::InstallEvent::ModeSelected {
         local: mode == "local",
     });
+    // What the download page asked belongs to the local setup it was asked
+    // during. Somebody who chose a server instead signs in to an account
+    // that has its own answers, and a later local setup asks again.
+    if mode != "local" {
+        crate::first_run::forget_first_run(&app_support_dir());
+    }
     refresh_menus_for_connection_mode(app);
     let changed = {
         let shell: State<Shell> = app.state();

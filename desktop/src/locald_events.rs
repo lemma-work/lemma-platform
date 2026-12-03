@@ -538,20 +538,7 @@ pub(crate) fn handle_locald_event(app: &AppHandle, event: &Value) {
     let _ = app.emit("lemma:state", snapshot);
     refresh_tray_status(app);
     if let Some(url) = ready_workspace_url {
-        if main_window_needs_workspace(app, &url) {
-            // Prefer the route the last session ended on. Opening the root
-            // instead means loading the app once to authenticate and resolve
-            // the last pod, then loading it again at the pod it resolved to.
-            // A cold first run has no resume target and no account, so the
-            // root would load once to discover that, redirect to signup, and
-            // load again. Go straight there: one page load, and the first
-            // screen is deterministic instead of depending on a client redirect.
-            let target = read_resume_target()
-                .filter(|target| target.url == url)
-                .map(|target| resume_entry_url(&target))
-                .unwrap_or_else(|| local_auth_url_returning_to(&url, "signup", "/"));
-            let _ = open_app_window(app, &target);
-        }
+        open_workspace_when_needed(app, &url);
     }
     if kind == "sharing.changed" {
         if let (Some(url), Some(api_url)) = (event["url"].as_str(), event["api_url"].as_str()) {
@@ -598,6 +585,39 @@ pub(crate) fn handle_locald_event(app: &AppHandle, event: &Value) {
     // Do not navigate an already-open workspace back to the installer for
     // transient component events. The splash is already visible during setup;
     // a lost daemon uses locald_gone(), the terminal recovery path.
+}
+
+/// Open the ready local workspace in the main window, unless it is already
+/// there or the download page is still asking something (`first_run.rs`).
+fn open_workspace_when_needed(app: &AppHandle, url: &str) {
+    if !main_window_needs_workspace(app, url) || crate::first_run::holds_main_window(app) {
+        return;
+    }
+    // Prefer the route the last session ended on. Opening the root
+    // instead means loading the app once to authenticate and resolve
+    // the last pod, then loading it again at the pod it resolved to.
+    // A cold first run has no resume target and no account, so the
+    // root would load once to discover that, redirect to signup, and
+    // load again. Go straight there: one page load, and the first
+    // screen is deterministic instead of depending on a client redirect.
+    let target = read_resume_target()
+        .filter(|target| target.url == url)
+        .map(|target| resume_entry_url(&target))
+        .unwrap_or_else(|| local_auth_url_returning_to(url, "signup", "/"));
+    let _ = open_app_window(app, &target);
+}
+
+/// The same, from the state as it stands, for a hold that lapsed after the
+/// `ready` event it had kept from opening.
+pub(crate) fn open_ready_workspace(app: &AppHandle) {
+    let url = {
+        let shell: State<Shell> = app.state();
+        let ui = shell.ui.lock_or_recover();
+        (ui.mode == "local" && ui.ready && !ui.error).then(|| ui.url.clone())
+    };
+    if let Some(url) = url.filter(|url| !url.is_empty()) {
+        open_workspace_when_needed(app, &url);
+    }
 }
 
 pub(crate) fn is_actionable_runtime_error(code: &str) -> bool {

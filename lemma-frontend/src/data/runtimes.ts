@@ -133,6 +133,12 @@ export interface Computer {
     pairedAt: string;
 }
 
+/** Whether a computer that is online has found any coding agent. An offline
+ *  one's agents are not offered anywhere, so they end no looking. */
+export function onlineAgentsFound(computers: readonly Computer[]): boolean {
+    return computers.some((computer) => computer.online && computer.agents.length > 0);
+}
+
 /** A stored choice: which runtime, and which of its models.
  *
  *  `model` may be empty, which is not the same as unset — it means "whatever
@@ -263,6 +269,8 @@ export function agentFix(agent: Pick<LocalAgent, "harness" | "health" | "fix">, 
     const signIn = agentSignInCommand(agent.harness);
     const update = agentUpdateCommand(agent.harness);
     switch (agent.health) {
+        case "INSTALLING":
+            return "Lemma is getting it ready on " + here + ". Usually under a minute.";
         case "AUTH_REQUIRED":
             return signIn
                 ? "Run `" + signIn + "` in Terminal, then press Check again."

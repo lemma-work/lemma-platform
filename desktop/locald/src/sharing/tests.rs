@@ -56,6 +56,16 @@ fn forwarding_headers_are_replaced_not_appended() {
 }
 
 #[test]
+fn a_shared_client_cannot_present_the_owner_key() {
+    let mut headers = hyper::HeaderMap::new();
+    headers.insert("X-Lemma-Owner-Key", HeaderValue::from_static("guessed"));
+    headers.insert("accept", HeaderValue::from_static("application/json"));
+    strip_forwarding_headers(&mut headers);
+    assert!(headers.get("x-lemma-owner-key").is_none());
+    assert!(headers.get("accept").is_some());
+}
+
+#[test]
 fn hostname_validation_rejects_urls_and_ports() {
     assert_eq!(
         normalize_hostname("Lemma.Example.com.").unwrap(),

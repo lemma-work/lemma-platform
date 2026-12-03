@@ -31,9 +31,12 @@ cargo build "${BUILD_ARGS[@]}"
 cp "$BUILT/lemma-locald" "$OUT_DIR/lemma-locald-$TRIPLE"
 cp "$BUILT/lemma-agent-host" "$OUT_DIR/lemma-agent-host-$TRIPLE"
 cp "$BUILT/lemma-runtime" "$OUT_DIR/lemma-runtime-$TRIPLE"
-swift build --package-path desktop/local-runtime/macos-vz -c release --arch arm64
-cp "desktop/local-runtime/macos-vz/.build/arm64-apple-macosx/release/lemma-vz" \
-  "$OUT_DIR/lemma-vz-$TRIPLE"
+VZ_BUILD=(swift build --package-path desktop/local-runtime/macos-vz -c release --arch arm64)
+"${VZ_BUILD[@]}"
+# Ask SwiftPM where it put the product rather than assuming a layout: Swift 6.4
+# moved it from .build/arm64-apple-macosx/release to .build/out/Products/Release.
+VZ_BIN_DIR="$("${VZ_BUILD[@]}" --show-bin-path)"
+cp "$VZ_BIN_DIR/lemma-vz" "$OUT_DIR/lemma-vz-$TRIPLE"
 # Prefer a real Developer ID over an ad-hoc signature when the machine has one.
 #
 # This is about locald's access to the OS credential vault, not about Gatekeeper.

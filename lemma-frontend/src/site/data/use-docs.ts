@@ -600,9 +600,9 @@ export const runItYourselfPage: DocsPage = {
             body: "The app installs what it needs. You do not need Docker, a database or anything else.",
             items: [
                 "Download Lemma from lemma.work/download, open the file and drag Lemma into Applications.",
-                "Open Lemma, choose “Use Local Lemma”, then “Install local services”. The first start downloads the rest and takes a few minutes.",
-                "When it says it is ready, choose “Create account”.",
-                "Add an AI model: pick a provider and enter its key. Nothing a Lemma does works without one. With Ollama or LM Studio running on the same Mac, no key is needed.",
+                "Open Lemma, choose “Set up on this Mac”, then “Install local services”. The first start downloads the rest and takes a few minutes.",
+                "While it downloads, tell it your name and what you do. There is no account to make: when it is ready, Lemma opens as you.",
+                "Choose what does the work: a coding agent on this Mac (Claude Code, Codex, Cursor or OpenCode), Ollama or LM Studio running here, or a provider and its key.",
             ],
         },
         {
