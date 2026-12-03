@@ -14,7 +14,7 @@ import { copyText } from "@/desktop/clipboard";
 import { CopyIcon, CheckIcon, ExternalIcon, WarningIcon } from "@/ui/icons";
 import { InstallStrip } from "./install-strip";
 import type { InstallRun } from "./install-run";
-import { heardOn, helloLink, placesFrom, type Place, type PlaceKey } from "./reach";
+import { NOTHING_REACHABLE_YET, heardOn, helloLink, missingLine, placesFrom, type Place, type PlaceKey } from "./reach";
 import { PlaceLogo } from "./stage";
 
 const NAMES: Record<PlaceKey, string> = { EMAIL: "Email", WHATSAPP: "WhatsApp", TELEGRAM: "Telegram", SLACK: "Slack" };
@@ -128,7 +128,7 @@ export function ReachStep({ pod, orgId, team, firstName, plugins, run, onChange,
             <p className="ar__model">
                 {places.some((one) => one.state !== "missing") || reading
                     ? "You don’t have to open Lemma to talk to me. Turn on the places you’d like to reach me, and I’ll answer right where you write."
-                    : "Once these are set up on this server, you can talk to me from any of them and I’ll answer right where you write. Until then, talk to me inside Lemma."}
+                    : NOTHING_REACHABLE_YET}
             </p>
             {reading ? (
                 <p className="ar__note" role="status">Finding where you can reach {pod.name}…</p>
@@ -185,9 +185,7 @@ function PlaceRow({ place, pod, heard, listening, turning, slackWaiting, phone, 
         : state === "on"
             ? <><span className="arp__on"><i />On</span>{place.key === "EMAIL" ? " · ready now, nothing to turn on" : place.key === "SLACK" ? ` · message @${pod.name}` : " · say hi to start"}</>
             : state === "missing"
-                ? <span className="arp__missing"><WarningIcon size={13} weight="regular" aria-hidden="true" />{place.why === "later"
-                    ? `Not one tap on this server. You can connect ${name} yourself from ${pod.name} later.`
-                    : "Not set up on this server yet. Whoever runs your Lemma can switch it on."}</span>
+                ? <span className="arp__missing"><WarningIcon size={13} weight="regular" aria-hidden="true" />{missingLine(place, name, pod.name)}</span>
             : state === "waiting"
                 ? "Finish in the Slack tab. I’ll notice when you’re done."
                 : state === "turning"

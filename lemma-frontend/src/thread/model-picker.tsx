@@ -82,7 +82,8 @@ export function ModelPicker({
        being chosen and, on a phone, cut the model's own name off the end of the
        one row that explains the default. */
     const resolved = fallback?.model || runtime?.defaultModel || "";
-    const defaultLabel = "Default (" + (shortModel(resolved) || "no model set") + ")";
+    const resolvedLabel = models.find((model) => model.name === resolved)?.label || shortModel(resolved);
+    const defaultLabel = "Default (" + (resolvedLabel || "no model set") + ")";
 
     const chosen = conversationId ? pin.data ?? null : picked;
     const value = chosen?.model ?? "";
