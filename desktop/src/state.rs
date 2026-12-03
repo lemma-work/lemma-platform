@@ -202,6 +202,9 @@ pub(crate) struct Shell {
     /// A newer Lemma the launch-time check found, if it found one. Read when
     /// the menus are built, so a rebuild for a mode switch keeps the entry.
     pub(crate) available_update: Mutex<Option<String>>,
+    /// Until when the download page has asked that a ready workspace not be
+    /// opened over its questions; `first_run.rs` has the rule.
+    pub(crate) first_run_hold: Mutex<Option<Instant>>,
 }
 
 pub(crate) struct LocaldConnection {
@@ -273,6 +276,7 @@ impl Shell {
             granted_workspace_origins: Mutex::new(BTreeSet::new()),
             app_aliases: Mutex::new(HashMap::new()),
             available_update: Mutex::new(None),
+            first_run_hold: Mutex::new(None),
         }
     }
 }

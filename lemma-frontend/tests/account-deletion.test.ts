@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { confirmsAccount, deletionRefusal, DELETION_CONSEQUENCES, noteDeletionConfirmed, takeDeletionNote } from "../src/session/account-deletion.ts";
+import { OWNER_CONFIRMATION, confirmationFor, confirmsAccount, deletionRefusal, DELETION_CONSEQUENCES, noteDeletionConfirmed, takeDeletionNote } from "../src/session/account-deletion.ts";
 
 /** Somebody deleting their account reads two things: what it will do, and,
  *  if it is refused, what to do about it. Both have to be right before the
@@ -81,4 +81,15 @@ test("a browser that refuses storage altogether is shown the ordinary page", () 
     const blocked = (): never => { throw new Error("SecurityError"); };
     noteDeletionConfirmed(blocked);
     assert.equal(takeDeletionNote("?deleted=1", blocked), false);
+});
+
+test("a Mac's owner confirms with a phrase, never their stand-in", () => {
+    const standIn = "owner@this-mac.example.com";
+    // They were never shown the stand-in, so they are not asked to type it.
+    assert.equal(confirmationFor(standIn), OWNER_CONFIRMATION);
+    assert.equal(confirmsAccount(" Delete my account ", standIn), true);
+    assert.equal(confirmsAccount(standIn, standIn), false);
+    // Anybody else still types their address.
+    assert.equal(confirmationFor("sam@example.com"), "sam@example.com");
+    assert.equal(confirmsAccount(OWNER_CONFIRMATION, "sam@example.com"), false);
 });

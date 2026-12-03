@@ -120,3 +120,10 @@ test("a link on this computer's own address is one nobody else can open", () => 
     assert.equal(linkOnlyOpensHere("not a url"), false);
     assert.equal(linkOnlyOpensHere(null), false);
 });
+
+test("a Mac's owner is never listed by their stand-in address", () => {
+    const owner = member({ user: { email: "owner@this-mac.example.com" } });
+    assert.equal(memberName(owner), "This Mac’s owner");
+    assert.equal(memberEmail(owner), "");
+    assert.equal(memberEmail(member({ user: { first_name: "Asha", email: "owner@this-mac.example.com" } })), "");
+});

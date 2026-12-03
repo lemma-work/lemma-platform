@@ -1,3 +1,5 @@
+import { MAC_OWNER_NAME, isStandInEmail, realEmail } from "@/auth/stand-in";
+
 /** Who may do what to an organization's membership.
  *
  *  The server decides all of this and will refuse anything it disagrees with.
@@ -67,12 +69,15 @@ export function isLastOwner(members: Member[], memberId: string): boolean {
 export function memberName(member: Member): string {
     const full = [member.user?.first_name, member.user?.last_name].filter(Boolean).join(" ").trim();
     if (full) return full;
-    return member.user?.email ?? member.email ?? "Member";
+    const email = member.user?.email ?? member.email;
+    /* A Mac's owner who has not said their name is no address either. */
+    if (isStandInEmail(email)) return MAC_OWNER_NAME;
+    return email ?? "Member";
 }
 
 /** Their address, where it is known and is not already the name. */
 export function memberEmail(member: Member): string {
-    const email = member.user?.email ?? member.email ?? "";
+    const email = realEmail(member.user?.email ?? member.email);
     return email === memberName(member) ? "" : email;
 }
 

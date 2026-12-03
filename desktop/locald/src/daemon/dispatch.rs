@@ -126,6 +126,12 @@ impl Daemon {
                 self.test_setup(request, client);
                 return true;
             }
+            // This Mac's owner, signed in with no email or password. See
+            // `owner_ops` for who may ask and how the key is kept.
+            "owner.sign-in" => {
+                self.sign_in_owner(request, client);
+                return true;
+            }
             // The same-site alias the macOS workspace frames a pod app
             // through. The shell only asks for the local workspace; see
             // `crate::app_alias` for why it exists at all.
