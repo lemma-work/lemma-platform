@@ -62,8 +62,11 @@ VOICE_CONFIDENCE = 0.7
 TARGET_CONFIDENCE = 0.6
 #: A report's verdict below this is spoken: dropping it would lose it.
 DELIVERY_CONFIDENCE = 0.65
-#: Tasks the routing question names, newest kept.
+#: Tasks the routing question names, newest kept, besides those still working.
 MAX_TARGETS = 24
+#: Working tasks it names at most: all of them, short of the decision schema's
+#: cap on choices -- far past what one call runs at once.
+MAX_WORKING_TARGETS = 60
 _TAIL_CHARS = 3000
 _CONTEXT_LINES = 10
 _SPOKEN_REPORT_CHARS = 1500
@@ -267,11 +270,11 @@ class DecisionCoordinator:
 
 def _offered(tasks: Sequence[TaskView]) -> list[TaskView]:
     """The tasks a turn may be routed to, oldest first: every one still
-    working, however old -- a request for it must not open a duplicate --
-    then the newest of the rest, up to ``MAX_TARGETS`` in all."""
+    working, however old or many -- a request for it must not open a
+    duplicate -- then the newest of the rest, up to ``MAX_TARGETS`` in all."""
     working = [task for task in tasks if task.state is TaskState.WORKING]
-    working = working[-MAX_TARGETS:]
-    room = MAX_TARGETS - len(working)
+    working = working[-MAX_WORKING_TARGETS:]
+    room = max(MAX_TARGETS - len(working), 0)
     rest = [task for task in tasks if task.state is not TaskState.WORKING]
     chosen = working + (rest[-room:] if room else [])
     keep = {task.conversation_id for task in chosen}

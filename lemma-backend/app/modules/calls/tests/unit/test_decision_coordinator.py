@@ -140,7 +140,12 @@ def test_a_routing_decision_that_failed_opens_a_task() -> None:
 
 
 def test_the_routing_question_is_one_the_decisions_api_accepts() -> None:
-    tasks = [_task(f"task {index} " + "x" * 200) for index in range(24)]
+    from app.modules.calls.services.decision_coordinator import MAX_WORKING_TARGETS
+
+    # Named in any script: "é" costs six bytes as the schema is measured.
+    tasks = [
+        _task(f"task {index} " + "é" * 200) for index in range(MAX_WORKING_TARGETS)
+    ]
     schema = normalize_schema(route_schema(tasks))
     assert {question.key for question in schema.questions} == {"action", "target"}
 
@@ -282,3 +287,20 @@ async def test_an_old_task_still_working_can_still_be_routed_to() -> None:
     assert workers.given[0][0] == old.conversation_id
     evidence = decide.asked[0].evidence
     assert isinstance(evidence, dict) and len(evidence["tasks"]) == MAX_TARGETS
+
+
+async def test_every_working_task_can_be_routed_to_however_many_there_are() -> None:
+    from app.modules.calls.services.decision_coordinator import MAX_TARGETS
+
+    working = [_task(f"research {index}") for index in range(MAX_TARGETS + 1)]
+    done = [_task("old lookup", TaskState.DONE)]
+    decide = Decide(_result(action=Answer("existing", 0.9), target=Answer("t0", 0.9)))
+    workers = Workers()
+    await _coordinator(decide, workers).take(
+        _turn("and the first one?", *done, *working)
+    )
+    evidence = decide.asked[0].evidence
+    assert isinstance(evidence, dict)
+    # All 25 working, the oldest first; no room left for the finished one.
+    assert [task["task"] for task in evidence["tasks"]] == [t.label for t in working]
+    assert workers.given[0][0] == working[0].conversation_id

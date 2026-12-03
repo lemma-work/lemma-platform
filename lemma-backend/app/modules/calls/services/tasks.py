@@ -32,6 +32,17 @@ def voiced(data: dict[str, JsonValue]) -> str | None:
     return text.strip() if isinstance(text, str) and text.strip() else None
 
 
+def working_after(stored: bool, *, moved: bool, streams: bool) -> bool:
+    """Whether anything runs, from a store read and the streams around it.
+
+    The store is the answer unless a run started or ended while it was read
+    (``moved``); then the streams' word is newer -- but only to add a run, not
+    to take one away: a run going since before the call subscribed has sent
+    no frame, so the streams cannot know of it. A stale "working" is corrected
+    by the next recheck; a stale "nothing" would have the voice deny work."""
+    return stored or (moved and streams)
+
+
 def failure(frame: dict[str, JsonValue]) -> str | None:
     """Why a run ended in error, or None for a run that did not."""
     if frame.get("type") != "error":

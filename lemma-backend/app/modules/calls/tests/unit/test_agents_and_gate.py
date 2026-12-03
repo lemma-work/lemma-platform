@@ -1052,3 +1052,25 @@ def test_a_task_that_ends_while_the_call_reads_it_back_is_reported_as_heard() ->
         # Its new run is newer than what the store said it reported.
         TaskUpdate(started, TaskState.WORKING, label="Hotels", restored=True),
     ]
+
+
+@pytest.mark.parametrize(
+    ("stored", "moved", "streams", "expected"),
+    [
+        # Nothing moved during the read: the store's answer stands.
+        (True, False, False, True),
+        (False, False, True, False),
+        # A run started during the read: the streams add it.
+        (False, True, True, True),
+        # A run ended during the read while one older, silent run still goes:
+        # the streams never knew of it, so they do not take it away.
+        (True, True, False, True),
+        (False, True, False, False),
+    ],
+)
+def test_a_start_up_read_trusts_the_streams_only_to_add_a_run(
+    stored: bool, moved: bool, streams: bool, expected: bool
+) -> None:
+    from app.modules.calls.services.tasks import working_after
+
+    assert working_after(stored, moved=moved, streams=streams) is expected

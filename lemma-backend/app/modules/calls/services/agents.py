@@ -58,7 +58,8 @@ from app.modules.calls.services.signals import (
     Working,
 )
 from app.modules.calls.services.catch_up import StoredRelay, read_back, resent
-from app.modules.calls.services.tasks import TaskTracker, failure, of_run, voiced
+from app.modules.calls.services import tasks as read
+from app.modules.calls.services.tasks import TaskTracker
 
 from app.modules.calls.services.caller import Party, as_caller
 from app.modules.calls.services.lineage import Lineage, RunState, children_started
@@ -217,9 +218,8 @@ class CallAgents:
             missed = await missed_relays(scope.uow, self.call_id)
             working = await call_working(scope.uow, self.call_id)
             tasks = await call_tasks(scope.uow, self.call_id)
-        if seen != self._observed:
-            # A run started or ended during the read: the frames are newer.
-            working = bool(self._running)
+        moved, streams = seen != self._observed, bool(self._running)
+        working = read.working_after(working, moved=moved, streams=streams)
         restored = self._tasks.restore(tasks)
         for update in restored:
             if not update.restored:
@@ -410,11 +410,11 @@ class CallAgents:
             if isinstance(run_id, str):
                 self._runs.setdefault(run_id, RunState()).updated = True
         if kind in _RUN_ENDINGS:
-            self._ended(conversation_id, run_id, error=failure(frame))
+            self._ended(conversation_id, run_id, error=read.failure(frame))
             return
         data = frame.get("data")
         if kind == "message" and isinstance(data, dict):
-            self._read_message(conversation_id, of_run(data, run_id))
+            self._read_message(conversation_id, read.of_run(data, run_id))
 
     def _started(self, conversation_id: UUID, run_id: str) -> None:
         self._observed += 1
@@ -512,7 +512,7 @@ class CallAgents:
 
     def _said_straight_away(self, data: dict[str, JsonValue]) -> None:
         """A lone short report, delivered marked to be said by the call itself."""
-        text, key = voiced(data), f"voiced:{data.get('id')}"
+        text, key = read.voiced(data), f"voiced:{data.get('id')}"
         if text is not None:
             # The run it starts or steers has been heard from: when it ends
             # without a relay, its last line is not announced as news.

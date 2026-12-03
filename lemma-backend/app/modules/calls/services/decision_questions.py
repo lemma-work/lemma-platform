@@ -9,12 +9,20 @@ answer means rather than guessing from a bare word.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 
 from app.modules.calls.domain.board import TaskView
 
 #: A task's name in a choice's description, cut: the schema has a byte cap.
 _TARGET_CHARS = 120
+#: The decisions API's cap on a schema, measured as it measures it: compact
+#: JSON with anything not ASCII escaped, so "é" costs six bytes, not one.
+_SCHEMA_BYTES = 16 * 1024
+#: Kept for the action question and everything around the targets.
+_RESERVED_BYTES = 4096
+#: A target choice's own keys and id, around its description.
+_CHOICE_OVERHEAD = 40
 
 ROUTE_INSTRUCTION = (
     "A person is on a live voice call. A voice model talks with them; tasks "
@@ -81,11 +89,22 @@ def _choice(question: str, options: dict[str, str]) -> dict[str, object]:
     }
 
 
+def _fit(text: str, budget: int) -> str:
+    """``text`` cut until it costs at most ``budget`` bytes as the schema is
+    measured -- whatever script the task was named in."""
+    while text and len(json.dumps(text)) > budget:
+        text = text[:-1]
+    return text
+
+
 def route_schema(targets: Sequence[TaskView]) -> dict[str, object]:
     """``action``, and ``target``: ``none`` or one task by its evidence id."""
     choices = {"none": "No existing task is a clear match, or there are none."}
+    share = (_SCHEMA_BYTES - _RESERVED_BYTES) // max(len(targets), 1)
+    budget = max(share - _CHOICE_OVERHEAD, 16)
     for index, task in enumerate(targets):
-        choices[f"t{index}"] = f"{task.label[:_TARGET_CHARS]} ({task.state.value})"
+        described = f"{task.label[:_TARGET_CHARS]} ({task.state.value})"
+        choices[f"t{index}"] = _fit(described, budget)
     return {
         "type": "object",
         "additionalProperties": False,
