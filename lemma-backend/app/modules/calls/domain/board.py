@@ -13,8 +13,10 @@ Pure: the session feeds it what the streams say and asks for the note.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
+from typing import Protocol
 from uuid import UUID
 
 from app.modules.calls.domain.voice_brief import TEAM_NOTE
@@ -29,6 +31,19 @@ class TaskState(StrEnum):
     WORKING = "working"
     DONE = "done"
     FAILED = "failed"
+
+
+class TaskUpdateLike(Protocol):
+    """What a task update carries (``services.signals.TaskUpdate``)."""
+
+    @property
+    def conversation_id(self) -> UUID: ...
+    @property
+    def state(self) -> TaskState: ...
+    @property
+    def label(self) -> str | None: ...
+    @property
+    def report(self) -> str | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +110,18 @@ class Board:
             task.report = ""
         elif report is not None:
             task.report = " ".join(report.split())[:_REPORT_CHARS]
+        return self.note() != before
+
+    def apply(self, updates: Sequence[TaskUpdateLike]) -> bool:
+        """Several updates at once; True when the note changed."""
+        before = self.note()
+        for each in updates:
+            self.update(
+                each.conversation_id,
+                state=each.state,
+                label=each.label,
+                report=each.report,
+            )
         return self.note() != before
 
     def idle(self) -> bool:

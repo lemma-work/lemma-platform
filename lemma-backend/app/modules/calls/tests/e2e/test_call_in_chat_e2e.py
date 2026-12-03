@@ -178,7 +178,7 @@ async def test_a_resumed_call_reads_back_its_whole_tree_and_what_it_missed(
         # Made outside a run here: no spawning run, and so no place it ran.
         assert all(row[1] is None and row[2] is None for row in lineage)
         assert await missed_relays(uow, UUID(call_id)) == [
-            ("Found three venues.", "now")
+            ("Found three venues.", "now", None)
         ]
         await set_call_live(uow, UUID(call_id), live=True)
         await set_call_live(uow, UUID(call_id), live=False, held_for=90.0)
@@ -419,4 +419,7 @@ async def test_a_resumed_call_says_reports_nobody_was_connected_to_hear(
 
     async with SessionUnitOfWorkFactory(async_session_maker)() as uow:
         found = await missed_relays(uow, call_id)
-    assert found == [("Sunny, 31.", "when_idle"), ("Want tomorrow's too?", "now")]
+    assert found == [
+        ("Sunny, 31.", "when_idle", None),
+        ("Want tomorrow's too?", "now", None),
+    ]

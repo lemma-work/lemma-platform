@@ -99,11 +99,13 @@ class Agents:
         self.recorded: list[str] = []
         self.started = False
         self.working = False
+        self.restored: list[TaskUpdate] = []
         self.signals_in: asyncio.Queue[AgentSignal] = asyncio.Queue()
         self._canvas = canvas or []
 
-    async def start(self) -> None:
+    async def start(self) -> list[TaskUpdate]:
         self.started = True
+        return self.restored
 
     async def still_working(self) -> bool:
         return self.working
@@ -871,5 +873,24 @@ async def test_a_broken_item_is_reported_to_whoever_showed_it() -> None:
     await _until(lambda: coordinator.repairs)
     [(text, owner)] = coordinator.repairs
     assert owner == worker and "Venue prices" in text
+    caller.inbox.put_nowait(None)
+    await running
+
+
+async def test_the_first_turn_after_a_takeover_is_routed_with_the_tasks_read_back() -> (
+    None
+):
+    caller, voice, agents = Caller(), Voice(), Agents()
+    task = uuid4()
+    agents.restored = [
+        TaskUpdate(task, TaskState.WORKING, label="Flights to Goa", restored=True)
+    ]
+    coordinator = Scripted(Handled.PASSED_ON)
+    running = asyncio.create_task(_with(caller, voice, agents, coordinator).run())
+    # Said at once: the board has it before any signal is read.
+    await voice.out.put(Heard("is that done yet", final=True))
+    await _until(lambda: coordinator.turns)
+    assert [view.label for view in coordinator.turns[0].tasks] == ["Flights to Goa"]
+    assert any('"Flights to Goa": still working' in t for t, _ in voice.injected)
     caller.inbox.put_nowait(None)
     await running

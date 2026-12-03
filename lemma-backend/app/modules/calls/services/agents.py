@@ -54,6 +54,7 @@ from app.modules.calls.services.signals import (
     Relay,
     RunStarted,
     Shown,
+    TaskUpdate,
     Working,
 )
 from app.modules.calls.services.catch_up import StoredRelay, read_back, resent
@@ -193,18 +194,16 @@ class CallAgents:
                 metadata={CALL_NOTICE_KEY: str(uuid4())},
             )
 
-    async def start(self) -> None:
+    async def start(self) -> list[TaskUpdate]:
         """Subscribe to everyone in the call, then read back what a reconnect
-        could have missed: relays sent while nobody listened, and whether
-        anything is still running. Before the canvas is replayed, so nothing
-        shown in between falls through the gap."""
+        missed: relays, whether anything runs, and the call's tasks, returned
+        for the board before the first turn is routed."""
         async with as_caller(self._party) as scope:
             known = self._lineage.learn(await call_lineage(scope.uow, self.call_id))
         for conversation_id in known:
             self._watch(conversation_id)
-        # Subscribed first, really: ``_watch`` only starts the task that
-        # subscribes, and a read made before it lands loses what is published
-        # in between.
+        # Subscribed first, really: ``_watch`` only starts the subscribing
+        # task, and a read made before it lands loses what is published.
         waits = [self._subscribed[conversation_id].wait() for conversation_id in known]
         try:
             async with asyncio.timeout(_SUBSCRIBE_WAIT_SECONDS):
@@ -215,10 +214,13 @@ class CallAgents:
             missed = await missed_relays(scope.uow, self.call_id)
             working = await call_working(scope.uow, self.call_id)
             tasks = await call_tasks(scope.uow, self.call_id)
-        for update in self._tasks.restore(tasks):
-            offer(self._signals, update, essential=True)
-        for text, urgency in missed:
+        restored = self._tasks.restore(tasks)
+        for update in restored:
+            if not update.restored:
+                offer(self._signals, update, essential=True)
+        for text, urgency, run_id in missed:
             # Said at the next pause, never cutting in: it is already late.
+            self._relayed(run_id)
             offer(
                 self._signals,
                 Relay(
@@ -228,6 +230,7 @@ class CallAgents:
                 essential=True,
             )
         offer(self._signals, Working(running=working), essential=True)
+        return restored
 
     async def watch_task(self, conversation_id: UUID, label: str) -> None:
         """Follow a task the call opened itself, and return once subscribed:

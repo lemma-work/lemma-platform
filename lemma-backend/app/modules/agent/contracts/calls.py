@@ -263,7 +263,7 @@ async def call_working(uow: SqlAlchemyUnitOfWork, call_id: UUID) -> bool:
 
 async def missed_relays(
     uow: SqlAlchemyUnitOfWork, call_id: UUID
-) -> list[tuple[str, str]]:
+) -> list[tuple[str, str, str | None]]:
     """What the coordinator relayed to a voice nobody was connected to.
 
     Since the call's last transcript was written, which is when its last

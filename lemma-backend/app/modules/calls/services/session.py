@@ -174,7 +174,8 @@ class CallSession:
         # Subscribed before anything is read back, so what is shown or relayed
         # in between is not lost to the gap.
         try:
-            await self._agents.start()
+            if self._board.apply(await self._agents.start() or ()):
+                await self._engine.inject(self._board.note(), Inject.CONTEXT)
             await self._replay_canvas()
         except DomainError, SQLAlchemyError, RedisError, OSError:
             # A call whose team cannot be reached would only promise work: it
@@ -393,8 +394,7 @@ class CallSession:
                 )
                 return
             except SQLAlchemyError, OSError, TimeoutError:
-                # The team did not get it, this once: the voice is told, and
-                # what was said stays pending, to go along when it is said again.
+                # Not received, this once: the voice is told; what was said stays.
                 logger.warning("calls.session.dispatch.failed", exc_info=True)
                 await self._engine.inject(narration.not_received(), Inject.CONTEXT)
                 await self._note(

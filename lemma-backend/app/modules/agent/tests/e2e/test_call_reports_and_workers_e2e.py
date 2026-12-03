@@ -185,6 +185,27 @@ async def test_a_call_taken_over_reads_back_its_tasks(scenario) -> None:
     assert by_id[going].state == "working" and by_id[going].report is None
 
 
+async def test_a_task_still_working_is_read_back_however_many_came_after(
+    scenario,
+) -> None:
+    from app.modules.agent.infrastructure.db.calls import MAX_RESTORED_TASKS
+
+    call = await _live_call(scenario)
+    coordinator_run = await running_run(call)
+    oldest, _ = await _spawn(call, coordinator_run, "Long research task")
+    await finish(coordinator_run)
+    for index in range(MAX_RESTORED_TASKS):
+        # A run may delegate only so many tasks: one run each here.
+        spawner = await running_run(call)
+        _, run = await _spawn(call, spawner, f"Quick lookup {index}")
+        await _answers(run, f"Answer {index}.")
+        await finish(spawner)
+    async with owner_uow(call) as uow:
+        tasks = await call_tasks(uow, call.conversation_id)
+    assert len(tasks) == MAX_RESTORED_TASKS + 1
+    assert tasks[0].conversation_id == oldest and tasks[0].state == "working"
+
+
 @pytest.mark.parametrize("live", [True, False])
 async def test_a_long_report_or_one_after_the_call_is_the_coordinators(
     scenario, live: bool

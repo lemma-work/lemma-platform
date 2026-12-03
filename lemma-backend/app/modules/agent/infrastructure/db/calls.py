@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import exists, func, or_, select, tuple_, update
+from sqlalchemy import ColumnElement, exists, func, or_, select, tuple_, update
 from sqlalchemy.orm import aliased
 
 from app.modules.agent.domain.calls import (
@@ -71,6 +71,26 @@ class CallTaskRow:
     status: str | None
     output: object
     error: str | None
+
+
+def _tasks_of(call_id: UUID) -> tuple[ColumnElement[bool], ...]:
+    """The call's own tasks: its conversation's direct children in the call."""
+    return (
+        ConversationModel.parent_id == call_id,
+        ConversationModel.call["call_id"].astext == str(call_id),
+    )
+
+
+def _has_a_run_going() -> ColumnElement[bool]:
+    """The conversation being selected has a run going."""
+    return exists(
+        select(AgentRunModel.id).where(
+            AgentRunModel.conversation_id == ConversationModel.id,
+            AgentRunModel.status.in_(
+                [AgentRunStatus.RUNNING.value, AgentRunStatus.STOP_REQUESTED.value]
+            ),
+        )
+    )
 
 
 def _voiced_ids(heard: frozenset[str]) -> list[UUID]:
@@ -235,10 +255,11 @@ class Calls(UnitOfWorkRepository):
 
     async def relays_since_last_transcript(
         self, call_id: UUID
-    ) -> list[tuple[str, str]]:
-        """``(text, urgency)`` of each relay sent, and each report the call
-        was to say itself, since the call's last transcript was written,
-        oldest first; none when there is no transcript."""
+    ) -> list[tuple[str, str, str | None]]:
+        """``(text, urgency, agent_run_id)`` of each relay sent, and each
+        report the call was to say itself, since the call's last transcript
+        was written, oldest first; none when there is no transcript. With its
+        run, so a run already heard from is not announced as finished."""
         last = await self.session.scalar(
             select(MessageModel.created_at)
             .where(
@@ -256,7 +277,7 @@ class Calls(UnitOfWorkRepository):
         # connection's transcript, was heard by nobody either.
         stamped += await self._voiced_since(call_id, last, frozenset())
         stamped.sort(key=lambda row: (row[0], row[1]))
-        return [(text, urgency) for _at, _id, (_, text, urgency, _run) in stamped][
+        return [(text, urgency, run) for _at, _id, (_, text, urgency, run) in stamped][
             :MAX_MISSED_RELAYS
         ]
 
@@ -264,7 +285,12 @@ class Calls(UnitOfWorkRepository):
         self, call_id: UUID, last: datetime
     ) -> list[_Stamped]:
         rows = await self.session.execute(
-            select(MessageModel.created_at, MessageModel.id, MessageModel.tool_args)
+            select(
+                MessageModel.created_at,
+                MessageModel.id,
+                MessageModel.tool_args,
+                MessageModel.agent_run_id,
+            )
             .where(
                 MessageModel.conversation_id == call_id,
                 MessageModel.kind == MessageKind.TOOL_CALL.value,
@@ -278,9 +304,14 @@ class Calls(UnitOfWorkRepository):
             (
                 at,
                 message_id,
-                ("", args["text"], str(args.get("urgency") or "when_idle"), None),
+                (
+                    "",
+                    args["text"],
+                    str(args.get("urgency") or "when_idle"),
+                    str(run_id) if run_id else None,
+                ),
             )
-            for at, message_id, args in rows.all()
+            for at, message_id, args, run_id in rows.all()
             if isinstance(args, dict) and isinstance(args.get("text"), str)
         ]
         return stamped
@@ -399,17 +430,32 @@ class Calls(UnitOfWorkRepository):
     async def tasks(self, call_id: UUID) -> list[CallTaskRow]:
         """The call's own tasks -- its conversation's direct sub-agents and
         workers -- oldest first, each with the brief it was given and its
-        latest run: what a reconnecting call puts back on its board."""
-        children = await self.session.scalars(
+        latest run: what a reconnecting call puts back on its board. The
+        newest, and every one still working however old, so a task's end is
+        tracked whatever came after it."""
+        newest = await self.session.scalars(
             select(ConversationModel.id)
-            .where(
-                ConversationModel.parent_id == call_id,
-                ConversationModel.call["call_id"].astext == str(call_id),
-            )
+            .where(*_tasks_of(call_id))
             .order_by(ConversationModel.created_at.desc())
             .limit(MAX_RESTORED_TASKS)
         )
-        return [await self._task(child) for child in reversed(children.all())]
+        ids = list(reversed(newest.all()))
+        ids = [*(await self._working_tasks(call_id, exclude=ids)), *ids]
+        return [await self._task(child) for child in ids]
+
+    async def _working_tasks(self, call_id: UUID, *, exclude: list[UUID]) -> list[UUID]:
+        """The call's tasks with a run going, oldest first, beyond ``exclude``."""
+        rows = await self.session.scalars(
+            select(ConversationModel.id)
+            .where(
+                *_tasks_of(call_id),
+                _has_a_run_going(),
+                ConversationModel.id.not_in(exclude),
+            )
+            .order_by(ConversationModel.created_at)
+            .limit(MAX_CALL_CONVERSATIONS)
+        )
+        return list(rows.all())
 
     async def _task(self, conversation_id: UUID) -> CallTaskRow:
         brief = await self.session.scalar(
