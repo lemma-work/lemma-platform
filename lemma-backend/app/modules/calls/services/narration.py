@@ -26,6 +26,14 @@ def passed_on(request: str) -> str:
     )
 
 
+def which_task(request: str) -> str:
+    return (
+        f'{TEAM_NOTE} Not passed on yet: "{request[:_MAX_QUOTED]}" could be about '
+        "more than one of your team's tasks. Ask the person, briefly, which one "
+        "they mean; do not say it is being looked into."
+    )
+
+
 def team_working(running: bool) -> str:
     if running:
         return f"{TEAM_NOTE} Your team is working on it right now."

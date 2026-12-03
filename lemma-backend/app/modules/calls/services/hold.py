@@ -25,7 +25,7 @@ from app.modules.agent.contracts.calls import (
     retire_empty_call,
     set_call_live,
 )
-from app.modules.calls.config import VoiceEngineName, calls_settings
+from app.modules.calls.config import CoordinatorName, VoiceEngineName, calls_settings
 from app.modules.calls.domain.frames import decode
 from app.modules.calls.domain.party import CallParty
 from app.modules.calls.domain.voice import (
@@ -34,13 +34,17 @@ from app.modules.calls.domain.voice import (
     VoiceEngine,
 )
 from app.modules.calls.domain.voice_brief import voice_brief
+from app.modules.calls.services.agent_coordinator import AgentCoordinator
 from app.modules.calls.services.agents import CallAgents
 from app.modules.calls.services.caller import Party, as_caller
+from app.modules.calls.services.coordinator import Coordinator
+from app.modules.calls.services.decision_coordinator import DecisionCoordinator
 from app.modules.calls.services.engines import build_engine, engines_offered
 from app.modules.calls.services.gate import Caller, route_turn
 from app.modules.calls.services.lease import CallLease
 from app.modules.calls.services.session import CallLimits, CallSession
 from app.modules.calls.services.slots import call_slot
+from app.modules.calls.services.workers import CallWorkers
 from app.modules.usage.contracts.metering import check_run_budget
 
 logger = get_logger(__name__)
@@ -180,11 +184,12 @@ async def _held(
         pod_id=party.pod_id,
         call_id=call_id,
     )
+    coordinator_name = _coordinator_from(start.get("coordinator"))
     call = CallSession(
         socket=socket,
         engine=engine,
         agents=agents,
-        gate=lambda turn, recent: route_turn(turn, recent, caller),
+        coordinator=_coordinator(coordinator_name, agents, party, caller),
         limits=CallLimits(
             max_seconds=left, quiet_window_ms=calls_settings.call_quiet_window_ms
         ),
@@ -194,7 +199,10 @@ async def _held(
     )
     await _set_live(party, call_id, live=True)
     logger.info(
-        "calls.socket.started.observed", call_id=str(call_id), engine=engine_name
+        "calls.socket.started.observed",
+        call_id=str(call_id),
+        engine=engine_name,
+        coordinator=coordinator_name,
     )
     began = time.monotonic()
     try:
@@ -203,6 +211,7 @@ async def _held(
                 "type": "ready",
                 "call_id": str(call_id),
                 "engine": engine_name,
+                "coordinator": coordinator_name,
                 "sample_rate": engine.output_sample_rate,
             }
         )
@@ -341,6 +350,31 @@ async def _retire_if_empty(party: Party, call_id: UUID) -> None:
         logger.warning(
             "calls.socket.retire.failed", call_id=str(call_id), exc_info=True
         )
+
+
+def _coordinator_from(raw: object) -> CoordinatorName:
+    """The coordinator the caller asked for, else the configured one."""
+    if raw == "agent":
+        return "agent"
+    if raw == "decision":
+        return "decision"
+    return calls_settings.call_coordinator
+
+
+def _coordinator(
+    name: CoordinatorName, agents: CallAgents, party: Party, caller: Caller
+) -> Coordinator:
+    if name == "decision":
+        workers = CallWorkers(
+            call_id=agents.call_id, party=party, watch=agents.watch_task
+        )
+        return DecisionCoordinator(workers=workers, caller=caller)
+    return AgentCoordinator(
+        team=agents,
+        gate=lambda turn, recent, status: route_turn(
+            turn, recent, caller, status=status
+        ),
+    )
 
 
 def _engine_from(raw: object) -> VoiceEngineName | None:
