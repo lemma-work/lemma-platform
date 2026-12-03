@@ -16,7 +16,7 @@ from sandbox_runtime.function import runner
 pytestmark = pytest.mark.asyncio
 
 
-def _artifact() -> bytes:
+def _artifact(extra: dict[str, str] | None = None) -> bytes:
     payload = BytesIO()
     with zipfile.ZipFile(payload, mode="w") as archive:
         archive.writestr(
@@ -34,6 +34,8 @@ def _artifact() -> bytes:
             ),
         )
         archive.writestr("function.py", "def execute(ctx, data): return data\n")
+        for name, content in (extra or {}).items():
+            archive.writestr(name, content)
     return payload.getvalue()
 
 
@@ -99,3 +101,46 @@ async def test_invalid_cache_entry_is_replaced(tmp_path, monkeypatch) -> None:
 
     assert gateway.downloads == 1
     assert (root / "manifest.json").is_file()
+
+
+async def test_entry_missing_its_source_is_fetched_again(tmp_path, monkeypatch) -> None:
+    """An age-based /tmp cleaner deletes a source no worker has re-read.
+
+    `.ready` and `manifest.json` are read on every run, so they outlive the
+    source a warm worker loaded once. An entry that still passed the check
+    then failed every new worker with "source path is invalid", forever.
+    """
+
+    artifact = _artifact()
+    gateway = _Gateway(artifact)
+    monkeypatch.setattr(runner, "_CACHE_ROOT", tmp_path)
+    root = await _resolve(gateway, artifact)
+
+    (root / "function.py").unlink()
+    repaired = await _resolve(gateway, artifact)
+
+    assert gateway.downloads == 2
+    assert (repaired / "function.py").is_file()
+
+
+async def test_entry_missing_a_dependency_file_is_fetched_again(
+    tmp_path, monkeypatch
+) -> None:
+    artifact = _artifact(extra={"deps/package/module.py": "VALUE = 1\n"})
+    gateway = _Gateway(artifact)
+    monkeypatch.setattr(runner, "_CACHE_ROOT", tmp_path)
+    root = await _resolve(gateway, artifact)
+
+    (root / "deps" / "package" / "module.py").unlink()
+    repaired = await _resolve(gateway, artifact)
+
+    assert gateway.downloads == 2
+    assert (repaired / "deps" / "package" / "module.py").is_file()
+
+
+async def test_cache_root_is_outside_tmp_by_default(monkeypatch) -> None:
+    """systemd-tmpfiles ages /tmp out after ten days in the E2B template."""
+
+    monkeypatch.delenv("LEMMA_FUNCTION_CACHE_ROOT", raising=False)
+
+    assert not runner._default_cache_root().is_relative_to("/tmp")
