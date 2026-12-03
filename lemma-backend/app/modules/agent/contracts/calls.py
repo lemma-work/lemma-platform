@@ -22,7 +22,12 @@ from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.agent.application.conversations.start import StartConversation
 from app.modules.agent.application.turns.send_message import SendMessage
 from app.modules.agent.domain.run_kind import RunKind
-from app.modules.agent.domain.calls import CallMark, CallRole
+from app.modules.agent.domain.calls import (
+    VOICED_KEY,
+    CallMark,
+    CallRole,
+    worker_canvas_note,
+)
 from app.modules.agent.domain.entities import Message
 from app.modules.agent.domain.errors import (
     ConversationNotFoundError,
@@ -262,6 +267,68 @@ async def speak_into_call(
     )
 
 
+async def open_call_worker(
+    uow: SqlAlchemyUnitOfWork, *, call_id: UUID, user_id: UUID, pod_id: UUID
+) -> UUID:
+    """A worker conversation in a live call, opened by the call itself.
+
+    For a call whose turns are routed by a decision rather than by a
+    coordinator agent: each distinct ask gets a conversation of its own, under
+    the call's, on the same agent and runtime, drawing on the call's canvas.
+    It reports to nobody -- the call reads its result off its stream -- so a
+    finished worker never starts a coordinator run. Opened empty: the call
+    subscribes to it before ``speak_into_worker`` gives it the request, so not
+    a frame of its first run is missed.
+    """
+    call = await Conversations(uow).get_conversation(call_id)
+    if call is None or call.user_id != user_id or call.pod_id != pod_id:
+        raise ConversationNotFoundError()
+    mark = await Calls(uow).inherited_by_child(call_id)
+    if mark is None:
+        raise ConversationStateError("This call is not live.")
+    agent = await resolve_agent(
+        call, user_id=user_id, agent_repository=AgentRepository(uow)
+    )
+    worker = await StartConversation.build(uow).start(
+        pod_id=pod_id,
+        agent_name=None if call.is_pod_assistant else agent.name,
+        user_id=user_id,
+        parent_id=call_id,
+        agent_runtime=call.agent_runtime,
+        require_execute_grant=False,
+        origin=ConversationOrigin.SUBAGENT,
+        call=mark,
+        instructions=worker_canvas_note(),
+    )
+    return worker.id
+
+
+async def speak_into_worker(
+    uow: SqlAlchemyUnitOfWork,
+    *,
+    call_id: UUID,
+    conversation_id: UUID,
+    user_id: UUID,
+    pod_id: UUID,
+    content: str,
+) -> None:
+    """A request routed to one of the call's workers: it steers the worker's
+    run when one is going and starts one when not. Only a worker of this
+    call: a conversation id is never trusted to name one."""
+    mark = await Conversations(uow).get_call(conversation_id)
+    if mark is None or mark.call_id != call_id or mark.role is not CallRole.WORKER:
+        raise ConversationNotFoundError()
+    await SendMessage.build(uow).send(
+        conversation_id=conversation_id,
+        user_id=user_id,
+        content=content,
+        pod_id=pod_id,
+        message_metadata={"source": "call"},
+        require_execute_grant=False,
+        kind=RunKind.SUBAGENT,
+    )
+
+
 async def keep_in_call(
     uow: SqlAlchemyUnitOfWork, *, call_id: UUID, text: str, metadata: dict[str, str]
 ) -> None:
@@ -321,6 +388,7 @@ def _shown(result: JsonValue) -> bool:
 
 __all__ = [
     "CALL_TRANSCRIPT_KEY",
+    "VOICED_KEY",
     "CanvasItem",
     "OpenedCall",
     "call_canvas",
@@ -333,8 +401,10 @@ __all__ = [
     "missed_relays",
     "relays_since",
     "open_call",
+    "open_call_worker",
     "owned_call",
     "retire_empty_call",
     "set_call_live",
     "speak_into_call",
+    "speak_into_worker",
 ]

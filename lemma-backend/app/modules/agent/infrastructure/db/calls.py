@@ -18,6 +18,7 @@ from sqlalchemy.orm import aliased
 from app.modules.agent.domain.calls import (
     CANVAS_TOOL_NAMES,
     RELAY_TOOL_NAME,
+    VOICED_KEY,
     CallMark,
     CallRole,
 )
@@ -242,7 +243,7 @@ class Calls(UnitOfWorkRepository):
         number of them hides one it missed: the bound below counts unheard
         relays only, and more than that is more than a voice could say.
         """
-        relays: list[tuple[str, str, str]] = []
+        relays: list[tuple[str, str, str, str | None]] = []
         after: tuple[datetime, UUID] | None = None
         for _page in range(MAX_RELAY_PAGES):
             query = (
@@ -290,7 +291,30 @@ class Calls(UnitOfWorkRepository):
                     )
             if len(rows) < MAX_MISSED_RELAYS:
                 break
-        return relays
+        return relays + await self._voiced_since(call_id, since, heard=heard)
+
+    async def _voiced_since(
+        self, call_id: UUID, since: datetime, *, heard: frozenset[str]
+    ) -> list[tuple[str, str, str, str | None]]:
+        """Reports the call was to say itself (``VOICED_KEY``) after ``since``,
+        keyed ``voiced:<message id>`` as the live call hears them."""
+        rows = await self.session.execute(
+            select(MessageModel.id, MessageModel.message_metadata)
+            .where(
+                MessageModel.conversation_id == call_id,
+                MessageModel.message_metadata.has_key(VOICED_KEY),
+                MessageModel.created_at > since,
+            )
+            .order_by(MessageModel.created_at, MessageModel.id)
+            .limit(MAX_MISSED_RELAYS)
+        )
+        voiced: list[tuple[str, str, str, str | None]] = []
+        for message_id, metadata in rows.all():
+            key = f"voiced:{message_id}"
+            text = metadata.get(VOICED_KEY) if isinstance(metadata, dict) else None
+            if key not in heard and isinstance(text, str) and text.strip():
+                voiced.append((key, text.strip(), "when_idle", None))
+        return voiced
 
     async def canvas_messages(
         self, conversation_ids: list[UUID], *, since: datetime | None = None

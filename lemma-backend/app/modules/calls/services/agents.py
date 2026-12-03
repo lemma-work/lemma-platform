@@ -19,7 +19,6 @@ import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -44,7 +43,6 @@ from app.modules.agent.contracts.calls import (
     call_working,
     keep_in_call,
     missed_relays,
-    relays_since,
     speak_into_call,
 )
 
@@ -57,9 +55,11 @@ from app.modules.calls.services.signals import (
     Shown,
     Working,
 )
+from app.modules.calls.services.catch_up import StoredRelay, read_back, resent
+from app.modules.calls.services.tasks import TaskTracker, failure, of_run, voiced
 
 from app.modules.calls.services.caller import Party, as_caller
-from app.modules.calls.services.lineage import Lineage, children_started
+from app.modules.calls.services.lineage import Lineage, RunState, children_started
 
 logger = get_logger(__name__)
 
@@ -91,19 +91,6 @@ _CATCH_UP_LOST = "Team updates may have been lost; promise nothing you were not 
 #: Attempts at a stream that keeps failing before the call says so.
 _FOLLOW_ATTEMPTS = 5
 _FOLLOW_BACKOFF_SECONDS = 1.0
-
-
-@dataclass(slots=True)
-class _RunState:
-    """What one coordinator run has done that the call can hear of."""
-
-    updated: bool = False
-    answer: str | None = None
-    #: It started sub-agents: their reports come back to it, so its own end
-    #: is not the end of the work.
-    spawned: bool = False
-    #: A child run heard starting was taken as this run's own.
-    has_child: bool = False
 
 
 type ConversationFrames = AbstractAsyncContextManager[
@@ -141,7 +128,7 @@ class CallAgents:
         self._pending_args: dict[str, JsonValue] = {}
         #: Conversations in the call with a run going, by their stream.
         self._running: set[UUID] = set()
-        self._runs: dict[str, _RunState] = {}
+        self._runs: dict[str, RunState] = {}
         #: Runs heard going, each with its conversation, and runs heard end.
         #: Any frame of a run not yet heard of starts it: the default runtime
         #: publishes no ``status`` frame, so waiting for one never saw a run.
@@ -157,8 +144,9 @@ class CallAgents:
         self._observed = 0
         #: Coordinator runs that called a spawning tool and ended, waiting to
         #: learn whether a child of theirs started, by run id, oldest first.
-        self._awaiting_children: dict[str, _RunState] = {}
+        self._awaiting_children: dict[str, RunState] = {}
         self._lineage = Lineage(call_id)
+        self._tasks = TaskTracker()
 
     async def send_turn(self, content: str) -> None:
         async with as_caller(self._party) as scope:
@@ -236,6 +224,17 @@ class CallAgents:
                 essential=True,
             )
         offer(self._signals, Working(running=working), essential=True)
+
+    async def watch_task(self, conversation_id: UUID, label: str) -> None:
+        """Follow a task the call opened itself, and return once subscribed:
+        given its request only then, not a frame of its run is missed."""
+        self._tasks.adopt(conversation_id, label)
+        self._watch(conversation_id)
+        try:
+            async with asyncio.timeout(_SUBSCRIBE_WAIT_SECONDS):
+                await self._subscribed[conversation_id].wait()
+        except TimeoutError:
+            logger.warning("calls.agents.subscribe.slow", call_id=str(self.call_id))
 
     async def discover(self) -> None:
         """Watch every conversation the store says is in the call: a child
@@ -347,17 +346,12 @@ class CallAgents:
 
     async def _read_back(
         self, conversation_id: UUID, since: datetime
-    ) -> tuple[list[tuple[str, str, str, str | None]], list[CanvasItem], bool]:
+    ) -> tuple[list[StoredRelay], list[CanvasItem], bool]:
         """What a stream may have missed since ``since``: relays, canvas, working."""
-        async with as_caller(self._party) as scope:
-            relays = (
-                await relays_since(
-                    scope.uow, self.call_id, since, heard=frozenset(self._heard_relays)
-                )
-                if conversation_id == self.call_id
-                else []
-            )
-            canvas = await call_canvas(scope.uow, self.call_id)
+        heard = frozenset(self._heard_relays)
+        relays, canvas = await read_back(
+            self._party, self.call_id, conversation_id, since, heard
+        )
         return relays, canvas, await self.still_working()
 
     async def _catch_up(self, conversation_id: UUID, since: datetime) -> None:
@@ -380,34 +374,11 @@ class CallAgents:
                     )
                     return
                 await asyncio.sleep(wait)
-        for tool_call_id, text, urgency, run_id in relays:
+        for _call, _text, _urgency, run_id in relays:
             # Its run relayed, so its end is not a silent one.
             self._relayed(run_id)
-            if tool_call_id in self._heard_relays:
-                continue
-            self._heard_relays.add(tool_call_id)
-            # Late already: said at the next pause, never cutting in.
-            offer(
-                self._signals,
-                Relay(
-                    text=text,
-                    urgency="context" if urgency == "context" else "when_idle",
-                ),
-                essential=True,
-            )
-        # The session puts each item up once, so the ones already shown are
-        # passed over there.
-        for item in canvas:
-            offer(
-                self._signals,
-                Shown(
-                    conversation_id=item.conversation_id,
-                    tool_call_id=item.tool_call_id,
-                    tool_name=item.tool_name,
-                    args=item.args,
-                    result=item.result,
-                ),
-            )
+        for signal in resent(relays, canvas, self._heard_relays):
+            offer(self._signals, signal, essential=isinstance(signal, Relay))
         offer(self._signals, Working(running=working), essential=True)
 
     def _read(self, conversation_id: UUID, frame: dict[str, JsonValue]) -> None:
@@ -430,13 +401,13 @@ class CallAgents:
                 essential=True,
             )
             if isinstance(run_id, str):
-                self._runs.setdefault(run_id, _RunState()).updated = True
+                self._runs.setdefault(run_id, RunState()).updated = True
         if kind in _RUN_ENDINGS:
-            self._ended(conversation_id, run_id)
+            self._ended(conversation_id, run_id, error=failure(frame))
             return
         data = frame.get("data")
         if kind == "message" and isinstance(data, dict):
-            self._read_message(conversation_id, data)
+            self._read_message(conversation_id, of_run(data, run_id))
 
     def _started(self, conversation_id: UUID, run_id: str) -> None:
         self._observed += 1
@@ -448,12 +419,18 @@ class CallAgents:
             if owner is not None:
                 owner.has_child = True
         if conversation_id == self.call_id:
-            self._runs.setdefault(run_id, _RunState())
+            self._runs.setdefault(run_id, RunState())
             offer(self._signals, RunStarted(agent_run_id=run_id), essential=True)
         self._set_running(conversation_id, True)
+        if (update := self._tasks.started(conversation_id)) is not None:
+            offer(self._signals, update, essential=True)
 
-    def _ended(self, conversation_id: UUID, run_id: JsonValue) -> None:
+    def _ended(
+        self, conversation_id: UUID, run_id: JsonValue, *, error: str | None = None
+    ) -> None:
         if isinstance(run_id, str):
+            if (update := self._tasks.ended(conversation_id, error=error)) is not None:
+                offer(self._signals, update, essential=True)
             self._observed += 1
             self._live.pop(run_id, None)
             self._over.add(run_id)
@@ -473,7 +450,7 @@ class CallAgents:
         if conversation_id not in self._live.values():
             self._set_running(conversation_id, False)
 
-    def _finish_unless_children(self, run_id: str, state: _RunState) -> None:
+    def _finish_unless_children(self, run_id: str, state: RunState) -> None:
         self._awaiting_children[run_id] = state
 
         async def decide() -> None:
@@ -500,6 +477,9 @@ class CallAgents:
     def _read_message(self, conversation_id: UUID, data: dict[str, JsonValue]) -> None:
         if conversation_id == self.call_id:
             self._note_answer(data)
+            self._said_straight_away(data)
+        else:
+            self._tasks.heard(conversation_id, data)
         tool = data.get("tool_name")
         call_id = data.get("tool_call_id")
         if not isinstance(tool, str) or not isinstance(call_id, str):
@@ -521,13 +501,24 @@ class CallAgents:
             and isinstance(text, str)
             and text.strip()
         ):
-            self._runs.setdefault(run_id, _RunState()).answer = text.strip()
+            self._runs.setdefault(run_id, RunState()).answer = text.strip()
+
+    def _said_straight_away(self, data: dict[str, JsonValue]) -> None:
+        """A lone short report, delivered marked to be said by the call itself."""
+        text, key = voiced(data), f"voiced:{data.get('id')}"
+        if text is not None:
+            # The run it starts or steers has been heard from: when it ends
+            # without a relay, its last line is not announced as news.
+            self._relayed(data.get("agent_run_id"))
+        if text is not None and key not in self._heard_relays:
+            self._heard_relays.add(key)
+            offer(self._signals, Relay(text=text, urgency="when_idle"), essential=True)
 
     def _relayed(self, run_id: JsonValue) -> None:
         """The run said something; also when it ended and waits to hear."""
         if isinstance(run_id, str):
             pending = self._awaiting_children.get(run_id)
-            (pending or self._runs.setdefault(run_id, _RunState())).updated = True
+            (pending or self._runs.setdefault(run_id, RunState())).updated = True
 
     def _on_call(
         self,
@@ -554,13 +545,15 @@ class CallAgents:
                 self._relayed(data.get("agent_run_id"))
             self._pending_args[call_id] = args
         elif tool in _SPAWN_TOOLS:
+            if conversation_id == self.call_id:
+                self._tasks.delegated(call_id, args)
             self._on_spawn(conversation_id, data.get("agent_run_id"))
 
     def _on_spawn(self, conversation_id: UUID, run_id: JsonValue) -> None:
         """A spawning call: note it on the coordinator's run, and look for the
         conversations it makes, whose return may not come until they finish."""
         if conversation_id == self.call_id and isinstance(run_id, str):
-            state = self._runs.setdefault(run_id, _RunState())
+            state = self._runs.setdefault(run_id, RunState())
             state.spawned = True
         if self._discovering is None or self._discovering.done():
             self._discovering = create_inherited_task(
@@ -579,6 +572,9 @@ class CallAgents:
                         UUID(child), run_id if isinstance(run_id, str) else None
                     )
                     self._watch(UUID(child))
+            if conversation_id == self.call_id:
+                for update in self._tasks.children(call_id, result):
+                    offer(self._signals, update, essential=True)
             return
         if tool not in _CANVAS_TOOLS:
             return

@@ -10,12 +10,14 @@ import pytest
 
 from app.modules.calls.services.agents import CallAgents
 from app.modules.calls.services.caller import Party
+from app.modules.calls.domain.board import TaskState
 from app.modules.calls.services.signals import (
     Failed,
     Finished,
     Relay,
     RunStarted,
     Shown,
+    TaskUpdate,
     Working,
 )
 from app.modules.test_support.e2e.waiters import eventually
@@ -788,3 +790,170 @@ async def test_a_relay_recovered_while_a_run_waits_to_hear_cancels_its_finish(
     signals = _signals(agents)
     assert Relay(text="India 143 for 1.", urgency="when_idle") in signals
     assert not [s for s in signals if isinstance(s, Finished)]
+
+
+async def test_a_delegated_task_is_named_by_its_brief_and_reports_its_last_words() -> (
+    None
+):
+    agents, watched = _agents()
+    flights, hotels = uuid4(), uuid4()
+    agents._read(
+        agents.call_id,
+        _message(
+            "TOOL_CALL",
+            "delegate",
+            "d1",
+            agent_run_id="r1",
+            tool_args={
+                "tasks": [
+                    {"brief": "Find flights to Goa\nfor twelve, under 8k"},
+                    {"brief": "Shortlist hotels near Baga"},
+                ],
+                "wait": "none",
+            },
+        ),
+    )
+    agents._read(
+        agents.call_id,
+        _message(
+            "TOOL_RETURN",
+            "delegate",
+            "d1",
+            agent_run_id="r1",
+            tool_result={
+                "success": True,
+                "children": [
+                    {"task": 0, "conversation_id": str(flights)},
+                    {"task": 1, "conversation_id": str(hotels)},
+                ],
+            },
+        ),
+    )
+    tasks = [s for s in _signals(agents) if isinstance(s, TaskUpdate)]
+    assert tasks == [
+        TaskUpdate(flights, TaskState.WORKING, label="Find flights to Goa"),
+        TaskUpdate(hotels, TaskState.WORKING, label="Shortlist hotels near Baga"),
+    ]
+    agents._read(flights, _run_frame("message", "c1", data={}))
+    agents._read(
+        flights,
+        {
+            "type": "message",
+            "agent_run_id": "c1",
+            "data": {
+                "agent_run_id": "c1",
+                "role": "assistant",
+                "kind": "TEXT",
+                "text": "Indigo at 6:10, 4.2k each.",
+            },
+        },
+    )
+    agents._read(flights, _run_frame("completed", "c1", data={}))
+    agents._read(hotels, _run_frame("message", "c2", data={}))
+    agents._read(hotels, _run_frame("error", "c2", data="the site is down"))
+    tasks = [s for s in _signals(agents) if isinstance(s, TaskUpdate)]
+    assert (
+        TaskUpdate(flights, TaskState.DONE, report="Indigo at 6:10, 4.2k each.")
+        in tasks
+    )
+    assert TaskUpdate(hotels, TaskState.FAILED, report="the site is down") in tasks
+    # A worker's failure is its task's, not the coordinator's run failing.
+    assert not any(isinstance(s, Failed) for s in _signals(agents))
+    await agents.close()
+
+
+async def test_a_sub_agents_own_sub_agent_is_not_a_task_of_the_call() -> None:
+    agents, _ = _agents()
+    worker, grandchild = uuid4(), uuid4()
+    agents._read(
+        worker,
+        _message(
+            "TOOL_CALL",
+            "delegate",
+            "d9",
+            tool_args={"tasks": [{"brief": "dig deeper"}]},
+        ),
+    )
+    agents._read(
+        worker,
+        _message(
+            "TOOL_RETURN",
+            "delegate",
+            "d9",
+            tool_result={"children": [{"task": 0, "conversation_id": str(grandchild)}]},
+        ),
+    )
+    agents._read(grandchild, _run_frame("completed", "g1", data={}))
+    assert not any(isinstance(s, TaskUpdate) for s in _signals(agents))
+    await agents.close()
+
+
+def test_a_report_delivered_marked_as_said_is_said_once_by_the_call() -> None:
+    agents, _ = _agents()
+    report = {
+        "type": "message",
+        "agent_run_id": "r2",
+        "data": {
+            "id": "m1",
+            "agent_run_id": "r2",
+            "role": "user",
+            "kind": "TEXT",
+            "text": "[call] The person already heard this report ...",
+            "metadata": {"source": "subagent_result", "call_voiced": "It's sunny, 31."},
+        },
+    }
+    agents._read(agents.call_id, report)
+    # Heard again -- a reconnect's catch-up reads it back -- it is not said twice.
+    agents._read(agents.call_id, report)
+    relays = [s for s in _signals(agents) if isinstance(s, Relay)]
+    assert relays == [Relay(text="It's sunny, 31.", urgency="when_idle")]
+    # The same metadata on a sub-agent's own message is nobody's to say.
+    agents._read(uuid4(), report)
+    assert not any(isinstance(s, Relay) for s in _signals(agents))
+
+
+async def test_a_task_the_call_opened_is_followed_before_it_is_given_anything() -> None:
+    agents, watched = _agents()
+    task = uuid4()
+    await agents.watch_task(task, "Find flights")
+    assert task in watched
+    agents._read(task, _run_frame("message", "c1", data={}))
+    assert TaskUpdate(task, TaskState.WORKING) in _signals(agents)
+    await agents.close()
+
+
+def test_a_run_that_only_read_a_report_already_said_is_not_announced() -> None:
+    # The coordinator is told not to relay a report the person heard; its run
+    # then ends with one line of its own, which must not be said as news.
+    agents, _ = _agents()
+    agents._read(agents.call_id, _run_frame("message", "r3", data={}))
+    agents._read(
+        agents.call_id,
+        {
+            "type": "message",
+            "agent_run_id": "r3",
+            "data": {
+                "id": "m3",
+                "role": "user",
+                "kind": "TEXT",
+                "text": "[call] The person already heard this report ...",
+                "metadata": {"call_voiced": "It's sunny, 31."},
+            },
+        },
+    )
+    agents._read(
+        agents.call_id,
+        {
+            "type": "message",
+            "data": {
+                "agent_run_id": "r3",
+                "role": "assistant",
+                "kind": "TEXT",
+                "text": "Already heard.",
+            },
+        },
+    )
+    agents._read(agents.call_id, _run_frame("completed", "r3", data={}))
+    signals = _signals(agents)
+    assert Relay(text="It's sunny, 31.", urgency="when_idle") in signals
+    assert not any(isinstance(s, Finished) for s in signals)
