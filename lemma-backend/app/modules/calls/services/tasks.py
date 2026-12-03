@@ -70,6 +70,8 @@ class TaskTracker:
         #: child of ``delegate(wait="all")`` can end before the return that
         #: names it arrives.
         self._held: dict[UUID, str | None] = {}
+        #: The run each held report is of.
+        self._held_runs: dict[UUID, str | None] = {}
 
     def __contains__(self, conversation_id: UUID) -> bool:
         return conversation_id in self._labels
@@ -126,9 +128,11 @@ class TaskTracker:
                 continue
             label = label_of(task.brief)
             if task.conversation_id in self._held:
+                held_run = self._held_runs.pop(task.conversation_id, None)
                 update = self.adopt(task.conversation_id, label)
-                if update.report is None and update.state.value == task.state:
-                    # Its words came before this connection listened.
+                if update.report is None and held_run and held_run == task.run_id:
+                    # The same run: its words came before this connection
+                    # listened, and the store has them.
                     update = replace(update, report=task.report)
                 restored.append(update)
                 continue
@@ -165,7 +169,9 @@ class TaskTracker:
             return None
         return TaskUpdate(conversation_id, TaskState.WORKING)
 
-    def ended(self, conversation_id: UUID, *, error: str | None) -> TaskUpdate | None:
+    def ended(
+        self, conversation_id: UUID, *, error: str | None, run_id: str | None = None
+    ) -> TaskUpdate | None:
         state = TaskState.FAILED if error is not None else TaskState.DONE
         self._state[conversation_id] = state
         report = (
@@ -173,5 +179,6 @@ class TaskTracker:
         )
         if conversation_id not in self._labels:
             self._held[conversation_id] = report
+            self._held_runs[conversation_id] = run_id
             return None
         return TaskUpdate(conversation_id, state, report=report)

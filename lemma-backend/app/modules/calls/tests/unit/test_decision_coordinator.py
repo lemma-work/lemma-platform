@@ -327,3 +327,23 @@ async def test_a_call_running_as_many_tasks_as_routing_can_name_opens_no_more() 
     workers = Workers()
     await _coordinator(decide, workers).take(_turn("the first one", *working))
     assert workers.given[0][0] == working[0].conversation_id
+
+
+async def test_tasks_just_opened_count_before_the_board_hears_of_them() -> None:
+    from app.modules.calls.services.decision_coordinator import (
+        MAX_WORKING_TARGETS,
+        TooManyTasks,
+    )
+
+    # The board shows one short of the cap, and lags: it hears of the task
+    # opened for the first turn only later.
+    stale = [_task(f"research {index}") for index in range(MAX_WORKING_TARGETS - 1)]
+    decide = Decide(
+        _result(action=Answer("new", 0.9)), _result(action=Answer("new", 0.9))
+    )
+    workers = Workers()
+    coordinator = _coordinator(decide, workers)
+    assert await coordinator.take(_turn("one more", *stale)) is Handled.PASSED_ON
+    with pytest.raises(TooManyTasks):
+        await coordinator.take(_turn("and another", *stale))
+    assert len(workers.opened) == 1

@@ -1082,8 +1082,23 @@ def test_a_task_that_ended_unheard_keeps_the_report_the_store_has() -> None:
     from app.modules.calls.services.tasks import TaskTracker
 
     tracker, task = TaskTracker(), uuid4()
-    tracker.ended(task, error=None)
-    [update] = tracker.restore([CallTask(task, "Weather", "done", "Sunny, 31.")])
+    tracker.ended(task, error=None, run_id="b")
+    [update] = tracker.restore(
+        [CallTask(task, "Weather", "done", "Sunny, 31.", run_id="b")]
+    )
     assert update == TaskUpdate(
         task, TaskState.DONE, label="Weather", report="Sunny, 31."
     )
+
+
+def test_a_report_of_another_run_is_not_given_to_the_one_that_ended() -> None:
+    # The store read run A's report; run B then ended with nothing heard.
+    from app.modules.agent.contracts.calls import CallTask
+    from app.modules.calls.services.tasks import TaskTracker
+
+    tracker, task = TaskTracker(), uuid4()
+    tracker.ended(task, error=None, run_id="b")
+    [update] = tracker.restore(
+        [CallTask(task, "Weather", "done", "A's answer.", run_id="a")]
+    )
+    assert update == TaskUpdate(task, TaskState.DONE, label="Weather")

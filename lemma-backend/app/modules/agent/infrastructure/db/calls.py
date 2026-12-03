@@ -71,6 +71,7 @@ class CallTaskRow:
     status: str | None
     output: object
     error: str | None
+    run_id: UUID | None = None
 
 
 def _tasks_of(call_id: UUID) -> tuple[ColumnElement[bool], ...]:
@@ -496,19 +497,21 @@ class Calls(UnitOfWorkRepository):
                     AgentRunModel.status,
                     AgentRunModel.output_data,
                     AgentRunModel.error,
+                    AgentRunModel.id,
                 )
                 .where(AgentRunModel.conversation_id == conversation_id)
                 .order_by(AgentRunModel.created_at.desc())
                 .limit(1)
             )
         ).one_or_none()
-        status, output, error = run if run is not None else (None, None, None)
+        status, output, error, run_id = run if run is not None else (None,) * 4
         return CallTaskRow(
             conversation_id=conversation_id,
             brief=brief or "",
             status=status,
             output=output,
             error=error,
+            run_id=run_id,
         )
 
     async def canvas_messages(

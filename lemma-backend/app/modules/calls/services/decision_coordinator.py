@@ -145,6 +145,9 @@ class DecisionCoordinator:
         self._decide = decide
         #: The task the call last talked about: what "it" and "that" mean.
         self._focus: UUID | None = None
+        #: Tasks this coordinator opened: a start the board has not heard of
+        #: yet still counts against the cap.
+        self._opened: set[UUID] = set()
 
     async def take(self, turn: Turn) -> Handled:
         targets = _offered(turn.tasks)
@@ -156,8 +159,9 @@ class DecisionCoordinator:
         if route.target is not None:
             chosen = targets[route.target].conversation_id
         else:
-            _room_for_another(turn.tasks)
+            _room_for_another(turn.tasks, self._opened)
             chosen = await self._workers.open_task(label_of(turn.text))
+            self._opened.add(chosen)
         await self._workers.give(chosen, _brief(turn))
         self._focus = chosen
         return Handled.PASSED_ON
@@ -281,12 +285,16 @@ class TooManyTasks(DomainError):
         )
 
 
-def _room_for_another(tasks: Sequence[TaskView]) -> None:
+def _room_for_another(tasks: Sequence[TaskView], opened: set[UUID]) -> None:
     """Refuse a new task past ``MAX_WORKING_TARGETS`` working ones: routing
     names at most that many, so one more would push the oldest out of reach,
-    and a request for it would open a duplicate. Refused, the voice says so."""
-    working = sum(task.state is TaskState.WORKING for task in tasks)
-    if working >= MAX_WORKING_TARGETS:
+    and a request for it would open a duplicate. Refused, the voice says so.
+    Counted with the ones just ``opened`` that the board does not show yet."""
+    working = {
+        task.conversation_id for task in tasks if task.state is TaskState.WORKING
+    }
+    ended = {task.conversation_id for task in tasks} - working
+    if len(working | (opened - ended)) >= MAX_WORKING_TARGETS:
         raise TooManyTasks()
 
 

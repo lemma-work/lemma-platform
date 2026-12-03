@@ -72,6 +72,8 @@ class CallTask:
     state: str
     #: What it reported, or why it failed; None while it works.
     report: str | None
+    #: The run that state is of.
+    run_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -250,7 +252,8 @@ async def call_tasks(uow: SqlAlchemyUnitOfWork, call_id: UUID) -> list[CallTask]
             state, report = "failed", row.error or "The work failed."
         else:
             state, report = "done", result_text(to_json_value(row.output)) or None
-        tasks.append(CallTask(row.conversation_id, row.brief, state, report))
+        run = str(row.run_id) if row.run_id else None
+        tasks.append(CallTask(row.conversation_id, row.brief, state, report, run))
     return tasks
 
 

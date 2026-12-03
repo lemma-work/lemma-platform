@@ -226,7 +226,6 @@ class CallAgents:
                 offer(self._signals, update, essential=True)
         for _key, _text, _urgency, run_id in missed:
             self._relayed(run_id)
-        # Late already, and said once: one heard live meanwhile is passed over.
         for signal in resent(missed, [], self._heard_relays):
             offer(self._signals, signal, essential=True)
         offer(self._signals, Working(running=working), essential=True)
@@ -436,7 +435,8 @@ class CallAgents:
         self, conversation_id: UUID, run_id: JsonValue, *, error: str | None = None
     ) -> None:
         if isinstance(run_id, str):
-            if (update := self._tasks.ended(conversation_id, error=error)) is not None:
+            update = self._tasks.ended(conversation_id, error=error, run_id=run_id)
+            if update is not None:
                 offer(self._signals, update, essential=True)
             self._observed += 1
             self._live.pop(run_id, None)
