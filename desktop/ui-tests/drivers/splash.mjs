@@ -55,10 +55,12 @@ export async function launchSplash(browser, t, {
   logs = null,
   recoveryOptions = null,
   requests = null,
+  // Most tests want a still page; the orb's own test needs motion allowed.
+  reducedMotion = 'reduce',
 } = {}) {
   const context = await browser.newContext({
     viewport,
-    reducedMotion: 'reduce',
+    reducedMotion,
     colorScheme,
     userAgent: windows ? 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
       : 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)',
@@ -97,7 +99,7 @@ export async function launchSplash(browser, t, {
     }
   });
   await page.addInitScript(({ initialState, defaultState, deferState, logs, recoveryOptions }) => {
-    window.__fixture = { calls: [], rejectInstall: false, rejectOpen: false, rejectReset: false, rejectServer: false };
+    window.__fixture = { calls: [], rejectInstall: false, rejectOpen: false, rejectReset: false, rejectServer: false, holdSaves: false, releaseSaves: [] };
     window.__TAURI__ = {
       event: {
         listen: async (name, listener) => {
@@ -111,6 +113,10 @@ export async function launchSplash(browser, t, {
         async invoke(command, args) {
           window.__fixture.calls.push({ command, args });
           if (command === 'get_state' && deferState) return new Promise(() => {});
+          // A save that has started but not landed, released by the test.
+          if (command === 'remember_first_run' && window.__fixture.holdSaves) {
+            return new Promise(resolve => window.__fixture.releaseSaves.push(resolve));
+          }
           if (command === 'get_state') return initialState || defaultState;
           if (command === 'diagnostic_logs') {
             const source = args?.source || 'events';

@@ -204,6 +204,17 @@ class IdentitySettings(BaseSettings):
     def is_desktop_installation(self) -> bool:
         return self.deployment_kind == "desktop"
 
+    lemma_local_owner_key: Optional[SecretStr] = Field(
+        default=None,
+        description=(
+            "Lemma Desktop only. The key its background service presents to "
+            "sign this Mac's owner in with no email or password "
+            "(`services/mac_owner.py`). Minted once per installation and kept "
+            "in the operating system's credential vault. Unset everywhere else, "
+            "which turns that sign-in off."
+        ),
+    )
+
     def effective_signup_mode(self) -> Literal["open", "invite_only", "closed"]:
         # Unset is open on Desktop too: until sharing is on, only the person at
         # this Mac can reach the sign-up page, so there is nobody to keep out.

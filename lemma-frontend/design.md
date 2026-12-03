@@ -486,8 +486,8 @@ of it renders nothing in a browser.
 - **Server setup is by capability.** One card per thing the server can do,
   with its status (Ready, Needs setup, Optional), one line of what it
   unlocks, a Test, and where to get its keys. Only the AI model is required;
-  a first-run checklist offers the rest once, and Settings shows a dot beside
-  Server setup while the model is missing.
+  the way in asks for it (its AI step), the rest is asked where it is used,
+  and Settings shows a dot beside Server setup while the model is missing.
 - **Configure at the point of need.** A connector or channel missing this
   computer's OAuth app or bot shows "Set up on this Mac"
   (`SetUpOnThisMac`), only while that form is empty; a run that failed for

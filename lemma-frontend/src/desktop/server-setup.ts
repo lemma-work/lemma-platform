@@ -354,55 +354,17 @@ function emailSections(
 }
 
 /** Whether nothing anywhere can think: this server has no model, and the
- *  organization has no provider key either. `undefined` while either is
- *  still being read, which is not the same as "none". */
+ *  organization has no provider key or coding agent either. A coding agent
+ *  counts since the way in offers one as a Lemma's AI ("ai" step): the
+ *  Lemma answers through it, so "nothing can reply" would be false. Its small
+ *  jobs still want a model, which the step says when it is picked.
+ *  `undefined` while either is still being read, which is not "none". */
 export function noModelAnywhere(
     snapshot: ThisMacSnapshot | null | undefined,
     runtimes: { kind: string; archived: boolean }[] | undefined,
 ): boolean {
     if (!snapshot || runtimes === undefined) return false;
-    return !aiReady(snapshot) && !runtimes.some((runtime) => runtime.kind === "key" && !runtime.archived);
-}
-
-/* ── the first-run checklist ───────────────────────────────────────── */
-
-const CHECKLIST_KEY = "lemma.server-setup.checklist";
-
-/** Whether the first-run checklist has been put away on this install.
- *  Browser storage, because it is a display preference; a storage that
- *  throws or forgets only means the checklist shows once more. */
-export function checklistDismissed(storage: Pick<Storage, "getItem"> | null = safeStorage()): boolean {
-    try {
-        return storage?.getItem(CHECKLIST_KEY) === "done";
-    } catch {
-        return false;
-    }
-}
-
-export function dismissChecklist(storage: Pick<Storage, "setItem"> | null = safeStorage()): void {
-    try {
-        storage?.setItem(CHECKLIST_KEY, "done");
-    } catch {
-        /* The checklist shows again next time; nothing else depends on it. */
-    }
-}
-
-function safeStorage(): Storage | null {
-    try {
-        return typeof window === "undefined" ? null : window.localStorage;
-    } catch {
-        return null;
-    }
-}
-
-/** Whether to show the checklist: on a local install whose settings this
- *  window can change, once, until it is put away. */
-export function showChecklist({ shown, snapshot, dismissed }: {
-    shown: boolean;
-    snapshot: ThisMacSnapshot | null | undefined;
-    dismissed: boolean;
-}): boolean {
-    return shown && Boolean(snapshot) && !dismissed;
+    return !aiReady(snapshot) && !runtimes.some((runtime) => !runtime.archived);
 }
 
 /** One sentence for a Test that failed, without the daemon's plumbing. */
