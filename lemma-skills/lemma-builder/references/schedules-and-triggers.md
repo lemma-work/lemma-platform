@@ -11,7 +11,10 @@ pod works on its own.
 ## The model, for schedules
 
 A schedule has exactly **one trigger type** and exactly **one target** (an agent
-**or** a workflow). Trigger types are **time-based** (`TIME`) or **event-based** — and
+**or** a workflow — never a function; to run a function on a trigger, put it in a
+workflow `FUNCTION` node). Creating one takes `schedule.create` on the pod
+(`POD_USER` and up). A named agent or a function cannot be granted it; the pod's
+own assistant can make one for the person it acts for. Trigger types are **time-based** (`TIME`) or **event-based** — and
 an event is one of two sources, a **table change** (`DATASTORE`) or a **connector
 event** (`WEBHOOK`):
 
@@ -148,6 +151,12 @@ Bundle JSON (`schedules/<name>/<name>.json`) — `name` is the stable upsert key
   spring-forward date a `0 2 * * *` schedule still fires (at the instant 02:00 would
   have been, which reads locally as 03:00) rather than being skipped, and on a
   fall-back date a daily schedule fires **once**, on the first of the two 01:00s.
+
+  **A cron has a frequency floor.** One that would fire more often than the
+  organization's plan allows is refused with `SCHEDULE_TOO_FREQUENT`; with no
+  plan the floor is 15 minutes. A one-shot `scheduled_at` has no floor, but must
+  be in the future. For "wait a few minutes, then check" on one piece of work,
+  use a workflow `WAIT_UNTIL` node, not a fast cron (`modelling-patterns.md` §2).
 - `DATASTORE` — `{"table_name": "tickets", "operations": ["INSERT", "UPDATE"]}`.
   `operations` is **required and explicit** — each must be `INSERT`, `UPDATE`, or
   `DELETE` (`--on all` expands to all three). A datastore schedule without
@@ -419,6 +428,7 @@ Both make something happen later, so be precise about which you want:
 | "Every weekday at 9, post the summary" | `TIME` trigger |
 | "Wait for this build to finish" | `wait_for(process_id=...)` |
 | "Give it ten minutes, then look" | `wait_for(seconds=600)` |
+| "For each incident: page, wait five minutes, escalate if nobody acked" | a `DATASTORE` trigger starting a workflow that pauses on `WAIT_UNTIL` (`modelling-patterns.md` §2) |
 | "I filed the invoice; finish once it's approved" | Ask the user and end the turn, or wait and re-check on wake |
 
 **Reacting to a row changing is always a trigger.** `wait_for` waits on a time, a
@@ -477,4 +487,5 @@ lemma workflows runs get <run-id>           # confirm start.metadata.record_id i
 
 - The model → `pod-model.md` · trigger ids & accounts → `connectors.md`
 - Workflow run context (`start.*`, JMESPath) → `workflows.md`
-- Designing what fires when → `pod-design.md` · operate → the `lemma-user` skill
+- Designing what fires when → `pod-design.md` · needs mapped to primitives →
+  `modelling-patterns.md` · operate → the `lemma-user` skill

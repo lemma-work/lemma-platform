@@ -1,8 +1,10 @@
 """Recording what an applied import installed: the server half of ownership.
 
-Run once every step of an import has landed, or once an upgrade stops at a
-failed step (``partial``). Each part the plan made is recorded ``created``
-with its fingerprint now; each it rewrote keeps the origin this install
+Run once every step of an import has landed, or once an apply stops part-way
+-- at a failed step, or cancelled (``partial``). Each part the import made is
+recorded ``created`` with its fingerprint now, even when the step that made it
+went on to fail: it is the bundle's all the same, and a later import of the
+bundle finishes it rather than keeping it as the pod's own; each it rewrote keeps the origin this install
 recorded for it (``lemma_pod_bundle.installs.part_origin``, the CLI's rule
 too), so the pod's own part never becomes the bundle's; each it found and kept,
 ``adopted``; each the upgrade removed or let go, forgotten. A removal that did
@@ -13,6 +15,7 @@ which writes through the same :class:`InstallStore` merge rule.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from uuid import UUID
 
 from lemma_pod_bundle.installs import part_origin
@@ -38,6 +41,8 @@ from app.modules.pod_bundle.domain.state import (
     StepAction,
     StepKind,
     StepStatus,
+    part_key,
+    record_name,
 )
 from app.modules.pod_bundle.infrastructure.install_planning import (
     EDITED_SINCE_INSTALL,
@@ -106,9 +111,17 @@ async def apply_removal(
 
 
 def _origin(
-    step: PlanStep, recorded: dict[tuple[StepKind, str], PartOrigin]
+    step: PlanStep,
+    recorded: dict[tuple[StepKind, str], PartOrigin],
+    created: Collection[str] = (),
 ) -> PartOrigin | None:
-    """How a finished step's part is recorded; ``None`` when it is not."""
+    """How a step's part is recorded; ``None`` when it is not.
+
+    A part this import made (``created``) is the bundle's whatever became of
+    its step: one that made the part and then failed, or one an apply
+    stopped before, still leaves the part in the pod."""
+    if part_key(step.kind, step.name) in created:
+        return PartOrigin.CREATED
     if step.status is StepStatus.DONE and step.action in (
         StepAction.CREATE,
         StepAction.UPDATE,
@@ -118,7 +131,7 @@ def _origin(
             # columns: re-recording it now would pass the edit off as the
             # bundle's. Its record keeps the fingerprint the bundle installed.
             return None
-        previous = recorded.get((step.kind, step.name))
+        previous = recorded.get((step.kind, record_name(step)))
         return PartOrigin(
             part_origin(
                 existed=step.action is StepAction.UPDATE,
@@ -147,12 +160,15 @@ async def record_plan(
     user_id: UUID,
     digest: str | None,
     partial: bool = False,
+    created: Collection[str] = (),
 ) -> None:
     """Record ``plan``'s parts under its bundle key (no key: nothing).
 
-    ``partial``: the apply stopped at a failed step. What landed is recorded
-    all the same; the install keeps the version it had, since the new one is
-    only part-way in."""
+    ``partial``: the apply stopped part-way. What landed is recorded all the
+    same; the install keeps the version it had (none, for a first install),
+    since the new one is only part-way in. ``created``: the parts the import
+    made (``ImportState.created``), recorded ``created`` whatever their
+    step's status."""
     if plan.bundle_key is None:
         return
     recorded = {
@@ -171,19 +187,20 @@ async def record_plan(
             if _removal_landed(step):
                 await store.forget_part(install_id, step.kind, step.name)
             continue
-        origin = _origin(step, recorded)
+        origin = _origin(step, recorded, created)
         if origin is None:
             continue
-        current = await fingerprints.current(step.kind, step.name)
+        name = record_name(step)
+        current = await fingerprints.current(step.kind, name)
         if current is None:
-            # A surface is named by its directory in the plan and may live
-            # under another name; one the pod lacks is not recorded.
+            # Not in the pod: a part whose creating step rolled back, or one
+            # removed since. Nothing to record.
             continue
         await store.record_part(
             install_id,
             PartWrite(
                 kind=step.kind,
-                name=step.name,
+                name=name,
                 origin=origin,
                 resource_id=current.resource_id,
                 content_hash=current.content_hash,
@@ -207,6 +224,7 @@ async def _record_in(
         user_id=state.user_id,
         digest=state.source.bundle_sha256,
         partial=partial,
+        created=state.created,
     )
 
 
@@ -217,7 +235,7 @@ async def record_import(
 
     Best-effort by design: the pod already holds everything, and failing the
     import now would tell the person it did not land when it did.
-    ``partial``: the apply stopped at a failed step (see :func:`record_plan`)."""
+    ``partial``: the apply stopped part-way (see :func:`record_plan`)."""
     if state.plan is None or state.plan.bundle_key is None:
         return
     try:
@@ -238,6 +256,18 @@ async def record_import(
             state.warnings.append(RECORD_FAILED)
 
 
+async def record_stopped_apply(
+    uow_factory: UnitOfWorkFactory, state: ImportState
+) -> None:
+    """Record what an apply that stopped part-way -- failed, or cancelled --
+    left in the pod, as the bundle's: a later import of the bundle then
+    finishes it rather than keeping it as the pod's own. An upgrade's failed
+    and unrun removals stay recorded, so the install is not left stale.
+    Nothing landed: nothing to record."""
+    if state.committed_steps or state.created:
+        await record_import(uow_factory, state, partial=True)
+
+
 __all__ = [
     "CHANGED_SINCE_PLAN",
     "RECORD_FAILED",
@@ -245,4 +275,5 @@ __all__ = [
     "apply_removal",
     "record_import",
     "record_plan",
+    "record_stopped_apply",
 ]

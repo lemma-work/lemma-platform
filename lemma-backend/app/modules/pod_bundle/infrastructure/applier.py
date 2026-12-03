@@ -42,11 +42,9 @@ from app.modules.pod_bundle.infrastructure.surface_apply import apply_surface
 from app.modules.pod_bundle.domain.state import PlanStep, StepAction, StepKind
 from app.modules.pod_bundle.infrastructure import kept_parts
 from app.modules.pod_bundle.infrastructure.table_columns import sync_existing_columns
-from app.modules.pod_bundle.infrastructure.grant_targets import (
-    apply_grants_holding_tables,
-)
 from app.modules.pod_bundle.infrastructure.grants import (
     GrantInput as _GrantInput,
+    apply_grants as _apply_resource_grants,
     grants_from_payload as _grants_from_payload,
     has_grants as _has_grants,
 )
@@ -129,7 +127,7 @@ class BundleApplier:
         columns = [
             ColumnSchema.model_validate(c)
             for c in payload.get("columns") or []
-            if not _is_system_column(c)
+            if not _is_system_column(c, payload)
         ]
         existing = await tables.get_table(
             self._uow, pod_id=self._pod_id, name=step.name, ctx=self._ctx
@@ -427,7 +425,7 @@ class BundleApplier:
             bundle_root=self._root,
             waiting=waiting,
         )
-        await apply_grants_holding_tables(
+        await _apply_resource_grants(
             self._uow.session,
             ctx=self._ctx,
             pod_id=self._pod_id,
@@ -501,10 +499,10 @@ class BundleApplier:
 # --- module helpers ----------------------------------------------------------
 
 
-def _is_system_column(column: dict[str, Any]) -> bool:
+def _is_system_column(column: dict[str, Any], table: dict[str, Any]) -> bool:
     from lemma_pod_bundle.diff import _is_system_table_column
 
-    return _is_system_table_column(column)
+    return _is_system_table_column(column, enable_rls=table.get("enable_rls", True))
 
 
 def _read_json_file(path: Path, *, label: str, warnings: list[str]) -> dict[str, Any]:

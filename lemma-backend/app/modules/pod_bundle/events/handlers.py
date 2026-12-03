@@ -24,6 +24,7 @@ from app.core.authorization.scope import context_scope, uow_scope
 from app.core.authorization.service import AuthorizationDataService
 from app.core.concurrency.offload import run_blocking
 from app.core.domain.errors import DomainError
+from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.core.infrastructure.work import Defer
 from app.core.log.log import get_logger
 from app.modules.pod_bundle.events import analytics as bundle_analytics
@@ -56,6 +57,7 @@ from app.modules.pod_bundle.infrastructure.bundle_contents import (
     resource_count,
 )
 from app.modules.pod_bundle.infrastructure.bundle_identity import read_bundle_id
+from app.modules.pod_bundle.infrastructure.install_record import record_stopped_apply
 from app.modules.pod_bundle.infrastructure import bundle_home_app, bundle_outcome
 from app.modules.pod_bundle.infrastructure.realtime import (
     completed_payload,
@@ -122,7 +124,10 @@ async def _resolve_import_replacements(
     return replacements
 
 
-async def _finalize_import_cancellation(store, staging, state: ImportState) -> None:
+async def _finalize_import_cancellation(
+    store, staging, state: ImportState, *, record_in: UnitOfWorkFactory | None = None
+) -> None:
+    """Settle a cancelled import; ``record_in`` records what it left in the pod."""
     current = await store.get_import(state.import_id) or state
     current.current_step = None
     current.status = (
@@ -135,6 +140,9 @@ async def _finalize_import_cancellation(store, staging, state: ImportState) -> N
         # modified. Cancelling mid-apply does not undo the steps that landed,
         # and the person who cancelled is the one who needs to know that.
         current.error = current.cancelled_part_way_message()
+        if record_in is not None:
+            current.created = list(dict.fromkeys([*current.created, *state.created]))
+            await record_stopped_apply(record_in, current)
     current.completed_at = _now()
     try:
         await store.save_import(current)
@@ -374,18 +382,18 @@ async def _plan_from_staging(worker_ctx, store, staging, state: ImportState) -> 
         except ValueError as exc:
             raise BundleInvalidError(str(exc)) from exc
         publish_manifest.prepare_published_bundle(bundle_root)
+        from app.modules.pod_bundle.infrastructure import plan_ports
+
+        digests = await plan_ports.bundle_app_digests(bundle_root)  # no session yet
 
         async with uow_scope(worker_ctx.uow_factory) as uow:
             ctx = await AuthorizationDataService(uow.session).build_user_context(
                 user_id=state.user_id, pod_id=state.pod_id
             )
             async with context_scope(ctx):
-                from app.modules.pod_bundle.infrastructure.plan_ports import (
-                    build_service_plan,
+                plan = await plan_ports.build_service_plan(
+                    uow, ctx, state, bundle_root, digests
                 )
-
-                plan = await build_service_plan(uow, ctx, state, bundle_root)
-
     await _raise_if_cancelled(store, import_id)
     state.plan = plan
     state.progress.total = len(plan.steps)
@@ -555,7 +563,9 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
     if state.status == ImportStatus.COMPLETED:
         return
     if state.status == ImportStatus.CANCELLING:
-        await _finalize_import_cancellation(store, staging, state)
+        await _finalize_import_cancellation(
+            store, staging, state, record_in=worker_ctx.uow_factory
+        )
         return
 
     from app.modules.pod_bundle.infrastructure.app_builder import AppStepRunner
@@ -654,7 +664,7 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
                             resumed=resumed,
                         )
                         if await _cancelled_after_self_scoped_step(
-                            store, staging, state, step
+                            store, staging, state, step, worker_ctx.uow_factory
                         ):
                             return
                     else:
@@ -699,11 +709,9 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
                     step.status = StepStatus.FAILED
                     step.error = str(exc)
                     await _checkpoint(store, state, step)
-                    if state.plan.upgrade:
-                        # An upgrade stopped part-way has already rewritten and
-                        # removed parts: record those, and keep the failed and
-                        # unrun ones recorded, so the install is not left stale.
-                        await record_import(worker_ctx.uow_factory, state, partial=True)
+                    # What landed is the bundle's, recorded so importing it
+                    # again finishes it rather than keeping it as the pod's.
+                    await record_stopped_apply(worker_ctx.uow_factory, state)
                     await _fail_import(
                         store,
                         state,
@@ -750,12 +758,15 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
                 import_id=import_id,
             )
     except _ImportCancellation:
-        await _finalize_import_cancellation(store, staging, state)
+        await _finalize_import_cancellation(
+            store, staging, state, record_in=worker_ctx.uow_factory
+        )
     except BundleStateConflictError:
         if await _settle_import_state_conflict(store, staging, import_id):
             return
         raise
     except DomainError as exc:
+        await record_stopped_apply(worker_ctx.uow_factory, state)
         await _fail_import(store, state, exc)
         logger.warning(
             "pod_bundle.handlers.pod_bundle_apply_s_terminal.degraded",
@@ -763,6 +774,7 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
         )
     except Exception as exc:
         raise_if_database_unavailable(exc)
+        await record_stopped_apply(worker_ctx.uow_factory, state)
         await _fail_import(store, state, "Apply failed due to a transient error.")
         logger.warning(
             "pod_bundle.handlers.pod_bundle_apply_transient.failed",
@@ -772,7 +784,7 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
 
 
 async def _cancelled_after_self_scoped_step(
-    store, staging, state: ImportState, step
+    store, staging, state: ImportState, step, uow_factory
 ) -> bool:
     """Whether a cancel arrived while a self-scoped step ran; if so, finish the
     cancellation with that step counted as landed, since it committed."""
@@ -788,7 +800,9 @@ async def _cancelled_after_self_scoped_step(
         for item in cancelled.plan.steps:
             if item.index == step.index:
                 item.status = StepStatus.DONE
-    await _finalize_import_cancellation(store, staging, cancelled)
+    await _finalize_import_cancellation(
+        store, staging, cancelled, record_in=uow_factory
+    )
     return True
 
 

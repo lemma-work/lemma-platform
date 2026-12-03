@@ -85,7 +85,8 @@ def sync_detailed(
     `owner`, `org`, or the owner half of `repository`). Typed refusals: `CONNECTION_REQUIRED` and
     `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with
     `act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and `APP_IDENTITY_UNAVAILABLE`; on APP,
-    `APP_NOT_INSTALLED`, `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with
+    `APP_NOT_INSTALLED`, `APP_INSTALLATION_UNPROVEN` (installed on that owner, but an admin of it has to
+    bind the installation), `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with
     `details.reason: user_only_operation`.
 
     Args:
@@ -133,7 +134,8 @@ def sync(
     `owner`, `org`, or the owner half of `repository`). Typed refusals: `CONNECTION_REQUIRED` and
     `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with
     `act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and `APP_IDENTITY_UNAVAILABLE`; on APP,
-    `APP_NOT_INSTALLED`, `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with
+    `APP_NOT_INSTALLED`, `APP_INSTALLATION_UNPROVEN` (installed on that owner, but an admin of it has to
+    bind the installation), `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with
     `details.reason: user_only_operation`.
 
     Args:
@@ -176,7 +178,8 @@ async def asyncio_detailed(
     `owner`, `org`, or the owner half of `repository`). Typed refusals: `CONNECTION_REQUIRED` and
     `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with
     `act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and `APP_IDENTITY_UNAVAILABLE`; on APP,
-    `APP_NOT_INSTALLED`, `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with
+    `APP_NOT_INSTALLED`, `APP_INSTALLATION_UNPROVEN` (installed on that owner, but an admin of it has to
+    bind the installation), `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with
     `details.reason: user_only_operation`.
 
     Args:
@@ -222,7 +225,8 @@ async def asyncio(
     `owner`, `org`, or the owner half of `repository`). Typed refusals: `CONNECTION_REQUIRED` and
     `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with
     `act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and `APP_IDENTITY_UNAVAILABLE`; on APP,
-    `APP_NOT_INSTALLED`, `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with
+    `APP_NOT_INSTALLED`, `APP_INSTALLATION_UNPROVEN` (installed on that owner, but an admin of it has to
+    bind the installation), `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with
     `details.reason: user_only_operation`.
 
     Args:

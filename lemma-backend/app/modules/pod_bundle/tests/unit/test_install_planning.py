@@ -193,3 +193,24 @@ async def test_a_dropped_part_made_again_under_its_name_is_released_not_deleted(
 
     assert upgrade.removals == []
     assert upgrade.released == ["FUNCTION:gone"]
+
+
+async def test_a_surface_recorded_by_its_resolved_name_is_not_dropped():
+    """The record names a surface by the name it lives under; its step, by
+    its directory. Matched by the former, it is still in the bundle."""
+    step = PlanStep(
+        index=0,
+        kind=StepKind.SURFACE,
+        name="inbox",
+        action=StepAction.SKIP,
+        status=StepStatus.SKIPPED,
+        detail={"surface_name": "support"},
+    )
+    installs = FakeInstalls(
+        [_created(StepKind.SURFACE, "support")],
+        current={(StepKind.SURFACE, "support"): V1},
+    )
+
+    upgrade = await plan_upgrade("shop", [step], installs)
+
+    assert upgrade.removals == [] and upgrade.released == []

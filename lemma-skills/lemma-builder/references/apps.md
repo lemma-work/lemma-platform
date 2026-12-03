@@ -158,11 +158,13 @@ lemma apps open support-app          # open the DEPLOYED app in the agent browse
   `lemma-typescript` checkout / `--sdk-path` is present). Start every new app with `init` —
   don't hand-write `package.json` or copy an old app's stale SDK pin.
 - `deploy` builds with the project env, zips `dist/` + source, uploads, serves.
-- **Auth/testing — one bearer.** The dev server's dev-only plugin resolves the
-  current token via `lemma auth print-token` and seeds `localStorage["lemma_token"]`
-  before the app boots, so opening the dev URL in **any** browser (or the agent
-  browser) is authenticated — no login UI, never written to a file, never shipped
-  in `vite build`. On a Lemma machine use `--proxy` and
+- **Auth/testing — one bearer.** The dev server's dev-only plugin
+  (`lemmaDevAuth` from `lemma-sdk/vite`) resolves the current token via
+  `lemma auth print-token` and seeds `localStorage["lemma_token"]` before the app
+  boots, so opening the dev URL in **any** browser (or the agent browser) is
+  authenticated — no login UI, never written to a file, never shipped in
+  `vite build`. A tab left open past the token's lifetime renews it from the dev
+  server on its own; `new LemmaClient()` needs no token options. On a Lemma machine use `--proxy` and
   `agent-browser open http://localhost:<port>`; for a deployed app use
   `lemma apps open <slug>` (registers the agent bearer scoped to the API origin).
 

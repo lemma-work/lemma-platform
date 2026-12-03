@@ -160,13 +160,41 @@ def test_grant_presets_only_use_permissions_the_backend_accepts():
         },
         "schedule": {"schedule.read", "schedule.update", "schedule.delete"},
         "app": {"app.read", "app.update", "app.publish", "app.delete"},
-        "pod": {"channel.notify_self", "agent.execute"},
+        "pod": {"channel.notify_self", "channel.notify_member", "agent.execute"},
+        "channel": {"channel.post"},
     }
     assert set(PERMISSION_PRESETS) == set(applicable)
     for resource_type, presets in PERMISSION_PRESETS.items():
         for verb, permission_ids in presets.items():
             unknown = set(permission_ids) - applicable[resource_type]
             assert not unknown, f"{resource_type}:{verb} -> {unknown}"
+
+
+def test_a_workload_is_granted_notices_on_the_pod_and_posting_in_one_channel():
+    """`pod:/:notify-member` tells any one member something; `channel:<id>:post`
+    posts in that one group channel, named by its id and nothing else."""
+    assert parse_grant_spec("pod:/:notify-member") == {
+        "resource_type": "pod",
+        "resource_name": "/",
+        "permission_ids": ["channel.notify_member"],
+    }
+    assert parse_grant_spec("pod:/:notify_member,notify-self")["permission_ids"] == [
+        "channel.notify_member",
+        "channel.notify_self",
+    ]
+    channel = "0190a0f0-1111-7222-8333-444455556666"
+    assert parse_grant_spec(f"channel:{channel}:post") == {
+        "resource_type": "channel",
+        "resource_name": channel,
+        "permission_ids": ["channel.post"],
+    }
+    assert parse_grant_spec(f"channel:{channel}:channel.post")["permission_ids"] == [
+        "channel.post"
+    ]
+    with pytest.raises(ScaffoldError, match="by its id"):
+        parse_grant_spec("channel:general:post")
+    with pytest.raises(ScaffoldError, match="Unknown permission"):
+        parse_grant_spec(f"channel:{channel}:write")
 
 
 @pytest.mark.parametrize(

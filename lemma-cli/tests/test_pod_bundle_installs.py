@@ -16,7 +16,11 @@ from lemma_sdk.errors import LemmaAPIError, LemmaNotFoundError
 from typer.testing import CliRunner
 
 from lemma_cli.cli_app.pod_bundle import import_pod_bundle
-from lemma_cli.cli_app.pod_bundle_installs import edited_parts, overwrite_note
+from lemma_cli.cli_app.pod_bundle_installs import (
+    edited_parts,
+    overwrite_note,
+    record_install,
+)
 from lemma_cli.cli_core.app import app
 from lemma_cli.cli_core.commands import pods
 from tests.test_pod_bundle import FakeClient
@@ -41,6 +45,7 @@ class FakeInstalls:
         self.recorded: list[tuple[str, list[dict], str | None]] = []
         self.forgotten: list[tuple[str, list[dict]]] = []
         self.uninstalls: list[dict] = []
+        self.claims: list[tuple[str, list[dict], bool]] = []
 
     def get(self, pod_id, key):
         if self.installed is None:
@@ -58,6 +63,15 @@ class FakeInstalls:
         if forget:
             self.forgotten.append((key, list(forget)))
         return {"bundle_key": key}
+
+    def claim_parts(self, pod_id, key, parts=(), *, all_adopted=False):
+        self.claims.append((key, list(parts), all_adopted))
+        return {
+            "bundle_key": key,
+            "parts": [
+                {"kind": "FUNCTION", "name": "triage", "origin": "created"},
+            ],
+        }
 
     def uninstall(self, pod_id, key, *, drop_data=False, dry_run=False):
         self.uninstalls.append({"drop_data": drop_data, "dry_run": dry_run})
@@ -553,3 +567,149 @@ def test_uninstall_without_yes_in_a_pipe_removes_nothing(installs):
 
     assert result.exit_code != 0
     assert installs.uninstalls == [{"drop_data": False, "dry_run": True}]
+
+
+def test_installed_claim_all_hands_adopted_parts_to_the_bundle(installs):
+    result = runner.invoke(
+        app, ["--json", "pods", "installed", "claim", "support-inbox", "--all"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert installs.claims == [("support-inbox", [], True)]
+    assert json.loads(result.stdout)["parts"][0]["origin"] == "created"
+
+
+def test_installed_claim_names_parts_as_kind_and_name(installs):
+    result = runner.invoke(
+        app,
+        [
+            "pods",
+            "installed",
+            "claim",
+            "support-inbox",
+            "--part",
+            "function:triage",
+            "--part",
+            "TABLE:tickets",
+        ],
+        env={"COLUMNS": "200"},
+    )
+
+    assert result.exit_code == 0, result.output
+    assert installs.claims == [
+        (
+            "support-inbox",
+            [
+                {"kind": "FUNCTION", "name": "triage"},
+                {"kind": "TABLE", "name": "tickets"},
+            ],
+            False,
+        )
+    ]
+    assert "Claimed" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["claim", "support-inbox"],
+        ["claim", "support-inbox", "--all", "--part", "TABLE:tickets"],
+        ["claim", "support-inbox", "--part", "tickets"],
+        ["claim", "support-inbox", "--part", "MACHINE:box"],
+        ["claim", "--all"],
+        ["support-inbox", "--all"],
+    ],
+)
+def test_installed_claim_refuses_an_unclear_request(installs, args):
+    result = runner.invoke(app, ["pods", "installed", *args])
+
+    assert result.exit_code != 0
+    assert installs.claims == []
+
+
+class _Refusing(FakeInstalls):
+    """Refuses a record naming a part the pod lacks, as the server does."""
+
+    def record_parts(self, pod_id, key, parts, *, version=None, digest=None, forget=()):
+        names = {p["name"] for p in parts}
+        if "ghost" in names:
+            raise LemmaAPIError(
+                status_code=400,
+                message="This pod has no function 'ghost'",
+                code="BUNDLE_INSTALL_PART_UNKNOWN",
+                details={"missing": ["function 'ghost'"]},
+            )
+        return super().record_parts(pod_id, key, parts, version=version)
+
+
+def test_a_record_refused_for_one_missing_part_records_the_rest():
+    installs = _Refusing()
+    pod_sdk = SimpleNamespace(
+        bundle_installs=SimpleNamespace(
+            record_parts=lambda key, parts, version=None: installs.record_parts(
+                "pod", key, parts, version=version
+            )
+        )
+    )
+
+    note = record_install(
+        pod_sdk,
+        "support-inbox",
+        [
+            {"kind": "TABLE", "name": "tickets", "origin": "created"},
+            {"kind": "FUNCTION", "name": "ghost", "origin": "created"},
+        ],
+        version="2.0.0",
+    )
+
+    assert installs.recorded == [
+        (
+            "support-inbox",
+            [{"kind": "TABLE", "name": "tickets", "origin": "created"}],
+            "2.0.0",
+        )
+    ]
+    assert note is not None and "function 'ghost'" in note
+
+
+def test_a_record_that_fails_outright_is_said_loudly(tmp_path: Path):
+    installs = FakeInstalls(
+        record_error=LemmaAPIError(status_code=503, message="unavailable")
+    )
+    _bundle(tmp_path, version=None)
+
+    result = import_pod_bundle(
+        _client(installs, []), pod_id="pod_1", source_dir=tmp_path
+    )
+
+    [note] = [n for n in result["warnings"] if "RECORDING FAILED" in n]
+    assert "lemma pods installed claim support-inbox" in note
+
+
+def test_an_import_that_stops_part_way_records_what_it_wrote(tmp_path: Path):
+    """A failure after the table landed leaves it in the pod: it is recorded
+    as the bundle's, so importing again finishes it."""
+    installs = FakeInstalls()
+    _bundle(tmp_path)
+    agent = tmp_path / "agents" / "helper"
+    agent.mkdir(parents=True)
+    (agent / "helper.json").write_text(
+        json.dumps({"name": "helper", "instruction": "Help."}), "utf-8"
+    )
+    client = _client(installs, [])
+
+    def refuse(pod_id, payload):
+        raise LemmaAPIError(status_code=500, message="boom")
+
+    client.agents.create = refuse
+
+    with pytest.raises(LemmaAPIError):
+        import_pod_bundle(client, pod_id="pod_1", source_dir=tmp_path)
+
+    assert installs.recorded == [
+        (
+            "support-inbox",
+            [{"kind": "TABLE", "name": "tickets", "origin": "created"}],
+            None,
+        )
+    ]

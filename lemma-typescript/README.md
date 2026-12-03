@@ -661,6 +661,25 @@ When `client.podId` is set and the signed-in user is not a pod member, `AuthGuar
 
 `usePodAccess` exposes the same membership/request-access state as a hook for custom UI.
 
+### Signed in under `vite dev`
+
+`lemma-sdk/vite` signs an app's dev server in as whoever the Lemma CLI is
+logged in as (`lemma apps init` wires it in):
+
+```ts
+// vite.config.ts
+import { lemmaDevAuth } from "lemma-sdk/vite";
+export default defineConfig({ plugins: [react(), lemmaDevAuth()] });
+```
+
+The plugin seeds the CLI's token into the page and answers
+`GET /__lemma/dev-token` with a fresh one, to its own page only. A
+`new LemmaClient()` on that page renews from it when the API refuses a token,
+so a tab left open past the token's lifetime keeps working. It applies only to
+`vite serve`; nothing of it reaches a build. `command` overrides
+`lemma auth print-token`, and an empty one turns it off. `devTokenSource(path)`
+is the same renewal for a dev server of your own.
+
 ## Migration Notes
 
 From `0.2.30` onward:

@@ -39,8 +39,8 @@ where they go -- a session directory, a process directory -- is theirs.
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal, Protocol
 from uuid import UUID
@@ -55,6 +55,12 @@ from app.modules.connectors.contracts.app_connectors import (
     pick_app_installation,
     resolve_pod_connector_or_app,
     resolve_standing_pod_connector_or_app,
+)
+from app.modules.connectors.contracts.git_app_permissions import (
+    InstallationLookup,
+    merged_permissions,
+    refuse_ungrantable,
+    ungranted_permission,
 )
 from app.modules.connectors.contracts.pod_connectors import (
     PodConnectorMode,
@@ -186,6 +192,9 @@ class AppGitGrant:
     #: Names without their owner: the installation is the owner's.
     repositories: tuple[str, ...]
     access: GitAccess
+    #: Further permissions asked for, already kept to the allowlist
+    #: (``git_app_permissions``); added to what ``access`` gives.
+    permissions: Mapping[str, str] = field(default_factory=dict)
 
 
 async def github_credential_as(
@@ -309,6 +318,7 @@ async def git_credential_source(
     slug: str,
     access: GitAccess,
     repositories: tuple[str, ...] = (),
+    permissions: Mapping[str, str] | None = None,
     lookups: GitSourceLookups | None = None,
 ) -> GitCredential | AppGitGrant | GitCredentialRefusal | None:
     """What a process ``ctx`` starts gets for ``git``: an account's token, an
@@ -316,7 +326,9 @@ async def git_credential_source(
 
     ``repositories`` are ``owner/repo``; an APP connector needs them, because
     an installation token is narrowed to them, and they must share an owner,
-    because one installation is one owner's.
+    because one installation is one owner's. ``permissions`` are further App
+    token permissions (``git_app_permissions``); an account's token cannot be
+    narrowed or widened, so they mean nothing for one.
     """
     lookups = lookups or GitSourceLookups()
     try:
@@ -332,6 +344,7 @@ async def git_credential_source(
                 slug=slug,
                 access=access,
                 repositories=named,
+                permissions=refuse_ungrantable(permissions, access=access),
                 resolve_app=lookups.app_for_read
                 if access == "read"
                 else lookups.app_for_use,
@@ -364,6 +377,7 @@ async def _app_grant(
     slug: str,
     access: GitAccess,
     repositories: tuple[tuple[str, str], ...],
+    permissions: Mapping[str, str],
     resolve_app: ResolveApp,
 ) -> AppGitGrant | GitCredentialRefusal:
     if not repositories:
@@ -398,6 +412,7 @@ async def _app_grant(
         installation_id=pick_app_installation(app, owner=owner),
         repositories=tuple(name for _, name in repositories),
         access=access,
+        permissions=dict(permissions),
     )
 
 
@@ -405,22 +420,30 @@ async def mint_app_git_credential(
     grant: AppGitGrant,
     *,
     mint: Callable[..., Awaitable[InstallationToken]] | None = None,
+    installation: InstallationLookup | None = None,
 ) -> GitCredential | GitCredentialRefusal:
     """The installation token ``grant`` decided on, narrowed to its
     repositories and to ``contents`` at its access -- and, to write, to
     ``pull_requests`` too: pushing a branch is half of what writing asks for,
-    and `gh pr create` is the other. Called with no unit of work open: it is
-    a call to GitHub."""
+    and `gh pr create` is the other -- plus any further permissions it asked
+    for, once the installation is seen to grant them. Called with no unit of
+    work open: it is a call to GitHub."""
     from app.modules.connectors.services.auth.github_app import (
         GitHubAppUnavailable,
         scoped_installation_token,
     )
 
+    if grant.permissions:
+        refused = await _ungranted(grant, installation)
+        if refused is not None:
+            return refused
     try:
         minted = await (mint or scoped_installation_token)(
             grant.installation_id,
             repositories=grant.repositories,
-            permissions=app_token_permissions(grant.access),
+            permissions=merged_permissions(
+                app_token_permissions(grant.access), grant.permissions
+            ),
         )
     except GitHubAppUnavailable as refused:
         return GitCredentialRefusal(
@@ -435,6 +458,29 @@ async def mint_app_git_credential(
         expires_at=minted.expires_at,
         installation_id=grant.installation_id,
         connector_id="github",
+    )
+
+
+async def _ungranted(
+    grant: AppGitGrant, installation: InstallationLookup | None
+) -> GitCredentialRefusal | None:
+    """A refusal naming a further permission the installation lacks."""
+    missing = await ungranted_permission(
+        grant.installation_id, grant.permissions, lookup=installation
+    )
+    if missing is None:
+        return None
+    where = f" on '{missing.owner}'" if missing.owner else ""
+    return GitCredentialRefusal(
+        code="GIT_CREDENTIALS_PERMISSION_NOT_GRANTED",
+        status_code=409,
+        message=(
+            f"the GitHub App installation{where} has not granted "
+            f"'{missing.name}: {missing.level}', so '{grant.slug}' cannot put "
+            "it on a token. An owner of that GitHub account can grant it by "
+            "accepting the App's requested permissions (Settings -> GitHub "
+            "Apps), or ask for less."
+        ),
     )
 
 

@@ -244,9 +244,9 @@ def test_the_note_says_what_is_ready_and_what_stopped():
     ]
 
 
-def test_a_failed_step_is_said_without_the_import_pages_instructions():
-    """The import's error tells you to "apply this import again", which an
-    app install has no page for; the failed step says what broke."""
+def test_a_failed_step_is_said_in_the_installs_words():
+    """What broke, and that trying the import again continues from there --
+    true from the app install as from the import page."""
     app = PlanStep(
         index=0,
         kind=StepKind.APP,
@@ -260,8 +260,8 @@ def test_a_failed_step_is_said_without_the_import_pages_instructions():
         plan=_plan(steps=[app]),
         error=(
             "Step 'inbox' failed: The app has no build. 1 of 3 steps were "
-            "already applied to this pod and were not undone; apply this import "
-            "again to continue from step 'inbox'."
+            "already applied to this pod and were not undone; trying this "
+            "import again continues from step 'inbox'."
         ),
     )
 
@@ -269,9 +269,8 @@ def test_a_failed_step_is_said_without_the_import_pages_instructions():
 
     assert reason == (
         "It stopped setting up its app 'inbox': The app has no build. "
-        "Trying again carries on from there."
+        "Trying this import again continues from step 'inbox'."
     )
-    assert "apply this import" not in settled_note([state])
     assert failure_reason(_state(ImportStatus.FAILED)).startswith("It stopped")
 
 
@@ -297,8 +296,8 @@ def test_a_failure_part_way_says_what_stayed_in_place():
 
     assert failure_reason(state) == (
         "It stopped setting up its app 'inbox': The app has no build. "
-        "1 of 2 parts already added stay in place. "
-        "Trying again carries on from there."
+        "1 of 2 parts already added stay in place and were not undone. "
+        "Trying this import again continues from step 'inbox'."
     )
 
 

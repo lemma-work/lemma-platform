@@ -12,6 +12,10 @@ export type GitCredentialsRequest = {
      */
     connector: string;
     /**
+     * Further permissions for a GitHub App token, beyond `contents` (and `pull_requests` to write), e.g. `{"issues": "write"}`. Only `actions`, `checks`, `deployments`, `issues`, `pull_requests`, `statuses`; `write` needs `access: write`. Refused with `GIT_CREDENTIALS_PERMISSION_NOT_GRANTED` when the installation has not granted the App that permission. Ignored for a connector that runs as a person's account, whose token cannot be narrowed.
+     */
+    permissions?: (Record<string, 'read' | 'write'> | null);
+    /**
      * `owner/repo`, one owner. Required for a connector that acts as the GitHub App: its token reaches only these.
      */
     repositories?: (Array<string> | null);

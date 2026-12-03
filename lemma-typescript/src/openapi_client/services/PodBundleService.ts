@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ApplyImportRequest } from '../models/ApplyImportRequest.js';
+import type { ClaimInstallPartsRequest } from '../models/ClaimInstallPartsRequest.js';
 import type { ExportStartRequest } from '../models/ExportStartRequest.js';
 import type { ExportStatusResponse } from '../models/ExportStatusResponse.js';
 import type { fastapi___compat__v2__Body_pod__bundle__upload } from '../models/fastapi___compat__v2__Body_pod__bundle__upload.js';
@@ -316,6 +317,34 @@ export class PodBundleService {
                 'pod_id': podId,
                 'bundle_key': bundleKey,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Claim Installed Bundle Parts
+     * Record parts as made by this bundle (origin=created), fingerprinted now, whatever they were recorded as. The repair for a part an import kept as the pod's own when it was the bundle's -- one a failed import made, found already there by the next import of the bundle. Once claimed, an upgrade rewrites the part and sets its access, and an uninstall removes it. Name the parts, or set all_adopted to claim every part the install records as adopted. 400 names any part the pod lacks; 409 any another installed bundle made; all_adopted on a bundle not installed is 404. Writes nothing when it refuses.
+     * @param podId
+     * @param bundleKey
+     * @param requestBody
+     * @returns InstalledBundleResponse Successful Response
+     * @throws ApiError
+     */
+    public static podBundleInstalledPartsClaim(
+        podId: string,
+        bundleKey: string,
+        requestBody: ClaimInstallPartsRequest,
+    ): CancelablePromise<InstalledBundleResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/pods/{pod_id}/bundle/installed/{bundle_key}/claim',
+            path: {
+                'pod_id': podId,
+                'bundle_key': bundleKey,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

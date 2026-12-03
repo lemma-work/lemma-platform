@@ -45,12 +45,13 @@ from app.modules.datastore.domain.numbered_columns import (
     numbered_columns,
     parse_number,
     scope_key,
+    sequence_backed,
 )
 from app.modules.datastore.infrastructure.query_role import (
     POD_SCHEMA_RE,
+    grants_lock_statement,
     withhold_statement,
 )
-from app.modules.datastore.services.record_validator import sequence_backed
 from app.modules.datastore.services.table_context import TableContext
 
 SEQUENCES_TABLE = "reserved_sequences"
@@ -79,6 +80,9 @@ async def ensure_sequences_table(engine: AsyncEngine, schema: str) -> None:
         raise ValueError(f"not a pod schema: {schema!r}")
     try:
         async with engine.begin() as conn:
+            # Concurrent first writers would otherwise each revoke on the new
+            # table at once, and all but one fail "tuple concurrently updated".
+            await conn.execute(text(grants_lock_statement(schema)))
             await conn.execute(
                 text(
                     f"CREATE TABLE IF NOT EXISTS {sequences_table(schema)} ("
@@ -207,6 +211,10 @@ async def advance_serials(
 
     Moving the sequence before the write means a write that then fails leaves
     a gap, never a collision.
+
+    Then the rows that leave the column empty in a write that names it get
+    their numbers here too (``_serial_gaps``), drawn after the move so they
+    land past every value written by hand.
     """
     targets: list[tuple[str, int]] = []
     for column in ctx.columns:
@@ -220,7 +228,8 @@ async def advance_serials(
         ]
         if written:
             targets.append((column.name, max(written)))
-    if not targets:
+    gaps = _serial_gaps(ctx, rows)
+    if not targets and not gaps:
         return
     qualified = f'"{ctx.schema_name}"."{ctx.table_name}"'
     async with engine.begin() as conn:
@@ -249,6 +258,51 @@ async def advance_serials(
                 ),
                 {"seq": sequence, "n": highest},
             )
+        for column_name, waiting in gaps:
+            await _draw_serials(conn, qualified, column_name, waiting)
+
+
+def _serial_gaps(
+    ctx: TableContext, rows: Sequence[RecordValues]
+) -> list[tuple[str, list[RecordValues]]]:
+    """Rows that leave a SERIAL column empty in a write that names it.
+
+    One insert names one column set for every row, so in a bulk write where
+    some rows give the column a value, the rest would send NULL rather than
+    fall to the sequence's DEFAULT -- and NULL is refused. Likewise a single
+    row that sends the column as null.
+    """
+    gaps: list[tuple[str, list[RecordValues]]] = []
+    for column in ctx.columns:
+        if not sequence_backed(column):
+            continue
+        if not any(column.name in row for row in rows):
+            continue
+        waiting = [row for row in rows if row.get(column.name) is None]
+        if waiting:
+            gaps.append((column.name, waiting))
+    return gaps
+
+
+async def _draw_serials(
+    conn: AsyncConnection,
+    qualified: str,
+    column_name: str,
+    waiting: Sequence[RecordValues],
+) -> None:
+    """Fill ``waiting`` from the column's sequence, as its DEFAULT would."""
+    sequence = await conn.scalar(
+        text("SELECT pg_get_serial_sequence(:tbl, :col)"),
+        {"tbl": qualified, "col": column_name},
+    )
+    if sequence is None:
+        return
+    drawn = await conn.scalars(
+        text("SELECT nextval(CAST(:seq AS regclass)) FROM generate_series(1, :k)"),
+        {"seq": sequence, "k": len(waiting)},
+    )
+    for row, value in zip(waiting, drawn.all(), strict=True):
+        row[column_name] = int(value)
 
 
 async def _sequence_behind(conn: AsyncConnection, sequence: str, value: int) -> bool:

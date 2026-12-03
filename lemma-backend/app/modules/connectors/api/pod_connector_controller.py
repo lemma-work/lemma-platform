@@ -303,8 +303,9 @@ async def get_pod_connector_operation(
         "`CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with "
         "`act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and "
         "`APP_IDENTITY_UNAVAILABLE`; on APP, `APP_NOT_INSTALLED`, "
-        "`APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with "
-        "`details.reason: user_only_operation`."
+        "`APP_INSTALLATION_UNPROVEN` (installed on that owner, but an admin of "
+        "it has to bind the installation), `APP_INSTALLATION_AMBIGUOUS` and "
+        "`APP_IDENTITY_UNAVAILABLE` with `details.reason: user_only_operation`."
     ),
 )
 async def execute_pod_connector_operation(
