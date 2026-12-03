@@ -430,13 +430,12 @@ async def test_first_numbered_writes_racing_set_up_the_counter_table_once(
     )
     schema = schema_name_for_pod(UUID(pod_api.pod_id))
     engine = get_datastore_engine()
-    for _ in range(5):
+    # Eight at a time: under the engine's pool of ten, so a writer queues on
+    # the lock under test, never on the pool (which times out on a busy run).
+    for _ in range(8):
         record_sequences._ready.discard(schema)
         await asyncio.gather(
-            *(
-                record_sequences.ensure_sequences_table(engine, schema)
-                for _ in range(16)
-            )
+            *(record_sequences.ensure_sequences_table(engine, schema) for _ in range(8))
         )
     async with engine.connect() as conn:
         exists = await conn.scalar(
