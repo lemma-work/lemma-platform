@@ -105,20 +105,27 @@ class TaskTracker:
 
     def restore(self, tasks: Sequence[CallTask]) -> list[TaskUpdate]:
         """The tasks a connection that took the call over finds already there:
-        put back on its board, not reported again."""
+        put back on its board, not reported again. One whose run this
+        connection already heard end -- after it subscribed, before it read
+        the store -- is news to this connection: reported, as heard."""
         restored: list[TaskUpdate] = []
         for task in tasks:
             if task.conversation_id in self._labels:
                 continue
-            label, state = label_of(task.brief), TaskState(task.state)
+            label = label_of(task.brief)
+            if task.conversation_id in self._held:
+                restored.append(self.adopt(task.conversation_id, label))
+                continue
             self._labels[task.conversation_id] = label
-            self._state.setdefault(task.conversation_id, state)
+            # A run heard starting since subscribing is newer than the store.
+            state = self._state.setdefault(task.conversation_id, TaskState(task.state))
+            report = task.report if state.value == task.state else None
             restored.append(
                 TaskUpdate(
                     task.conversation_id,
                     state,
                     label=label,
-                    report=task.report,
+                    report=report,
                     restored=True,
                 )
             )

@@ -236,8 +236,9 @@ class Calls(UnitOfWorkRepository):
     async def relays_since_last_transcript(
         self, call_id: UUID
     ) -> list[tuple[str, str]]:
-        """``(text, urgency)`` of each relay sent since the call's last
-        transcript was written, oldest first; none when there is no transcript."""
+        """``(text, urgency)`` of each relay sent, and each report the call
+        was to say itself, since the call's last transcript was written,
+        oldest first; none when there is no transcript."""
         last = await self.session.scalar(
             select(MessageModel.created_at)
             .where(
@@ -250,8 +251,20 @@ class Calls(UnitOfWorkRepository):
         )
         if last is None:
             return []
+        stamped = await self._relays_since_transcript(call_id, last)
+        # A report the call was to say itself, delivered after the last
+        # connection's transcript, was heard by nobody either.
+        stamped += await self._voiced_since(call_id, last, frozenset())
+        stamped.sort(key=lambda row: (row[0], row[1]))
+        return [(text, urgency) for _at, _id, (_, text, urgency, _run) in stamped][
+            :MAX_MISSED_RELAYS
+        ]
+
+    async def _relays_since_transcript(
+        self, call_id: UUID, last: datetime
+    ) -> list[_Stamped]:
         rows = await self.session.execute(
-            select(MessageModel.tool_args)
+            select(MessageModel.created_at, MessageModel.id, MessageModel.tool_args)
             .where(
                 MessageModel.conversation_id == call_id,
                 MessageModel.kind == MessageKind.TOOL_CALL.value,
@@ -261,11 +274,16 @@ class Calls(UnitOfWorkRepository):
             .order_by(MessageModel.created_at)
             .limit(MAX_MISSED_RELAYS)
         )
-        relays: list[tuple[str, str]] = []
-        for args in rows.scalars():
-            if isinstance(args, dict) and isinstance(args.get("text"), str):
-                relays.append((args["text"], str(args.get("urgency") or "when_idle")))
-        return relays
+        stamped: list[_Stamped] = [
+            (
+                at,
+                message_id,
+                ("", args["text"], str(args.get("urgency") or "when_idle"), None),
+            )
+            for at, message_id, args in rows.all()
+            if isinstance(args, dict) and isinstance(args.get("text"), str)
+        ]
+        return stamped
 
     async def relays_since(
         self, call_id: UUID, since: datetime, *, heard: frozenset[str] = frozenset()
@@ -349,6 +367,7 @@ class Calls(UnitOfWorkRepository):
                 MessageModel.created_at,
                 MessageModel.id,
                 MessageModel.message_metadata[VOICED_KEY].astext,
+                MessageModel.agent_run_id,
             )
             .where(
                 MessageModel.conversation_id == call_id,
@@ -360,13 +379,20 @@ class Calls(UnitOfWorkRepository):
             .order_by(MessageModel.created_at, MessageModel.id)
             .limit(MAX_MISSED_RELAYS)
         )
+        # With its run: the run it starts or steers has been heard from, so
+        # its end is not announced as news.
         return [
             (
                 created_at,
                 message_id,
-                (f"voiced:{message_id}", text.strip(), "when_idle", None),
+                (
+                    f"voiced:{message_id}",
+                    text.strip(),
+                    "when_idle",
+                    str(run_id) if run_id else None,
+                ),
             )
-            for created_at, message_id, text in rows.all()
+            for created_at, message_id, text, run_id in rows.all()
             if text and text.strip()
         ]
 

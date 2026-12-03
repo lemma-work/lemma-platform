@@ -1028,3 +1028,27 @@ def test_a_run_that_only_read_a_report_already_said_is_not_announced() -> None:
     signals = _signals(agents)
     assert Relay(text="It's sunny, 31.", urgency="when_idle") in signals
     assert not any(isinstance(s, Finished) for s in signals)
+
+
+def test_a_task_that_ends_while_the_call_reads_it_back_is_reported_as_heard() -> None:
+    from app.modules.agent.contracts.calls import CallTask
+    from app.modules.calls.services.tasks import TaskTracker
+
+    tracker, ended, going, started = TaskTracker(), uuid4(), uuid4(), uuid4()
+    # Heard after subscribing, before the store was read.
+    tracker.ended(ended, error=None)
+    tracker.started(started)
+    updates = tracker.restore(
+        [
+            CallTask(ended, "Weather in Pune", "working", None),
+            CallTask(going, "Flights to Goa", "working", None),
+            CallTask(started, "Hotels", "done", "Two near Baga."),
+        ]
+    )
+    assert updates == [
+        # News to this connection: reported, not just listed.
+        TaskUpdate(ended, TaskState.DONE, label="Weather in Pune"),
+        TaskUpdate(going, TaskState.WORKING, label="Flights to Goa", restored=True),
+        # Its new run is newer than what the store said it reported.
+        TaskUpdate(started, TaskState.WORKING, label="Hotels", restored=True),
+    ]

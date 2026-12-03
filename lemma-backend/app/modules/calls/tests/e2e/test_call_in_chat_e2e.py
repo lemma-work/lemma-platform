@@ -361,3 +361,62 @@ async def test_a_catch_up_says_relays_and_voiced_reports_in_the_order_written(
         (f"voiced:{report.id}", "Sunny, 31.", "when_idle", None),
         ("after", "Want tomorrow's too?", "now", None),
     ]
+
+
+async def test_a_resumed_call_says_reports_nobody_was_connected_to_hear(
+    scenario,
+) -> None:
+    """After the last connection wrote its transcript, a relay and a report
+    the call was to say itself both went unheard: a resumed call reads both
+    back, oldest first."""
+    from datetime import UTC, datetime, timedelta
+
+    from app.core.infrastructure.db.uow_factory import SessionUnitOfWorkFactory
+    from app.modules.agent.contracts.calls import (
+        CALL_TRANSCRIPT_KEY,
+        VOICED_KEY,
+        missed_relays,
+    )
+    from app.modules.agent.infrastructure.models import MessageModel
+
+    await scenario.create_org_with_pod(name_prefix="calls-resume-voiced")
+    call_id = UUID(await _chat(scenario, "The call"))
+    start = datetime.now(UTC)
+    async with async_session_maker() as session:
+        session.add_all(
+            [
+                MessageModel(
+                    conversation_id=call_id,
+                    sequence=1,
+                    role="system",
+                    kind="NOTIFICATION",
+                    text="Caller: weather?",
+                    message_metadata={CALL_TRANSCRIPT_KEY: "t1"},
+                    created_at=start,
+                ),
+                MessageModel(
+                    conversation_id=call_id,
+                    sequence=2,
+                    role="user",
+                    kind="TEXT",
+                    text="[call] The person already heard this report ...",
+                    message_metadata={VOICED_KEY: "Sunny, 31."},
+                    created_at=start + timedelta(seconds=1),
+                ),
+                MessageModel(
+                    conversation_id=call_id,
+                    sequence=3,
+                    role="assistant",
+                    kind="TOOL_CALL",
+                    tool_name="relay_to_voice",
+                    tool_call_id="r1",
+                    tool_args={"text": "Want tomorrow's too?", "urgency": "now"},
+                    created_at=start + timedelta(seconds=2),
+                ),
+            ]
+        )
+        await session.commit()
+
+    async with SessionUnitOfWorkFactory(async_session_maker)() as uow:
+        found = await missed_relays(uow, call_id)
+    assert found == [("Sunny, 31.", "when_idle"), ("Want tomorrow's too?", "now")]
