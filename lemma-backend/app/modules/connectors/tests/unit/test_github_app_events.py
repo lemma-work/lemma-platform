@@ -121,7 +121,7 @@ async def test_an_installation_delivery_is_checked_as_it_is_observed(caplog):
             )
             await GitHubWebhookSource().observe(
                 VerifiedDelivery(
-                    delivery=delivery, payload=payload, organization_id=None
+                    delivery=delivery, payload=payload, organization_ids=None
                 )
             )
 

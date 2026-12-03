@@ -81,19 +81,26 @@ class _Bindings:
     anybody yet unless a test says so. Its refusals are covered end to end
     against Postgres."""
 
-    def __init__(self, owners: dict[str, object] | None = None) -> None:
-        self.owners = dict(owners or {})
+    def __init__(
+        self,
+        holders: dict[str, set[object]] | None = None,
+        released: dict[str, set[object]] | None = None,
+        *,
+        may_claim: bool = True,
+    ) -> None:
+        self.holders = {key: set(value) for key, value in (holders or {}).items()}
+        self.let_go = {key: set(value) for key, value in (released or {}).items()}
+        self.permitted = may_claim
         self.claimed: list[tuple[str, bool]] = []
 
-    async def owner(self, installation_id: str):
-        return self.owners.get(installation_id)
+    async def holds(self, organization_id, installation_id: str) -> bool:
+        return organization_id in self.holders.get(installation_id, set())
 
-    async def claimable_by(self, organization_id, installation_ids):
-        return {
-            one
-            for one in installation_ids
-            if self.owners.get(one) in (None, organization_id)
-        }
+    async def released(self, organization_id, installation_id: str) -> bool:
+        return organization_id in self.let_go.get(installation_id, set())
+
+    async def may_claim(self, user_id, organization_id) -> bool:
+        return self.permitted
 
     async def claim(self, account, installation_id: str, *, administered: bool):
         self.claimed.append((installation_id, administered))
@@ -103,9 +110,9 @@ async def _administered(_token: str, _installation_id: str) -> bool:
     return True
 
 
-def _reconciler(service, cache, *, bindings=None, prove=_administered):
+def _reconciler(service, cache, *, bindings=None, prove=_administered, budget=None):
     return GithubInstallationReconciler(
-        service, cache, bindings=bindings or _Bindings(), prove=prove
+        service, cache, bindings=bindings or _Bindings(), prove=prove, budget=budget
     )
 
 
@@ -129,6 +136,34 @@ def answers(monkeypatch):
     return _set, calls
 
 
+async def test_a_budget_bounds_a_slow_github_and_remembers_nothing(
+    answers, monkeypatch
+):
+    """A page that renders rows it already has gives GitHub a budget. Past
+    it, the read raises rather than hang; nothing is bound or remembered, so
+    the next read asks again."""
+    import asyncio
+
+    setter, _ = answers
+    setter(InstallationOutcome(InstallState.READY, installation_id="158040062"))
+
+    async def _hangs(_token: str, _installation_id: str) -> bool:
+        await asyncio.sleep(30)
+        return True
+
+    service, cache, bindings = _Service(), _Cache(), _Bindings()
+    reconciler = _reconciler(
+        service, cache, bindings=bindings, prove=_hangs, budget=0.05
+    )
+
+    with pytest.raises(TimeoutError):
+        await asyncio.wait_for(reconciler.outcome(_account()), timeout=5)
+
+    assert bindings.claimed == []
+    assert cache.values == {}
+    assert service.account_repository.updated == []
+
+
 async def test_an_installation_made_out_of_band_is_picked_up(answers):
     """Nobody came back through a redirect and no webhook was delivered. The
     account still ends up bound, which is the whole point."""
@@ -150,11 +185,146 @@ async def test_a_bound_account_costs_nothing(answers):
     setter, calls = answers
     setter(InstallationOutcome(InstallState.INSTALL_REQUIRED))
     account = _account(external_ref="158040062")
+    held = _Bindings({"158040062": {account.organization_id}})
 
-    outcome = await _reconciler(_Service(), _Cache()).outcome(account)
+    outcome = await _reconciler(_Service(), _Cache(), bindings=held).outcome(account)
 
     assert outcome.installation_id == "158040062"
     assert calls == []
+
+
+async def test_an_account_naming_an_installation_its_org_does_not_hold_is_not_ready(
+    answers,
+):
+    """It mints nothing there, so READY would be the lie the Connections page
+    told: the account names an installation only another organization holds.
+    It is worked out again, and waits on an admin like any unbound one."""
+    setter, calls = answers
+    setter(InstallationOutcome(InstallState.READY, installation_id="158040062"))
+    account = _account(external_ref="158040062")
+    elsewhere = _Bindings({"158040062": {uuid4()}})
+
+    async def _not_theirs(_token: str, _installation_id: str) -> bool:
+        return False
+
+    outcome = await _reconciler(
+        _Service(), _Cache(), bindings=elsewhere, prove=_not_theirs
+    ).outcome(account)
+
+    assert calls == ["gho_token"]
+    assert outcome.state is InstallState.PENDING_APPROVAL
+
+
+async def test_a_wait_says_whose_act_it_waits_on(answers):
+    """Not an admin of it, the installation never granted Members: read, and
+    an admin who may not install apps here are three different people to ask."""
+    from app.modules.connectors.domain.github_installation_errors import (
+        InstallationClaimNotPermittedError,
+    )
+    from app.modules.connectors.services.auth.github_installation import (
+        Administration,
+        WaitingOn,
+    )
+
+    setter, _ = answers
+    setter(InstallationOutcome(InstallState.READY, installation_id="158040062"))
+
+    async def _says(answer):
+        async def _prove(_token: str, _installation_id: str):
+            return answer
+
+        return await _reconciler(_Service(), _Cache(), prove=_prove).outcome(_account())
+
+    assert (await _says(Administration.DOES_NOT)).waiting_on is WaitingOn.GITHUB_ADMIN
+    assert (
+        await _says(Administration.CANNOT_TELL)
+    ).waiting_on is WaitingOn.GITHUB_PERMISSION
+
+    class _NotHere(_Bindings):
+        async def claim(self, account, installation_id: str, *, administered: bool):
+            raise InstallationClaimNotPermittedError()
+
+    refused = await _reconciler(_Service(), _Cache(), bindings=_NotHere()).outcome(
+        _account()
+    )
+    assert refused.state is InstallState.PENDING_APPROVAL
+    assert refused.waiting_on is WaitingOn.LEMMA_ADMIN
+
+
+async def test_somebody_elses_read_claims_nothing_new_and_is_not_remembered(
+    answers,
+):
+    """A shared account read by somebody other than its owner: GitHub is asked
+    as for the owner, but nothing is claimed on their page load, and the
+    answer is not cached -- or the owner's own read would get it back instead
+    of binding."""
+    from app.modules.connectors.services.auth.github_installation import WaitingOn
+
+    setter, _ = answers
+    setter(InstallationOutcome(InstallState.READY, installation_id="158040062"))
+    account = _account()
+    bindings, cache = _Bindings(), _Cache()
+
+    said = await _reconciler(_Service(), cache, bindings=bindings).outcome(
+        account, bind=False
+    )
+
+    assert said.state is InstallState.PENDING_APPROVAL
+    assert said.waiting_on is WaitingOn.GITHUB_ADMIN
+    assert bindings.claimed == []
+    assert account.external_ref is None
+    assert cache.values == {}
+
+    owners = await _reconciler(_Service(), cache, bindings=bindings).outcome(account)
+
+    assert owners.state is InstallState.READY
+    assert bindings.claimed == [("158040062", True)]
+
+
+async def test_somebody_elses_read_records_an_installation_the_org_already_holds(
+    answers,
+):
+    """Review of #1260: what a read by somebody other than the owner may
+    write, exactly. The organization holds the installation already, on
+    somebody's proof; the shared account's own token reaches it; so the read
+    records it as the account's routing key -- the value the owner's read
+    would write -- and says ready, because it now is. It never claims on
+    anybody's proof, and caches nothing."""
+    setter, _ = answers
+    setter(InstallationOutcome(InstallState.READY, installation_id="158040062"))
+    account = _account()
+    bindings = _Bindings({"158040062": {account.organization_id}})
+    cache = _Cache()
+
+    said = await _reconciler(_Service(), cache, bindings=bindings).outcome(
+        account, bind=False
+    )
+
+    assert said.state is InstallState.READY
+    assert bindings.claimed == [("158040062", False)], "never on a proof"
+    assert account.external_ref == "158040062"
+    assert cache.values == {}
+
+
+@pytest.mark.parametrize(
+    "github_says",
+    [
+        InstallationOutcome(InstallState.INSTALL_REQUIRED),
+        InstallationOutcome(InstallState.CHOOSE_INSTALL),
+    ],
+)
+async def test_nothing_somebody_elses_read_hears_is_remembered(answers, github_says):
+    """Review of #1260: only a proven claim skipped the cache on a read that
+    may not bind; any other answer it heard was cached for two minutes under
+    the account, and stood in for the owner's own read."""
+    setter, calls = answers
+    setter(github_says)
+    cache = _Cache()
+
+    await _reconciler(_Service(), cache).outcome(_account(), bind=False)
+
+    assert calls == ["gho_token"]
+    assert cache.values == {}
 
 
 async def test_refresh_asks_again_even_when_bound(answers):
@@ -358,7 +528,7 @@ class TestNoClaimWithoutProof:
         setter, _ = answers
         setter(InstallationOutcome(InstallState.READY, installation_id="158040062"))
         account = _account()
-        bindings = _Bindings({"158040062": account.organization_id})
+        bindings = _Bindings({"158040062": {account.organization_id}})
 
         async def _never(_token: str, _installation_id: str) -> bool:
             raise AssertionError("asked GitHub for proof it did not need")
@@ -406,20 +576,81 @@ class TestTheStateIsWhatTheClaimMadeTrue:
         assert account.external_ref is None
         assert service.account_repository.updated == []
 
-    async def test_one_lost_to_another_org_is_not_ready_either(self, answers):
-        from app.modules.connectors.domain.github_installation_errors import (
-            GithubInstallationBoundElsewhereError,
-        )
-
+    async def test_one_another_org_holds_still_needs_this_orgs_own_proof(self, answers):
+        """Another organization's binding is neither a refusal nor a pass:
+        without GitHub's word that this person controls it, it waits; with
+        it, this organization claims its own binding."""
         setter, _ = answers
         setter(InstallationOutcome(InstallState.READY, installation_id="158040062"))
-        bindings = self._Refusing(GithubInstallationBoundElsewhereError())
 
-        outcome = await _reconciler(_Service(), _Cache(), bindings=bindings).outcome(
-            _account()
+        async def _not_theirs(_token: str, _installation_id: str) -> bool:
+            return False
+
+        elsewhere = _Bindings({"158040062": {uuid4()}})
+        waiting = await _reconciler(
+            _Service(), _Cache(), bindings=elsewhere, prove=_not_theirs
+        ).outcome(_account())
+        assert waiting.state is InstallState.PENDING_APPROVAL
+        assert elsewhere.claimed == []
+
+        also_elsewhere = _Bindings({"158040062": {uuid4()}})
+        claimed = await _reconciler(
+            _Service(), _Cache(), bindings=also_elsewhere
+        ).outcome(_account())
+        assert claimed.state is InstallState.READY
+        assert also_elsewhere.claimed == [("158040062", True)]
+
+    async def test_one_this_org_let_go_of_is_offered_not_taken_back(self, answers):
+        """Letting go would be undone by the next read otherwise: the person
+        who let it go is still its GitHub admin. It is offered, and only a
+        pick claims it."""
+        setter, _ = answers
+        choice = InstallationChoice(
+            installation_id="158040062",
+            account_login="octo",
+            account_type="Organization",
+            repository_selection="all",
+        )
+        setter(
+            InstallationOutcome(
+                InstallState.READY, installation_id="158040062", choices=(choice,)
+            )
+        )
+        account = _account()
+        let_go = _Bindings(released={"158040062": {account.organization_id}})
+
+        offered = await _reconciler(_Service(), _Cache(), bindings=let_go).outcome(
+            account
         )
 
-        assert outcome.state is InstallState.INSTALL_REQUIRED
+        assert offered.state is InstallState.CHOOSE_INSTALL
+        assert [one.installation_id for one in offered.choices] == ["158040062"]
+        assert let_go.claimed == []
+        assert account.external_ref is None
+
+    @pytest.mark.parametrize("vouched,may_claim", [(False, True), (True, False)])
+    async def test_one_let_go_of_is_offered_only_where_the_pick_would_stand(
+        self, answers, vouched, may_claim
+    ):
+        """Picking it is a claim, which needs GitHub's proof and Lemma's
+        permission both. Offered to anyone else, the pick would be refused: it
+        waits on somebody who may, as one never bound does."""
+        setter, _ = answers
+        setter(InstallationOutcome(InstallState.READY, installation_id="158040062"))
+        account = _account()
+        let_go = _Bindings(
+            released={"158040062": {account.organization_id}}, may_claim=may_claim
+        )
+
+        async def prove(_token: str, _installation_id: str) -> bool:
+            return vouched
+
+        said = await _reconciler(
+            _Service(), _Cache(), bindings=let_go, prove=prove
+        ).outcome(account)
+
+        assert said.state is InstallState.PENDING_APPROVAL
+        assert let_go.claimed == []
 
     async def test_the_claim_carries_whether_github_vouched(self, answers):
         """A binding this organization holds needs no proof, so none is asked
@@ -428,7 +659,7 @@ class TestTheStateIsWhatTheClaimMadeTrue:
         setter, _ = answers
         setter(InstallationOutcome(InstallState.READY, installation_id="158040062"))
         account = _account()
-        held = _Bindings({"158040062": account.organization_id})
+        held = _Bindings({"158040062": {account.organization_id}})
         await _reconciler(_Service(), _Cache(), bindings=held).outcome(account)
         unbound = _Bindings()
         await _reconciler(_Service(), _Cache(), bindings=unbound).outcome(_account())

@@ -14491,6 +14491,28 @@ var LemmaClient = (() => {
       });
     }
     /**
+     * Stop Using A GitHub Installation
+     * This organization lets go of a GitHub App installation it holds. Other organizations holding the same installation keep theirs. Its accounts naming the installation forget it, and its schedules on it are switched off, with the reason. Reading an account does not take it back; picking it on an account, or connecting through it, does. Needs `org.installation.manage`.
+     * @param organizationId
+     * @param installationId
+     * @returns MessageResponseSchema Successful Response
+     * @throws ApiError
+     */
+    static connectorGithubInstallationRelease(organizationId, installationId) {
+      return request(OpenAPI, {
+        method: "DELETE",
+        url: "/organizations/{organization_id}/connectors/github/installations/{installation_id}",
+        path: {
+          "organization_id": organizationId,
+          "installation_id": installationId
+        },
+        errors: {
+          404: `This organization does not hold that installation`,
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
      * Get Connector Status
      * @param organizationId
      * @returns ConnectorStatusResponse Successful Response
@@ -14677,7 +14699,7 @@ var LemmaClient = (() => {
     }
     /**
      * My Connections Here
-     * One row per pod connector, judged for the caller: whose account a call by them runs as (`runs_as`), and what they can do about it (`me.standing`: ready, connect, use_existing, reconnect, waiting or not_allowed). `coverage` is filled for PER_MEMBER connectors when the caller may manage the pod's connectors; `github_bot` names the organization's GitHub App installations an APP connector can use. Read-only: it declares and adds nothing.
+     * One row per pod connector, judged for the caller: whose account a call by them runs as (`runs_as`), and what they can do about it (`me.standing`: ready, install, connect, use_existing, reconnect, waiting or not_allowed). `install` is GitHub's: the account in use reaches no GitHub App installation this organization holds, and `me.github` says why and who can fix it. `coverage` is filled for PER_MEMBER connectors when the caller may manage the pod's connectors; `github_bot` names the organization's GitHub App installations an APP connector can use. It declares no connector and adds no account. For a GitHub account the caller owns it asks GitHub where the account stands, as the account page does, and may bind the installation it reaches to the organization when GitHub says the caller administers it and they may install apps here. For anyone else's account it binds no new installation; it may record on the account one the organization already holds and the account's token reaches.
      * @param podId
      * @returns PodConnectionsResponse Successful Response
      * @throws ApiError
