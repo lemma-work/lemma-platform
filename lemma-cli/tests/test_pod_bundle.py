@@ -698,7 +698,7 @@ def test_import_pod_bundle_accepts_resource_collection_dir(tmp_path: Path):
                         "resource_name": "slack",
                         "permission_ids": ["connector.use"],
                     }
-                ]
+                ],
             },
         )
     ]
@@ -795,7 +795,7 @@ def test_import_pod_bundle_agent_update_strips_name_and_clears_absent_schemas(
                         "resource_name": "customers_table",
                         "permission_ids": ["datastore.table.read"],
                     }
-                ]
+                ],
             },
         )
     ]
@@ -1566,7 +1566,7 @@ def test_import_pod_bundle_function_update_sends_config(tmp_path: Path):
                             "datastore.record.write",
                         ],
                     }
-                ]
+                ],
             },
         )
     ]
@@ -1680,7 +1680,7 @@ def test_import_pod_bundle_dry_run_flags_declared_system_column(tmp_path: Path):
 
     assert result["ok"] is False
     assert any(
-        "system-managed" in err["message"] and "user_id" in err["message"]
+        "reserved for the row owner" in err["message"] and "user_id" in err["message"]
         for err in result["errors"]
     )
 
@@ -1702,6 +1702,22 @@ def test_import_pod_bundle_allows_user_id_without_rls(tmp_path: Path):
     )
 
     assert result["ok"] is True
+
+
+def test_import_pod_bundle_creates_user_id_without_rls(tmp_path: Path):
+    # The import used to drop it as the row owner: the table was made without
+    # the column and every write naming it failed afterwards.
+    _reserved_column_bundle(tmp_path, enable_rls=False)
+    created: list[dict[str, object]] = []
+    client = _no_resources_client()
+    client.tables.create = lambda pod_id, payload: (
+        created.append(_plain(payload)) or {"name": _plain(payload)["name"]}
+    )
+
+    result = import_pod_bundle(client, pod_id="pod_123", source_dir=tmp_path)
+
+    assert result["ok"] is True
+    assert [c["name"] for c in created[0]["columns"]] == ["user_id", "status"]
 
 
 def test_import_pod_bundle_dry_run_reports_validation_errors(tmp_path: Path):
@@ -3179,13 +3195,9 @@ def test_export_contents_manifest_roundtrip(tmp_path: Path):
 
 
 def test_validate_grant_references_flags_dangling_grants(tmp_path: Path):
-    """A name no listing shows is a failure only where a listing is complete.
-
-    Tables, folders and documents have visibility of their own, so one hidden
-    from the importer is not missing from the pod: that is an advisory, and
-    the server -- which resolves names whoever imports -- is the one to refuse
-    a name that really does not exist. A machine has no such visibility, so a
-    machine missing from its listing is missing."""
+    """Folders and documents have visibility of their own, so one hidden from
+    the importer is not missing from the pod: that is an advisory. A machine
+    has no such visibility, so one missing from its listing is missing."""
     from lemma_cli.cli_app.pod_bundle import _validate_grant_references
 
     agent_dir = tmp_path / "agents" / "triage"
@@ -3243,6 +3255,69 @@ def test_validate_grant_references_flags_dangling_grants(tmp_path: Path):
 
     # A document grant is checked against files, a folder grant against folders.
     _, advisories = check({"docs/missing"}, {"docs/guide.md"})
+    assert advisories == []
+
+
+def test_a_grant_on_a_table_or_workload_nobody_can_see_refuses_the_plan(
+    tmp_path: Path,
+):
+    """Refused before anything is written, as the server's import refuses it:
+    a table, function, agent or workflow the importer cannot see is either
+    missing or not theirs to grant, and the permissions step -- the import's
+    last -- would fail. No grant waits for a table made later; one this bundle
+    brings, or the pod has, passes."""
+    from lemma_cli.cli_app.pod_bundle import _validate_grant_references
+
+    (tmp_path / "tables" / "bundled").mkdir(parents=True)
+    (tmp_path / "tables" / "bundled" / "bundled.json").write_text(
+        '{"name": "bundled"}', encoding="utf-8"
+    )
+    agent_dir = tmp_path / "agents" / "triage"
+    agent_dir.mkdir(parents=True)
+    grants = [
+        ("datastore_table", "ghost", "datastore.table.read"),
+        ("datastore_table", "bundled", "datastore.table.read"),
+        ("datastore_table", "present", "datastore.table.read"),
+        ("function", "nowhere", "function.execute"),
+        ("workflow", "${flow}", "workflow.execute"),
+    ]
+    (agent_dir / "triage.json").write_text(
+        json.dumps(
+            {
+                "name": "triage",
+                "permissions": {
+                    "grants": [
+                        {
+                            "resource_type": rtype,
+                            "resource_name": name,
+                            "permission_ids": [permission],
+                        }
+                        for rtype, name, permission in grants
+                    ]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    issues: list = []
+    advisories: list[str] = []
+    _validate_grant_references(
+        tmp_path,
+        issues,
+        advisories=advisories,
+        client=SimpleNamespace(),
+        pod_sdk=SimpleNamespace(pod_id="pod_1"),
+        known={"datastore_table": {"present"}, "function": set(), "agent": set()},
+        valid_folder_keys=set(),
+        valid_document_keys=set(),
+    )
+
+    errors = [issue.message for issue in issues]
+    assert len(errors) == 2, errors
+    [table, function] = sorted(errors)
+    assert "unknown datastore_table 'ghost'" in table
+    assert "install that bundle first" in table
+    assert "unknown function 'nowhere'" in function
     assert advisories == []
 
 

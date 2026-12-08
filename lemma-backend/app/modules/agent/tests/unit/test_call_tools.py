@@ -112,3 +112,13 @@ async def test_a_relay_is_acknowledged_as_recorded_not_as_said() -> None:
     )  # type: ignore[arg-type]
     assert said.success and "to be said" in (said.message or "")
     assert known.success and "for the voice to know" in (known.message or "")
+
+
+def test_the_coordinator_routes_and_leaves_the_work_to_sub_agents() -> None:
+    """Its own tool calls hold every later turn of the call; a sub-agent's
+    short report reaches the person without it."""
+    brief = coordinator_brief()
+    assert "you route, you do not do the work" in brief
+    assert 'delegate(wait="none")' in brief and "however quick it looks" in brief
+    # A report the call already said is not relayed a second time.
+    assert "The person already heard this report" in brief

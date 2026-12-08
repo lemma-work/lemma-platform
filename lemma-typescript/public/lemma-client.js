@@ -1583,13 +1583,13 @@ var LemmaClient = (() => {
               timeout = 5e3;
             }
             return __awaiter(this, void 0, void 0, function() {
-              var iat, MAX_TIME, STORAGE_KEY, STORAGE, lockObj, TIMEOUT_KEY, lockObjPostDelay, parsedLockObjPostDelay;
+              var iat, MAX_TIME, STORAGE_KEY2, STORAGE, lockObj, TIMEOUT_KEY, lockObjPostDelay, parsedLockObjPostDelay;
               return __generator(this, function(_a) {
                 switch (_a.label) {
                   case 0:
                     iat = Date.now() + generateRandomString(4);
                     MAX_TIME = Date.now() + timeout;
-                    STORAGE_KEY = LOCK_STORAGE_KEY + "-" + lockKey;
+                    STORAGE_KEY2 = LOCK_STORAGE_KEY + "-" + lockKey;
                     STORAGE = this.storageHandler === void 0 ? DEFAULT_STORAGE_HANDLER : this.storageHandler;
                     _a.label = 1;
                   case 1:
@@ -1597,13 +1597,13 @@ var LemmaClient = (() => {
                     return [4, delay(30)];
                   case 2:
                     _a.sent();
-                    lockObj = STORAGE.getItemSync(STORAGE_KEY);
+                    lockObj = STORAGE.getItemSync(STORAGE_KEY2);
                     if (!(lockObj === null)) return [3, 5];
                     TIMEOUT_KEY = this.id + "-" + lockKey + "-" + iat;
                     return [4, delay(Math.floor(Math.random() * 25))];
                   case 3:
                     _a.sent();
-                    STORAGE.setItemSync(STORAGE_KEY, JSON.stringify({
+                    STORAGE.setItemSync(STORAGE_KEY2, JSON.stringify({
                       id: this.id,
                       iat,
                       timeoutKey: TIMEOUT_KEY,
@@ -1613,12 +1613,12 @@ var LemmaClient = (() => {
                     return [4, delay(30)];
                   case 4:
                     _a.sent();
-                    lockObjPostDelay = STORAGE.getItemSync(STORAGE_KEY);
+                    lockObjPostDelay = STORAGE.getItemSync(STORAGE_KEY2);
                     if (lockObjPostDelay !== null) {
                       parsedLockObjPostDelay = JSON.parse(lockObjPostDelay);
                       if (parsedLockObjPostDelay.id === this.id && parsedLockObjPostDelay.iat === iat) {
                         this.acquiredIatSet.add(iat);
-                        this.refreshLockWhileAcquired(STORAGE_KEY, iat);
+                        this.refreshLockWhileAcquired(STORAGE_KEY2, iat);
                         return [2, true];
                       }
                     }
@@ -1767,13 +1767,13 @@ var LemmaClient = (() => {
           };
           SuperTokensLock2.prototype.releaseLock__private__ = function(lockKey) {
             return __awaiter(this, void 0, void 0, function() {
-              var STORAGE, STORAGE_KEY, lockObj, parsedlockObj;
+              var STORAGE, STORAGE_KEY2, lockObj, parsedlockObj;
               return __generator(this, function(_a) {
                 switch (_a.label) {
                   case 0:
                     STORAGE = this.storageHandler === void 0 ? DEFAULT_STORAGE_HANDLER : this.storageHandler;
-                    STORAGE_KEY = LOCK_STORAGE_KEY + "-" + lockKey;
-                    lockObj = STORAGE.getItemSync(STORAGE_KEY);
+                    STORAGE_KEY2 = LOCK_STORAGE_KEY + "-" + lockKey;
+                    lockObj = STORAGE.getItemSync(STORAGE_KEY2);
                     if (lockObj === null) {
                       return [
                         2
@@ -1786,7 +1786,7 @@ var LemmaClient = (() => {
                   case 1:
                     _a.sent();
                     this.acquiredIatSet.delete(parsedlockObj.iat);
-                    STORAGE.removeItemSync(STORAGE_KEY);
+                    STORAGE.removeItemSync(STORAGE_KEY2);
                     processLock_1.default().unlock(parsedlockObj.iat);
                     SuperTokensLock2.notifyWaiters();
                     _a.label = 2;
@@ -9499,6 +9499,47 @@ var LemmaClient = (() => {
     }
   }
 
+  // src/dev-token.ts
+  var DEV_TOKEN_PATH = "/__lemma/dev-token";
+  var STORAGE_KEY = "lemma_token";
+  function devTokenSource(path = DEV_TOKEN_PATH, options = {}) {
+    var _a;
+    let token = (_a = options.initialToken) != null ? _a : readStoredToken();
+    return {
+      async current() {
+        return token;
+      },
+      async renew() {
+        const response = await fetch(path, { cache: "no-store", credentials: "same-origin" });
+        if (!response.ok) {
+          throw new Error(
+            `The dev server could not get a token (${response.status}); run \`lemma auth login\`.`
+          );
+        }
+        token = (await response.text()).trim();
+        try {
+          localStorage.setItem(STORAGE_KEY, token);
+        } catch {
+        }
+        return token;
+      }
+    };
+  }
+  function detectDevTokenSource(initialToken) {
+    if (typeof window === "undefined") return null;
+    const path = window.__LEMMA_DEV_TOKEN_PATH__;
+    if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) return null;
+    return devTokenSource(path, { initialToken });
+  }
+  function readStoredToken() {
+    var _a;
+    try {
+      return (_a = localStorage.getItem(STORAGE_KEY)) != null ? _a : "";
+    } catch {
+      return "";
+    }
+  }
+
   // src/auth.ts
   var DEFAULT_BLOCKED_REDIRECT_PATHS = ["/login", "/signup", "/auth"];
   var SUPERTOKENS_FRONTEND_MARKER_KEYS = [
@@ -9752,6 +9793,8 @@ var LemmaClient = (() => {
      *   than left lying in shared state.
      * @param tokenSource The current token and a renewed one, for a caller that
      *   refreshes its own session (`LemmaConfig.tokenSource`). Only with `token`.
+     *   Without one, a page served by `lemmaDevAuth` under `vite dev` renews
+     *   from its dev server.
      */
     constructor(apiUrl, authUrl, token, tokenSource) {
       __publicField(this, "apiUrl");
@@ -9769,7 +9812,7 @@ var LemmaClient = (() => {
       this.apiUrl = apiUrl;
       this.authUrl = authUrl;
       this.injectedToken = (token == null ? void 0 : token.trim()) || detectInjectedToken();
-      this.tokenSource = this.injectedToken ? tokenSource != null ? tokenSource : null : null;
+      this.tokenSource = this.injectedToken ? tokenSource != null ? tokenSource : detectDevTokenSource(this.injectedToken) : null;
       this.embedded = !this.injectedToken && isEmbeddedInHost() ? new EmbeddedCredentials() : null;
       if (!this.injectedToken && !this.embedded) {
         ensureCookieSessionSupport(this.apiUrl, this.onUnauthorised);
@@ -14294,7 +14337,7 @@ var LemmaClient = (() => {
     }
     /**
      * Bind Account Installation
-     * Bind an account to one of the installations it can reach.
+     * Bind an account to one of the installations it can reach. An installation no organization holds yet needs GitHub's proof that the caller controls it: refused with `GITHUB_INSTALLATION_NOT_ADMINISTERED` (`details.reason`, `details.owner`) when GitHub says otherwise, and `GITHUB_INSTALLATION_MISSING_PERMISSION` (`details.permission`) when the installation has not granted the App `members: read`, so GitHub cannot say.
      * @param organizationId
      * @param accountId
      * @param requestBody
@@ -14999,7 +15042,7 @@ var LemmaClient = (() => {
     }
     /**
      * Execute Pod Connector Operation
-     * Run an operation through a pod connector. The account it runs as is decided by the connector: the caller's own for a PER_MEMBER connector, the shared one for a SHARED connector, the organization's GitHub App for an APP connector (whatever `act_as` says; the installation is picked by the payload's `owner`, `org`, or the owner half of `repository`). Typed refusals: `CONNECTION_REQUIRED` and `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with `act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and `APP_IDENTITY_UNAVAILABLE`; on APP, `APP_NOT_INSTALLED`, `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with `details.reason: user_only_operation`.
+     * Run an operation through a pod connector. The account it runs as is decided by the connector: the caller's own for a PER_MEMBER connector, the shared one for a SHARED connector, the organization's GitHub App for an APP connector (whatever `act_as` says; the installation is picked by the payload's `owner`, `org`, or the owner half of `repository`). Typed refusals: `CONNECTION_REQUIRED` and `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with `act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and `APP_IDENTITY_UNAVAILABLE`; on APP, `APP_NOT_INSTALLED`, `APP_INSTALLATION_UNPROVEN` (installed on that owner, but an admin of it has to bind the installation), `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with `details.reason: user_only_operation`.
      * @param podId
      * @param slug
      * @param operationName
@@ -15101,6 +15144,13 @@ var LemmaClient = (() => {
        */
       __publicField(this, "pod", {
         list: () => this.client.request(() => ConnectorsService.podConnectorList(this.podId())),
+        /**
+         * One of the pod's connectors, by slug: its mode and status, and what the
+         * caller may do with it -- `can_use` (run every operation) and `can_read`
+         * (at least its read-only ones). Answers a run granted only the connector
+         * (`connector.read` / `connector.use`), so it can look before it calls.
+         * Not `connectors.get`, which reads the org-wide catalog.
+         */
         get: (slug) => this.client.request(() => ConnectorsService.podConnectorGet(this.podId(), slug)),
         create: (payload) => this.client.request(() => ConnectorsService.podConnectorCreate(this.podId(), payload)),
         update: (slug, payload) => this.client.request(() => ConnectorsService.podConnectorUpdate(this.podId(), slug, payload)),
@@ -16762,6 +16812,30 @@ var LemmaClient = (() => {
       });
     }
     /**
+     * Claim Installed Bundle Parts
+     * Record parts as made by this bundle (origin=created), fingerprinted now, whatever they were recorded as. The repair for a part an import kept as the pod's own when it was the bundle's -- one a failed import made, found already there by the next import of the bundle. Once claimed, an upgrade rewrites the part and sets its access, and an uninstall removes it. Name the parts, or set all_adopted to claim every part the install records as adopted. 400 names any part the pod lacks; 409 any another installed bundle made; all_adopted on a bundle not installed is 404. Writes nothing when it refuses.
+     * @param podId
+     * @param bundleKey
+     * @param requestBody
+     * @returns InstalledBundleResponse Successful Response
+     * @throws ApiError
+     */
+    static podBundleInstalledPartsClaim(podId, bundleKey, requestBody) {
+      return request(OpenAPI, {
+        method: "POST",
+        url: "/pods/{pod_id}/bundle/installed/{bundle_key}/claim",
+        path: {
+          "pod_id": podId,
+          "bundle_key": bundleKey
+        },
+        body: requestBody,
+        mediaType: "application/json",
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
      * Record Installed Bundle Parts
      * Record parts a bundle brought into this pod, for an import done outside the server's import job. Idempotent and additive: a part already recorded is never removed. origin=created (the import made or wrote the part) records it with its fingerprint now; origin=adopted records it only when it is not recorded yet. The server resolves each part by name and fingerprints it; 400 names any part the pod lacks. `forget` drops the records of parts no longer the bundle's (removed or detached by an upgrade); only forgetting on a bundle not installed is 404.
      * @param podId
@@ -17587,10 +17661,14 @@ var LemmaClient = (() => {
     }
     /**
      * Send Notice
-     * Tell another member of the pod something, in their own channel. The
-     * same `Idempotency-Key` from the same member is the same notice; sent with
-     * other text, it is refused (422). A member sends at most
-     * `NOTICES_PER_MINUTE` a minute (429).
+     * Tell another member of the pod something, in their own channel. A
+     * member holds `channel.notify_member` with `channel.write`; a function or
+     * agent needs it granted on the pod (`resource_type` `pod`, `resource_name`
+     * `/`), and says the line as an agent for the person it runs as. The same
+     * `Idempotency-Key` from the same person is the same notice; sent with other
+     * text, it is refused (422). At most `NOTICES_PER_MINUTE` a minute for the
+     * person, and fewer for one function or agent, whoever it runs for (429,
+     * with Retry-After).
      * @param podId
      * @param member The member to tell: a pod member id, user id, or email address.
      * @param requestBody
@@ -17612,9 +17690,37 @@ var LemmaClient = (() => {
         body: requestBody,
         mediaType: "application/json",
         errors: {
+          403: `The request acts for nobody in this pod.`,
           404: `Nobody in this pod is that member.`,
           422: `Validation Error`,
           429: `Too many notices this minute; see Retry-After.`
+        }
+      });
+    }
+    /**
+     * Get Notice
+     * A notice the caller sent a member, and where it has gone outside
+     * Lemma: each push with its platform and status. Only a notice said for the
+     * person the request acts for is found; anybody else's is a 404, like one
+     * that does not exist.
+     * @param podId
+     * @param member The member to tell: a pod member id, user id, or email address.
+     * @param messageId
+     * @returns NoticeResponse Successful Response
+     * @throws ApiError
+     */
+    static agentNoticeGet(podId, member, messageId) {
+      return request(OpenAPI, {
+        method: "GET",
+        url: "/pods/{pod_id}/members/{member}/notices/{message_id}",
+        path: {
+          "pod_id": podId,
+          "member": member,
+          "message_id": messageId
+        },
+        errors: {
+          404: `No notice of the caller's to that member.`,
+          422: `Validation Error`
         }
       });
     }

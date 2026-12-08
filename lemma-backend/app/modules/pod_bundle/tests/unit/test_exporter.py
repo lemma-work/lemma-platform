@@ -43,6 +43,8 @@ class _Named:
     kind: AgentKind = AgentKind.USER
     #: An agent's `machine:` ref, when the case pins it to one.
     machine: str | None = None
+    #: A table's columns; the export reads them to decide what seeds keep.
+    columns: list[Any] = field(default_factory=list)
 
 
 _DATASTORE = "app.modules.datastore.contracts.provisioning"

@@ -10,7 +10,7 @@ import type { NumberingOptions } from './NumberingOptions.js';
  */
 export type ColumnSchema = {
     /**
-     * Whether the column is auto-generated
+     * Whether the column is auto-generated (SERIAL always is)
      */
     auto?: boolean;
     /**

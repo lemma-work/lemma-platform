@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import {
     CREDENTIAL_FORMS, LOCAL_SERVER_KEY, STARTING_PATIENCE_MS, addToWorkspace, healthDetail, stuckStarting, sharingPhaseWords, updateProblem, alreadyInWorkspace, channelLine, credentialFormForChannel,
-    detectLocalServers, enablePayload, formConfigured, friendlyError, healthLine, hostExecutionConsequence,
+    detectLocalServers, enablePayload, formConfigured, friendlyError, healthLine, hostExecutionConsequence, isConfigConflict,
     hostExecutionError, hostExecutionRow, hostExecutionSwitch, joinPolicyCopy,
     oauthFormForConnector, onLocalWorkspaceOrigin, operatorProvider, postgresMajorChangeMessage, readSnapshot,
     asOneChange, sandboxWording, sectionPayloads, sharingBusy, thisMac, thisMacAvailability, thisMacReachable, updateOffer,
@@ -142,6 +142,10 @@ test("a refusal from the shell is said as something a person can act on", () => 
     assert.match(friendlyError(new Error("Command local_sharing not allowed by ACL")), /own window on this computer/);
     assert.match(friendlyError("control endpoint unavailable: No such file"), /background service/);
     assert.equal(friendlyError(new Error("Error: the hostname is taken")), "the hostname is taken");
+    /* A save refused for a stale revision is told apart, so a screen can read
+       the settings again rather than send the same revision twice. */
+    assert.equal(isConfigConflict(new Error("config-conflict: expected revision 7")), true);
+    assert.equal(isConfigConflict(new Error("the hostname is taken")), false);
 });
 
 /* ── overview ──────────────────────────────────────────────────────── */

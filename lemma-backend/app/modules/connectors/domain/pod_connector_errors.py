@@ -243,6 +243,33 @@ class AppNotInstalledError(ConnectorDomainError):
         )
 
 
+class AppInstallationUnprovenError(ConnectorDomainError):
+    """The App is installed on the account a call names, and nobody proved it.
+
+    The binding was derived (migration 0063) or otherwise never proved, so the
+    bot does not act on it: it may be an installation somebody squatted on.
+    Telling the caller "not installed" sent admins to reinstall an App that was
+    already there. The fix is a claim: an admin of that GitHub organization,
+    who manages connectors in Lemma, binding the installation.
+    """
+
+    def __init__(self, *, slug: str, owners: list[str]):
+        named = ", ".join(f"'{one}'" for one in owners)
+        super().__init__(
+            message=(
+                f"'{slug}' acts as the organization's GitHub App, and the App's "
+                f"installation on {named} is connected to this organization "
+                "but nobody has proved control of it yet, so it is not used. An "
+                "admin of that GitHub organization who manages connectors in "
+                "Lemma has to bind it: connect their GitHub account on the "
+                "connectors page and choose that installation."
+            ),
+            code="APP_INSTALLATION_UNPROVEN",
+            status_code=409,
+            details={"pod_connector": slug, "owners": owners},
+        )
+
+
 class AppInstallationAmbiguousError(ConnectorDomainError):
     """The App is on several GitHub organizations and the call named none."""
 
@@ -262,6 +289,7 @@ class AppInstallationAmbiguousError(ConnectorDomainError):
 __all__ = [
     "AppConnectorUnsupportedError",
     "AppInstallationAmbiguousError",
+    "AppInstallationUnprovenError",
     "AppNotInstalledError",
     "ConnectionRequiredError",
     "ConnectionRequiresPersonError",

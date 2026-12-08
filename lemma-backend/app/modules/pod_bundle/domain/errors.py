@@ -272,6 +272,21 @@ class BundleInstallPartUnknownError(PodBundleDomainError):
         )
 
 
+class BundleInstallPartHeldError(PodBundleDomainError):
+    """Parts named for claiming that another installed bundle made."""
+
+    def __init__(self, held: list[str]):
+        super().__init__(
+            "Another installed bundle made "
+            + ", ".join(held)
+            + "; a part is claimed only by the bundle that made it, or one "
+            "nobody claims yet.",
+            code="BUNDLE_INSTALL_PART_HELD",
+            status_code=409,
+            details={"held": held},
+        )
+
+
 class BundleGrantTargetsMissingError(PodBundleDomainError):
     """Grants on resources neither the bundle nor the pod provides."""
 

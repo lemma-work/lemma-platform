@@ -284,3 +284,53 @@ def test_sharing_someone_elses_answer_raises() -> None:
         channels.share(CHANNEL, uuid4())
 
     assert "may share it" in str(raised.value)
+
+
+def test_a_mention_kind_goes_out_upper_cased_however_it_was_written() -> None:
+    transport = RecordingTransport()
+    channels = PodChannels(transport, pod_id=POD)
+    member, agent = str(uuid4()), str(uuid4())
+
+    channels.post(
+        CHANNEL,
+        "Over to you",
+        mentions=[{"kind": "member", "id": member}],
+        parts=[{"type": "Mention", "kind": "Agent", "id": agent}],
+    )
+    channels.edit_message(
+        CHANNEL, uuid4(), parts=[{"type": "mention", "kind": "contact", "id": agent}]
+    )
+
+    assert _sent(transport.calls[0])["parts"] == [
+        {"type": "mention", "kind": "MEMBER", "id": member},
+        {"type": "mention", "kind": "AGENT", "id": agent},
+    ]
+    assert _sent(transport.calls[1])["parts"] == [
+        {"type": "mention", "kind": "CONTACT", "id": agent}
+    ]
+
+
+def test_an_unknown_mention_kind_is_refused_by_name_before_any_request() -> None:
+    transport = RecordingTransport()
+    channels = PodChannels(transport, pod_id=POD)
+
+    with pytest.raises(ValueError, match="'robot'.*MEMBER, AGENT, CONTACT"):
+        channels.post(CHANNEL, "hi", mentions=[{"kind": "robot", "id": str(uuid4())}])
+    with pytest.raises(ValueError, match="'team'"):
+        channels.edit_message(
+            CHANNEL, uuid4(), parts=[{"type": "mention", "kind": "team", "id": "x"}]
+        )
+    assert transport.calls == []
+
+
+def test_a_notice_is_read_back_by_who_it_went_to_and_its_id() -> None:
+    from lemma_sdk.openapi_client.api.agent_surfaces import agent_notice_get
+
+    transport = RecordingTransport()
+    message = uuid4()
+
+    PodChannels(transport, pod_id=POD).notice("ana@example.com", str(message))
+
+    [(endpoint, path_args, _)] = transport.calls
+    assert endpoint is agent_notice_get
+    assert path_args == (POD, "ana@example.com", message)

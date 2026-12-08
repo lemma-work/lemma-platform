@@ -396,3 +396,50 @@ async def test_moving_a_serial_forward_waits_for_inserts_in_flight(
     await pod_api.create_record("racing_serials", {"id": 45, "label": "by hand"})
     fresh = await pod_api.create_record("racing_serials", {"label": "after"})
     assert fresh["id"] == 52
+
+
+async def test_first_numbered_writes_racing_set_up_the_counter_table_once(
+    pod_api: DatastoreApi,
+):
+    """Concurrent first writers to a pod's counter table all succeed.
+
+    Each one creates the table if missing and withholds it from the pod's
+    query role. Two revokes on one table at once fail "tuple concurrently
+    updated" unless serialised, which is how
+    ``test_concurrent_creates_never_share_a_number`` used to flake. The
+    process-local "already made" cache is cleared between rounds so every
+    writer takes the full path each time.
+    """
+    from uuid import UUID
+
+    from sqlalchemy import text
+
+    from app.modules.datastore.infrastructure import record_sequences
+    from app.modules.datastore.infrastructure.pod_schema_migrations import (
+        schema_name_for_pod,
+    )
+    from app.modules.datastore.infrastructure.session import get_datastore_engine
+
+    # A pod's schema is made with its first table.
+    await pod_api.create_table(
+        {
+            "name": "first",
+            "enable_rls": False,
+            "columns": [{"name": "t", "type": "TEXT"}],
+        }
+    )
+    schema = schema_name_for_pod(UUID(pod_api.pod_id))
+    engine = get_datastore_engine()
+    # Eight at a time: under the engine's pool of ten, so a writer queues on
+    # the lock under test, never on the pool (which times out on a busy run).
+    for _ in range(8):
+        record_sequences._ready.discard(schema)
+        await asyncio.gather(
+            *(record_sequences.ensure_sequences_table(engine, schema) for _ in range(8))
+        )
+    async with engine.connect() as conn:
+        exists = await conn.scalar(
+            text("SELECT to_regclass(:name) IS NOT NULL"),
+            {"name": record_sequences.sequences_table(schema)},
+        )
+    assert exists

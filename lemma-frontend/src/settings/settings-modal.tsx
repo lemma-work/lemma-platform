@@ -7,6 +7,7 @@ import { source } from "@/data";
 import { hasToken, lemma } from "@/session/client";
 import { useSession } from "@/session/session";
 import { displayName } from "@/session/profile-edit";
+import { isStandInEmail } from "@/auth/stand-in";
 import { PROFILE_FIRST_FIELD, ProfilePanel } from "@/session/profile-panel";
 import { LinkTelegramEntry } from "@/session/link-telegram";
 import { DeleteAccountEntry } from "@/session/delete-account";
@@ -258,7 +259,11 @@ function AccountSection() {
                         </div>
                         <div className="krow krow--kv">
                             <span className="krow__k">Email</span>
-                            <span className="krow__v"><b>{user.data.email}</b><span>How you sign in</span></span>
+                            {/* A Mac's owner signs in with no address, and the
+                                stand-in the account holds is not one. */}
+                            {isStandInEmail(user.data.email)
+                                ? <span className="krow__v"><b>No email yet</b><span>You open Lemma on this Mac as its owner</span></span>
+                                : <span className="krow__v"><b>{user.data.email}</b><span>How you sign in</span></span>}
                             <span className="krow__end" />
                         </div>
                     </>}
