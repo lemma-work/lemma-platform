@@ -224,7 +224,14 @@ async def test_incorrect_codes_have_a_shared_attempt_budget(
         )
 
 
-@pytest.mark.parametrize("recipe", ["emailpassword", "thirdparty", "passwordless"])
+@pytest.mark.parametrize(
+    "recipe",
+    [
+        "emailpassword",
+        pytest.param("thirdparty", marks=pytest.mark.supertokens_core),
+        "passwordless",
+    ],
+)
 async def test_otp_preserves_existing_oss_identity_and_login_method(
     db_session, async_client, recipe
 ):

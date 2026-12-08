@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -9,7 +10,10 @@ import pytest
 import pytest_asyncio
 
 from app.modules.test_support.e2e import fixtures as e2e_fixtures
-from app.modules.test_support.e2e_base import verify_emailpassword_for_tests
+from app.modules.test_support.e2e_base import (
+    E2E_AUTH_CORE_ENV,
+    verify_emailpassword_for_tests,
+)
 
 pytestmark = pytest.mark.e2e
 
@@ -33,6 +37,20 @@ fixed_test_user = e2e_fixtures.fixed_test_user
 authenticated_client = e2e_fixtures.authenticated_client
 fixed_test_org = e2e_fixtures.fixed_test_org
 scenario = e2e_fixtures.scenario
+
+
+def pytest_collection_modifyitems(config, items):
+    """Under the embedded core, skip what only SuperTokens Core can do.
+
+    That is third-party sign-in (Google, Apple), which the embedded core
+    refuses by design: Lemma Desktop has no OAuth apps of its own.
+    """
+    if os.environ.get(E2E_AUTH_CORE_ENV) != "embedded":
+        return
+    skip = pytest.mark.skip(reason="needs SuperTokens Core (third-party sign-in)")
+    for item in items:
+        if item.get_closest_marker("supertokens_core"):
+            item.add_marker(skip)
 
 
 @pytest_asyncio.fixture(scope="function")

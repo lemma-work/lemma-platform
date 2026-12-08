@@ -1043,6 +1043,8 @@ EVENT_CATALOG: dict[str, EventSpec] = {
     'identity.apple_sign_in.token_not_kept': EventSpec('warning', frozenset({'reason', 'user_id'})),
     'identity.auth_abuse.counter_clear_failed': EventSpec('warning', frozenset()),
     'identity.auth_abuse.rate_limit_unavailable': EventSpec('error', frozenset()),
+    'identity.authcore.request_refused.degraded': EventSpec('warning', frozenset({'method', 'reason', 'route'})),
+    'identity.authcore.unsupported_path.degraded': EventSpec('warning', frozenset({'method', 'route'})),
     'identity.email.not_sent': EventSpec('warning', frozenset({'kind', 'reason'})),
     'identity.email_delivery.test_failed': EventSpec('warning', frozenset()),
     'identity.email_delivery.test_sent': EventSpec('info', frozenset()),
