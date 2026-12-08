@@ -26,6 +26,10 @@ from app.modules.workspace.domain.sandbox import (
     SandboxInstanceState,
 )
 from app.modules.workspace.infrastructure.sandbox_repository import SandboxRepository
+from app.modules.workspace.services.linux_sandbox import (
+    in_absent_linux_sandbox,
+    record_released,
+)
 from app.modules.workspace.process_output import has_stopped
 from app.modules.workspace.providers.base import (
     ProviderFailed,
@@ -116,6 +120,10 @@ class SandboxSweeper:
         released = 0
         for sandbox in stale:
             try:
+                if in_absent_linux_sandbox(sandbox.id):
+                    # Not running, and nothing to ask: the VM is off.
+                    await record_released(self._uow_factory, sandbox.id)
+                    continue
                 if await self._is_busy(sandbox):
                     continue
                 if self._release is not None:

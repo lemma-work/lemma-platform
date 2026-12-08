@@ -43,6 +43,38 @@ async def _open_conversation_workspace(ctx: ToolContext, host_id: UUID):
     return replace(workspace, host_id=host_id)
 
 
+async def _usable_host(ctx: ToolContext) -> UUID | None:
+    from app.modules.agent.agent_host.api import host_execution_host_id
+
+    return await host_execution_host_id(ctx.user_id, ctx.conversation_id)
+
+
+async def on_the_mac(
+    ctx: ToolContext,
+    *,
+    find_host=_usable_host,
+    open_workspace=_open_conversation_workspace,
+) -> ToolContext:
+    """``ctx``, with the host workspace a coding-agent run's files are in.
+
+    A coding agent on the Mac (`host_runs_native_commands`) writes its files
+    there, in the conversation's folder, so a tool that reads or saves one for
+    it -- `view_image`, `generate_image`, a preview of a server it started --
+    has to look there rather than in a VM that never saw them. Every other run
+    is returned as it was: its commands are on the Mac already
+    (`host_workspace`) or in the VM.
+    """
+    if ctx.host_workspace is not None or not ctx.host_runs_native_commands:
+        return ctx
+    host_id = await find_host(ctx)
+    if host_id is None:
+        return ctx
+    opened = await open_workspace(ctx, host_id)
+    if opened is None:
+        return ctx
+    return ctx.model_copy(update={"host_workspace": opened})
+
+
 async def host_browser_of_run(
     ctx: ToolContext,
     *,
@@ -73,4 +105,4 @@ async def host_browser_of_run(
     return browser, ctx
 
 
-__all__ = ["host_browser_of_run"]
+__all__ = ["host_browser_of_run", "on_the_mac"]

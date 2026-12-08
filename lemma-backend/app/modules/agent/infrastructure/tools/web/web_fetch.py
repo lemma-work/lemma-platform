@@ -60,6 +60,10 @@ from app.modules.agent.infrastructure.tools.browser.placement import (
     host_browser_of_run,
 )
 from app.modules.agent.infrastructure.tools.payload_limits import bounded_tool_text
+from app.modules.workspace.contracts.linux_sandbox import (
+    LINUX_SANDBOX_OFF,
+    linux_sandbox_off,
+)
 from app.modules.agent.infrastructure.tools.web.browser_capture import (
     MAX_BROWSER_RENDERS,
     capture_with_browser,
@@ -121,6 +125,12 @@ _INLINE_PAGE_FLOOR_CHARS = 8_000
 
 _ALLOWED_SCHEMES = {"http", "https"}
 
+#: A page only a browser can read, on a run with nowhere to run one.
+_NO_RENDER = (
+    "Not captured: this page needs a browser to render (or a PDF or screenshot "
+    f"was asked for), and this run has none. {LINUX_SANDBOX_OFF}"
+)
+
 
 def _validate(url: str) -> str | None:
     """Reject anything that is not an ordinary web URL."""
@@ -171,6 +181,10 @@ class _Batch:
     inline: bool
     #: Characters of each page's text handed back inline.
     inline_limit: int
+    #: Whether a page that needs a browser can be rendered at all: not when
+    #: the run has no workspace (Desktop's Linux sandbox off, nothing on the
+    #: Mac), which would only fail in the workspace's words.
+    can_render: bool
     #: When the call's budget runs out, on the event loop's clock.
     deadline: float
 
@@ -181,14 +195,16 @@ async def web_fetch_internal(
     urls = list(dict.fromkeys(request.urls))
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _BATCH_BUDGET_SECONDS
+    no_workspace = ctx.host_workspace is None and linux_sandbox_off()
     batch = _Batch(
         out_dir=request.out_dir.strip().strip("/") or "research",
         formats=list(dict.fromkeys(request.formats)) or ["markdown"],
         render=request.render,
-        inline=not ctx.workspace_readable,
+        inline=not ctx.workspace_readable or no_workspace,
         inline_limit=max(
             _INLINE_PAGE_FLOOR_CHARS, _INLINE_BUDGET_CHARS // max(1, len(urls))
         ),
+        can_render=not no_workspace,
         deadline=deadline,
     )
     pages: dict[str, WebFetchPage] = {}
@@ -345,6 +361,10 @@ async def _capture_batch(
             workspace, cheap, batch=batch, pages=pages, to_render=to_render
         )
     to_render.extend(url for url in urls if url not in pages and url not in to_render)
+    if not batch.can_render:
+        for url in to_render:
+            pages[url] = WebFetchPage(url=url, success=False, error=_NO_RENDER)
+        return
 
     loop = asyncio.get_running_loop()
     # Only a run whose own workspace is on the Mac: the files are written

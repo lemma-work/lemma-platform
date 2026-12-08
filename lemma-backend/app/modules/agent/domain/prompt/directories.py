@@ -151,14 +151,25 @@ def _directory_sections(
     """
     has_pod_files = AgentToolset.POD in enabled or AgentToolset.WORKSPACE_CLI in enabled
     # An Agent Host run with host execution on is not given Lemma's command
-    # tools (desktop-host-execution.md §7), whatever its toolsets say.
-    has_workspace_tools = AgentToolset.WORKSPACE_CLI in enabled and not getattr(
-        ctx, "host_runs_native_commands", False
-    )
+    # tools (desktop-host-execution.md §7), whatever its toolsets say; nor is
+    # any run with no machine for them (Desktop's Linux sandbox off).
+    withheld = bool(getattr(ctx, "commands_withheld", False))
+    has_workspace_tools = AgentToolset.WORKSPACE_CLI in enabled and not withheld
     sections: list[str] = []
     host_workspace = getattr(ctx, "host_workspace", None)
     if host_workspace is not None and has_workspace_tools:
-        sections.append(_host_directory_section(host_workspace.root))
+        sections.append(
+            _host_directory_section(
+                host_workspace.root,
+                browser_in_vm=bool(getattr(ctx, "browser_in_linux_sandbox", True)),
+            )
+        )
+    elif (
+        AgentToolset.WORKSPACE_CLI in enabled
+        and withheld
+        and not runs_as_remote_process
+    ):
+        sections.append(_NO_MACHINE_SECTION)
     elif AgentToolset.WORKSPACE_CLI in enabled or runs_as_remote_process:
         sections.append(
             _workspace_directory_section(
@@ -174,14 +185,44 @@ def _directory_sections(
     return sections
 
 
-def _host_directory_section(root: str) -> str:
+#: An in-process run that declared the workspace tools and has no machine for
+#: them: told why, so it says so instead of hunting for a tool it was not given.
+_NO_MACHINE_SECTION = (
+    "# Working Directory\n"
+    "You have no machine to run commands on in this run: Lemma's Linux "
+    "sandbox is off on this computer, and this run's commands do not execute "
+    "on the person's Mac. Work with pod files and your other tools. If the "
+    "task needs commands, say that it needs the Linux sandbox, which the "
+    "person can turn on in Settings › This Mac › Linux sandbox -- or that it "
+    "can run from a conversation they start in Lemma on their Mac."
+)
+
+
+def _host_directory_section(root: str, *, browser_in_vm: bool = True) -> str:
     """Where a run that executes on the user's Mac is, and what that means.
 
     docs/architecture/desktop-host-execution.md §7: the agent is told it is on
-    the user's Mac, where its root is, and that the browser is a different
-    machine -- otherwise it reaches for the sandbox habits the VM section
-    teaches, or tries to drive a browser on a computer that has none for it.
+    the user's Mac, where its root is, and where the browser is -- the Mac's
+    own headless Chrome, or with the Linux sandbox on a separate machine (the
+    VM) -- otherwise it reaches for the sandbox habits the VM section teaches,
+    or saves screenshots on a computer it cannot read them back from.
     """
+    browser = (
+        "The browser the person watches is a separate machine (Lemma's VM). "
+        "It reaches this Mac's `localhost` through a relay, so a server you "
+        "start here is open to it at the same `localhost` URL. `agent-browser` "
+        "is not on this Mac: drive that browser with the `browser` tool, one "
+        "`agent-browser` command per call, instead of `exec_command`. Save "
+        "screenshots under `/home/user/` and look at them with `view_image`; "
+        "any other path `view_image` is given is read from this Mac."
+        if browser_in_vm
+        else "The browser the person watches is a headless Chrome on this "
+        "Mac, on a Lemma profile of its own -- never the person's own browser. "
+        "Drive it with the `browser` tool, one `agent-browser` command per "
+        "call. A screenshot saved under a relative path lands in this folder, "
+        "where `view_image` reads it, and a server you start here opens at "
+        "the same `localhost` URL."
+    )
     return (
         "# Working Directory\n"
         "Your commands and files run **on the user's own Mac**, not in a "
@@ -198,13 +239,7 @@ def _host_directory_section(root: str) -> str:
         "`execute_python` runs Lemma's own Python on this Mac, in this "
         "folder, with the workspace libraries; `python3` in a command is the "
         "same interpreter.\n\n"
-        "The browser the person watches is a separate machine (Lemma's VM). "
-        "It reaches this Mac's `localhost` through a relay, so a server you "
-        "start here is open to it at the same `localhost` URL. `agent-browser` "
-        "is not on this Mac: drive that browser with the `browser` tool, one "
-        "`agent-browser` command per call, instead of `exec_command`. Save "
-        "screenshots under `/home/user/` and look at them with `view_image`; "
-        "any other path `view_image` is given is read from this Mac.\n\n"
+        f"{browser}\n\n"
         "Files a person **attached to this conversation are not here** -- "
         "they are in pod files, under the directory named in `# Pod Files`."
     )

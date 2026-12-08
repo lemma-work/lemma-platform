@@ -144,9 +144,14 @@ async def get_machine(
 )
 async def machine_startup(resolved: SeeMachine) -> MachineStartupResponse:
     from app.modules.workspace.services.sandbox_composition import get_sandbox_service
+    from app.modules.workspace.domain.linux_sandbox import LINUX_SANDBOX_OFF
+    from app.modules.workspace.services.linux_sandbox import in_absent_linux_sandbox
     from app.modules.workspace.services.sandbox_progress import current_phase
     from sandbox_runtime.errors import SandboxError
 
+    if in_absent_linux_sandbox(resolved.machine.id):
+        # An answer, not a failure: nothing is asked of a VM that is off.
+        return MachineStartupResponse(state="unavailable", detail=LINUX_SANDBOX_OFF)
     service = get_sandbox_service()
     try:
         phase = await current_phase(resolved.machine.id)

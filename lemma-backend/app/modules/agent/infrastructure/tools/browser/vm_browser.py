@@ -48,6 +48,10 @@ from app.modules.agent.infrastructure.tools.workspace_cli.workspace_cli import (
 from app.modules.agent.infrastructure.tools.browser.placement import (
     host_browser_of_run,
 )
+from app.modules.workspace.contracts.linux_sandbox import (
+    NO_BROWSER_WITHOUT_LINUX_SANDBOX,
+    linux_sandbox_off,
+)
 
 AGENT_BROWSER = "agent-browser"
 
@@ -147,6 +151,9 @@ async def browser_command_internal(
             runtime=runtime,
             prepare_project=_no_project,
         )
+    if linux_sandbox_off():
+        # Not the Mac's, and there is no VM's: say which switch would fix it.
+        return ExecCommandResult(success=False, error=NO_BROWSER_WITHOUT_LINUX_SANDBOX)
     # The VM workspace, whatever this run's own shell is: dropping the host
     # workspace from a copy of the context is what routes it there.
     vm_ctx = ctx.model_copy(update={"host_workspace": None})

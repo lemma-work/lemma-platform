@@ -106,6 +106,7 @@ async def read_workspace_file_bytes(
     Raises ``FileNotFoundError`` when the file is missing; callers translate that
     into a tool-level error.
     """
+    deps = await _where_its_files_are(deps)
     if _on_the_host(deps, path):
         content = await _read_host_file(deps, path)
     else:
@@ -124,6 +125,7 @@ async def write_workspace_file_bytes(
     a file made there is one the run's commands and ``view_image`` can find.
     Raises ``FileNotFoundError`` when the folder does not exist.
     """
+    deps = await _where_its_files_are(deps)
     if not _on_the_host(deps, path):
         await deps.file_manager.write_file(path, content)
         return
@@ -141,16 +143,32 @@ async def write_workspace_file_bytes(
             raise FileNotFoundError(path) from exc
 
 
+async def _where_its_files_are(deps: ToolContext) -> ToolContext:
+    """A coding agent on the Mac keeps its files there, not in the VM."""
+    if not getattr(deps, "host_runs_native_commands", False):
+        return deps
+    from app.modules.agent.infrastructure.tools.browser.placement import on_the_mac
+
+    return await on_the_mac(deps)
+
+
 def _on_the_host(deps: ToolContext, path: str) -> bool:
     """On a host-execution run, whether ``path`` names a file on the Mac.
 
-    Such a run has two filesystems: its own folder on the user's Mac, and the
-    VM workspace where the browser saves screenshots. A path under the VM's home
-    (``/home/user/...``) is the VM's; everything else, relative paths included,
-    is the Mac's -- that is where the run's commands wrote it.
+    Such a run has its own folder on the user's Mac, where its commands wrote
+    what they made, relative paths included. Only where the browser is in the
+    Linux sandbox is there a second filesystem -- the VM workspace the browser
+    saves screenshots into -- and a path under its home (``/home/user/...``)
+    is the VM's. With the browser on the Mac every path is the Mac's.
     """
     if getattr(deps, "host_workspace", None) is None:
         return False
+    from app.modules.workspace.contracts.linux_sandbox import (
+        browser_in_linux_sandbox,
+    )
+
+    if not browser_in_linux_sandbox():
+        return True
     return not any(
         path == root or path.startswith(f"{root}/")
         for root in RUNTIME_FILESYSTEM_ROOTS

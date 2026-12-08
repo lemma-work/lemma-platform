@@ -33,6 +33,10 @@ from app.modules.workspace.domain.machine_errors import (
     MachineAccessDenied,
     MachineNotFound,
 )
+from app.modules.workspace.services.linux_sandbox import (
+    in_absent_linux_sandbox,
+    refuse_without_linux_sandbox,
+)
 from sandbox_runtime.paths import RUNS_ROOT
 
 _SLUG = re.compile(r"[^a-z0-9-]+")
@@ -99,6 +103,9 @@ async def resolve_agent_machine(
         )
         await uow.commit()
     machine = resolved.machine
+    # Here, before a slot is taken or a preview minted: every machine tool and
+    # every command on a named machine resolves through this.
+    refuse_without_linux_sandbox(machine.id)
     if machine.kind is MachineKind.DEFAULT or run_id is None:
         return AgentMachine(machine=machine, run_workdir=None)
     return AgentMachine(machine=machine, run_workdir=run_workdir(agent_name, run_id))
@@ -215,7 +222,11 @@ async def machines_for_agent(
                 "kind": machine.kind.value,
                 "size": machine.size.label,
                 "template": machine.template.value,
-                "status": machine.status.value,
+                "status": (
+                    "unavailable: the Linux sandbox is off"
+                    if in_absent_linux_sandbox(machine.id)
+                    else machine.status.value
+                ),
                 "docker": machine.capabilities.docker,
                 "yours": ref == usual_ref or str(machine.id) == usual_ref,
             }

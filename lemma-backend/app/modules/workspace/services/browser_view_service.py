@@ -42,6 +42,11 @@ if TYPE_CHECKING:
 
 from app.modules.workspace.contracts.browser import host_of
 from app.modules.workspace.services.host_browser.placement import host_browser_for
+from app.modules.workspace.services.linux_sandbox import linux_sandbox_off
+from app.modules.workspace.domain.linux_sandbox import (
+    NO_BROWSER_WITHOUT_LINUX_SANDBOX,
+    LinuxSandboxOff,
+)
 from app.modules.workspace.providers.base import ProviderGone
 from sandbox_runtime.errors import SandboxCapabilityUnsupported, SandboxUnavailable
 
@@ -126,9 +131,9 @@ class BrowserViewService:
             get_sandbox_service,
         )
 
-        if await host_browser_for(user_id) is not None:
-            # The browser is on their Mac; there is no sandbox to keep up for
-            # it, and waking the VM's would be the opposite of the point.
+        if await host_browser_for(user_id) is not None or linux_sandbox_off():
+            # The browser is on their Mac, or nowhere: there is no sandbox to
+            # keep up for it, and waking the VM's would defeat the point.
             return
         with suppress(Exception):
             service = get_sandbox_service()
@@ -177,6 +182,8 @@ class BrowserViewService:
             )
 
             return HostBrowserRelay(host)
+        if linux_sandbox_off():
+            raise LinuxSandboxOff(NO_BROWSER_WITHOUT_LINUX_SANDBOX)
 
         service = get_sandbox_service()
         sandbox = await machine_row(service, user_id)
@@ -221,7 +228,7 @@ class BrowserViewService:
         """
         try:
             relay = await self._relay(user_id, start=False)
-        except SandboxCapabilityUnsupported as exc:
+        except (SandboxCapabilityUnsupported, LinuxSandboxOff) as exc:
             return {"state": "unsupported", "detail": str(exc)}
         except BrowserRelayUnavailable:
             return {"state": "asleep"}

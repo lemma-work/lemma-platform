@@ -203,8 +203,9 @@ class ToolContext(BaseModel):
     pod_cwd: str | None = None
     # Set when this run's commands and files execute on the installation
     # user's Mac rather than in the VM (docs/architecture/
-    # desktop-host-execution.md), chosen once when the context is built. The
-    # browser stays in the VM whatever this says.
+    # desktop-host-execution.md), chosen once when the context is built. Where
+    # the browser is, the Mac or the VM, is its own question
+    # (`host_browser_for`), not this one.
     host_workspace: HostWorkspace | None = None
     # An Agent Host run whose owner has host execution on: the agent already
     # has its own shell and file tools on the Mac, so Lemma's are withheld.
@@ -245,6 +246,36 @@ class ToolContext(BaseModel):
         if self.host_workspace is not None:
             return "sandbox"
         return None
+
+    @property
+    def linux_sandbox_off(self) -> bool:
+        """Lemma Desktop with its VM off: Lemma has no machine but the Mac."""
+        from app.modules.workspace.contracts.linux_sandbox import linux_sandbox_off
+
+        return linux_sandbox_off()
+
+    @property
+    def browser_in_linux_sandbox(self) -> bool:
+        """On Desktop, whether the browser is the VM's rather than the Mac's."""
+        from app.modules.workspace.contracts.linux_sandbox import (
+            browser_in_linux_sandbox,
+        )
+
+        return browser_in_linux_sandbox()
+
+    @property
+    def commands_withheld(self) -> bool:
+        """Whether Lemma's command tools are left out of this run.
+
+        A coding agent whose own shell is on the Mac has them withheld as
+        duplicates (``host_runs_native_commands``). Any other run whose
+        commands do not execute on the Mac would get them pointed at the VM --
+        and with the Linux sandbox off there is none, so every call would fail.
+        Withheld, the run is told plainly that it has no machine instead.
+        """
+        if self.host_runs_native_commands:
+            return True
+        return self.host_workspace is None and self.linux_sandbox_off
 
     @property
     def file_manager(self) -> WorkspaceFileManager:

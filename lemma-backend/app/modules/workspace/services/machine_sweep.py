@@ -108,6 +108,28 @@ async def provider_stopped(service) -> frozenset[UUID]:
     )
 
 
+async def _in_absent_vm(uow_factory: UnitOfWorkFactory) -> frozenset[UUID]:
+    """Machines whose rows say running in a VM that is off: stopped, then.
+
+    Counted as stopped so no time is metered for them, and so the steps after
+    the meter -- the after-resume pass, the daily login copies -- never send a
+    command to a guest that is not there.
+    """
+    from app.modules.workspace.services.compute_meter import running_machines
+    from app.modules.workspace.services.linux_sandbox import (
+        in_absent_linux_sandbox,
+        linux_sandbox_off,
+    )
+
+    if not linux_sandbox_off():
+        return frozenset()
+    return frozenset(
+        machine.sandbox_id
+        for machine in await running_machines(uow_factory)
+        if in_absent_linux_sandbox(machine.sandbox_id)
+    )
+
+
 @dataclass
 class _Tick:
     running: list[UUID]
@@ -121,7 +143,7 @@ def sweep_steps(uow_factory: UnitOfWorkFactory, *, service, sweeper) -> list[Swe
     tick = _Tick(running=[], resumed=[])
 
     async def meter() -> None:
-        stopped = await provider_stopped(service)
+        stopped = await provider_stopped(service) | await _in_absent_vm(uow_factory)
         result = await compute_meter.meter_running(uow_factory, stopped=stopped)
         tick.running, tick.resumed = result.running, result.resumed
 

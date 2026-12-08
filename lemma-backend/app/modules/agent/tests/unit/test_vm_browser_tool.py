@@ -184,9 +184,28 @@ async def test_bad_arguments_are_refused_before_anything_runs(args):
     ],
 )
 def test_a_host_run_reads_images_from_the_mac_except_under_the_vm_home(
-    path, on_the_mac
+    path, on_the_mac, monkeypatch
 ):
+    """With the browser in the Linux sandbox, its screenshots are the VM's."""
+    from app.modules.workspace.config import workspace_settings
+
+    monkeypatch.setattr(workspace_settings, "browser_in_linux_sandbox", True)
     assert _on_the_host(_host_ctx(), path) is on_the_mac
+
+
+@pytest.mark.parametrize(
+    "path", ["/home/user/shots/page.png", "chart.png", "/tmp/x.png"]
+)
+def test_with_the_browser_on_the_mac_every_path_of_a_host_run_is_the_macs(
+    path, monkeypatch
+):
+    """No VM holds anything for it -- with the Linux sandbox off there is none
+    -- so a `/home/user/` path is read from the Mac and fails as missing there
+    rather than reaching for a guest that is not running."""
+    from app.modules.workspace.config import workspace_settings
+
+    monkeypatch.setattr(workspace_settings, "browser_in_linux_sandbox", False)
+    assert _on_the_host(_host_ctx(), path) is True
 
 
 def test_a_vm_run_always_reads_from_the_vm():

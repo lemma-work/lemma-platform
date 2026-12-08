@@ -168,14 +168,18 @@ async def list_machines_internal(
 async def expose_port_internal(
     ctx: ToolContext, request: ExposePortRequest
 ) -> ExposePortResult:
+    from app.modules.agent.infrastructure.tools.browser.placement import on_the_mac
     from app.modules.workspace.contracts.agent_machines import (
         expose_host_port,
         expose_port,
     )
 
-    host = getattr(ctx, "host_workspace", None)
     try:
         refuse_owner_workspace(ctx)
+        if not request.machine and not getattr(ctx, "machine", None):
+            # A coding agent's server is in its folder on the Mac.
+            ctx = await on_the_mac(ctx)
+        host = getattr(ctx, "host_workspace", None)
         if (
             host is not None
             and not request.machine

@@ -51,6 +51,10 @@ from app.modules.agent.infrastructure.tools.workspace_cli.service_start import (
 from app.modules.agent.infrastructure.tools.workspace_cli.process_visibility import (
     visible_processes,
 )
+from app.modules.workspace.contracts.linux_sandbox import (
+    LinuxSandboxOff,
+    linux_sandbox_off,
+)
 from app.modules.workspace.contracts.tooling import (
     retry_advice,
     get_workspace_tool_runtime,
@@ -180,6 +184,10 @@ async def get_workspace_session(
             close_on_exit=close_on_exit,
             conversation_id=ctx.conversation_id,
         )
+    if linux_sandbox_off():
+        # Every machine but the Mac is in the VM, and the VM is off: refused
+        # before a run slot is taken, in words the agent can pass on.
+        raise LinuxSandboxOff()
     session_id, initial_cwd, machine_id = await place_on_machine(
         ctx, machine, session_id=session_id, initial_cwd=runtime_context.initial_cwd
     )
