@@ -618,7 +618,20 @@ fi
 root="${tools%/tools}"
 PYTHONPATH="$tools/python:$root/cli${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONPATH
-exec "$root/python/bin/python3" __ARGS__"$@"
+__PIP__exec "$root/python/bin/python3" __ARGS__"$@"
+"""
+
+#: What `tools/bin/pip` adds: installs go to the user base the Agent Host gives
+#: commands (`PYTHONUSERBASE`, under its cache), which the launcher's
+#: `python3` imports from. The pack's interpreter is marked externally managed,
+#: and that refuses even `--user` without `--break-system-packages`; with no
+#: user base (run outside the Agent Host) nothing is changed and pip refuses
+#: as before, so neither the pack nor the owner's own Python is written.
+HOST_PIP_USER_INSTALLS = """if [ -n "${PYTHONUSERBASE:-}" ]; then
+  PIP_USER=1
+  PIP_BREAK_SYSTEM_PACKAGES=1
+  export PIP_USER PIP_BREAK_SYSTEM_PACKAGES
+fi
 """
 
 #: `tools/bin/<name>` for a Node package's command: the pack's Node runs it.
@@ -768,8 +781,13 @@ def write_host_tool_launchers(tools: Path) -> None:
         path.chmod(0o755)
 
     for name in HOST_TOOLS_PYTHON_COMMANDS:
-        arguments = "-m pip " if name.startswith("pip") else ""
-        write(front / name, HOST_PYTHON_LAUNCHER.replace("__ARGS__", arguments))
+        pip = name.startswith("pip")
+        write(
+            front / name,
+            HOST_PYTHON_LAUNCHER.replace("__ARGS__", "-m pip " if pip else "").replace(
+                "__PIP__", HOST_PIP_USER_INSTALLS if pip else ""
+            ),
+        )
     for name, script in host_node_commands(tools).items():
         write(
             front / name,

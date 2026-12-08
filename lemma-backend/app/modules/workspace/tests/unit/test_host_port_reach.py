@@ -23,8 +23,10 @@ from app.modules.workspace.domain.host_execution import host_sandbox_id
 from app.modules.workspace.domain.machine_errors import MachineConflict
 from app.modules.workspace.providers.base import ProviderCapability, require_capability
 from app.modules.workspace.providers.host_routing import HostRoutingProvider
-from app.modules.workspace.services.machine_previews import (
+from app.modules.workspace.providers.lemma_listeners import (
     lemma_ports_on_this_machine,
+)
+from app.modules.workspace.services.machine_previews import (
     refuse_unpreviewable_host_port,
 )
 
@@ -52,10 +54,17 @@ def test_the_capability_check_asks_the_fabric_the_sandbox_is_on() -> None:
         require_capability(routing, ProviderCapability.PORT_REACH)
 
 
+def _hosted_infra(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "cli_api_url", None)
+    monkeypatch.setattr(settings, "supertokens_core_url", "http://auth-core.embedded")
+    monkeypatch.setattr(settings, "database_url", "postgresql://u:p@db.internal/x")
+    monkeypatch.setattr(settings, "redis_url", "redis://cache.internal:6379")
+
+
 def test_lemmas_own_loopback_ports_and_devtools_are_not_previews(monkeypatch) -> None:
+    _hosted_infra(monkeypatch)
     monkeypatch.setattr(settings, "api_url", "http://127.0.0.1:8711")
     monkeypatch.setattr(settings, "frontend_url", "http://localhost:3801")
-    monkeypatch.setattr(settings, "cli_api_url", None)
     assert lemma_ports_on_this_machine() == {8711, 3801}
     for port in (8711, 3801, 9222):
         with pytest.raises(MachineConflict):
@@ -66,10 +75,28 @@ def test_lemmas_own_loopback_ports_and_devtools_are_not_previews(monkeypatch) ->
 
 
 def test_a_hosted_api_names_no_port_on_this_machine(monkeypatch) -> None:
+    _hosted_infra(monkeypatch)
     monkeypatch.setattr(settings, "api_url", "https://api.example.com")
     monkeypatch.setattr(settings, "frontend_url", "https://app.example.com")
-    monkeypatch.setattr(settings, "cli_api_url", None)
     assert lemma_ports_on_this_machine() == frozenset()
+
+
+def test_desktops_own_names_and_infrastructure_are_lemmas(monkeypatch) -> None:
+    """Desktop advertises `app.lemma.localhost`, and its auth core, database
+    and cache listen on this loopback too."""
+    monkeypatch.setattr(settings, "api_url", "http://app.lemma.localhost:8711")
+    monkeypatch.setattr(settings, "frontend_url", "http://app.lemma.localhost:3801")
+    monkeypatch.setattr(settings, "cli_api_url", None)
+    monkeypatch.setattr(settings, "supertokens_core_url", "http://127.0.0.1:53567")
+    monkeypatch.setattr(
+        settings, "database_url", "postgresql+asyncpg://u:p@127.0.0.1:55432/lemma"
+    )
+    monkeypatch.setattr(settings, "redis_url", "redis://:p@127.0.0.1:56379")
+    assert lemma_ports_on_this_machine() == {8711, 3801, 53567, 55432, 56379}
+    for port in (8711, 53567, 56379):
+        with pytest.raises(MachineConflict):
+            refuse_unpreviewable_host_port(port)
+    refuse_unpreviewable_host_port(3000)
 
 
 async def test_without_a_preview_domain_the_preview_is_the_macs_own_address(

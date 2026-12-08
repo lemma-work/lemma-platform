@@ -41,6 +41,21 @@ PYTHON_OUTPUT_LIMIT_BYTES = INLINE_DATA_BYTES
 #: How long before the op's deadline the Mac stops the code, so its
 #: ``timed_out`` answer still arrives before the op itself times out.
 _PYTHON_ANSWER_MARGIN_MS = 3_000
+#: Less time than this for the code itself is not worth sending the Mac.
+_PYTHON_MIN_RUN_MS = 100
+
+
+def python_timeout_ms(remaining_ms: int) -> int | None:
+    """How long the Mac may let the code run, inside ``remaining_ms`` of op.
+
+    Always shorter than the op, so the Mac's ``timed_out`` answer lands before
+    the op's own deadline cancels the exchange: the full margin when the
+    budget allows, half the budget when it is short. ``None`` when too little
+    is left to run anything.
+    """
+    margin = min(_PYTHON_ANSWER_MARGIN_MS, remaining_ms // 2)
+    timeout = remaining_ms - margin
+    return timeout if timeout >= _PYTHON_MIN_RUN_MS else None
 
 
 class AgentHostPythonMixin:
@@ -88,6 +103,19 @@ class AgentHostPythonMixin:
         remaining_ms = int(
             (request.deadline_at - datetime.now(timezone.utc)).total_seconds() * 1000
         )
+        timeout_ms = python_timeout_ms(remaining_ms)
+        if timeout_ms is None:
+            return PythonResult(
+                operation_id=request.operation_id,
+                state=PythonExecutionState.TIMED_OUT,
+                stdout="",
+                stderr="",
+                result=None,
+                error_name="TimeoutError",
+                error_message="no time was left to run the code",
+                traceback=None,
+                output_truncated=False,
+            )
         result = await self._instance_op(
             instance,
             "python.execute",
@@ -104,7 +132,7 @@ class AgentHostPythonMixin:
                 "output_limit_bytes": min(
                     request.output_limit_bytes, PYTHON_OUTPUT_LIMIT_BYTES
                 ),
-                "timeout_ms": max(1_000, remaining_ms - _PYTHON_ANSWER_MARGIN_MS),
+                "timeout_ms": timeout_ms,
             },
             deadline_at=request.deadline_at,
         )

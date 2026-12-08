@@ -60,6 +60,7 @@ from app.modules.workspace.providers.agent_host_ops import (
 )
 from app.modules.workspace.providers.agent_host_python import (
     PYTHON_ON_HOST_SENTENCE,
+    python_timeout_ms,
 )
 from app.modules.workspace.providers.base import (
     ProviderCapability,
@@ -769,6 +770,34 @@ async def test_execute_python_sends_the_code_and_reads_the_workers_answer(
     assert 1_000 <= sent["timeout_ms"] < 30_000
 
 
+@pytest.mark.parametrize(
+    ("remaining_ms", "timeout_ms"),
+    [(30_000, 27_000), (2_000, 1_000), (500, 250), (150, None), (-5, None)],
+)
+def test_the_code_always_stops_before_the_op_does(remaining_ms, timeout_ms):
+    assert python_timeout_ms(remaining_ms) == timeout_ms
+
+
+async def test_a_call_with_no_time_left_is_timed_out_without_asking_the_mac(
+    provider, instance, transport, host_tools
+):
+    operation_id = uuid4()
+    result = await provider.execute_python(
+        instance,
+        _session(uuid4()),
+        ExecutePythonRequest(
+            operation_id=operation_id,
+            code="1",
+            environment=(),
+            output_limit_bytes=1024,
+            deadline_at=datetime.now(timezone.utc),
+        ),
+    )
+    assert result.state is PythonExecutionState.TIMED_OUT
+    assert result.operation_id == operation_id
+    assert transport.methods() == []
+
+
 async def test_a_timed_out_execution_is_a_result_not_an_error(
     provider, instance, transport, host_tools
 ):
@@ -854,6 +883,20 @@ async def test_a_port_is_reached_on_the_macs_own_loopback(
     assert transport.methods() == []
     with pytest.raises(SandboxRejected):
         await provider.reach_port(instance, port=0, deadline_at=_deadline())
+
+
+async def test_lemmas_own_listeners_are_never_reached_through_a_sandbox(
+    provider, instance, transport, monkeypatch
+):
+    """A signed port grant reaches here without a preview's check: the refusal
+    has to hold here too."""
+    from app.core.config import settings
+
+    monkeypatch.setattr(settings, "api_url", "http://app.lemma.localhost:8711")
+    with pytest.raises(SandboxRejected, match="Lemma"):
+        await provider.reach_port(instance, port=8711, deadline_at=_deadline())
+    endpoint = await provider.reach_port(instance, port=3000, deadline_at=_deadline())
+    assert endpoint.url == "http://127.0.0.1:3000"
 
 
 # ------------------------------------------------------------------- failures

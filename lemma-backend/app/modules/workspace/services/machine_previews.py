@@ -45,6 +45,7 @@ from app.modules.workspace.domain.machine_errors import (
     MachineNotFound,
 )
 from app.modules.workspace.infrastructure.machine_models import MachinePreviewModel
+from app.modules.workspace.providers.lemma_listeners import lemma_ports_on_this_machine
 
 _LABEL_ALPHABET = string.ascii_lowercase + string.digits
 _LABEL_LENGTH = 20
@@ -163,30 +164,6 @@ def refuse_unpreviewable_port(kind: MachineKind, port: int) -> None:
             "another port and preview that.",
             code="MACHINE_PORT_RESERVED",
         )
-
-
-def lemma_ports_on_this_machine() -> frozenset[int]:
-    """The loopback ports Lemma itself listens on here: its API and its app.
-
-    On Desktop the backend shares the Mac's loopback with a host sandbox, so
-    a preview of one of these would hand Lemma itself -- signed-in session
-    and all -- to whoever holds the link.
-    """
-    from urllib.parse import urlsplit
-
-    ports: set[int] = set()
-    for url in (settings.api_url, settings.frontend_url, settings.cli_api_url):
-        if not url:
-            continue
-        parts = urlsplit(url)
-        if parts.hostname not in {"localhost", "127.0.0.1", "::1"}:
-            continue
-        try:
-            port = parts.port
-        except ValueError:
-            continue
-        ports.add(port or (443 if parts.scheme == "https" else 80))
-    return frozenset(ports)
 
 
 def refuse_unpreviewable_host_port(port: int) -> None:

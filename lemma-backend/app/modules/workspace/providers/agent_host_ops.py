@@ -501,6 +501,18 @@ class AgentHostOpsMixin:
         del instance, deadline_at
         if not 1 <= port <= 65_535:
             raise SandboxRejected(f"{port} is not a port")
+        # Every way in -- a preview, a signed port grant -- ends here, so
+        # Lemma's own listeners on this loopback are refused here, not only
+        # where a preview is made.
+        from app.modules.workspace.providers.lemma_listeners import (
+            lemma_ports_on_this_machine,
+        )
+
+        if port in lemma_ports_on_this_machine():
+            raise SandboxRejected(
+                f"Port {port} is one Lemma itself uses on this Mac; it is not "
+                "the sandbox's to reach."
+            )
         return SandboxEndpoint(url=f"http://127.0.0.1:{port}")
 
     async def deliver_secret(
