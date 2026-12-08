@@ -27,3 +27,14 @@ def test_connect_kwargs_omit_ssl_when_unset() -> None:
         "postgresql+asyncpg://u:p@h/db", application_name="probe"
     )
     assert "ssl" not in kwargs
+
+
+def test_connect_kwargs_keep_a_unix_socket_host() -> None:
+    """Lemma Desktop's Postgres listens on a socket only; losing `?host=` would
+    send a listener to localhost:5432 while the pooled engine used the socket."""
+    kwargs = asyncpg_connect_kwargs(
+        "postgresql+asyncpg://postgres:pw@/lemma?host=/run/lemma/pg&ssl=disable",
+        application_name="probe",
+    )
+    assert kwargs["dsn"] == "postgresql://postgres:pw@/lemma?host=%2Frun%2Flemma%2Fpg"
+    assert kwargs["ssl"] == "disable"
