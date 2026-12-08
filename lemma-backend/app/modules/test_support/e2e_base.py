@@ -860,6 +860,30 @@ def _session_callback_port() -> int:
     return _CALLBACK_PORT
 
 
+#: Set ``LEMMA_E2E_AUTH_CORE=embedded`` to run a suite against the embedded
+#: auth core (`identity/infrastructure/authcore/`) instead of the SuperTokens
+#: Core container. Same tests, same assertions: the identity suite run both
+#: ways is what holds the embedded core to the real one's behaviour.
+E2E_AUTH_CORE_ENV = "LEMMA_E2E_AUTH_CORE"
+
+
+def _select_auth_core() -> None:
+    if os.environ.get(E2E_AUTH_CORE_ENV) != "embedded":
+        return
+    import secrets
+
+    from pydantic import SecretStr
+
+    # Minted per run rather than written down: a literal key in the tree is
+    # what secret scanning exists to refuse, test value or not.
+    core_secret = os.environ.setdefault("AUTH_CORE_SECRET", secrets.token_urlsafe(48))
+    identity_settings.auth_core = "embedded"
+    identity_settings.auth_core_secret = SecretStr(core_secret)
+    # The in-process singleton above serves this process; worker and API
+    # subprocesses build their own settings from the environment they inherit.
+    os.environ["AUTH_CORE"] = "embedded"
+
+
 @pytest.fixture(scope="session")
 def e2e_settings(test_database_url, test_redis_url, supertokens_container, worker_id):
     from app.core.config import settings
@@ -872,6 +896,7 @@ def e2e_settings(test_database_url, test_redis_url, supertokens_container, worke
     )
     settings.redis_url = test_redis_url
     settings.supertokens_core_url = get_supertokens_url(supertokens_container)
+    _select_auth_core()
     settings.environment = "testing"
     # Makes every sandbox this run creates say so, which is what lets the
     # sweeps above delete ours and nothing else. Set on the settings object

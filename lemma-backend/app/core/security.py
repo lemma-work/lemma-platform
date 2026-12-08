@@ -519,6 +519,13 @@ async def supertokens_core_reachable() -> bool:
     """
     import httpx
 
+    from app.core.config import EMBEDDED_SUPERTOKENS_CORE_URL
+
+    if settings.supertokens_core_url == EMBEDDED_SUPERTOKENS_CORE_URL:
+        # The core is this process, and its state is the database readiness
+        # already checks. There is nothing further to reach.
+        return True
+
     base = settings.supertokens_core_url.rstrip("/")
     try:
         async with httpx.AsyncClient(timeout=1.0) as client:

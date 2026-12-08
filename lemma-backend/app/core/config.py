@@ -25,6 +25,13 @@ def reveal_secret(value: "SecretStr | str | None") -> str | None:
     return value
 
 
+#: ``supertokens_core_url`` when the SuperTokens core is embedded in this
+#: process (``AUTH_CORE=embedded``, `identity/infrastructure/authcore/`). The
+#: SDK needs a URL; the in-process transport never resolves it. Here rather
+#: than in identity so core's readiness probe can recognise it.
+EMBEDDED_SUPERTOKENS_CORE_URL = "http://auth-core.embedded"
+
+
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
