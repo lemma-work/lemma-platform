@@ -410,3 +410,48 @@ async fn an_archive_that_does_not_match_the_pin_is_refused_and_not_retried_at_on
     let again = installer.ensure().await.unwrap_err();
     assert!(format!("{again:#}").contains("tried again"), "{again:#}");
 }
+
+#[cfg(target_os = "macos")]
+fn browser_commanding(folder: &Path, installs: &str, pin: Pin) -> Arc<HostBrowser> {
+    let mut browser = HostBrowser::with(
+        Installer::new(folder.join("chrome"), Pin::chrome()),
+        folder.join("profile"),
+        Some(folder.join("chrome-stand-in")),
+        Duration::from_secs(60),
+    );
+    browser.commands = Some(Installer::new(folder.join(installs), pin));
+    Arc::new(browser)
+}
+
+/// A workspace opened on a Mac without `agent-browser` waits for it, so the
+/// agent's first browser command finds it; a download that fails says why.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn opening_a_workspace_waits_for_agent_browser_and_says_why_it_cannot() {
+    let folder = tempfile::tempdir().unwrap();
+    let bytes = b"#!/bin/sh\necho agent-browser 0.0.0\n".to_vec();
+    let url = serve(bytes.clone()).await;
+    let mut pin = pin_for(url, &bytes);
+    pin.archive = Archive::Executable;
+    pin.executable = "agent-browser".into();
+
+    let browser = browser_commanding(folder.path(), "good", pin.clone());
+    browser
+        .prepare_commands(Duration::from_secs(10))
+        .await
+        .unwrap();
+    assert!(browser.commands.as_ref().unwrap().is_installed());
+
+    pin.sha256 = "0".repeat(64);
+    let broken = browser_commanding(folder.path(), "bad", pin);
+    let error = broken
+        .prepare_commands(Duration::from_secs(10))
+        .await
+        .unwrap_err();
+    let reason = format!("{error:#}");
+    assert!(
+        reason.contains("SHA-256") || reason.contains("tried again"),
+        "{reason}"
+    );
+    assert!(!broken.commands.as_ref().unwrap().is_installed());
+}

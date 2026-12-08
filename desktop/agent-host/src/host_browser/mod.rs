@@ -270,6 +270,31 @@ impl HostBrowser {
         });
     }
 
+    /// Waits up to `wait` for `agent-browser` to be installed, downloading it
+    /// if it is not: a workspace's commands run it straight from `PATH`, so a
+    /// workspace opened before it is there would answer the agent's first
+    /// browser command with "command not found". Immediate when installed.
+    ///
+    /// # Errors
+    /// The download failed, or it is still going after `wait`; it carries on
+    /// in the background either way, and the next workspace waits again.
+    pub async fn prepare_commands(self: &Arc<Self>, wait: Duration) -> anyhow::Result<()> {
+        let Some(commands) = &self.commands else {
+            return Ok(());
+        };
+        if commands.is_installed() {
+            return Ok(());
+        }
+        self.prefetch();
+        match tokio::time::timeout(wait, commands.ensure()).await {
+            Ok(installed) => installed.map(|_| ()),
+            Err(_) => anyhow::bail!(
+                "agent-browser is still downloading after {}s",
+                wait.as_secs()
+            ),
+        }
+    }
+
     /// Binds the gate on loopback and serves it. Idempotent.
     ///
     /// # Errors

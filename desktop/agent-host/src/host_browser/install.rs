@@ -277,6 +277,8 @@ impl Installer {
             Archive::Executable => {
                 let executable = tree.join(&self.pin.executable);
                 std::fs::rename(&archive, &executable)?;
+                // Windows has no mode bit to set: a file there runs by its name.
+                #[cfg(unix)]
                 make_executable(&executable)?;
             }
         }
@@ -305,11 +307,6 @@ impl Installer {
 fn make_executable(path: &Path) -> std::io::Result<()> {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755))
-}
-
-#[cfg(not(unix))]
-fn make_executable(_path: &Path) -> std::io::Result<()> {
-    Ok(())
 }
 
 /// Unpacks a verified zip with `ditto`, which keeps the app bundle's

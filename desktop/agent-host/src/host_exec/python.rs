@@ -28,9 +28,25 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
 use super::paths::{Leaf, PathPolicy};
 use super::wire::{INLINE_DATA_BYTES, OpFailure, kind};
+use crate::link::protocol::MAX_MESSAGE_BYTES;
 
-/// The most output one execution answers with: what rides the link inline.
-pub const MAX_OUTPUT_LIMIT: usize = INLINE_DATA_BYTES;
+/// What an answer carries besides its output -- the frame, the field names,
+/// the operation id twice, `error_name` -- with room to spare.
+const ANSWER_OVERHEAD_BYTES: usize = 64 * 1024;
+/// The most one output byte grows to on the link: a control character is
+/// written `\u0000`.
+const WORST_ESCAPE: usize = 6;
+/// The most output one execution answers with: at most what rides the link
+/// inline, and little enough that even output escaped at its worst still fits
+/// one frame, so a large print is clipped rather than turned into an error.
+pub const MAX_OUTPUT_LIMIT: usize = {
+    let fits = (MAX_MESSAGE_BYTES - ANSWER_OVERHEAD_BYTES) / WORST_ESCAPE;
+    if fits < INLINE_DATA_BYTES {
+        fits
+    } else {
+        INLINE_DATA_BYTES
+    }
+};
 /// How many answers a session keeps, so a retried `python.execute` whose
 /// answer was lost gets the same answer rather than running the code twice.
 const KEPT_RESULTS: usize = 16;
@@ -61,6 +77,25 @@ impl Worker {
 impl Drop for Worker {
     fn drop(&mut self) {
         self.kill();
+    }
+}
+
+/// Kills a worker's process group when dropped still armed: the exchange
+/// with it was cancelled. The worker itself leads the group, so it goes too;
+/// the session, still owed an answer, starts a fresh one on its next call.
+struct KillOnCancel(Option<i32>);
+
+impl KillOnCancel {
+    fn disarm(&mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for KillOnCancel {
+    fn drop(&mut self) {
+        if let Some(pid) = self.0.and_then(rustix::process::Pid::from_raw) {
+            let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        }
     }
 }
 
@@ -282,6 +317,10 @@ impl PythonSessions {
             .worker
             .as_mut()
             .ok_or_else(|| OpFailure::new(kind::IO_ERROR, "the Python worker did not start"))?;
+        // Cut off before the worker answers -- the op's own deadline passed
+        // first and this future was dropped -- the code would run on with
+        // nobody waiting: kill it now, not at the session's next call.
+        let mut cancelled = KillOnCancel(worker.group);
         let exchange = async {
             worker.stdin.write_all(line.as_bytes()).await?;
             worker.stdin.flush().await?;
@@ -290,6 +329,7 @@ impl PythonSessions {
             Ok::<String, std::io::Error>(answer)
         };
         let outcome = tokio::time::timeout(timeout, exchange).await;
+        cancelled.disarm();
         session.owed = None;
         let mut answer = match outcome {
             Err(_) => {
@@ -326,10 +366,12 @@ impl PythonSessions {
                 "the Python session answered for another operation",
             ));
         }
-        session.remember(&request.operation_id, &answer);
+        // Remembered with its group: a retry of a call whose answer was lost
+        // still tells the relay which group to kill when the workspace goes.
         if let (Some(group), Value::Object(fields)) = (group, &mut answer) {
             fields.insert("group".to_owned(), json!(group));
         }
+        session.remember(&request.operation_id, &answer);
         Ok(answer)
     }
 

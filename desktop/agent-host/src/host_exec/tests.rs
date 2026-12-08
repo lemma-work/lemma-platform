@@ -21,13 +21,22 @@ struct Fixture {
 }
 
 async fn call(server: &ExecServer, method: &str, params: Value) -> Result<Value, OpFailure> {
+    server_call(server, method, params, Some(30_000)).await
+}
+
+async fn server_call(
+    server: &ExecServer,
+    method: &str,
+    params: Value,
+    deadline_ms: Option<u64>,
+) -> Result<Value, OpFailure> {
     server
         .handle(ExecRequest {
             id: "1".into(),
             workspace: "w".into(),
             method: method.into(),
             params,
-            deadline_ms: Some(30_000),
+            deadline_ms,
         })
         .await
 }
@@ -904,4 +913,96 @@ async fn a_python_session_is_deleted_and_bounded_to_the_workspace() {
     .await
     .unwrap_err();
     assert_eq!(no_program.kind, kind::INVALID_REQUEST);
+}
+
+/// Output that grows when escaped -- a NUL is six bytes on the link -- is
+/// clipped so the answer still fits a frame, not turned into an error.
+#[tokio::test]
+async fn a_python_answer_fits_a_frame_however_its_output_escapes() {
+    let Some(interpreter) = python_interpreter() else {
+        eprintln!("no python3 here; skipped");
+        return;
+    };
+    let fixture = fixture().await;
+    let answer = call(
+        &fixture.server,
+        method::PYTHON_EXECUTE,
+        json!({
+            "session_id": "s1",
+            "cwd": fixture.root,
+            "interpreter": interpreter,
+            "operation_id": "op-1",
+            "code": "print(chr(0) * 300000)",
+            "output_limit_bytes": 256 * 1024,
+            "timeout_ms": 10_000,
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(answer["state"], "succeeded");
+    assert_eq!(answer["output_truncated"], true);
+    let encoded = serde_json::to_string(&answer).unwrap();
+    assert!(
+        encoded.len() < crate::link::protocol::MAX_MESSAGE_BYTES,
+        "{} bytes",
+        encoded.len()
+    );
+}
+
+/// A call cut off by its op deadline kills the code it started, rather than
+/// leave it running until the session is next used.
+#[tokio::test]
+async fn a_python_call_cut_off_by_its_deadline_stops_its_code() {
+    let Some(interpreter) = python_interpreter() else {
+        eprintln!("no python3 here; skipped");
+        return;
+    };
+    let fixture = fixture().await;
+    let cut_off = server_call(
+        &fixture.server,
+        method::PYTHON_EXECUTE,
+        json!({
+            "session_id": "s1",
+            "cwd": fixture.root,
+            "interpreter": interpreter,
+            "operation_id": "op-1",
+            "code": "import pathlib, subprocess\n\
+                     child = subprocess.Popen(['sleep', '60'])\n\
+                     pathlib.Path('child.pid').write_text(str(child.pid))\n\
+                     child.wait()",
+            "timeout_ms": 30_000,
+        }),
+        Some(1_500),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(cut_off.kind, kind::TIMEOUT, "{cut_off:?}");
+    let pid = std::fs::read_to_string(fixture.root.join("child.pid")).unwrap();
+    let alive = || {
+        std::process::Command::new("/bin/kill")
+            .args(["-0", pid.trim()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
+    };
+    let started = Instant::now();
+    while alive() && started.elapsed() < Duration::from_secs(5) {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!alive(), "the cut-off code's child {pid} is still running");
+}
+
+/// A retried call whose first answer was lost still names the worker group
+/// it started, for the relay to kill when the workspace closes.
+#[tokio::test]
+async fn a_retried_python_call_still_names_the_group_it_started() {
+    let Some(interpreter) = python_interpreter() else {
+        eprintln!("no python3 here; skipped");
+        return;
+    };
+    let fixture = fixture().await;
+    let first = execute(&fixture, &interpreter, "op-1", "x = 1").await;
+    assert!(first["group"].as_i64().is_some(), "{first}");
+    let again = execute(&fixture, &interpreter, "op-1", "x = 1").await;
+    assert_eq!(again, first);
 }

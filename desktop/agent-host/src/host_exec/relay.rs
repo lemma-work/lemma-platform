@@ -42,6 +42,10 @@ const RESTART_MAX: Duration = Duration::from_secs(30);
 const RESTART_RESET: Duration = Duration::from_secs(60);
 /// How long an op waits for an exec-server that is starting.
 const START_WAIT: Duration = Duration::from_secs(15);
+/// How long opening a workspace waits for `agent-browser` on a Mac that has
+/// not downloaded it yet. With `START_WAIT`, inside Lemma's 30-second budget
+/// for `workspace.open`.
+const BROWSER_COMMANDS_WAIT: Duration = Duration::from_secs(10);
 /// How long a closing exec-server gets to stop its processes before it is
 /// killed. Closing its stdin is what asks it to.
 const STOP_GRACE: Duration = Duration::from_secs(3);
@@ -743,6 +747,18 @@ impl ExecRelay {
     async fn open(&self, op: OpBody) -> Result<Value, OpFailure> {
         let params: OpenParams = serde_json::from_value(op.params.clone())
             .map_err(|error| OpFailure::invalid(error.to_string()))?;
+        // The workspace's commands run `agent-browser` from PATH: wait for it
+        // here rather than let the agent's first browser command find nothing.
+        // A failed or slow download still opens the workspace -- its other
+        // commands need no browser -- and says why in the log.
+        if let Some(browser) = self.browser.get()
+            && let Err(error) = browser.prepare_commands(BROWSER_COMMANDS_WAIT).await
+        {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "agent-browser is not installed yet; this workspace's browser commands will not run until it is"
+            );
+        }
         let spec = self.launch_spec(&op.workspace, &params)?;
         let mut forwarded = op.params;
         if let Value::Object(fields) = &mut forwarded {
