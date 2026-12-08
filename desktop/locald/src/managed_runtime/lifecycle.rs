@@ -73,16 +73,23 @@ impl ManagedRuntimeController {
                 if self.vm_active.swap(false, Ordering::SeqCst) {
                     self.stop_clock_keeper();
                     self.clear_forwarders();
-                    let _ = self.runtime.stop();
                 }
+                // Always, not only when this daemon booted it: a VM left by a
+                // daemon that crashed is known only by its process marker,
+                // which `stop` reclaims, and is a no-op without one.
+                let _ = self.runtime.stop();
                 return Ok(());
             }
         }
         progress(
             "vm",
-            "Starting private runtime",
+            if self.native.is_some() {
+                "Starting the Linux sandbox"
+            } else {
+                "Starting private runtime"
+            },
             32,
-            "booting the app-owned Linux appliance",
+            "booting the app-owned Linux VM",
         );
         self.runtime.start().inspect_err(|_error| {
             let _ = self.runtime.capture_diagnostics();
@@ -170,6 +177,17 @@ impl ManagedRuntimeController {
     /// Whether PostgreSQL and Valkey run on this Mac.
     pub fn runs_services_natively(&self) -> bool {
         self.native.is_some()
+    }
+
+    /// What a person should read this runtime as, in status and errors: on a
+    /// native stack its services are the Mac's own databases, and calling
+    /// them a "private runtime" sent people looking for a VM that was off.
+    pub fn display_name(&self) -> &'static str {
+        if self.runs_services_natively() {
+            "local databases"
+        } else {
+            "private runtime"
+        }
     }
 
     /// Stop the Mac's PostgreSQL and Valkey and delete their data.

@@ -1,58 +1,58 @@
 use super::*;
 
-/// Whether pairing this Mac to its own Lemma should also run that Lemma's
-/// agents' commands here: a local pairing, on a stack with no VM to run them
-/// in, where macOS's sandbox exists to confine them.
-pub(crate) fn runs_agents_here_on_pairing(
-    local_pairing: bool,
-    vm_active: Option<bool>,
-    confinable: bool,
-) -> bool {
-    local_pairing && vm_active == Some(false) && confinable
+/// Whether this Mac must run its own Lemma's agents' commands: the VM, the
+/// only other place they could run, is off, and macOS's sandbox exists to
+/// confine them. `vm_active` is `None` with no managed runtime, where nothing
+/// says the VM is off.
+pub(crate) fn agents_must_run_here(vm_active: Option<bool>, confinable: bool) -> bool {
+    vm_active == Some(false) && confinable
 }
 
-#[cfg(test)]
-mod pairing_tests {
-    use super::runs_agents_here_on_pairing;
-
-    #[test]
-    fn a_local_pairing_without_the_vm_runs_agents_here() {
-        assert!(runs_agents_here_on_pairing(true, Some(false), true));
-    }
-
-    #[test]
-    fn anything_else_leaves_the_hosts_default() {
-        // The VM is up: commands have the place they always had.
-        assert!(!runs_agents_here_on_pairing(true, Some(true), true));
-        // Pairing to a Lemma elsewhere is not this Mac's own stack.
-        assert!(!runs_agents_here_on_pairing(false, Some(false), true));
-        // No managed runtime: nothing says the VM is off.
-        assert!(!runs_agents_here_on_pairing(true, None, true));
-        // Nothing to confine commands with.
-        assert!(!runs_agents_here_on_pairing(true, Some(false), false));
-    }
-}
+/// Why host execution cannot be turned off while the Linux sandbox is.
+pub(crate) const HOST_EXECUTION_REQUIRED: &str =
+    "Agents' commands run on this Mac while the Linux sandbox is off; there is nowhere \
+     else for them to run. Turn on the Linux sandbox in Settings \u{203a} This Mac first.";
 
 impl Daemon {
-    /// Turn host execution on for a fresh local pairing when the VM is off.
+    fn agents_must_run_here(&self) -> bool {
+        agents_must_run_here(
+            self.managed_runtime
+                .as_ref()
+                .map(|runtime| runtime.vm_active()),
+            crate::agent_host::host_execution_available(),
+        )
+    }
+
+    /// Keep host execution on for this Mac's own Lemma while the VM is off.
     ///
     /// With PostgreSQL and Valkey on the Mac the VM boots only for the Linux
-    /// sandbox. Without it, a pairing left with host execution off -- the
-    /// host's own default, chosen when the VM was where commands went -- gave
-    /// agents nowhere to run a command: Lemma's tools reached for a VM that
-    /// was not there and the coding agent was told "the machine isn't
-    /// responding". Only at pairing, so a person who turns it off later keeps
-    /// it off.
-    pub(super) fn run_agents_here_without_vm(&self, url: &str) -> io::Result<()> {
-        let vm_active = self.managed_runtime.as_ref().map(|runtime| runtime.vm_active());
-        if runs_agents_here_on_pairing(
-            crate::agent_host::is_loopback_http(url.trim()),
-            vm_active,
-            crate::agent_host::host_execution_available(),
-        ) {
+    /// sandbox. Without it, a pairing with host execution off -- the host's
+    /// own default, from when the VM was where commands went -- gave agents
+    /// nowhere to run a command: Lemma's tools reached for a VM that was not
+    /// there and the coding agent was told "the machine isn't responding".
+    /// Called at pairing and at every start, so turning the sandbox off, or a
+    /// host config written before this rule, cannot leave it off.
+    pub(super) fn keep_agents_running_here(&self) -> io::Result<()> {
+        let config = self.agent_host.config_path();
+        if self.agents_must_run_here()
+            && crate::agent_host::has_local_pairing(&config)
+            && !crate::agent_host::host_execution_enabled(&config)
+        {
             self.agent_host.set_host_execution(true)?;
         }
         Ok(())
+    }
+
+    /// The host-execution switch, refusing "off" when it is the only place
+    /// commands can run.
+    fn set_host_execution(&self, enabled: bool) -> io::Result<()> {
+        if !enabled && self.agents_must_run_here() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                HOST_EXECUTION_REQUIRED,
+            ));
+        }
+        self.agent_host.set_host_execution(enabled)
     }
 
     // Desktop calls this on full quit. The daemon deliberately outlives the
@@ -142,11 +142,6 @@ impl Daemon {
     /// `pair` and `unpair` reach the backend, so they can take seconds. The
     /// caller gets an immediate ack and the outcome as a later `done`/`error`,
     /// the same shape every other slow locald operation uses.
-    /// Run an Agent Host lifecycle or pairing command off the client thread.
-    ///
-    /// `pair` and `unpair` reach the backend, so they can take seconds. The
-    /// caller gets an immediate ack and the outcome as a later `done`/`error`,
-    /// the same shape every other slow locald operation uses.
     pub(super) fn start_agent_host_operation(
         self: &Arc<Self>,
         command: String,
@@ -193,7 +188,7 @@ impl Daemon {
                         &text("name"),
                         request.get("reenable").and_then(Value::as_bool) == Some(true),
                     )
-                    .and_then(|()| daemon.run_agents_here_without_vm(&text("url"))),
+                    .and_then(|()| daemon.keep_agents_running_here()),
                 "agent-host.session" => {
                     let user = text("user_id");
                     daemon
@@ -206,7 +201,7 @@ impl Daemon {
                         .agent_host
                         .unpair((!target.is_empty()).then_some(target.as_str()))
                 }
-                "agent-host.host-execution" => daemon.agent_host.set_host_execution(
+                "agent-host.host-execution" => daemon.set_host_execution(
                     request
                         .get("enabled")
                         .and_then(Value::as_bool)
@@ -251,5 +246,25 @@ impl Daemon {
                 ),
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::agents_must_run_here;
+
+    #[test]
+    fn without_the_vm_agents_run_here() {
+        assert!(agents_must_run_here(Some(false), true));
+    }
+
+    #[test]
+    fn anything_else_leaves_the_persons_choice() {
+        // The VM is up: commands have somewhere else to run.
+        assert!(!agents_must_run_here(Some(true), true));
+        // No managed runtime: nothing says the VM is off.
+        assert!(!agents_must_run_here(None, true));
+        // Nothing to confine commands with.
+        assert!(!agents_must_run_here(Some(false), false));
     }
 }

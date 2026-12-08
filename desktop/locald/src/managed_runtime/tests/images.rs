@@ -55,6 +55,28 @@ fn a_start_that_asks_for_nothing_records_that_nothing_was_asked_for() {
     );
 }
 
+/// With the Linux sandbox off there is no guest to put images in.
+///
+/// Every start used to try anyway, failed against the absent VM, and the app
+/// offered a download that could only fail again.
+#[test]
+fn without_the_vm_nothing_is_fetched_and_settings_says_off() {
+    let (_root, controller) = test_controller();
+    controller.vm_active.store(false, Ordering::SeqCst);
+
+    assert!(!controller.claim_unasked_sandbox_image_fetch());
+    assert_eq!(
+        controller.note_sandbox_images_not_prepared().state,
+        SANDBOX_IMAGES_OFF
+    );
+    let controller = Arc::new(controller);
+    let said = Arc::new(Mutex::new(Vec::new()));
+    let heard = Arc::clone(&said);
+    controller.warm_sandbox_images(move |status| heard.lock().unwrap().push(status.state.clone()));
+    assert_eq!(*said.lock().unwrap(), [SANDBOX_IMAGES_OFF]);
+    assert!(controller.pending_images.lock().unwrap().is_none());
+}
+
 /// Recovery re-announces after a restart, and a download may still be running.
 ///
 /// Overwriting it with "nobody asked" would tell the workspace to stop watching
