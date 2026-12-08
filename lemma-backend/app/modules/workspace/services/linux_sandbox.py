@@ -40,7 +40,9 @@ def refuse_without_linux_sandbox(sandbox_id: UUID) -> None:
         raise LinuxSandboxOff()
 
 
-async def record_released(uow_factory: UnitOfWorkFactory, sandbox_id: UUID) -> None:
+async def record_released(
+    uow_factory: UnitOfWorkFactory, sandbox_id: UUID, *, repository=None
+) -> None:
     """Write down that a sandbox in the switched-off VM is not running.
 
     It is not: the VM is off. Left as it was, its row stays "in use" -- so the
@@ -57,11 +59,11 @@ async def record_released(uow_factory: UnitOfWorkFactory, sandbox_id: UUID) -> N
     )
 
     async with uow_factory() as uow:
-        repository = SandboxRepository(uow)
-        instance = await repository.current_instance(sandbox_id)
+        rows = (repository or SandboxRepository)(uow)
+        instance = await rows.current_instance(sandbox_id)
         if instance is not None:
-            await repository.mark_instance_released(instance.id)
-        await repository.set_desired_state(sandbox_id, SandboxDesiredState.RELEASED)
+            await rows.mark_instance_released(instance.id)
+        await rows.set_desired_state(sandbox_id, SandboxDesiredState.RELEASED)
         await uow.commit()
 
 

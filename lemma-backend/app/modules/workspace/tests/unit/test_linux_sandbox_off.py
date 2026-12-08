@@ -195,13 +195,8 @@ async def test_the_idle_sweep_writes_vm_sandboxes_down_as_released(vm_off, monke
     async def never(*_args, **_kwargs):
         raise AssertionError("nothing may be asked of the VM")
 
-    monkeypatch.setattr(sandbox_sweeper, "SandboxRepository", _Repository)
-    monkeypatch.setattr(
-        "app.modules.workspace.infrastructure.sandbox_repository.SandboxRepository",
-        _Repository,
-    )
     sweeper = sandbox_sweeper.SandboxSweeper(
-        service=None, uow_factory=_Uow, release=never
+        service=None, uow_factory=_Uow, release=never, repository=_Repository
     )
 
     await sweeper.release_idle(idle_after_seconds=60)
@@ -277,8 +272,8 @@ async def test_a_runs_machine_brief_says_nothing_rather_than_failing_the_run(
     async def refuse(**_kwargs):
         raise LinuxSandboxOff()
 
-    monkeypatch.setattr(agent_machines, "resolve_agent_machine", refuse)
     brief = await agent_machines.machine_brief(
+        resolve=refuse,
         ref=None,
         user_id=uuid4(),
         pod_id=uuid4(),

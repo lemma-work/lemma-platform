@@ -64,6 +64,7 @@ async def host_browser_for(
     *,
     local_host_ids=_local_host_ids,
     reported=_reported,
+    is_desktop=None,
 ) -> HostBrowser | None:
     """This person's browser on their Mac, or `None` for the VM's.
 
@@ -73,9 +74,12 @@ async def host_browser_for(
     Mac's port. Because the choice is by machine, not by heartbeat order, the
     live view and the agent's browser tool agree on it.
     """
-    from app.modules.identity.contracts.installation import is_desktop_installation
+    if is_desktop is None:
+        from app.modules.identity.contracts.installation import (
+            is_desktop_installation as is_desktop,
+        )
 
-    if not is_desktop_installation() or browser_in_linux_sandbox():
+    if not is_desktop() or browser_in_linux_sandbox():
         return None
     among = local_host_ids()
     if not among:

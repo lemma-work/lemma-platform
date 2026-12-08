@@ -502,16 +502,18 @@ async def machine_brief(
     agent_name: str | None,
     conversation_id: UUID | None,
     run_id: UUID | None,
+    resolve=None,
 ) -> MachineBrief | None:
     """None when the run has no machine it may use. Reads rows and Redis only:
-    building a run's context must never wake a machine."""
+    building a run's context must never wake a machine. ``resolve`` is
+    `resolve_agent_machine`, unless a test hands in its own."""
     from app.core.api.dependencies import get_uow_factory
     from app.modules.workspace.domain.sandbox import SandboxOwnerKind
     from app.modules.workspace.services.compute_meter import verdict_for
     from app.modules.workspace.services.disk_janitor import last_disk_fraction
 
     try:
-        target = await resolve_agent_machine(
+        target = await (resolve or resolve_agent_machine)(
             ref=ref,
             user_id=user_id,
             pod_id=pod_id,
