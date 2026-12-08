@@ -132,18 +132,37 @@ def test_the_core_tables_stay_out_of_the_application_schema():
 
 
 class _StuckCoreApp:
-    """The real `EmbeddedCoreApp.__call__` in front of a handler that never answers."""
+    """A real `EmbeddedCoreApp`, through its constructor, whose one route never answers.
+
+    The whole request path runs -- body parsing, route lookup, schema
+    preparation -- and only the handler, passed in through the constructor's
+    own seam, stalls. No database: the schema step is the seam's no-op.
+    """
 
     def __init__(self) -> None:
         from app.modules.identity.infrastructure.authcore.app import EmbeddedCoreApp
+        from app.modules.identity.infrastructure.authcore.context import CoreContext
 
         self.started = asyncio.Event()
         self.cancelled = False
+        self.schema_prepared = False
         self.sent: list[dict] = []
-        self.app = EmbeddedCoreApp.__new__(EmbeddedCoreApp)
-        self.app._respond = self._respond  # type: ignore[method-assign]
+        ctx = CoreContext(
+            keys=CoreKeys(SECRET),
+            session_maker=None,  # type: ignore[arg-type] - never queried
+            access_token_validity_ms=3_600_000,
+            refresh_token_validity_ms=86_400_000,
+        )
+        self.app = EmbeddedCoreApp(
+            ctx,
+            routes={("POST", "/recipe/signin"): self._stall},
+            prepare_schema=self._prepare_schema,
+        )
 
-    async def _respond(self, _request):
+    async def _prepare_schema(self, _session_maker) -> None:
+        self.schema_prepared = True
+
+    async def _stall(self, _ctx, _tenant, _data, _rid):
         self.started.set()
         try:
             await asyncio.sleep(60)
@@ -179,6 +198,7 @@ async def test_a_core_request_past_its_deadline_fails_as_a_timeout(monkeypatch):
     with pytest.raises(TimeoutError):
         await stuck.call()
 
+    assert stuck.schema_prepared  # the real request path ran up to the handler
     assert stuck.cancelled  # the handler was stopped, not left running
     assert stuck.sent == []  # and nothing half-answered
 
@@ -275,3 +295,19 @@ def test_an_access_token_never_outlives_its_session():
         options={"verify_exp": False},
     )
     assert claims["exp"] * 1000 == row.expires_at
+
+
+def test_changing_the_key_source_forgets_kids_the_old_one_did_not_know():
+    from app.modules.identity.infrastructure.supertokens_auth import jwks_guard
+
+    jwks_guard.reset_jwks_guard_for_test()
+    jwks_guard.install_jwks_guard()
+    try:
+        jwks_guard.route_jwks_to_embedded_core(lambda _config, _kid=None: ["k"])
+        jwks_guard._unknown_kids["network-kid"] = float("inf")
+
+        jwks_guard.route_jwks_to_network()
+
+        assert "network-kid" not in jwks_guard._unknown_kids
+    finally:
+        jwks_guard.reset_jwks_guard_for_test()

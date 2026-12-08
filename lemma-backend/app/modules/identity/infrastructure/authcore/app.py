@@ -14,11 +14,12 @@ than get an empty success.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from functools import partial
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse, PlainTextResponse, Response
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.types import Receive, Scope, Send
 
 from app.core.log.log import get_logger
@@ -149,8 +150,20 @@ def split_tenant(path: str) -> tuple[str, str]:
 
 
 class EmbeddedCoreApp:
-    def __init__(self, ctx: CoreContext) -> None:
+    def __init__(
+        self,
+        ctx: CoreContext,
+        *,
+        routes: Mapping[tuple[str, str], _Handler] | None = None,
+        prepare_schema: Callable[
+            [async_sessionmaker[AsyncSession]], Awaitable[None]
+        ] = ensure_schema,
+    ) -> None:
+        """``routes`` and ``prepare_schema`` default to the real ones; a test
+        passes its own to drive the request path without a database."""
         self._ctx = ctx
+        self._routes = _ROUTES if routes is None else routes
+        self._prepare_schema = prepare_schema
         self._schema_ready = False
 
     async def _ensure_schema(self) -> None:
@@ -162,7 +175,7 @@ class EmbeddedCoreApp:
         first contended for it.
         """
         if not self._schema_ready:
-            await ensure_schema(self._ctx.session_maker)
+            await self._prepare_schema(self._ctx.session_maker)
             self._schema_ready = True
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -183,7 +196,7 @@ class EmbeddedCoreApp:
         if path == "/.well-known/jwks.json":
             return JSONResponse({"keys": [self._ctx.keys.public_jwk]})
         tenant_id, route = split_tenant(path)
-        handler = _ROUTES.get((request.method, route))
+        handler = self._routes.get((request.method, route))
         if handler is None:
             logger.warning(
                 "identity.authcore.unsupported_path.degraded",

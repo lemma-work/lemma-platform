@@ -154,18 +154,22 @@ def route_jwks_to_embedded_core(get_keys: Callable[..., object]) -> None:
 
     ``get_keys(config, kid)`` keeps ``get_latest_keys``' contract: the matching
     keys, or a plain ``Exception`` when there are none. The negative cache
-    above stays in front of it unchanged. Call after `install_jwks_guard`.
+    above stays in front of it, emptied: a kid one source did not know says
+    nothing about the other. Call after `install_jwks_guard`.
     """
     global _key_source
 
     _key_source = get_keys
+    _unknown_kids.clear()
 
 
 def route_jwks_to_network() -> None:
     """Undo `route_jwks_to_embedded_core`: fetch keys from the core again."""
     global _key_source
 
-    _key_source = None
+    if _key_source is not None:
+        _key_source = None
+        _unknown_kids.clear()
 
 
 def reset_jwks_guard_for_test() -> None:
