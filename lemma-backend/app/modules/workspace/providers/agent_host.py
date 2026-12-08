@@ -55,6 +55,7 @@ from app.modules.workspace.domain.host_execution import (
 from app.modules.workspace.domain.sandbox import SandboxKind
 from app.modules.workspace.providers import naming
 from app.modules.workspace.providers.agent_host_ops import AgentHostOpsMixin
+from app.modules.workspace.providers.agent_host_python import AgentHostPythonMixin
 from app.modules.workspace.providers.base import (
     ProviderCreateSpec,
     ProviderInstance,
@@ -192,7 +193,7 @@ def _deadline(seconds: float) -> datetime:
     return datetime.now(timezone.utc) + timedelta(seconds=seconds)
 
 
-class AgentHostSandboxProvider(AgentHostOpsMixin):
+class AgentHostSandboxProvider(AgentHostOpsMixin, AgentHostPythonMixin):
     """``SandboxProvider`` and ``SandboxOpsProvider`` over the Agent Host link."""
 
     name = HOST_EXECUTION_PROVIDER

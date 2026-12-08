@@ -27,9 +27,12 @@ pub mod method {
     pub const FILE_MOVE: &str = "file.move";
     pub const FILE_DELETE: &str = "file.delete";
     pub const SECRET_DELIVER: &str = "secret.deliver";
+    pub const PYTHON_ENSURE: &str = "python.ensure";
+    pub const PYTHON_EXECUTE: &str = "python.execute";
+    pub const PYTHON_DELETE: &str = "python.delete";
 
     /// Every method, for the contract test.
-    pub const ALL: [&str; 16] = [
+    pub const ALL: [&str; 19] = [
         WORKSPACE_OPEN,
         WORKSPACE_CLOSE,
         PROCESS_START,
@@ -46,6 +49,9 @@ pub mod method {
         FILE_MOVE,
         FILE_DELETE,
         SECRET_DELIVER,
+        PYTHON_ENSURE,
+        PYTHON_EXECUTE,
+        PYTHON_DELETE,
     ];
 }
 

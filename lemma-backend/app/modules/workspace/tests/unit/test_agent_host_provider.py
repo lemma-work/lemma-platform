@@ -29,10 +29,13 @@ from sandbox_runtime.errors import (
 )
 from sandbox_runtime.protocol import (
     ByteRange,
+    CreatePythonSessionRequest,
     EnvironmentVariable,
+    ExecutePythonRequest,
     FileKind,
     ProcessOutputChannel,
     ProcessState,
+    PythonExecutionState,
     StartProcessRequest,
     TerminalSize,
 )
@@ -53,8 +56,10 @@ from app.modules.workspace.providers.agent_host import (
 from app.modules.workspace.providers.agent_host_ops import (
     INLINE_DATA_BYTES,
     OP_MAX_DATA_BYTES,
-    PYTHON_ON_HOST_SENTENCE,
     WRITE_CHUNK_BYTES,
+)
+from app.modules.workspace.providers.agent_host_python import (
+    PYTHON_ON_HOST_SENTENCE,
 )
 from app.modules.workspace.providers.base import (
     ProviderCapability,
@@ -324,9 +329,9 @@ async def test_inspect_asks_nothing_and_there_are_no_volumes_or_objects(
     assert transport.calls == []
 
 
-def test_capabilities_declare_secret_delivery_and_never_port_reach(provider):
+def test_capabilities_declare_secret_delivery_and_port_reach(provider):
     assert ProviderCapability.SECRET_DELIVERY in provider.capabilities
-    assert ProviderCapability.PORT_REACH not in provider.capabilities
+    assert ProviderCapability.PORT_REACH in provider.capabilities
 
 
 # ------------------------------------------------------------------ processes
@@ -683,23 +688,172 @@ async def test_a_write_retried_after_a_reopen_sends_its_data_again(
     assert transport.sent["file.write"] == [b"hi", b"hi"]
 
 
-# ---------------------------------------------------------------- not offered
+# -------------------------------------------------------------------- python
 
 
-async def test_python_sessions_say_to_use_python3_through_exec_command(
-    provider, instance
+@pytest.fixture
+def host_tools(tmp_path, monkeypatch):
+    """A host pack's CLI root with its workspace toolchain in it."""
+    from app.modules.workspace.config import workspace_settings
+
+    tools = tmp_path / "backend" / "tools"
+    (tools / "bin").mkdir(parents=True)
+    (tools / "bin" / "python3").write_text("#!/bin/sh\n")
+    (tools / "python_worker.py").write_text("")
+    monkeypatch.setattr(workspace_settings, "host_cli_root", str(tmp_path / "backend"))
+    return (str(tools / "bin" / "python3"), str(tools / "python_worker.py"))
+
+
+def _session(session_id: UUID):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(session_id=session_id, cwd=ROOT)
+
+
+async def test_a_python_session_runs_the_packs_worker_on_the_mac(
+    provider, instance, transport, host_tools
 ):
+    session_id = uuid4()
+    await provider.ensure_python_session(
+        instance,
+        CreatePythonSessionRequest(
+            session_id=session_id,
+            cwd=ROOT,
+            environment_keys=(),
+            deadline_at=_deadline(),
+        ),
+    )
+    assert transport.params("python.ensure") == [
+        {"session_id": str(session_id), "cwd": ROOT, "interpreter": list(host_tools)}
+    ]
+
+
+async def test_execute_python_sends_the_code_and_reads_the_workers_answer(
+    provider, instance, transport, host_tools
+):
+    session_id, operation_id = uuid4(), uuid4()
+    transport.answers["python.execute"] = {
+        "operation_id": str(operation_id),
+        "state": "succeeded",
+        "stdout": "hi\n",
+        "stderr": "",
+        "result": "42",
+        "error_name": None,
+        "error_message": None,
+        "traceback": None,
+        "output_truncated": False,
+    }
+    result = await provider.execute_python(
+        instance,
+        _session(session_id),
+        ExecutePythonRequest(
+            operation_id=operation_id,
+            code="print('hi'); 42",
+            environment=(EnvironmentVariable(name="A", value="b"),),
+            output_limit_bytes=2 * 1024 * 1024,
+            deadline_at=_deadline(),
+        ),
+    )
+    assert result.state is PythonExecutionState.SUCCEEDED
+    assert (result.stdout, result.result, result.operation_id) == (
+        "hi\n",
+        "42",
+        operation_id,
+    )
+    [sent] = transport.params("python.execute")
+    assert sent["cwd"] == ROOT and sent["interpreter"] == list(host_tools)
+    assert sent["environment"] == [{"name": "A", "value": "b"}]
+    # The answer rides the link inline, so the Mac is asked for no more.
+    assert sent["output_limit_bytes"] == INLINE_DATA_BYTES
+    # The code is stopped a moment before the op itself would time out.
+    assert 1_000 <= sent["timeout_ms"] < 30_000
+
+
+async def test_a_timed_out_execution_is_a_result_not_an_error(
+    provider, instance, transport, host_tools
+):
+    operation_id = uuid4()
+    transport.answers["python.execute"] = {
+        "operation_id": str(operation_id),
+        "state": "timed_out",
+        "error_name": "TimeoutError",
+    }
+    result = await provider.execute_python(
+        instance,
+        _session(uuid4()),
+        ExecutePythonRequest(
+            operation_id=operation_id,
+            code="while True: pass",
+            environment=(),
+            output_limit_bytes=1024,
+            deadline_at=_deadline(),
+        ),
+    )
+    assert result.state is PythonExecutionState.TIMED_OUT
+    assert result.stdout == "" and result.error_name == "TimeoutError"
+
+
+async def test_code_too_large_for_one_op_is_refused_before_sending(
+    provider, instance, transport, host_tools
+):
+    with pytest.raises(SandboxRejected):
+        await provider.execute_python(
+            instance,
+            _session(uuid4()),
+            ExecutePythonRequest(
+                operation_id=uuid4(),
+                code="x" * (INLINE_DATA_BYTES + 1),
+                environment=(),
+                output_limit_bytes=1024,
+                deadline_at=_deadline(),
+            ),
+        )
+    assert transport.methods() == []
+
+
+async def test_deleting_a_python_session_asks_the_mac(provider, instance, transport):
+    await provider.delete_python_session(
+        instance, session_id="s1", deadline_at=_deadline()
+    )
+    assert transport.params("python.delete") == [{"session_id": "s1"}]
+
+
+async def test_without_a_host_pack_python_says_to_use_python3_through_exec_command(
+    provider, instance, transport, monkeypatch
+):
+    from app.modules.workspace.config import workspace_settings
+
+    monkeypatch.setattr(workspace_settings, "host_cli_root", None)
     with pytest.raises(SandboxCapabilityUnsupported) as raised:
-        await provider.execute_python(instance, None, None)
+        await provider.execute_python(
+            instance,
+            _session(uuid4()),
+            ExecutePythonRequest(
+                operation_id=uuid4(),
+                code="1",
+                environment=(),
+                output_limit_bytes=1024,
+                deadline_at=_deadline(),
+            ),
+        )
     assert str(raised.value) == PYTHON_ON_HOST_SENTENCE
     assert "python3" in str(raised.value) and "exec_command" in str(raised.value)
-    with pytest.raises(SandboxCapabilityUnsupported):
-        await provider.ensure_python_session(instance, None)
+    assert transport.methods() == []
 
 
-async def test_ports_are_not_reachable(provider, instance):
-    with pytest.raises(SandboxCapabilityUnsupported):
-        await provider.reach_port(instance, port=3000, deadline_at=_deadline())
+# --------------------------------------------------------------------- ports
+
+
+async def test_a_port_is_reached_on_the_macs_own_loopback(
+    provider, instance, transport
+):
+    endpoint = await provider.reach_port(instance, port=3000, deadline_at=_deadline())
+    assert endpoint.url == "http://127.0.0.1:3000"
+    assert endpoint.public is False and dict(endpoint.headers) == {}
+    # The backend is on that Mac: nothing to ask it.
+    assert transport.methods() == []
+    with pytest.raises(SandboxRejected):
+        await provider.reach_port(instance, port=0, deadline_at=_deadline())
 
 
 # ------------------------------------------------------------------- failures

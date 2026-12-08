@@ -125,19 +125,57 @@ impl Confinement {
     }
 
     /// `PATH` for this workspace's commands: Lemma's CLI first, then the
-    /// owner's own. First, so the `lemma` a command runs is the one this
-    /// Lemma shipped -- the same release as the server it talks to -- rather
-    /// than whatever version the owner installed themselves, if any.
+    /// pack's workspace toolchain when it ships one, then the owner's own.
+    /// First, so the `lemma` a command runs is the one this Lemma shipped --
+    /// the same release as the server it talks to -- rather than whatever
+    /// version the owner installed themselves, if any. The toolchain
+    /// (`tools/bin`: `python3` with pandas and matplotlib, `lit`, `pnpm`, ...)
+    /// is the VM sandbox's, so an agent finds the libraries it was told about;
+    /// it sits inside the CLI root, which is already readable to commands.
     #[must_use]
     pub fn path_with_cli(&self, owners: Option<&std::ffi::OsStr>) -> Option<OsString> {
-        let cli = self.lemma_cli.as_ref()?.join("bin");
-        let mut entries = vec![cli];
+        let root = self.lemma_cli.as_ref()?;
+        let mut entries = vec![root.join("bin")];
+        let tools = root.join(TOOLS_BIN);
+        if tools.is_dir() {
+            entries.push(tools);
+        }
         if let Some(owners) = owners {
             entries.extend(std::env::split_paths(owners));
         }
+        // Last: the pack's `node`, for a Mac without one. An owner's own Node
+        // -- the version their projects pin -- wins.
+        let fallback = root.join(TOOLS_FALLBACK_BIN);
+        if fallback.is_dir() {
+            entries.push(fallback);
+        }
         std::env::join_paths(entries).ok()
     }
+
+    /// What else the toolchain needs in a command's environment: the pack's
+    /// Node libraries (readability, turndown, jsdom) on `NODE_PATH`, so a
+    /// script run by whichever `node` resolves can `require` them, as in the
+    /// VM sandbox.
+    #[must_use]
+    pub fn tools_environment(&self) -> Vec<(&'static str, PathBuf)> {
+        let Some(root) = &self.lemma_cli else {
+            return Vec::new();
+        };
+        let modules = root.join(TOOLS_NODE_MODULES);
+        if modules.is_dir() {
+            vec![("NODE_PATH", modules)]
+        } else {
+            Vec::new()
+        }
+    }
 }
+
+/// The pack's workspace toolchain inside a CLI root: see `path_with_cli`.
+pub const TOOLS_BIN: &str = "tools/bin";
+/// The toolchain's commands that give way to the owner's own.
+pub const TOOLS_FALLBACK_BIN: &str = "tools/fallback-bin";
+/// The toolchain's Node libraries.
+pub const TOOLS_NODE_MODULES: &str = "tools/node/node_modules";
 
 /// Where Lemma's own data sits under the owner's home that a CLI root may
 /// be in: the host packs, which hold code and nothing secret. The rest of
@@ -237,6 +275,11 @@ pub fn cache_environment(cache: &Path) -> Vec<(&'static str, PathBuf)> {
         ("GOCACHE", cache.join("go/build")),
         ("GRADLE_USER_HOME", cache.join("gradle")),
         ("CLANG_MODULE_CACHE_PATH", cache.join("clang")),
+        // `pip install --user` lands here, and the pack's `python3` imports
+        // it: the pack itself is read-only to commands.
+        ("PYTHONUSERBASE", cache.join("python-user")),
+        // matplotlib writes its font cache on first import.
+        ("MPLCONFIGDIR", cache.join("matplotlib")),
         // `git init` copies its template's hooks into `.git/hooks`, which the
         // profile keeps read-only; an empty template makes none.
         ("GIT_TEMPLATE_DIR", cache.join("git-template")),
@@ -373,6 +416,31 @@ mod tests {
                 "/pack/backend/bin:/opt/homebrew/bin:/usr/bin"
             ))
         );
+        // A pack that ships the workspace toolchain puts it right after.
+        let directory = tempfile::tempdir().unwrap();
+        let pack = directory.path().join("backend");
+        std::fs::create_dir_all(pack.join(TOOLS_BIN)).unwrap();
+        std::fs::create_dir_all(pack.join(TOOLS_FALLBACK_BIN)).unwrap();
+        std::fs::create_dir_all(pack.join(TOOLS_NODE_MODULES)).unwrap();
+        let with_tools = Confinement {
+            lemma_cli: Some(pack.clone()),
+            ..confinement.clone()
+        };
+        assert_eq!(
+            with_tools.path_with_cli(Some(std::ffi::OsStr::new("/usr/bin"))),
+            std::env::join_paths([
+                pack.join("bin"),
+                pack.join(TOOLS_BIN),
+                "/usr/bin".into(),
+                pack.join(TOOLS_FALLBACK_BIN),
+            ])
+            .ok()
+        );
+        assert_eq!(
+            with_tools.tools_environment(),
+            [("NODE_PATH", pack.join(TOOLS_NODE_MODULES))]
+        );
+        assert!(confinement.tools_environment().is_empty());
         let without = Confinement {
             lemma_cli: None,
             ..confinement

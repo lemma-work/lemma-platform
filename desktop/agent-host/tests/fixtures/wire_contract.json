@@ -441,7 +441,10 @@
       "file.write",
       "file.move",
       "file.delete",
-      "secret.deliver"
+      "secret.deliver",
+      "python.ensure",
+      "python.execute",
+      "python.delete"
     ],
     "failure_kinds": [
       "not_found",

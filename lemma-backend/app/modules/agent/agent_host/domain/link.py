@@ -89,6 +89,9 @@ class OpMethod:
     FILE_MOVE = "file.move"
     FILE_DELETE = "file.delete"
     SECRET_DELIVER = "secret.deliver"
+    PYTHON_ENSURE = "python.ensure"
+    PYTHON_EXECUTE = "python.execute"
+    PYTHON_DELETE = "python.delete"
 
 
 #: Every ``detail.kind`` an ``OP_FAILED`` error may carry.

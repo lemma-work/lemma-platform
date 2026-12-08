@@ -168,10 +168,28 @@ async def list_machines_internal(
 async def expose_port_internal(
     ctx: ToolContext, request: ExposePortRequest
 ) -> ExposePortResult:
-    from app.modules.workspace.contracts.agent_machines import expose_port
+    from app.modules.workspace.contracts.agent_machines import (
+        expose_host_port,
+        expose_port,
+    )
 
+    host = getattr(ctx, "host_workspace", None)
     try:
         refuse_owner_workspace(ctx)
+        if (
+            host is not None
+            and not request.machine
+            and not getattr(ctx, "machine", None)
+        ):
+            # The run's commands are on the user's Mac, so the server is too.
+            url, expires_at = await expose_host_port(
+                host.sandbox_id,
+                port=request.port,
+                visibility=request.visibility,
+                ttl_seconds=request.ttl_seconds,
+                created_by=ctx.user_id,
+            )
+            return ExposePortResult(success=True, url=url, expires_at=expires_at)
         target = await resolve_run_machine(ctx, request.machine)
         url, expires_at = await expose_port(
             target,

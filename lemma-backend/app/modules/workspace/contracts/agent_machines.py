@@ -248,6 +248,49 @@ async def expose_port(
     return preview.url, preview.expires_at.isoformat() if preview.expires_at else None
 
 
+async def expose_host_port(
+    sandbox_id: UUID,
+    *,
+    port: int,
+    visibility: str,
+    ttl_seconds: int | None,
+    created_by: UUID,
+) -> tuple[str, str | None]:
+    """A preview of a port on the user's own Mac, for a host-execution run.
+
+    The server listens on the Mac's loopback, which the person at that Mac
+    opens directly: without a preview domain (Desktop sets none) the answer
+    is that address. With one, a preview of the host sandbox, served through
+    the same proxy as a VM machine's.
+    """
+    from app.core.api.dependencies import get_uow_factory
+    from app.modules.workspace.domain.machine_errors import MachineConflict
+    from app.modules.workspace.services.machine_previews import (
+        MachinePreviews,
+        previews_enabled,
+        refuse_unpreviewable_host_port,
+    )
+
+    refuse_unpreviewable_host_port(port)
+    if not previews_enabled():
+        if visibility == "link":
+            raise MachineConflict(
+                "Link previews need a preview domain, and this Lemma has none. "
+                f"The server is on this Mac: open http://localhost:{port}/ here, "
+                "or ask for a private preview.",
+                code="MACHINE_PREVIEWS_DISABLED",
+            )
+        return f"http://localhost:{port}/", None
+    preview = await MachinePreviews(get_uow_factory()).create(
+        sandbox_id,
+        port=port,
+        visibility=visibility,
+        ttl_seconds=ttl_seconds,
+        created_by=created_by,
+    )
+    return preview.url, preview.expires_at.isoformat() if preview.expires_at else None
+
+
 async def sync_files(
     machine: AgentMachine,
     *,

@@ -6,6 +6,8 @@ session the tool opens and nothing else.
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
+from typing import TYPE_CHECKING
 from uuid import UUID
 
 from app.modules.agent.domain.context import ToolContext
@@ -15,31 +17,36 @@ from app.modules.agent.infrastructure.tools.workspace_cli.models import (
     ExecCommandResult,
 )
 
+if TYPE_CHECKING:
+    from app.modules.workspace.contracts.machine_services import AgentService
+
 
 async def start_service(
-    ctx: ToolContext, request: ExecCommandRequest, session, runtime
+    ctx: ToolContext,
+    request: ExecCommandRequest,
+    session,
+    runtime,
+    *,
+    start: Callable[[AgentService], Awaitable[str]] | None = None,
 ) -> ExecCommandResult:
     """``exec_command(service=...)``: the command recorded as a named service
     on the machine the session is on, with the session's token and the claims
-    it was minted for, so the machine can start it again after it sleeps."""
+    it was minted for, so the machine can start it again after it sleeps.
+
+    On a host run with no machine named, the machine is the host sandbox: the
+    service runs on the user's Mac, the one this run recorded, where its port
+    is the Mac's own."""
     from app.modules.workspace.contracts.machine_services import (
         AgentService,
         start_agent_service,
     )
 
+    host = getattr(ctx, "host_workspace", None)
     on_host = (
-        getattr(ctx, "host_workspace", None) is not None
-        and not request.machine
-        and not getattr(ctx, "machine", None)
+        host is not None and not request.machine and not getattr(ctx, "machine", None)
     )
-    if on_host:
-        return ExecCommandResult(
-            success=False,
-            completed=True,
-            error="Services run on a machine, not on your own computer's shell.",
-        )
     principal = workspace_principal(ctx)
-    process_id = await start_agent_service(
+    process_id = await (start or start_agent_service)(
         AgentService(
             machine_id=UUID(str(session.sandbox_id)),
             name=str(request.service),
@@ -56,6 +63,7 @@ async def start_service(
             conversation_id=ctx.conversation_id,
             scope=tuple(sorted(getattr(ctx, "delegation_scope", ()) or ())),
             session_id=session.session_id,
+            host=host if on_host else None,
         )
     )
     if session.session_id:
