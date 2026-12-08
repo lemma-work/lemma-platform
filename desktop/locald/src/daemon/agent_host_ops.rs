@@ -1,6 +1,60 @@
 use super::*;
 
+/// Whether pairing this Mac to its own Lemma should also run that Lemma's
+/// agents' commands here: a local pairing, on a stack with no VM to run them
+/// in, where macOS's sandbox exists to confine them.
+pub(crate) fn runs_agents_here_on_pairing(
+    local_pairing: bool,
+    vm_active: Option<bool>,
+    confinable: bool,
+) -> bool {
+    local_pairing && vm_active == Some(false) && confinable
+}
+
+#[cfg(test)]
+mod pairing_tests {
+    use super::runs_agents_here_on_pairing;
+
+    #[test]
+    fn a_local_pairing_without_the_vm_runs_agents_here() {
+        assert!(runs_agents_here_on_pairing(true, Some(false), true));
+    }
+
+    #[test]
+    fn anything_else_leaves_the_hosts_default() {
+        // The VM is up: commands have the place they always had.
+        assert!(!runs_agents_here_on_pairing(true, Some(true), true));
+        // Pairing to a Lemma elsewhere is not this Mac's own stack.
+        assert!(!runs_agents_here_on_pairing(false, Some(false), true));
+        // No managed runtime: nothing says the VM is off.
+        assert!(!runs_agents_here_on_pairing(true, None, true));
+        // Nothing to confine commands with.
+        assert!(!runs_agents_here_on_pairing(true, Some(false), false));
+    }
+}
+
 impl Daemon {
+    /// Turn host execution on for a fresh local pairing when the VM is off.
+    ///
+    /// With PostgreSQL and Valkey on the Mac the VM boots only for the Linux
+    /// sandbox. Without it, a pairing left with host execution off -- the
+    /// host's own default, chosen when the VM was where commands went -- gave
+    /// agents nowhere to run a command: Lemma's tools reached for a VM that
+    /// was not there and the coding agent was told "the machine isn't
+    /// responding". Only at pairing, so a person who turns it off later keeps
+    /// it off.
+    pub(super) fn run_agents_here_without_vm(&self, url: &str) -> io::Result<()> {
+        let vm_active = self.managed_runtime.as_ref().map(|runtime| runtime.vm_active());
+        if runs_agents_here_on_pairing(
+            crate::agent_host::is_loopback_http(url.trim()),
+            vm_active,
+            crate::agent_host::host_execution_available(),
+        ) {
+            self.agent_host.set_host_execution(true)?;
+        }
+        Ok(())
+    }
+
     // Desktop calls this on full quit. The daemon deliberately outlives the
     // app, so anything that must not survive the app - an open LAN or public
     // exposure, and the Agent Host - is torn down here rather than at daemon
@@ -131,12 +185,15 @@ impl Daemon {
                 "agent-host.start" => daemon.agent_host.start(),
                 "agent-host.stop" => daemon.agent_host.stop(),
                 "agent-host.restart" => daemon.agent_host.restart(),
-                "agent-host.pair" => daemon.agent_host.pair(
-                    &text("url"),
-                    &text("pairing_code"),
-                    &text("name"),
-                    request.get("reenable").and_then(Value::as_bool) == Some(true),
-                ),
+                "agent-host.pair" => daemon
+                    .agent_host
+                    .pair(
+                        &text("url"),
+                        &text("pairing_code"),
+                        &text("name"),
+                        request.get("reenable").and_then(Value::as_bool) == Some(true),
+                    )
+                    .and_then(|()| daemon.run_agents_here_without_vm(&text("url"))),
                 "agent-host.session" => {
                     let user = text("user_id");
                     daemon

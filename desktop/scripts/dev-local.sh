@@ -250,7 +250,18 @@ if (( source_mode )); then
     rm -rf "${native_infra}"
     python3 "${repo_root}/scripts/build_native_infra.py" --output "${native_infra}"
   fi
+  # The `lemma` CLI the app carries for its Agent Host. A pack names its own to
+  # local runs; a checkout has none, so without this an agent ran whatever
+  # `lemma` the person installed, and every command asked for approval.
+  cli_key="$(git -C "${repo_root}" rev-parse HEAD:lemma-cli HEAD:lemma-python 2>/dev/null | shasum -a 256 | cut -c1-12)"
+  agent_cli="${HOME}/Library/Caches/lemma-desktop/lemma-cli-${cli_key}"
+  if [[ ! -x "${agent_cli}/bin/lemma" ]]; then
+    echo "Staging the agents' lemma CLI into ${agent_cli} (once per CLI change)..."
+    rm -rf "${agent_cli}"
+    uv run --project "${repo_root}/lemma-backend" python "${repo_root}/scripts/build_desktop_lemma_cli.py" --output "${agent_cli}"
+  fi
   source_env=(
+    "LEMMA_AGENT_HOST_CLI_ROOT=${agent_cli}"
     "LEMMA_LOCALD_NATIVE_INFRA_ROOT=${native_infra}"
     "LEMMA_LOCALD_SOURCE_ROOT=${repo_root}"
     "LEMMA_LOCALD_SOURCE_RELEASE_MANIFEST=${release_manifest}"
