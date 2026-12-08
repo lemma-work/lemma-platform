@@ -13,7 +13,11 @@ export function useWorkspaceStatus(enabled: boolean) {
         queryKey: ["computer", "status"],
         queryFn: () => lemma().machines.startup("me"),
         enabled: live() && enabled,
-        refetchInterval: (query) => startupProgress(query.state.data) ? 3_000 : 15_000,
+        /* Quickly while it is coming up, slowly while it is up or asleep,
+           and not at all once it has said it cannot be asked: that answer
+           does not change by itself, and the pane offers to check again. */
+        refetchInterval: (query) => startupProgress(query.state.data) ? 3_000
+            : query.state.data?.state === "unavailable" ? false : 15_000,
         refetchOnWindowFocus: true,
         retry: false,
     });
@@ -90,7 +94,9 @@ export function useBrowser(enabled: boolean) {
             const found = await lemma().request<{ state?: string; detail?: string | null }>(
                 "GET", "/machines/me/browser",
             );
-            return (found?.state ?? "unavailable") as BrowserState;
+            /* With the server's sentence, which is what an `unsupported`
+               answer has to say to anybody. */
+            return { state: (found?.state ?? "unavailable") as BrowserState, detail: found?.detail ?? null };
         },
         enabled: live() && enabled,
         staleTime: 15_000,

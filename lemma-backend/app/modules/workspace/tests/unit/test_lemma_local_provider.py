@@ -645,3 +645,23 @@ async def test_a_guest_that_does_not_answer_is_not_a_guest_with_nothing_in_it(
             naming.container_name(sandbox_id, SandboxKind.WORKSPACE, 1),
             deadline_at=_deadline(),
         )
+
+
+async def test_with_the_vm_off_nothing_reaches_the_bridge(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Lemma Desktop with the Linux sandbox off has no guest to ask. The sweep
+    used to call the bridge every tick and log a failure each time; a sandbox
+    request now says how to turn the sandbox on instead."""
+    state = tmp_path / "state.json"
+    monkeypatch.setenv("BRIDGE_STATE", str(state))
+    provider = LemmaLocalSandboxProvider(
+        LemmaLocalProviderConfig(
+            executable=str(_bridge(tmp_path, _RECORDING_BRIDGE)), vm_enabled=False
+        ),
+        RuntimeCredentialSigner(key=b"k" * 32),
+    )
+    assert await provider.list_objects(deadline_at=_deadline()) == ()
+    with pytest.raises(ProviderRejected, match="Linux sandbox"):
+        await provider.create(_spec(uuid4()))
+    assert not state.exists()

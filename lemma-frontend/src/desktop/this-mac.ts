@@ -152,6 +152,9 @@ export interface ThisMacSnapshot {
     };
     sharing: Sharing | null;
     sandbox_images: { state: string; detail: string; done_mb?: number | null; total_mb?: number | null } | null;
+    /** Whether Lemma boots its Linux VM; null from a shell or daemon that
+     *  predates the switch, which always ran it. */
+    linux_sandbox: LinuxSandbox | null;
     paths: { locald: string; logs: string } | null;
     /** What Lemma takes on this disk; null from a shell that predates it. */
     disk_usage: DiskUsage | null;
@@ -159,6 +162,32 @@ export interface ThisMacSnapshot {
     /** What the background service's start found that someone has to act
      *  on. Optional so a hand-built snapshot need not name it. */
     warnings?: StartupWarning[];
+}
+
+/** The Linux sandbox switch, as the daemon reports it.
+ *
+ *  - `enabled`: what the switch says. A change applies at the next start, so
+ *    it can disagree with `vm_running` until Lemma restarts.
+ *  - `native`: this installation runs its databases on the Mac itself, so the
+ *    VM is optional. False for one that still needs the VM for everything,
+ *    where the switch changes nothing and is not shown.
+ *  - `vm_running`: whether the VM is running now. */
+export interface LinuxSandbox {
+    enabled: boolean;
+    native: boolean;
+    vm_running: boolean;
+}
+
+export function readLinuxSandbox(value: unknown): LinuxSandbox | null {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const raw = value as Record<string, unknown>;
+    return { enabled: raw.enabled === true, native: raw.native === true, vm_running: raw.vm_running === true };
+}
+
+/** Whether commands have nowhere to run but this Mac: an installation that
+ *  can do without the VM, with the VM not running. */
+export function vmOff(sandbox: LinuxSandbox | null | undefined): boolean {
+    return Boolean(sandbox?.native && !sandbox.vm_running);
 }
 
 const record = (value: unknown): Record<string, unknown> =>
@@ -249,6 +278,7 @@ export function readSnapshot(payload: unknown): ThisMacSnapshot {
                   total_mb: typeof images.total_mb === "number" ? images.total_mb : null,
               }
             : null,
+        linux_sandbox: readLinuxSandbox(raw.linux_sandbox),
         paths: raw.paths ? { locald: text(paths.locald), logs: text(paths.logs) } : null,
         disk_usage: readDiskUsage(raw.disk_usage),
         warnings: readStartupWarnings(raw.warnings),
@@ -347,7 +377,14 @@ export const thisMac = {
     /** True when it ran, false when the native confirmation was declined. */
     repair: () => invoke<boolean>("repair_runtime"),
     openLogs: () => invoke("open_logs"),
+    /** Only where the VM is not optional: a native install fetches its
+     *  images the first time the Linux sandbox runs. */
     prepareSandbox: () => invoke("prepare_sandbox_image", { id: "this-mac-" + Date.now() }),
+    /** Answers with the daemon's fresh `{enabled, native, vm_running}`. The
+     *  change applies at the next start; `restart` applies it now. */
+    setLinuxSandbox: (enabled: boolean) => invoke<unknown>("set_linux_sandbox", { enabled }),
+    /** Restart the local stack. The window shows the splash until it is back. */
+    restart: () => invoke("restart_local_stack"),
     checkUpdate: () => invoke<AppUpdateStatus>("check_for_app_update"),
     installUpdate: (expectedVersion: string) => invoke("install_app_update", { resetData: false, expectedVersion }),
     telemetryStatus: () => invoke<{ available?: boolean; enabled?: boolean; host?: string; install_id?: string }>("telemetry_status"),
@@ -372,9 +409,25 @@ export type SetupService = "composio" | "telegram" | "slack" | "deepgram" | "bra
 
 /* ── run commands on this Mac ──────────────────────────────────────── */
 
-/** What turning the switch on means, for the computer it is on. */
-export function hostExecutionConsequence(noun = "this Mac"): string {
-    return `Commands run on ${noun} inside a sandbox: they can read most files, write only to the conversation folder and caches, and use your gh/git logins. Everything else still runs in the VM.`;
+/** What turning the switch on means, for the computer it is on. The VM is
+ *  named only while it runs: with the Linux sandbox off there is no "else". */
+export function hostExecutionConsequence(noun = "this Mac", vmRunning = true): string {
+    const here = `Commands run on ${noun} inside a sandbox: they can read most files, write only to the conversation folder and caches, and use your gh/git logins.`;
+    return vmRunning ? `${here} Everything else still runs in the Linux sandbox.` : here;
+}
+
+/** Why the switch is on and cannot be turned off, while the VM is not running. */
+export const HOST_EXECUTION_REQUIRED = "Always on while the Linux sandbox is off: there’s nowhere else for commands to run.";
+
+/** The Linux sandbox switch's own lines, so what it says is tested without a page. */
+export function linuxSandboxWording(sandbox: LinuxSandbox, noun = "this Mac"): { consequence: string; pending: string | null } {
+    const consequence = sandbox.enabled
+        ? "Agents, functions and the browser run in a Linux VM. It uses more memory and disk, and downloads its images the first time it runs."
+        : `Off: agents’ commands run on ${noun} in macOS’s sandbox.`;
+    /* The switch is read at the next start, so until then what it says and
+       what is running differ, and the restart that settles it is offered. */
+    const pending = sandbox.enabled !== sandbox.vm_running ? "Restart Lemma to apply this." : null;
+    return { consequence, pending };
 }
 
 export interface HostExecutionRow {
@@ -387,6 +440,9 @@ export interface HostExecutionRow {
 /** What the shell says when the owner's pairing with this Lemma does not
  *  exist yet, and the switch was flipped anyway. */
 const NOT_PAIRED_HERE = /not paired with the Lemma installed on it/i;
+
+/** locald's refusal to turn host execution off while the VM is not running. */
+const HOST_EXECUTION_REFUSED = /Agents['’] commands run on this \S+ while the Linux sandbox is off[\s\S]*$/;
 
 /** Said while the switch waits for this computer to finish connecting. */
 export function notConnectedYet(noun: string): string {
@@ -401,8 +457,9 @@ export const AGENT_SERVICE_SILENT = "Lemma’s agent service isn’t responding.
 export function hostExecutionRow(
     status: { available?: boolean; host_execution: { enabled: boolean; available: boolean } | null } | null,
     noun = "this Mac",
+    vmRunning = true,
 ): HostExecutionRow {
-    const consequence = hostExecutionConsequence(noun);
+    const consequence = hostExecutionConsequence(noun, vmRunning);
     /* A build without the Agent Host will never answer, so waiting for it
        would be a stage nobody can leave. */
     if (status?.available === false) {
@@ -436,9 +493,20 @@ export function hostExecutionSwitch(
         host_execution: { enabled: boolean; available: boolean } | null;
         targets?: readonly { local?: boolean | null }[];
     } | null,
-    { error = null, noun = "this Mac" }: { error?: string | null; noun?: string } = {},
+    {
+        error = null,
+        noun = "this Mac",
+        linuxSandbox = null,
+    }: { error?: string | null; noun?: string; linuxSandbox?: LinuxSandbox | null } = {},
 ): HostExecutionRow {
-    const row = hostExecutionRow(status, noun);
+    const row = hostExecutionRow(status, noun, !vmOff(linuxSandbox));
+    /* With the VM not running, the daemon holds the switch on and refuses
+       turning it off, so it is shown that way rather than offered. A build
+       with no Agent Host, or a computer that cannot confine commands, still
+       says that instead. */
+    if (vmOff(linuxSandbox) && status?.available !== false && status?.host_execution?.available !== false) {
+        return { ...row, checked: true, blocked: HOST_EXECUTION_REQUIRED };
+    }
     if (!status?.host_execution && status?.available !== false) {
         return { ...row, blocked: error ? AGENT_SERVICE_SILENT : notConnectedYet(noun) };
     }
@@ -454,6 +522,10 @@ export function hostExecutionSwitch(
 export function hostExecutionError(reason: unknown, noun = "this Mac"): string {
     const message = reason instanceof Error ? reason.message : String(reason ?? "");
     if (NOT_PAIRED_HERE.test(message)) return notConnectedYet(noun);
+    /* The daemon refusing "off" while the VM is not running: its own
+       sentence, which says what to do, without the error code before it. */
+    const required = HOST_EXECUTION_REFUSED.exec(message);
+    if (required) return required[0];
     if (/control endpoint unavailable|is not connected|disconnected|timed out/i.test(message)) return AGENT_SERVICE_SILENT;
     return friendlyError(reason);
 }
@@ -551,7 +623,9 @@ export function sandboxWording(
         case "failed":
             return { text: "The last download did not finish. The first task that needs it will try again, or try now.", offer: true };
         case "unsupported":
-            return { text: "This installation runs no private runtime, so there is nothing to download.", offer: false };
+            return { text: "This installation runs no Linux VM, so there is nothing to download.", offer: false };
+        case "off":
+            return { text: "The Linux sandbox is off, so there is nothing to download.", offer: false };
         case "not-prepared":
             return { text: "Not downloaded. Coding agents do not need it; pods need it to run code, shells and browsers.", offer: true };
         default:

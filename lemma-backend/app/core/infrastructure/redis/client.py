@@ -90,6 +90,10 @@ def get_redis(
     key = (url or settings.redis_url, decode_responses, socket_timeout)
     client = _clients.get(key)
     if client is None:
+        # TCP keepalive is a TCP option. redis-py hands every keyword to the
+        # connection class, and a Unix-socket connection -- Lemma Desktop's
+        # Valkey, `unix://...` -- refuses it with a TypeError on first use.
+        tcp_options = {} if key[0].startswith("unix://") else {"socket_keepalive": True}
         pool = BlockingConnectionPool.from_url(
             key[0],
             decode_responses=key[1],
@@ -101,7 +105,7 @@ def get_redis(
             # idle drop is replaced transparently rather than failing the next
             # command mid-flight.
             health_check_interval=30,
-            socket_keepalive=True,
+            **tcp_options,
         )
         # from_pool, not Redis(connection_pool=...): only the former hands the
         # client ownership of the pool, so close_redis_clients() below actually
