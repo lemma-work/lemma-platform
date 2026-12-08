@@ -160,7 +160,7 @@
    "tool:lemma_final_answer@0e5fa6954ed6",
    "tool:lemma_view_image@fc8cc3c3eefa",
    "tool:lemma_generate_image@5e10a831c7a6",
-   "tool:lemma_browser@7c7f5bad3033",
+   "tool:lemma_browser@975e3d564c03",
    "tool:lemma_answer_question@ef3a9a70e33d"
   ],
   "pod_default_chat": [
@@ -590,7 +590,7 @@
     "tool:slack_search_current_channel@5b3f4dbb6c37",
     "tool:view_image@e3629dbf2247",
     "tool:generate_image@69181af14c25",
-    "tool:browser@8a2d73f0e84b",
+    "tool:browser@7bfee539987f",
     "tool:answer_question@0335f8d34166"
    ],
    "instructions": "instructions:@a8744fa1421a",
@@ -1272,9 +1272,9 @@
    "unless_tool_kind": null,
    "with_native": null
   },
-  "tool:browser@8a2d73f0e84b": {
+  "tool:browser@7bfee539987f": {
    "defer_loading": false,
-   "description": "Drive the browser the person watches in Lemma, with `agent-browser`.\n\nThat browser runs in Lemma's VM, not on this Mac, and this is the only way\nto reach it from here: one `agent-browser` command per call, e.g.\n`open https://localhost:3000`, `snapshot -i`, `click @e2`,\n`fill @e5 \"text\"`, `screenshot /home/user/shots/shot.png`. Load the\n`browser` skill for the full command set. A screenshot is saved in the VM:\ngive it an absolute path under `/home/user/` -- there is no shell here to\nexpand `$PWD`, and `view_image` reads any other path from this Mac -- then\nlook at it with `view_image(workspace_file_path=...)`. The VM reaches this\nMac's `localhost`, so a dev server you started here opens at the same URL.\n\nNot a shell: only `agent-browser` runs, and pipes or `&&` are passed to it\nas arguments.",
+   "description": "Drive the browser the person watches in Lemma, with `agent-browser`.\n\nOne `agent-browser` command per call, e.g. `open https://localhost:3000`,\n`snapshot -i`, `click @e2`, `fill @e5 \"text\"`,\n`screenshot shots/shot.png`. Load the `browser` skill for the full command\nset. Save a screenshot under a relative path: it lands in your working\nfolder, where `view_image(workspace_file_path=...)` reads it. (On an install\nthat keeps the browser in Lemma's Linux VM, a relative path lands in the\nVM; give an absolute path under `/home/user/` there instead.) A dev server you started\nopens at the same `localhost` URL.\n\nNot a shell: only `agent-browser` runs, and pipes or `&&` are passed to it\nas arguments.",
    "include_return_schema": null,
    "kind": "function",
    "metadata": null,
@@ -1283,7 +1283,7 @@
    "parameters_json_schema": {
     "properties": {
      "args": {
-      "description": "The `agent-browser` arguments, as on its command line: `open https://example.com`, `snapshot -i`, `click @e3`, `screenshot /home/user/shots/page.png`.",
+      "description": "The `agent-browser` arguments, as on its command line: `open https://example.com`, `snapshot -i`, `click @e3`, `screenshot shots/page.png`.",
       "type": "string"
      },
      "comment": {
@@ -3228,12 +3228,12 @@
    },
    "name": "lemma_ask_user"
   },
-  "tool:lemma_browser@7c7f5bad3033": {
-   "description": "Drive the browser the person watches in Lemma, with `agent-browser`.\n\nThat browser runs in Lemma's VM, not on this Mac, and this is the only way\nto reach it from here: one `agent-browser` command per call, e.g.\n`open https://localhost:3000`, `snapshot -i`, `click @e2`,\n`fill @e5 \"text\"`, `screenshot /home/user/shots/shot.png`. Load the\n`browser` skill for the full command set. A screenshot is saved in the VM:\ngive it an absolute path under `/home/user/` -- there is no shell here to\nexpand `$PWD`, and `view_image` reads any other path from this Mac -- then\nlook at it with `view_image(workspace_file_path=...)`. The VM reaches this\nMac's `localhost`, so a dev server you started here opens at the same URL.\n\nNot a shell: only `agent-browser` runs, and pipes or `&&` are passed to it\nas arguments.",
+  "tool:lemma_browser@975e3d564c03": {
+   "description": "Drive the browser the person watches in Lemma, with `agent-browser`.\n\nOne `agent-browser` command per call, e.g. `open https://localhost:3000`,\n`snapshot -i`, `click @e2`, `fill @e5 \"text\"`,\n`screenshot shots/shot.png`. Load the `browser` skill for the full command\nset. Save a screenshot under a relative path: it lands in your working\nfolder, where `view_image(workspace_file_path=...)` reads it. (On an install\nthat keeps the browser in Lemma's Linux VM, a relative path lands in the\nVM; give an absolute path under `/home/user/` there instead.) A dev server you started\nopens at the same `localhost` URL.\n\nNot a shell: only `agent-browser` runs, and pipes or `&&` are passed to it\nas arguments.",
    "input_schema": {
     "properties": {
      "args": {
-      "description": "The `agent-browser` arguments, as on its command line: `open https://example.com`, `snapshot -i`, `click @e3`, `screenshot /home/user/shots/page.png`.",
+      "description": "The `agent-browser` arguments, as on its command line: `open https://example.com`, `snapshot -i`, `click @e3`, `screenshot shots/page.png`.",
       "type": "string"
      },
      "comment": {

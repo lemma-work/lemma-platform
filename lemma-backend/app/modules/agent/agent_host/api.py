@@ -23,6 +23,7 @@ if TYPE_CHECKING:
         store_final_answer as store_final_answer,
     )
     from app.modules.agent.agent_host.control.host_execution import (
+        host_browser_for as host_browser_for,
         host_execution_host_id as host_execution_host_id,
         host_for_host_sandbox as host_for_host_sandbox,
         is_paired_to_any_of as is_paired_to_any_of,
@@ -90,6 +91,7 @@ _EXPORTS: dict[str, str] = {
     "poke_host": "control.channels",
     "AgentHostDispatchRepository": "control.dispatch_repository",
     "store_final_answer": "control.final_answer",
+    "host_browser_for": "control.host_execution",
     "host_execution_host_id": "control.host_execution",
     "host_for_host_sandbox": "control.host_execution",
     "is_paired_to_any_of": "control.host_execution",

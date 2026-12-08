@@ -56,6 +56,9 @@ from app.core.log.log import get_logger
 from app.core.net.impersonating_client import web_page_policy
 from app.core.net.url_guard import UnsafeUrlError, assert_safe_url
 from app.modules.agent.domain.context import ToolContext
+from app.modules.agent.infrastructure.tools.browser.placement import (
+    host_browser_of_run,
+)
 from app.modules.agent.infrastructure.tools.payload_limits import bounded_tool_text
 from app.modules.agent.infrastructure.tools.web.browser_capture import (
     MAX_BROWSER_RENDERS,
@@ -139,7 +142,7 @@ class _Workspace:
     """
 
     def __init__(self, ctx: ToolContext, stack: AsyncExitStack) -> None:
-        self._ctx = ctx
+        self.ctx = ctx
         self._stack = stack
         self._session = None
         self._opening = asyncio.Lock()
@@ -147,9 +150,9 @@ class _Workspace:
     async def session(self):
         async with self._opening:
             if self._session is None:
-                runtime_context = workspace_runtime_context(self._ctx)
+                runtime_context = workspace_runtime_context(self.ctx)
                 opened = await get_workspace_session(
-                    self._ctx,
+                    self.ctx,
                     session_id=runtime_context.default_shell_session_id,
                     close_on_exit=False,
                 )
@@ -344,6 +347,14 @@ async def _capture_batch(
     to_render.extend(url for url in urls if url not in pages and url not in to_render)
 
     loop = asyncio.get_running_loop()
+    # Only a run whose own workspace is on the Mac: the files are written
+    # into the session `workspace` opened, and a coding-agent run's is not.
+    placed = (
+        await host_browser_of_run(workspace.ctx)
+        if to_render and workspace.ctx.host_workspace is not None
+        else None
+    )
+    host_browser = placed[0] if placed is not None else None
     for index, url in enumerate(to_render):
         if index >= MAX_BROWSER_RENDERS:
             pages[url] = WebFetchPage(
@@ -373,7 +384,11 @@ async def _capture_batch(
             continue
         session = await workspace.session()
         page = await capture_with_browser(
-            session, url=url, out_dir=batch.out_dir, formats=batch.formats
+            session,
+            url=url,
+            out_dir=batch.out_dir,
+            formats=batch.formats,
+            host_browser=host_browser,
         )
         pages[url] = (
             await _with_saved_text(session, page, limit=batch.inline_limit)

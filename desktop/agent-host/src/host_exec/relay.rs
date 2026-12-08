@@ -118,6 +118,9 @@ impl Launcher for ProcessLauncher {
         if let Some(path) = spec.confinement.path_with_cli(owners_path.as_deref()) {
             command.env("PATH", path);
         }
+        if let Some(browser) = &spec.confinement.browser {
+            command.envs(browser.environment());
+        }
         let mut child = command.spawn()?;
         let stdin = child.stdin.take().ok_or_else(|| missing("stdin"))?;
         let stdout = child.stdout.take().ok_or_else(|| missing("stdout"))?;
@@ -487,6 +490,9 @@ pub struct ExecRelay {
     transfers: Option<TransferClient>,
     enabled: AtomicBool,
     workspaces: tokio::sync::Mutex<HashMap<String, HostedWorkspace>>,
+    /// The agent's browser this host runs, which every workspace's commands
+    /// are pointed at (`host_browser`). Unset: no browser on this computer.
+    browser: std::sync::OnceLock<Arc<crate::host_browser::HostBrowser>>,
 }
 
 impl Drop for ExecRelay {
@@ -521,7 +527,19 @@ impl ExecRelay {
             transfers,
             enabled: AtomicBool::new(false),
             workspaces: tokio::sync::Mutex::new(HashMap::new()),
+            browser: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Points every workspace opened from now on at `browser`.
+    pub fn set_browser(&self, browser: Arc<crate::host_browser::HostBrowser>) {
+        let _ = self.browser.set(browser);
+    }
+
+    /// The agent's browser, if this host runs one.
+    #[must_use]
+    pub fn browser(&self) -> Option<&Arc<crate::host_browser::HostBrowser>> {
+        self.browser.get()
     }
 
     #[must_use]
@@ -547,7 +565,18 @@ impl ExecRelay {
         let was = self.enabled.swap(enabled, Ordering::SeqCst);
         if was && !enabled {
             let relay = Arc::clone(self);
-            tokio::spawn(async move { relay.close_all().await });
+            tokio::spawn(async move {
+                relay.close_all().await;
+                // Nothing confined drives it any more; it starts again on
+                // the next connection to its gate.
+                if let Some(browser) = relay.browser.get() {
+                    browser.stop().await;
+                }
+            });
+        }
+        if enabled && let Some(browser) = self.browser.get() {
+            // So the first page an agent opens rarely waits for it.
+            browser.prefetch();
         }
     }
 
@@ -837,16 +866,33 @@ impl ExecRelay {
             &paths.bundled_cli,
             &home,
         );
+        let user_tmp = canonical(&paths.tmp);
+        let browser = self.browser.get().and_then(|browser| {
+            // A no-op once both downloads are there; otherwise this workspace's
+            // first `agent-browser` usually finds them done.
+            browser.prefetch();
+            let sockets = crate::host_browser::socket_folder(&user_tmp, workspace);
+            match super::server::create_private_dir(&sockets) {
+                Ok(()) => browser.wiring(sockets),
+                Err(error) => {
+                    // The workspace still opens; only its browser commands
+                    // cannot start their daemon.
+                    tracing::warn!(%error, "could not make the browser's socket folder");
+                    None
+                }
+            }
+        });
         Ok(LaunchSpec {
             root_base: paths.root_base.clone(),
             confinement: Confinement {
                 root,
                 home,
                 tmp,
-                user_tmp: canonical(&paths.tmp),
+                user_tmp,
                 cache,
                 grants,
                 lemma_cli,
+                browser,
             },
         })
     }

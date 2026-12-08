@@ -84,6 +84,11 @@ pub struct Confinement {
     /// `bin/` goes first on `PATH`, readable even where Lemma's data is not
     /// (`lemma_cli_root`).
     pub lemma_cli: Option<PathBuf>,
+    /// How this workspace's commands reach the agent's browser, which runs
+    /// outside this confinement (`host_browser`): its loopback CDP port, and
+    /// the one folder a command may connect a Unix socket in, for
+    /// `agent-browser`'s own daemon (`BROWSER_SOCKETS`).
+    pub browser: Option<crate::host_browser::Wiring>,
 }
 
 impl Confinement {
@@ -121,17 +126,32 @@ impl Confinement {
         if let Some(cli) = &self.lemma_cli {
             define("LEMMA_CLI", cli);
         }
+        if let Some(browser) = &self.browser {
+            define("BROWSER_SOCKETS", &browser.sockets);
+            if let Some(commands) = &browser.commands {
+                define("BROWSER_COMMANDS", commands);
+            }
+        }
         arguments
     }
 
     /// `PATH` for this workspace's commands: Lemma's CLI first, then the
-    /// owner's own. First, so the `lemma` a command runs is the one this
-    /// Lemma shipped -- the same release as the server it talks to -- rather
-    /// than whatever version the owner installed themselves, if any.
+    /// browser's `agent-browser`, then the owner's own. First, so the `lemma`
+    /// a command runs is the one this Lemma shipped -- the same release as the
+    /// server it talks to -- rather than whatever version the owner installed
+    /// themselves, if any; and the `agent-browser` is the one pointed at the
+    /// agent's browser, not an owner's own driving their Chrome.
     #[must_use]
     pub fn path_with_cli(&self, owners: Option<&std::ffi::OsStr>) -> Option<OsString> {
-        let cli = self.lemma_cli.as_ref()?.join("bin");
-        let mut entries = vec![cli];
+        let cli = self.lemma_cli.as_ref().map(|cli| cli.join("bin"));
+        let commands = self
+            .browser
+            .as_ref()
+            .and_then(|browser| browser.commands.clone());
+        if cli.is_none() && commands.is_none() {
+            return None;
+        }
+        let mut entries: Vec<PathBuf> = cli.into_iter().chain(commands).collect();
         if let Some(owners) = owners {
             entries.extend(std::env::split_paths(owners));
         }
@@ -259,6 +279,7 @@ mod tests {
                 .map(|index| PathBuf::from(format!("/g{index}")))
                 .collect(),
             lemma_cli: Some("/cli".into()),
+            browser: None,
         };
         let arguments = confinement.sandbox_arguments();
         let defines: Vec<_> = arguments
@@ -366,11 +387,38 @@ mod tests {
             cache: "/c".into(),
             grants: Vec::new(),
             lemma_cli: Some("/pack/backend".into()),
+            browser: None,
         };
         assert_eq!(
             confinement.path_with_cli(Some(std::ffi::OsStr::new("/opt/homebrew/bin:/usr/bin"))),
             Some(OsString::from(
                 "/pack/backend/bin:/opt/homebrew/bin:/usr/bin"
+            ))
+        );
+        let browser = crate::host_browser::Wiring {
+            cdp_port: 4242,
+            sockets: "/u/lemma-ab/abc".into(),
+            commands: Some("/data/browser/agent-browser/0.37.1".into()),
+        };
+        let with_browser = Confinement {
+            browser: Some(browser.clone()),
+            ..confinement.clone()
+        };
+        assert_eq!(
+            with_browser.path_with_cli(Some(std::ffi::OsStr::new("/usr/bin"))),
+            Some(OsString::from(
+                "/pack/backend/bin:/data/browser/agent-browser/0.37.1:/usr/bin"
+            ))
+        );
+        let browser_only = Confinement {
+            lemma_cli: None,
+            browser: Some(browser),
+            ..confinement.clone()
+        };
+        assert_eq!(
+            browser_only.path_with_cli(Some(std::ffi::OsStr::new("/usr/bin"))),
+            Some(OsString::from(
+                "/data/browser/agent-browser/0.37.1:/usr/bin"
             ))
         );
         let without = Confinement {

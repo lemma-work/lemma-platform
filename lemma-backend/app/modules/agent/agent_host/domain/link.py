@@ -228,6 +228,28 @@ class LinkFrame(BaseModel):
 PairBody = AgentHostPairingComplete
 
 
+class HostBrowserCapability(BaseModel):
+    """The agent's browser on the host's own computer (``host_browser`` there).
+
+    Chrome, headless, on a profile of its own, started by the host outside the
+    command sandbox and reached at ``cdp_port`` on loopback -- by the agent's
+    ``agent-browser`` in the host's commands, and by this backend for the live
+    view and sign-in checks. Only meaningful to a backend on that same computer,
+    which host execution already requires.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    cdp_port: int = Field(ge=1, le=65535)
+    version: str | None = Field(default=None, max_length=64)
+    #: Whether the pinned Chrome is downloaded yet. The first page waits for
+    #: the download when it is not.
+    installed: bool = False
+    #: The profile folder. The sites somebody said they signed in to are kept
+    #: beside it (``host_browser_marks``).
+    profile: str | None = Field(default=None, max_length=4096)
+
+
 class HostExecutionCapability(BaseModel):
     """Whether this host runs its owner's Lemma commands on the machine itself.
 
@@ -248,6 +270,9 @@ class HostExecutionCapability(BaseModel):
     #: (``domain/agent_host_transfer``). Absent from a host released before
     #: the link's 1 MiB ceiling; its link session inlines that data instead.
     transfers: bool = False
+    #: The agent's browser on that computer. Absent from a host released
+    #: before it had one; the browser then stays in the VM.
+    browser: HostBrowserCapability | None = None
 
     @property
     def usable(self) -> bool:

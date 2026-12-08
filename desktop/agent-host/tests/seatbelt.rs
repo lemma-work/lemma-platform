@@ -60,6 +60,7 @@ fn sandbox() -> Sandbox {
             cache,
             grants: Vec::new(),
             lemma_cli: None,
+            browser: None,
         },
         _directory: directory,
         home,
@@ -257,6 +258,74 @@ fn unix_domain_sockets_are_refused_but_names_still_resolve() {
     assert!(listener.accept().is_err(), "the socket was reached");
     // getaddrinfo goes through mDNSResponder's socket, which stays open.
     sandbox.succeeds("/usr/bin/python3 -c 'import socket; socket.getaddrinfo(\"localhost\", 80)'");
+}
+
+#[test]
+fn the_browser_daemon_socket_folder_is_the_one_unix_socket_a_command_may_reach() {
+    let mut sandbox = sandbox();
+    // In the owner's temporary folder, as the relay makes it: writable under
+    // the profile, and short enough for a socket path.
+    let short = tempfile::Builder::new()
+        .prefix("sb")
+        .tempdir_in(&sandbox.confinement.user_tmp)
+        .unwrap();
+    let base = std::fs::canonicalize(short.path()).unwrap();
+    let sockets = base.join("lemma-ab/w");
+    std::fs::create_dir_all(&sockets).unwrap();
+    sandbox.confinement.browser = Some(lemma_agent_host::host_browser::Wiring {
+        cdp_port: 9,
+        sockets: sockets.clone(),
+        commands: None,
+    });
+    // What agent-browser does: the daemon listens in the folder, the command
+    // line connects to it -- both inside the sandbox.
+    sandbox.succeeds(&format!(
+        "/usr/bin/python3 -c '\
+import socket\n\
+s = socket.socket(socket.AF_UNIX); s.bind(\"{0}/lemma.sock\"); s.listen(1)\n\
+c = socket.socket(socket.AF_UNIX); c.connect(\"{0}/lemma.sock\")'",
+        sockets.display()
+    ));
+    // Any other socket stays out of reach.
+    let outside = base.join("agent.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&outside).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    sandbox.is_denied(&format!(
+        "/usr/bin/python3 -c 'import socket; socket.socket(socket.AF_UNIX).connect(\"{}\")'",
+        outside.display()
+    ));
+    assert!(listener.accept().is_err(), "the socket was reached");
+}
+
+/// The `agent-browser` the host downloaded sits in Lemma's denied data; a
+/// command may run it, and may not change it for the next conversation.
+#[test]
+fn the_downloaded_agent_browser_runs_and_cannot_be_rewritten() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut sandbox = sandbox();
+    let commands = sandbox
+        .home
+        .join("Library/Application Support/Lemma/agent-host/browser/agent-browser/0.37.1");
+    std::fs::create_dir_all(&commands).unwrap();
+    let executable = commands.join("agent-browser");
+    std::fs::write(&executable, "#!/bin/sh\necho \"agent-browser $*\"\n").unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let pairing = sandbox
+        .home
+        .join("Library/Application Support/Lemma/agent-host/pairing.json");
+    std::fs::write(&pairing, "{}").unwrap();
+    sandbox.confinement.browser = Some(lemma_agent_host::host_browser::Wiring {
+        cdp_port: 9,
+        sockets: sandbox.confinement.user_tmp.join("lemma-ab/w"),
+        commands: Some(commands.clone()),
+    });
+
+    sandbox.succeeds(&format!("'{}' snapshot", executable.display()));
+    sandbox.is_denied(&format!("echo x > '{}'", executable.display()));
+    sandbox.is_denied(&format!("touch '{}/other'", commands.display()));
+    // Only that folder: the host's own data beside it stays unreadable.
+    sandbox.is_denied(&format!("cat '{}'", pairing.display()));
 }
 
 #[test]

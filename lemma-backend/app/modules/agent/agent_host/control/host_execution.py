@@ -36,7 +36,10 @@ from app.core.infrastructure.db.session import async_session_maker
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.db.uow_factory import SessionUnitOfWorkFactory
 from app.modules.agent.agent_host.domain.host import AgentHostStatus
-from app.modules.agent.agent_host.domain.link import HostExecutionCapability
+from app.modules.agent.agent_host.domain.link import (
+    HostBrowserCapability,
+    HostExecutionCapability,
+)
 from app.modules.agent.agent_host.control.repository import (
     HOST_EXECUTION_CAPACITY_KEY,
 )
@@ -112,6 +115,21 @@ async def host_execution_host_id(
         )
         host = await host_execution_host(uow, user_id=user_id, prefer=prefer)
         return host.id if host is not None else None
+
+
+async def host_browser_for(user_id: UUID) -> tuple[UUID, HostBrowserCapability] | None:
+    """The agent's browser on the Mac this user's runs execute on, if it has one.
+
+    The same host a new run of theirs would be sent to (``host_execution_host``),
+    so the browser a person watches is the one their agent's commands drive. A
+    host that reports no browser -- one released before it had one -- has none.
+    """
+    async with SessionUnitOfWorkFactory(async_session_maker)() as uow:
+        host = await host_execution_host(uow, user_id=user_id)
+    if host is None:
+        return None
+    browser = host_execution_of(host).browser
+    return (host.id, browser) if browser is not None else None
 
 
 async def host_for_host_sandbox(

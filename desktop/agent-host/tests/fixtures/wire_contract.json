@@ -469,7 +469,14 @@
         "enabled",
         "platform",
         "available",
-        "transfers"
+        "transfers",
+        "browser"
+      ],
+      "browser_keys": [
+        "cdp_port",
+        "version",
+        "installed",
+        "profile"
       ]
     }
   },

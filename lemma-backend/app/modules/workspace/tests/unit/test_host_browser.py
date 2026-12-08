@@ -1,0 +1,657 @@
+"""The agent's browser on the Mac, from the backend's side, against a stand-in
+Chrome: a real loopback server that answers the HTTP and CDP calls the gate
+passes through, so the client, the RFB bridge, the relay and the capture are
+exercised over real sockets with nothing patched.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import struct
+import zlib
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import pytest
+from websockets.asyncio.server import serve
+
+from app.modules.workspace.services.host_browser import keys
+from app.modules.workspace.services.host_browser.capture import (
+    RenderFailed,
+    render_page,
+)
+from app.modules.workspace.services.host_browser.cdp import Connection
+from app.modules.workspace.services.host_browser.placement import HostBrowser
+from app.modules.workspace.services.host_browser.relay import HostBrowserRelay
+from app.modules.workspace.services.host_browser.rfb import (
+    CONTROL,
+    VIEW,
+    RfbBridge,
+    compact_length,
+    jpeg_size,
+    tight_jpeg_update,
+)
+
+
+def _jpeg(width: int, height: int) -> bytes:
+    """Enough of a JPEG for its size to be read: SOI, then a baseline SOF."""
+    sof = struct.pack(">BHHB", 8, height, width, 3) + b"\x01\x11\x00" * 3
+    return b"\xff\xd8\xff\xc0" + struct.pack(">H", len(sof) + 2) + sof + b"\xff\xd9"
+
+
+class FakeChrome:
+    """What headless Chrome answers behind the Agent Host's gate."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, Any], str | None]] = []
+        self.targets: list[dict[str, str]] = [
+            {"id": "T1", "type": "page", "url": "https://agent.test/", "title": "Agent"}
+        ]
+        self.activated: list[str] = []
+        #: Frames the screencast shows, in order: the first on start, each
+        #: next one only once the one before was acknowledged, as Chrome does.
+        self.frames: list[tuple[bytes, dict[str, float]]] = [
+            (_jpeg(800, 600), {"deviceWidth": 1600, "deviceHeight": 1200})
+        ]
+        self._screencast: str | None = None
+        self.html = "<html><head><title>Late</title></head><body>later</body></html>"
+        self.navigate_error = ""
+        self.port = 0
+        self._server = None
+        self._sockets: list[Any] = []
+
+    async def __aenter__(self) -> FakeChrome:
+        self._server = await serve(
+            self._socket, "127.0.0.1", 0, process_request=self._http
+        )
+        self.port = self._server.sockets[0].getsockname()[1]
+        return self
+
+    async def __aexit__(self, *_exc) -> None:
+        self._server.close()
+        await self._server.wait_closed()
+
+    def methods(self) -> list[str]:
+        return [method for method, _params, _session in self.calls]
+
+    def params_of(self, method: str) -> list[dict[str, Any]]:
+        return [params for name, params, _session in self.calls if name == method]
+
+    def _http(self, connection, request):
+        path = request.path
+        if path == "/json/version":
+            body = {
+                "webSocketDebuggerUrl": f"ws://127.0.0.1:{self.port}/devtools/browser/b"
+            }
+            return connection.respond(200, json.dumps(body))
+        if path == "/json/list":
+            return connection.respond(200, json.dumps(self.targets))
+        for action in ("activate", "close"):
+            prefix = f"/json/{action}/"
+            if path.startswith(prefix):
+                target = path[len(prefix) :]
+                known = [t for t in self.targets if t["id"] == target]
+                if not known:
+                    return connection.respond(404, "No such target id")
+                if action == "activate":
+                    self.activated.append(target)
+                    self.targets = known + [
+                        t for t in self.targets if t["id"] != target
+                    ]
+                else:
+                    self.targets = [t for t in self.targets if t["id"] != target]
+                return connection.respond(200, "ok")
+        return None
+
+    async def _socket(self, socket) -> None:
+        self._sockets.append(socket)
+        async for raw in socket:
+            message = json.loads(raw)
+            method = message["method"]
+            params = message.get("params") or {}
+            session = message.get("sessionId")
+            self.calls.append((method, params, session))
+            result, events = self._answer(method, params, session)
+            reply: dict[str, Any] = {"id": message["id"], "result": result}
+            if isinstance(result, Exception):
+                reply = {"id": message["id"], "error": {"message": str(result)}}
+            await socket.send(json.dumps(reply))
+            for event in events:
+                await socket.send(json.dumps(event))
+
+    def _next_frame(self) -> list[dict[str, Any]]:
+        if not self.frames:
+            return []
+        jpeg, metadata = self.frames.pop(0)
+        return [
+            {
+                "method": "Page.screencastFrame",
+                "sessionId": self._screencast,
+                "params": {
+                    "data": base64.b64encode(jpeg).decode(),
+                    "sessionId": 1,
+                    "metadata": metadata,
+                },
+            }
+        ]
+
+    def _answer(self, method, params, session):
+        events: list[dict[str, Any]] = []
+        if method == "Target.createTarget":
+            target = f"T{len(self.targets) + 1}"
+            self.targets.insert(
+                0, {"id": target, "type": "page", "url": params["url"], "title": ""}
+            )
+            return {"targetId": target}, events
+        if method == "Target.closeTarget":
+            self.targets = [t for t in self.targets if t["id"] != params["targetId"]]
+            return {"success": True}, events
+        if method == "Target.attachToTarget":
+            return {"sessionId": f"S-{params['targetId']}"}, events
+        if method == "Page.navigate":
+            if self.navigate_error:
+                return {"errorText": self.navigate_error}, events
+            events.append(
+                {"method": "Page.loadEventFired", "params": {}, "sessionId": session}
+            )
+            return {"frameId": "F"}, events
+        if method == "Runtime.evaluate":
+            expression = params["expression"]
+            if "outerHTML" in expression:
+                value = json.dumps(
+                    {
+                        "html": self.html,
+                        "title": "Late",
+                        "url": "https://late.test/final",
+                    }
+                )
+            else:
+                value = "selected words"
+            return {"result": {"type": "string", "value": value}}, events
+        if method == "Page.getLayoutMetrics":
+            return {"cssContentSize": {"width": 1024, "height": 50_000}}, events
+        if method == "Page.captureScreenshot":
+            return {"data": base64.b64encode(b"picture").decode()}, events
+        if method == "Page.printToPDF":
+            return {"data": base64.b64encode(b"%PDF-1.7").decode()}, events
+        if method == "Page.startScreencast":
+            self._screencast = session
+            events.extend(self._next_frame())
+            return {}, events
+        if method == "Page.screencastFrameAck":
+            events.extend(self._next_frame())
+            return {}, events
+        if method == "Browser.getWindowForTarget":
+            return {"windowId": 1}, events
+        if method == "Browser.getWindowBounds":
+            return {"bounds": {"width": 1440, "height": 960}}, events
+        return {}, events
+
+
+# -- keys -------------------------------------------------------------------
+
+
+def test_a_printable_key_types_its_character():
+    key = keys.key_for(ord("a"))
+    assert key is not None
+    (event,) = keys.key_events(key, down=True, modifiers=0)
+    assert event["type"] == "keyDown"
+    assert event["text"] == "a" and event["code"] == "KeyA"
+
+
+def test_a_shortcut_names_its_editing_command_rather_than_typing():
+    key = keys.key_for(ord("a"))
+    (event,) = keys.key_events(key, down=True, modifiers=keys.META)
+    assert event["type"] == "rawKeyDown"
+    assert event["commands"] == ["selectAll"]
+    assert "text" not in event
+    z = keys.key_for(ord("z"))
+    assert keys.editing_command(z, keys.CONTROL | keys.SHIFT) == "redo"
+
+
+def test_special_keys_and_unknown_keysyms():
+    enter = keys.key_for(0xFF0D)
+    assert enter.key == "Enter" and enter.vk == 13
+    assert keys.key_for(0xFFE1).modifier == keys.SHIFT
+    assert keys.key_for(0xFFC1).key == "F4"
+    assert keys.key_for(0x01000000 + ord("é")).text == "é"
+    assert keys.key_for(0xFE50) is None, "a dead key is dropped, not guessed at"
+
+
+# -- RFB framing --------------------------------------------------------------
+
+
+def test_a_jpegs_size_is_read_from_its_frame_header():
+    assert jpeg_size(_jpeg(1440, 960)) == (1440, 960)
+    assert jpeg_size(b"not a jpeg") is None
+
+
+@pytest.mark.parametrize(
+    ("length", "encoded"),
+    [(5, b"\x05"), (200, b"\xc8\x01"), (20_000, b"\xa0\x9c\x01")],
+)
+def test_tight_lengths_are_compact(length, encoded):
+    assert compact_length(length) == encoded
+
+
+def test_a_resized_frame_is_announced_before_it_is_sent():
+    jpeg = _jpeg(10, 20)
+    update = tight_jpeg_update(jpeg, 10, 20, resized=True)
+    kind, rects = struct.unpack(">BxH", update[:4])
+    assert (kind, rects) == (0, 2)
+    assert struct.unpack(">HHHHi", update[4:16]) == (0, 0, 10, 20, -223)
+    assert struct.unpack(">HHHHi", update[16:28]) == (0, 0, 10, 20, 7)
+    assert update[28] == 0x90
+    assert update.endswith(jpeg)
+
+
+# -- the live view ----------------------------------------------------------
+
+
+class Viewer:
+    """noVNC's side of one socket."""
+
+    def __init__(self) -> None:
+        self.inbox: asyncio.Queue[bytes | None] = asyncio.Queue()
+        self.received = bytearray()
+        self.arrived = asyncio.Event()
+
+    async def send(self, data: bytes) -> None:
+        self.received.extend(data)
+        self.arrived.set()
+
+    async def receive(self) -> bytes | None:
+        return await self.inbox.get()
+
+    def says(self, data: bytes) -> None:
+        self.inbox.put_nowait(data)
+
+    async def wait_for(self, size: int) -> bytes:
+        while len(self.received) < size:
+            self.arrived.clear()
+            await asyncio.wait_for(self.arrived.wait(), timeout=5)
+        out = bytes(self.received[:size])
+        del self.received[:size]
+        return out
+
+
+async def _connect_viewer(
+    chrome: FakeChrome, mode: str, *, encodings: tuple[int, ...] = (7, -223)
+):
+    cdp = await Connection.open(chrome.port)
+    viewer = Viewer()
+    bridge = asyncio.create_task(
+        RfbBridge(
+            cdp, port=chrome.port, mode=mode, send=viewer.send, receive=viewer.receive
+        ).run()
+    )
+    assert await viewer.wait_for(12) == b"RFB 003.008\n"
+    viewer.says(b"RFB 003.008\n")
+    assert await viewer.wait_for(2) == b"\x01\x01"
+    viewer.says(b"\x01")
+    assert await viewer.wait_for(4) == b"\x00\x00\x00\x00"
+    viewer.says(b"\x01")
+    init = await viewer.wait_for(24)
+    name_length = struct.unpack(">I", init[20:24])[0]
+    await viewer.wait_for(name_length)
+    # Tight and DesktopSize, as noVNC asks.
+    viewer.says(struct.pack(f">BxH{len(encodings)}i", 2, len(encodings), *encodings))
+    return cdp, viewer, bridge, struct.unpack(">HH", init[:4])
+
+
+async def _close(cdp, viewer, bridge):
+    viewer.says(None)
+    await asyncio.wait_for(bridge, timeout=5)
+    await cdp.close()
+
+
+async def test_the_viewer_sees_the_agents_page_and_clicks_land_where_aimed():
+    async with FakeChrome() as chrome:
+        cdp, viewer, bridge, size = await _connect_viewer(chrome, CONTROL)
+        assert size == (800, 600), "the framebuffer is the frame"
+        viewer.says(struct.pack(">BBHHHH", 3, 0, 0, 0, 800, 600))
+        header = await viewer.wait_for(4)
+        assert struct.unpack(">BxH", header) == (0, 1)
+        rect = await viewer.wait_for(13)
+        assert struct.unpack(">HHHHi", rect[:12]) == (0, 0, 800, 600, 7)
+
+        # A click at (400, 300) on an 800-wide picture of a 1600-wide page.
+        viewer.says(struct.pack(">BBHH", 5, 1, 400, 300))
+        viewer.says(struct.pack(">BBHH", 5, 0, 400, 300))
+        await asyncio.sleep(0.3)
+        pressed, released = chrome.params_of("Input.dispatchMouseEvent")[:2]
+        assert pressed["type"] == "mousePressed" and pressed["button"] == "left"
+        assert (pressed["x"], pressed["y"]) == (800.0, 600.0)
+        assert released["type"] == "mouseReleased"
+        await _close(cdp, viewer, bridge)
+        assert "Page.stopScreencast" in chrome.methods()
+
+
+async def test_a_paste_types_the_viewers_text_into_the_page():
+    async with FakeChrome() as chrome:
+        cdp, viewer, bridge, _size = await _connect_viewer(chrome, CONTROL)
+        text = b"hunter2 is not my password"
+        viewer.says(struct.pack(">BxxxI", 6, len(text)) + text)
+        viewer.says(struct.pack(">BBxxI", 4, 1, 0xFFE3))  # Control down
+        viewer.says(struct.pack(">BBxxI", 4, 1, ord("v")))
+        await asyncio.sleep(0.3)
+        assert chrome.params_of("Input.insertText") == [{"text": text.decode()}]
+        assert not [
+            event
+            for event in chrome.params_of("Input.dispatchKeyEvent")
+            if event.get("key") == "v" and event["type"] != "keyUp"
+        ], "the V itself is not typed"
+        await _close(cdp, viewer, bridge)
+
+
+async def test_a_watcher_cannot_steer():
+    async with FakeChrome() as chrome:
+        cdp, viewer, bridge, _size = await _connect_viewer(chrome, VIEW)
+        viewer.says(struct.pack(">BBHH", 5, 1, 10, 10))
+        viewer.says(struct.pack(">BBxxI", 4, 1, ord("a")))
+        await asyncio.sleep(0.3)
+        assert not [m for m in chrome.methods() if m.startswith("Input.")]
+        await _close(cdp, viewer, bridge)
+
+
+# -- web_fetch's render -----------------------------------------------------
+
+
+async def test_a_render_uses_a_background_tab_of_its_own_and_closes_it():
+    async with FakeChrome() as chrome:
+        rendered = await render_page(
+            chrome.port, "https://late.test/", formats=["pdf", "png"], timeout=20
+        )
+        assert rendered.html == chrome.html
+        assert rendered.url == "https://late.test/final"
+        assert rendered.files == {"pdf": b"%PDF-1.7", "png": b"picture"}
+        (created,) = chrome.params_of("Target.createTarget")
+        assert created["background"] is True
+        assert chrome.params_of("Target.closeTarget") == [{"targetId": "T2"}]
+        assert [t["id"] for t in chrome.targets] == ["T1"], (
+            "the agent's tab is left alone"
+        )
+        (shot,) = chrome.params_of("Page.captureScreenshot")
+        assert shot["clip"]["height"] == 16_384, "a very long page is cut"
+
+
+async def test_a_page_the_browser_cannot_open_is_a_reason_not_a_crash():
+    async with FakeChrome() as chrome:
+        chrome.navigate_error = "net::ERR_NAME_NOT_RESOLVED"
+        with pytest.raises(RenderFailed, match="ERR_NAME_NOT_RESOLVED"):
+            await render_page(
+                chrome.port, "https://nowhere.test/", formats=[], timeout=20
+            )
+        assert chrome.params_of("Target.closeTarget"), "the tab is closed anyway"
+
+
+async def test_no_browser_is_a_reason():
+    with pytest.raises(RenderFailed, match="did not answer"):
+        await render_page(1, "https://a.test/", formats=[], timeout=5)
+
+
+# -- the relay ----------------------------------------------------------------
+
+
+def _relay(chrome: FakeChrome, profile: Path | None = None) -> HostBrowserRelay:
+    return HostBrowserRelay(
+        HostBrowser(
+            host_id=uuid4(), cdp_port=chrome.port, profile=profile, installed=True
+        )
+    )
+
+
+async def test_sign_in_brings_a_tab_on_that_site_forward_or_opens_one():
+    async with FakeChrome() as chrome:
+        relay = _relay(chrome)
+        chrome.targets.append(
+            {"id": "T9", "type": "page", "url": "https://github.com/login", "title": ""}
+        )
+        shown = await relay.ensure_browser(origin="https://github.com")
+        assert shown["target_id"] == "T9" and chrome.activated == ["T9"]
+
+        shown = await relay.ensure_browser(origin="https://gitlab.com")
+        (created,) = chrome.params_of("Target.createTarget")
+        assert created["url"] == "https://gitlab.com"
+        assert shown["target_id"] == chrome.targets[0]["id"]
+
+
+async def test_the_toolbar_navigates_the_page_in_front():
+    async with FakeChrome() as chrome:
+        relay = _relay(chrome)
+        response = await relay.request(
+            "POST",
+            "/browser:command",
+            json_body={"action": {"command": "navigate", "url": "example.com"}},
+        )
+        assert response.status_code == 200, response.text
+        (navigated,) = chrome.params_of("Page.navigate")
+        assert navigated["url"].startswith("https://example.com")
+        assert response.json()["tabs"][0]["id"] == "T1"
+
+
+async def test_the_window_follows_the_pane_within_limits():
+    async with FakeChrome() as chrome:
+        relay = _relay(chrome)
+        assert await relay.resize_display(width=99_999, height=10) == "3840x240"
+        (bounds,) = chrome.params_of("Browser.setWindowBounds")
+        assert bounds["bounds"] == {"width": 3840, "height": 240}
+        display = await relay.request("GET", "/display")
+        assert display.json()["size"] == "1440x960"
+
+
+def test_the_sign_in_marks_live_beside_the_profile():
+    browser = HostBrowser(
+        host_id=uuid4(), cdp_port=1, profile=Path("/d/browser/profile"), installed=True
+    )
+    assert browser.marks_file == Path("/d/browser/signed-in.json")
+    assert (
+        HostBrowser(
+            host_id=uuid4(), cdp_port=1, profile=None, installed=False
+        ).marks_file
+        is None
+    )
+
+
+_EXTENDED_CLIPBOARD = -1063131698
+_CLIP_TEXT, _CLIP_CAPS, _CLIP_REQUEST = 1, 1 << 24, 1 << 25
+_CLIP_NOTIFY, _CLIP_PROVIDE = 1 << 27, 1 << 28
+
+
+def _pointer(x: int, y: int, mask: int = 0) -> bytes:
+    return struct.pack(">BBHH", 5, mask, x, y)
+
+
+def _key(keysym: int, *, down: bool = True) -> bytes:
+    return struct.pack(">BBxxI", 4, int(down), keysym)
+
+
+def _update_request() -> bytes:
+    return struct.pack(">BBHHHH", 3, 0, 0, 0, 4096, 4096)
+
+
+async def _frame_header(viewer: Viewer) -> list[tuple[int, int, int, int, int]]:
+    """The rectangles of the next FramebufferUpdate, their payload consumed."""
+    _kind, count = struct.unpack(">BxH", await viewer.wait_for(4))
+    rects = []
+    for _ in range(count):
+        rect = struct.unpack(">HHHHi", await viewer.wait_for(12))
+        rects.append(rect)
+        if rect[4] == 7:
+            await viewer.wait_for(1)
+            length, shift, value = 0, 0, 0x80
+            while value & 0x80:
+                value = (await viewer.wait_for(1))[0]
+                length |= (value & 0x7F) << shift
+                shift += 7
+            await viewer.wait_for(length)
+    return rects
+
+
+async def _settled() -> None:
+    await asyncio.sleep(0.3)
+
+
+def _mouse(chrome: FakeChrome, kind: str) -> list[tuple[float, float]]:
+    return [
+        (event["x"], event["y"])
+        for event in chrome.params_of("Input.dispatchMouseEvent")
+        if event["type"] == kind
+    ]
+
+
+async def test_a_hidpi_frame_maps_clicks_back_to_css_pixels():
+    async with FakeChrome() as chrome:
+        # Device pixel ratio 2: the picture is twice the page's CSS size.
+        chrome.frames = [(_jpeg(1600, 1200), {"deviceWidth": 800, "deviceHeight": 600})]
+        cdp, viewer, bridge, size = await _connect_viewer(chrome, CONTROL)
+        assert size == (1600, 1200)
+        viewer.says(_pointer(1600, 1200, 1))
+        viewer.says(_pointer(1600, 1200, 0))
+        await _settled()
+        assert _mouse(chrome, "mousePressed") == [(800.0, 600.0)]
+        await _close(cdp, viewer, bridge)
+
+
+async def test_after_a_resize_a_click_maps_through_the_frame_the_viewer_sees():
+    async with FakeChrome() as chrome:
+        chrome.frames = [
+            (_jpeg(800, 600), {"deviceWidth": 800, "deviceHeight": 600}),
+            (_jpeg(1000, 500), {"deviceWidth": 2000, "deviceHeight": 1000}),
+        ]
+        cdp, viewer, bridge, _size = await _connect_viewer(chrome, CONTROL)
+        viewer.says(_update_request())
+        assert await _frame_header(viewer) == [(0, 0, 800, 600, 7)]
+        await _settled()
+        # The resized frame has arrived, but the viewer still shows the old
+        # one: its click is in the old frame's pixels.
+        viewer.says(_pointer(400, 300, 1))
+        viewer.says(_pointer(400, 300, 0))
+        await _settled()
+        assert _mouse(chrome, "mousePressed") == [(400.0, 300.0)]
+
+        viewer.says(_update_request())
+        assert await _frame_header(viewer) == [
+            (0, 0, 1000, 500, -223),
+            (0, 0, 1000, 500, 7),
+        ]
+        viewer.says(_pointer(500, 250, 1))
+        viewer.says(_pointer(500, 250, 0))
+        await _settled()
+        assert _mouse(chrome, "mousePressed")[-1] == (1000.0, 500.0)
+        await _close(cdp, viewer, bridge)
+
+
+async def test_a_frame_is_acknowledged_only_once_the_viewer_has_it():
+    async with FakeChrome() as chrome:
+        chrome.frames = [
+            (_jpeg(800, 600), {"deviceWidth": 800, "deviceHeight": 600}),
+            (_jpeg(800, 600), {"deviceWidth": 800, "deviceHeight": 600}),
+            (_jpeg(800, 600), {"deviceWidth": 800, "deviceHeight": 600}),
+        ]
+        cdp, viewer, bridge, _size = await _connect_viewer(chrome, CONTROL)
+        await _settled()
+        # A viewer that has asked for nothing holds Chrome at one frame.
+        assert chrome.methods().count("Page.screencastFrameAck") == 0
+        assert len(chrome.frames) == 2
+
+        viewer.says(_update_request())
+        await _frame_header(viewer)
+        await _settled()
+        assert chrome.methods().count("Page.screencastFrameAck") == 1
+        assert len(chrome.frames) == 1, "the next frame came only after the ack"
+        await _close(cdp, viewer, bridge)
+
+
+async def test_keys_from_other_layouts_and_with_modifiers():
+    async with FakeChrome() as chrome:
+        cdp, viewer, bridge, _size = await _connect_viewer(chrome, CONTROL)
+        viewer.says(_key(0x6C1))  # Cyrillic_a, as noVNC sends a Russian "а"
+        viewer.says(_key(0x6C1, down=False))
+        viewer.says(_key(0xFC))  # udiaeresis: German "ü"
+        viewer.says(_key(0x010020AC))  # "€" by Unicode offset
+        viewer.says(_key(0xFFE1))  # Shift
+        viewer.says(_key(0xFF51))  # ArrowLeft: extend the selection
+        viewer.says(_key(0xFFE1, down=False))
+        viewer.says(_key(0xFFEB))  # Cmd, as noVNC sends it from a Mac
+        viewer.says(_key(ord("a")))
+        await _settled()
+        events = chrome.params_of("Input.dispatchKeyEvent")
+        typed = [e["text"] for e in events if e["type"] == "keyDown"]
+        assert typed == ["а", "ü", "€"]
+        (arrow,) = [e for e in events if e["key"] == "ArrowLeft"]
+        assert arrow["type"] == "rawKeyDown" and arrow["modifiers"] == keys.SHIFT
+        (select_all,) = [e for e in events if e["key"] == "a"]
+        assert select_all["commands"] == ["selectAll"]
+        assert select_all["modifiers"] == keys.META
+        await _close(cdp, viewer, bridge)
+
+
+async def test_a_utf8_paste_arrives_whole_even_after_its_ctrl_v():
+    text = "first line\nsecond line – 😀 привет"
+    async with FakeChrome() as chrome:
+        cdp, viewer, bridge, _size = await _connect_viewer(
+            chrome, CONTROL, encodings=(7, -223, _EXTENDED_CLIPBOARD)
+        )
+        kind, length = struct.unpack(">Bxxxi", await viewer.wait_for(8))
+        body = await viewer.wait_for(-length)
+        flags = struct.unpack(">I", body[:4])[0]
+        assert kind == 3 and flags & _CLIP_CAPS and flags & _CLIP_NOTIFY
+        assert flags & _CLIP_PROVIDE and flags & _CLIP_TEXT
+
+        # noVNC: its caps back, then on paste a notify and Ctrl+V at once.
+        viewer.says(
+            struct.pack(">Bxxxi", 6, -8)
+            + struct.pack(">II", _CLIP_CAPS | _CLIP_TEXT, 0)
+        )
+        viewer.says(
+            struct.pack(">Bxxxi", 6, -4) + struct.pack(">I", _CLIP_NOTIFY | _CLIP_TEXT)
+        )
+        viewer.says(_key(0xFFE3))
+        viewer.says(_key(ord("v")))
+        kind, length = struct.unpack(">Bxxxi", await viewer.wait_for(8))
+        request = struct.unpack(">I", await viewer.wait_for(-length))[0]
+        assert request == _CLIP_REQUEST | _CLIP_TEXT
+        await _settled()
+        assert chrome.params_of("Input.insertText") == [], (
+            "nothing typed before the text"
+        )
+
+        data = (text.replace("\n", "\r\n") + "\0").encode()
+        provide = struct.pack(">I", _CLIP_PROVIDE | _CLIP_TEXT) + zlib.compress(
+            struct.pack(">I", len(data)) + data
+        )
+        viewer.says(struct.pack(">Bxxxi", 6, -len(provide)) + provide)
+        await _settled()
+        assert chrome.params_of("Input.insertText") == [{"text": text}]
+        await _close(cdp, viewer, bridge)
+
+
+async def test_a_copy_goes_to_the_viewer_as_utf8():
+    async with FakeChrome() as chrome:
+        cdp, viewer, bridge, _size = await _connect_viewer(
+            chrome, CONTROL, encodings=(7, -223, _EXTENDED_CLIPBOARD)
+        )
+        _kind, length = struct.unpack(">Bxxxi", await viewer.wait_for(8))
+        await viewer.wait_for(-length)
+        viewer.says(_key(0xFFE3))
+        viewer.says(_key(ord("c")))
+        _kind, length = struct.unpack(">Bxxxi", await viewer.wait_for(8))
+        body = await viewer.wait_for(-length)
+        assert struct.unpack(">I", body[:4])[0] == _CLIP_PROVIDE | _CLIP_TEXT
+        data = zlib.decompress(body[4:])
+        size = struct.unpack(">I", data[:4])[0]
+        assert data[4 : 4 + size].decode() == "selected words\0"
+        await _close(cdp, viewer, bridge)
+
+
+async def test_the_pane_is_told_vnc_up_front_rather_than_failing_over():
+    from app.modules.workspace.services.browser_stream_status import stream_details
+
+    async with FakeChrome() as chrome:
+        details = await stream_details(_relay(chrome), uuid4())
+    assert details["transport"] == "vnc"
+    assert details["size"] == "1440x960"

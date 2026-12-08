@@ -1,0 +1,177 @@
+"""One page rendered by the agent's browser on the Mac, for `web_fetch`.
+
+The VM renders with `save-webpage`, a shell script around `agent-browser`
+and a Node converter, holding a lock so no other command switches its tab
+mid-capture. On the Mac the backend is on the same machine as Chrome, so it
+asks Chrome directly instead:
+
+- a **tab of its own**, opened in the background and closed after, so the
+  page the agent or the person is on is never navigated away and no lock is
+  needed;
+- the **default profile**, so a site the person signed in to renders signed
+  in, as it does in the VM;
+- the **HTML**, which the caller reduces to markdown with the same extractor
+  the http path uses, and the **PDF or screenshot** Chrome makes itself.
+
+Nothing here runs on the agent's side of the Seatbelt: the bytes come back to
+this process, and the caller writes them into the workspace.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+from contextlib import suppress
+from dataclasses import dataclass, field
+
+from app.core.concurrency.offload import run_blocking
+from app.modules.workspace.services.host_browser.cdp import (
+    CdpError,
+    CdpObject,
+    Connection,
+)
+
+#: After the load event, how long the page may keep changing before what it
+#: shows is taken. Script-built pages fill in after `load`; this is the
+#: settle `save-webpage` waits for in the VM.
+SETTLE_SECONDS = 2.0
+#: How long a page may take to fire `load` before what it has is taken anyway.
+LOAD_SECONDS = 30.0
+#: A full-page screenshot taller than this is cut: Chrome refuses a bitmap
+#: past its texture limit, and nobody reads a 40,000-pixel picture.
+MAX_SCREENSHOT_HEIGHT = 16_384
+
+_PAGE_STATE = (
+    "JSON.stringify({html: document.documentElement.outerHTML,"
+    " title: document.title, url: location.href})"
+)
+
+
+class RenderFailed(RuntimeError):
+    """The browser on the Mac could not render the page; the message says why."""
+
+
+@dataclass(frozen=True)
+class RenderedPage:
+    """What the browser made of one URL."""
+
+    url: str
+    title: str
+    html: str
+    #: Per format asked for (`pdf`, `png`, `jpeg`), the file Chrome made.
+    files: dict[str, bytes] = field(default_factory=dict)
+
+
+async def render_page(
+    port: int, url: str, *, formats: list[str], timeout: float
+) -> RenderedPage:
+    """Render ``url`` in a new background tab and take what was asked for.
+
+    Raises `RenderFailed` when the browser cannot be reached, refuses the
+    address, or the whole render outlives ``timeout``.
+    """
+    try:
+        async with asyncio.timeout(timeout):
+            return await _render(port, url, formats)
+    except TimeoutError as exc:
+        raise RenderFailed(
+            f"The browser did not finish this page within {int(timeout)}s -- "
+            "the page kept loading -- and the capture was stopped."
+        ) from exc
+    except (CdpError, OSError, KeyError, ValueError) as exc:
+        raise RenderFailed(
+            f"The browser on this Mac could not render the page: {exc}"
+        ) from exc
+
+
+async def _render(port: int, url: str, formats: list[str]) -> RenderedPage:
+    cdp = await Connection.open(port)
+    target = ""
+    try:
+        created = await cdp.call(
+            "Target.createTarget", {"url": "about:blank", "background": True}
+        )
+        target = str(created.get("targetId") or "")
+        attached = await cdp.call(
+            "Target.attachToTarget", {"targetId": target, "flatten": True}
+        )
+        session = str(attached.get("sessionId") or "")
+        loaded = asyncio.Event()
+
+        def _on_load(message: CdpObject) -> None:
+            if message.get("sessionId") == session:
+                loaded.set()
+
+        cdp.on("Page.loadEventFired", _on_load)
+        await cdp.call("Page.enable", session=session)
+        navigated = await cdp.call(
+            "Page.navigate", {"url": url}, session=session, timeout=LOAD_SECONDS
+        )
+        if navigated.get("errorText"):
+            raise CdpError(
+                f"the browser could not open the page: {navigated['errorText']}"
+            )
+        with suppress(TimeoutError):
+            await asyncio.wait_for(loaded.wait(), timeout=LOAD_SECONDS)
+        await asyncio.sleep(SETTLE_SECONDS)
+        state = await _evaluate(cdp, session, _PAGE_STATE)
+        files: dict[str, bytes] = {}
+        for fmt in formats:
+            if fmt == "pdf":
+                printed = await cdp.call(
+                    "Page.printToPDF",
+                    {"printBackground": True, "preferCSSPageSize": True},
+                    session=session,
+                    timeout=LOAD_SECONDS,
+                )
+                files["pdf"] = base64.b64decode(printed["data"])
+            elif fmt in {"png", "jpeg"}:
+                files[fmt] = await _screenshot(cdp, session, fmt)
+        return RenderedPage(
+            url=str(state.get("url") or url),
+            title=str(state.get("title") or ""),
+            html=str(state.get("html") or ""),
+            files=files,
+        )
+    finally:
+        if target:
+            with suppress(CdpError):
+                await cdp.call("Target.closeTarget", {"targetId": target})
+        await cdp.close()
+
+
+async def _evaluate(cdp: Connection, session: str, expression: str) -> CdpObject:
+    evaluated = await cdp.call(
+        "Runtime.evaluate",
+        {"expression": expression, "returnByValue": True},
+        session=session,
+    )
+    value = (evaluated.get("result") or {}).get("value")
+    if not isinstance(value, str):
+        raise CdpError("the page could not be read")
+    # A page's whole HTML: megabytes on a large page, so off the loop.
+    parsed = await run_blocking(json.loads, value, limiter="cpu_bound")
+    return parsed if isinstance(parsed, dict) else {}
+
+
+async def _screenshot(cdp: Connection, session: str, fmt: str) -> bytes:
+    """The whole page, as `save-webpage --formats png` takes it."""
+    metrics = await cdp.call("Page.getLayoutMetrics", session=session)
+    content = metrics.get("cssContentSize") or metrics.get("contentSize") or {}
+    width = max(1, int(content.get("width") or 0))
+    height = max(1, min(MAX_SCREENSHOT_HEIGHT, int(content.get("height") or 0)))
+    params: CdpObject = {
+        "format": fmt,
+        "captureBeyondViewport": True,
+        "clip": {"x": 0, "y": 0, "width": width, "height": height, "scale": 1},
+    }
+    if fmt == "jpeg":
+        params["quality"] = 80
+    shot = await cdp.call(
+        "Page.captureScreenshot", params, session=session, timeout=LOAD_SECONDS
+    )
+    return base64.b64decode(shot["data"])
+
+
+__all__ = ["RenderFailed", "RenderedPage", "render_page"]

@@ -17,8 +17,10 @@ and the VM cannot see any of them.
 Host execution runs a user's agent commands **on their own Mac** -- the one
 whose Agent Host is paired to them -- inside an OS
 sandbox modelled on Claude Code's, so `gh pr create` or `npm run dev` just
-works. The browser stays in the VM. The VM reaching a server the agent started
-on the Mac is a separate piece, the
+works. The agent's browser runs on the Mac too, headless, outside the
+sandbox ([§10](#10-the-agents-browser-on-the-mac)). An install that keeps the
+browser in the Linux VM instead reaches a server the agent started on the Mac
+through a separate piece, the
 [loopback relay](desktop-security.md#the-loopback-relay): the VM browser of
 the user this Mac's Agent Host is paired to asks for `localhost:3000`, and when nothing in the sandbox serves it
 the request reaches port 3000 on the Mac's own loopback.
@@ -469,8 +471,8 @@ processes (§8).
   exact path and by the name its `PATH` resolves to it
   ([Agent Host](agent-host.md#what-a-coding-agent-loads)).
 - **The prompt** tells the agent it is on the user's Mac, names the root, and
-  says the browser is a separate machine that reaches the Mac's `localhost`
-  through the relay. An in-process run's workspace guidance is the Mac's, not
+  says the browser is a headless Chrome on the same Mac, on a Lemma profile of
+  its own. An in-process run's workspace guidance is the Mac's, not
   the VM's (`prompts/workspace_cli_host_execution.md` replaces the sections of
   `workspace_cli.md` that describe the VM): no persistent home to install
   into, no preinstalled libraries, no `execute_python`, no `lit`. A skill
@@ -478,8 +480,9 @@ processes (§8).
   on the Mac and the `browser` tool, or on an Agent Host run its own shell and
   `lemma_browser` -- never `lemma_exec_command`, which it was not given
   (`skill_runtime_override`).
-- **Screenshots** are saved under `/home/user/` in the VM: the `browser` tool's
-  examples say so, since `view_image` reads any other path from the Mac.
+- **Screenshots** land in the run's folder on the Mac, by a relative path,
+  where `view_image` reads them. Only where the browser is in the VM does one
+  belong under `/home/user/`.
 
 ## 8. Tests
 
@@ -574,11 +577,12 @@ contract left to it.
   `exec_command` now runs on the Mac, where `agent-browser` does not exist. Both
   are given the `browser` tool instead (`tools/browser/vm_browser.py`), offered
   only when the agent has the workspace CLI: one `agent-browser` invocation per
-  call in the user's VM workspace, with `exec_command`'s session and output
-  shaping. The arguments are split and re-quoted, so nothing but
-  `agent-browser` runs through it. On a host run `view_image` reads a path under
-  `/home/user/` from the VM (where screenshots land) and any other path from
-  the Mac.
+  call where the browser is (§10) -- the run's host workspace, or for a
+  coding-agent run the conversation's, opened on demand; or the user's VM
+  workspace -- with `exec_command`'s session and output shaping. The arguments
+  are split and re-quoted, so nothing but `agent-browser` runs through it. On a
+  host run `view_image` reads a path under `/home/user/` from the VM and any
+  other path from the Mac.
 - **Recorded on the run.** The choice -- `{"target": "vm"}` or `{"target":
   "host", "host_id", "sandbox_id", "root"}` -- is written as `execution` in the run's
   `agent_host_run_records` row the first time its context is built. A reclaimed run reads it back
@@ -589,3 +593,54 @@ contract left to it.
 - **`grants`** are always empty: the backend has no notion of folders a user
   granted. The folder chip's binding lives in the desktop shell, which the
   host reads from `conversation_id` itself.
+
+## 10. The agent's browser on the Mac
+
+The browser tool, `web_fetch`'s render and browser sign-in need no VM. The
+Agent Host runs **Chrome for Testing**, headless, on the Mac; every path that
+reaches "the browser" asks one seam, `host_browser_for`
+(`workspace/services/host_browser/placement.py`), and `WORKSPACE_BROWSER_IN_LINUX_SANDBOX`
+puts all of them back on the VM browser at once.
+
+- **Install.** The pinned Chrome (`resources/chrome-for-testing.lock.json`,
+  about 200 MB) and the pinned `agent-browser` (`resources/agent-browser.lock.json`,
+  12 MB, the version the VM image installs) are downloaded on first use into
+  the Agent Host's data folder, checked against size and SHA-256 before
+  anything runs, and renamed into place whole (`host_browser/install.rs`). The
+  download starts in the background as soon as host execution is on.
+  Downloaded rather than bundled: Chrome alone would double the installer.
+- **Launch.** Chrome runs **outside** the exec-server's Seatbelt -- its own
+  sandbox cannot nest inside `sandbox-exec` -- on its own profile,
+  `<data>/browser/profile`, never the person's Chrome profile, so a sign-in
+  survives a restart. It is stopped gracefully (SIGTERM, then
+  `Browser.close` for one it adopted) so the profile is written out.
+- **The gate.** A loopback port in front of Chrome's debugging port, stable
+  for the life of the Agent Host. The first connection starts Chrome; ten
+  minutes with no connection stops it. The port is reported in `hello` as
+  `capacity.host_execution.browser` (`HostBrowserCapability`).
+- **Commands.** Each exec-server's environment points `agent-browser` at the
+  gate (`AGENT_BROWSER_CDP`) and at a per-workspace socket folder under the
+  owner's temporary folder (`AGENT_BROWSER_SOCKET_DIR`, short enough for a
+  104-byte socket path). The profile lets a command connect a Unix socket only
+  there (`BROWSER_SOCKETS`), and read -- not write -- the downloaded
+  `agent-browser`, which goes on `PATH` after Lemma's CLI (`BROWSER_COMMANDS`).
+- **`web_fetch`.** The backend, on the same Mac, renders a page in a
+  background tab of its own over CDP (`host_browser/capture.py`), reduces the
+  HTML with the http path's extractor and writes the files into the run's
+  workspace. No shell script, Node or capture lock on the Mac.
+- **The live view.** No X server: an RFB server in the API process
+  (`host_browser/rfb.py`) fed by `Page.startScreencast` JPEG frames, each sent
+  as one Tight-JPEG rectangle the size of the frame, so the existing noVNC
+  pane shows it unchanged and a click lands where it was aimed. Input is
+  mapped to `Input.*`; a paste is typed with `Input.insertText`; a watcher's
+  input is dropped. WebRTC is refused with `CLOSE_USE_VNC`, which the pane
+  already answers by falling back to VNC.
+- **Sign-in.** `HostBrowserRelay` answers the calls the VM's relay answers
+  (cookies, sign-in marks, toolbar commands, window size) over CDP; the
+  sign-in marks are kept beside the profile.
+
+**What this does not confine.** Chrome is outside the Seatbelt, and a command
+inside it can drive Chrome over CDP. CDP can read `file://` pages, set a
+download folder anywhere, and hand a local file to a page's file input, so a
+confined command can reach files the profile denies it through the browser.
+The planned fix is a CDP method filter in the gate.

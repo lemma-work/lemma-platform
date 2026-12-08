@@ -223,6 +223,11 @@ pub struct HostExecutionStatus {
     /// inline instead, in chunks a frame can carry.
     #[serde(default)]
     pub transfers: bool,
+    /// The agent's browser on this computer (`host_browser`), reached at
+    /// `cdp_port` on loopback. Absent: this host runs none, and Lemma keeps
+    /// the browser where it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser: Option<crate::host_browser::BrowserStatus>,
 }
 
 impl HostExecutionStatus {
@@ -233,6 +238,7 @@ impl HostExecutionStatus {
             platform: platform().to_owned(),
             available: super::seatbelt::available(),
             transfers: true,
+            browser: None,
         }
     }
 }

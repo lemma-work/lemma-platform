@@ -111,6 +111,12 @@
 (deny network-outbound (remote unix-socket))
 (allow network-outbound
   (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
+;; And `agent-browser`, whose command line talks to its own daemon through a
+;; socket in a folder made for this workspace alone: whatever listens there was
+;; started by a command inside this same sandbox, so it is not a way out.
+(if (param "BROWSER_SOCKETS")
+  (allow network-outbound
+    (remote unix-socket (subpath (param "BROWSER_SOCKETS")))))
 
 ;; ---------------------------------------------------------------- reads
 
@@ -305,6 +311,11 @@
 (allow file-read*
   (literal (home-path "/Library/Keychains"))
   (literal (home-path "/Library/Keychains/login.keychain-db")))
+
+;; The `agent-browser` the Agent Host downloaded, on `PATH` after Lemma's CLI:
+;; a pinned, checked executable in the host's otherwise denied data. Read
+;; only, for the same reason as the CLI below.
+(if (param "BROWSER_COMMANDS") (allow file-read* (subpath (param "BROWSER_COMMANDS"))))
 
 ;; Lemma's own `lemma` CLI, which the host puts first on `PATH`. It is code,
 ;; shipped in a host pack under Lemma's otherwise denied data, and nothing in

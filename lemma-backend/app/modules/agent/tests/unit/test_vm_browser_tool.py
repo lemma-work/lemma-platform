@@ -1,4 +1,4 @@
-"""The `browser` tool: one `agent-browser` command, in the VM, never a shell.
+"""The `browser` tool: one `agent-browser` command where the browser is, never a shell.
 
 The runtime is the seam, as it is for `exec_command`: a stand-in that records
 which session was asked for and what ran in it.
@@ -6,10 +6,14 @@ which session was asked for and what ran in it.
 
 from __future__ import annotations
 
-from uuid import uuid4
+from pathlib import Path
+from uuid import UUID, uuid4
 
 import pytest
 
+from app.modules.agent.infrastructure.tools.browser.placement import (
+    host_browser_of_run,
+)
 from app.modules.agent.infrastructure.tools.browser.vm_browser import (
     BrowserCommandRequest,
     browser_argv,
@@ -18,6 +22,20 @@ from app.modules.agent.infrastructure.tools.browser.vm_browser import (
 from app.modules.agent.domain.context import ToolContext
 from app.modules.agent.infrastructure.tools.file_access import _on_the_host
 from app.modules.workspace.contracts.host_execution import HostWorkspace
+from app.modules.workspace.services.host_browser.placement import HostBrowser
+
+_MAC = UUID(int=7)
+
+
+async def _in_the_vm(_ctx):
+    return None
+
+
+async def _on_this_mac(ctx):
+    browser = HostBrowser(
+        host_id=_MAC, cdp_port=4242, profile=Path("/p"), installed=True
+    )
+    return browser, ctx
 
 
 class FakeSession:
@@ -65,8 +83,40 @@ def _host_ctx() -> ToolContext:
         pod_id=uuid4(),
         conversation_id=uuid4(),
         workspace_cwd="/home/user/lemma/c/2026-09-25/abc",
-        host_workspace=HostWorkspace(sandbox_id=uuid4(), root="/Users/o/p"),
+        host_workspace=HostWorkspace(
+            sandbox_id=uuid4(), root="/Users/o/p", host_id=_MAC
+        ),
     )
+
+
+async def test_with_the_browser_on_this_mac_it_runs_in_the_runs_own_workspace():
+    runtime = FakeRuntime()
+
+    result = await browser_command_internal(
+        _host_ctx(),
+        BrowserCommandRequest(args="screenshot shots/page.png"),
+        runtime=runtime,
+        place=_on_this_mac,
+    )
+
+    assert result.success, result.error
+    assert runtime.host_sessions == 1 and runtime.vm_sessions == 0
+    # No capture lock: `web_fetch` renders in its own tab there, and `flock`
+    # is not a macOS command.
+    assert runtime.session.commands == ["agent-browser screenshot shots/page.png"]
+
+
+async def test_on_the_mac_it_is_still_not_a_shell():
+    runtime = FakeRuntime()
+    await browser_command_internal(
+        _host_ctx(),
+        BrowserCommandRequest(args="open x; rm -rf ~ && echo pwned"),
+        runtime=runtime,
+        place=_on_this_mac,
+    )
+    assert runtime.session.commands == [
+        "agent-browser open 'x;' rm -rf '~' '&&' echo pwned"
+    ]
 
 
 async def test_it_runs_in_the_vm_even_on_a_host_run():
@@ -76,6 +126,7 @@ async def test_it_runs_in_the_vm_even_on_a_host_run():
         _host_ctx(),
         BrowserCommandRequest(args="open http://localhost:3000"),
         runtime=runtime,
+        place=_in_the_vm,
     )
 
     assert result.success, result.error
@@ -106,6 +157,7 @@ async def test_it_is_not_a_shell():
         _host_ctx(),
         BrowserCommandRequest(args="open x; rm -rf ~ && echo pwned"),
         runtime=runtime,
+        place=_in_the_vm,
     )
     (command,) = runtime.session.commands
     assert command.endswith("agent-browser open 'x;' rm -rf '~' '&&' echo pwned")
@@ -115,7 +167,7 @@ async def test_it_is_not_a_shell():
 async def test_bad_arguments_are_refused_before_anything_runs(args):
     runtime = FakeRuntime()
     result = await browser_command_internal(
-        _host_ctx(), BrowserCommandRequest(args=args), runtime=runtime
+        _host_ctx(), BrowserCommandRequest(args=args), runtime=runtime, place=_in_the_vm
     )
     assert not result.success and result.error
     assert runtime.session.commands == []
@@ -150,6 +202,7 @@ async def test_it_waits_for_a_capture_in_progress_rather_than_switching_its_tab(
         _host_ctx(),
         BrowserCommandRequest(args="click @e2", timeout_seconds=20),
         runtime=runtime,
+        place=_in_the_vm,
     )
 
     (command,) = runtime.session.commands
@@ -173,8 +226,74 @@ async def test_a_browser_busy_for_the_whole_wait_says_so():
 
     runtime.session.exec_command = busy
     result = await browser_command_internal(
-        _host_ctx(), BrowserCommandRequest(args="snapshot -i"), runtime=runtime
+        _host_ctx(),
+        BrowserCommandRequest(args="snapshot -i"),
+        runtime=runtime,
+        place=_in_the_vm,
     )
 
     assert not result.success
     assert "busy" in (result.error or "")
+
+
+@pytest.mark.parametrize(
+    ("browser_host", "run_host", "on_the_mac"),
+    [
+        (_MAC, _MAC, True),
+        (_MAC, None, True),
+        (UUID(int=8), _MAC, False),
+        (None, _MAC, False),
+    ],
+)
+async def test_a_run_uses_the_macs_browser_only_on_its_own_mac(
+    browser_host, run_host, on_the_mac
+):
+    async def find(_user_id):
+        if browser_host is None:
+            return None
+        return HostBrowser(
+            host_id=browser_host, cdp_port=4242, profile=None, installed=True
+        )
+
+    ctx = _host_ctx()
+    ctx = ctx.model_copy(
+        update={
+            "host_workspace": HostWorkspace(
+                sandbox_id=uuid4(), root="/Users/o/p", host_id=run_host
+            )
+        }
+    )
+    found = await host_browser_of_run(ctx, find=find)
+    assert (found is not None) is on_the_mac
+
+
+async def test_a_run_in_the_vm_never_asks_for_the_macs_browser():
+    async def find(_user_id):
+        raise AssertionError("asked")
+
+    ctx = _host_ctx().model_copy(update={"host_workspace": None})
+    assert await host_browser_of_run(ctx, find=find) is None
+
+
+async def test_a_coding_agent_run_drives_it_from_its_conversations_workspace_on_that_mac():
+    opened: list[UUID] = []
+
+    async def find(_user_id):
+        return HostBrowser(host_id=_MAC, cdp_port=4242, profile=None, installed=True)
+
+    async def open_workspace(_ctx, host_id):
+        opened.append(host_id)
+        return HostWorkspace(
+            sandbox_id=uuid4(), root="/Users/o/lemma/c/x", host_id=host_id
+        )
+
+    ctx = _host_ctx().model_copy(
+        update={"host_workspace": None, "host_runs_native_commands": True}
+    )
+    placed = await host_browser_of_run(ctx, find=find, open_workspace=open_workspace)
+
+    assert placed is not None
+    _browser, browser_ctx = placed
+    assert opened == [_MAC]
+    assert browser_ctx.host_workspace.root == "/Users/o/lemma/c/x"
+    assert ctx.host_workspace is None, "the run's own context is not changed"

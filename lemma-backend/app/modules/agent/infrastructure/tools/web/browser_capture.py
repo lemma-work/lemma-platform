@@ -1,9 +1,20 @@
-"""The browser path of `web_fetch`: `save-webpage` in the sandbox.
+"""The browser path of `web_fetch`: one render, where the browser is.
 
 Split from `web_fetch` by use case. Everything here is about one render: the
 command that runs it, how long it may take, and how many a call may ask for.
 The batch around it -- which pages go here at all, and the deadline over the
 whole call -- stays in `web_fetch`.
+
+Two renderers, chosen by the seam every browser path asks
+(`host_browser_for`):
+
+- **On the Mac**, the backend asks Chrome itself over CDP, in a background
+  tab of its own (`workspace.contracts.browser.render_on_host`), reduces the
+  HTML with the http path's own extractor, and writes the files into the
+  run's workspace. No shell script, no Node and no lock on the Mac.
+- **In the VM**, `save-webpage` in the sandbox.
+
+Either way `finish` reports what is on disk, not what was asked for.
 """
 
 from __future__ import annotations
@@ -11,8 +22,21 @@ from __future__ import annotations
 import shlex
 
 from app.core.log.log import get_logger
-from app.modules.agent.infrastructure.tools.web.capture_result import finish, slugify
+from app.modules.agent.infrastructure.tools.web.capture_result import (
+    expected_files,
+    finish,
+    slugify,
+)
 from app.modules.agent.infrastructure.tools.web.models import WebFetchPage
+from app.modules.agent.infrastructure.tools.web.page_extract import (
+    ExtractedPage,
+    extract_markdown_off_loop,
+    render_document,
+)
+from app.modules.workspace.contracts.browser import (
+    host_render_failed,
+    render_on_host,
+)
 from sandbox_runtime.paths import OVERLAY_FIRST_ON_PATH
 
 logger = get_logger(__name__)
@@ -91,9 +115,24 @@ async def capture_with_browser(
     url: str,
     out_dir: str,
     formats: list[str],
+    host_browser=None,
+    renderer=render_on_host,
 ) -> WebFetchPage:
+    """One page rendered and saved under ``out_dir``. ``host_browser`` is the
+    browser on the Mac the session runs on, or None for the VM's;
+    ``renderer`` renders on it."""
     name = slugify(url)
     browser_formats = formats if "markdown" in formats else [*formats, "markdown"]
+    if host_browser is not None:
+        return await _capture_on_host(
+            session,
+            host_browser,
+            renderer=renderer,
+            url=url,
+            out_dir=out_dir,
+            name=name,
+            formats=browser_formats,
+        )
     result = await session.exec_command(
         cmd=browser_script(url, out_dir, name, browser_formats),
         timeout=BROWSER_TIMEOUT_SECONDS,
@@ -111,6 +150,66 @@ async def capture_with_browser(
         fetched_with="browser",
         failure_output=_failure_output(result),
     )
+
+
+async def _capture_on_host(
+    session,
+    host_browser,
+    *,
+    renderer,
+    url: str,
+    out_dir: str,
+    name: str,
+    formats: list[str],
+) -> WebFetchPage:
+    failure = ""
+    try:
+        rendered = await renderer(
+            host_browser,
+            url,
+            formats=[fmt for fmt in formats if fmt != "markdown"],
+            timeout=CAPTURE_SECONDS,
+        )
+    except host_render_failed() as exc:
+        failure = str(exc)
+    else:
+        await _save_rendered(
+            session, rendered, url=url, out_dir=out_dir, name=name, formats=formats
+        )
+    return await finish(
+        session,
+        url=url,
+        out_dir=out_dir,
+        name=name,
+        formats=formats,
+        fetched_with="browser",
+        failure_output=failure,
+    )
+
+
+async def _save_rendered(
+    session, rendered, *, url: str, out_dir: str, name: str, formats: list[str]
+) -> None:
+    """The render's files, where `save-webpage` would have put them."""
+    paths = expected_files(out_dir, name, formats)
+    await session.exec_command(cmd=f"mkdir -p {shlex.quote(out_dir)}", timeout=20)
+    title, markdown = await extract_markdown_off_loop(rendered.html, url=rendered.url)
+    if markdown and "markdown" in paths:
+        document = render_document(
+            ExtractedPage(
+                url=url,
+                title=title or rendered.title or None,
+                markdown=markdown,
+                content_type="text/html",
+                final_url=rendered.url,
+            )
+        )
+        await session.write_file(
+            paths["markdown"], document.encode("utf-8"), timeout=30
+        )
+    for fmt, data in rendered.files.items():
+        if fmt in paths and data:
+            await session.write_file(paths[fmt], data, timeout=30)
 
 
 def _failure_output(result: dict[str, object]) -> str:

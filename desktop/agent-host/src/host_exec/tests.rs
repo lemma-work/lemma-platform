@@ -712,3 +712,40 @@ fn the_ops_vocabulary_matches_the_contract() {
         super::wire::OP_MAX_DATA_BYTES
     );
 }
+
+/// What `hello` and `control` say about host execution, and about the
+/// browser inside it, is what the backend's model reads: the same fixture.
+#[test]
+fn the_host_execution_status_matches_the_contract() {
+    let raw = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/wire_contract.json"
+    ))
+    .unwrap();
+    let contract: Value = serde_json::from_str(&raw).unwrap();
+    let keys = |value: &Value| {
+        let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    let listed = |key: &str| {
+        let mut values: Vec<String> = contract["host_execution"]["capability"][key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap().to_owned())
+            .collect();
+        values.sort();
+        values
+    };
+    let mut status = super::wire::HostExecutionStatus::current(true);
+    status.browser = Some(crate::host_browser::BrowserStatus {
+        cdp_port: 1,
+        version: "1".into(),
+        installed: true,
+        profile: "/p".into(),
+    });
+    let serialized = serde_json::to_value(&status).unwrap();
+    assert_eq!(keys(&serialized), listed("keys"));
+    assert_eq!(keys(&serialized["browser"]), listed("browser_keys"));
+}

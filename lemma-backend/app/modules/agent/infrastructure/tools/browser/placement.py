@@ -1,0 +1,76 @@
+"""Which browser a run's browser work goes to: the Mac's, or the VM's.
+
+The workspace decides where the person's browser is (`host_browser_for`, the
+one seam the live view and the sign-in checks ask too). A run can only use
+the Mac's from a workspace on that Mac: `agent-browser` runs there, under the
+Agent Host's Seatbelt, with the browser's address in its environment, and a
+screenshot lands in the run's folder.
+
+- A run whose commands execute on the Mac (`host_workspace`) uses its own.
+- A coding-agent run on the Mac (`host_runs_native_commands`) has no Lemma
+  workspace of its own: its shell is its own. The conversation's host
+  workspace is opened for the browser instead, on the Mac the browser is on.
+  That run already executes on that Mac by the same rule
+  (`host_execution_selection`), so this widens nothing it could reach.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from uuid import UUID
+
+from app.modules.agent.domain.context import ToolContext
+from app.modules.workspace.contracts.browser import host_browser_for
+
+
+async def _open_conversation_workspace(ctx: ToolContext, host_id: UUID):
+    """The conversation's host workspace on ``host_id``, opened (or reopened)
+    with the folder its first open used."""
+    from app.modules.agent.agent_host.api import host_folder_for
+    from app.modules.workspace.contracts.host_execution import open_host_workspace
+
+    folder = await host_folder_for(ctx.conversation_id)
+    if folder is None:
+        return None
+    workspace = await open_host_workspace(
+        owner_id=ctx.user_id,
+        conversation_id=ctx.conversation_id,
+        host_id=host_id,
+        day=folder.day,
+        slug=folder.slug,
+        root_hint=folder.root_hint,
+    )
+    return replace(workspace, host_id=host_id)
+
+
+async def host_browser_of_run(
+    ctx: ToolContext,
+    *,
+    find=host_browser_for,
+    open_workspace=_open_conversation_workspace,
+):
+    """``(browser, ctx)`` when this run drives the browser on the Mac: the
+    browser, and the context whose host workspace its commands run in. None
+    for the VM's browser.
+
+    The Mac the seam names has to be the run's own: a run pinned to another
+    of the person's Macs is not sent to this one's. ``find`` is the
+    workspace's seam; ``open_workspace`` opens a coding-agent run's.
+    """
+    host = ctx.host_workspace
+    if host is None and not ctx.host_runs_native_commands:
+        return None
+    browser = await find(ctx.user_id)
+    if browser is None:
+        return None
+    if host is None:
+        opened = await open_workspace(ctx, browser.host_id)
+        if opened is None:
+            return None
+        return browser, ctx.model_copy(update={"host_workspace": opened})
+    if host.host_id is not None and host.host_id != browser.host_id:
+        return None
+    return browser, ctx
+
+
+__all__ = ["host_browser_of_run"]

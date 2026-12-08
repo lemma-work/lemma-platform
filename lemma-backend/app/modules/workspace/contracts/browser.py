@@ -73,6 +73,38 @@ from app.modules.workspace.services.browser_relay_client import (  # noqa: E402
 )
 
 
+async def host_browser_for(user_id):
+    """This person's agent browser on their Mac, or None when it is the VM's.
+
+    The one seam (`services/host_browser/placement.py`): the browser tool and
+    `web_fetch` ask it, as the live view and the sign-in checks do, so all of
+    them move between the Mac and the VM together.
+    """
+    from app.modules.workspace.services.host_browser.placement import (
+        host_browser_for as placed,
+    )
+
+    return await placed(user_id)
+
+
+async def render_on_host(browser, url: str, *, formats: list[str], timeout: float):
+    """``url`` rendered by the browser on the Mac (`host_browser_for`), in a
+    background tab of its own: its HTML, and the PDF or screenshot asked for.
+
+    Raises the exception `host_render_failed()` names.
+    """
+    from app.modules.workspace.services.host_browser.capture import render_page
+
+    return await render_page(browser.cdp_port, url, formats=formats, timeout=timeout)
+
+
+def host_render_failed() -> type[Exception]:
+    """What `render_on_host` raises; its message is for the agent."""
+    from app.modules.workspace.services.host_browser.capture import RenderFailed
+
+    return RenderFailed
+
+
 def browser_unavailable() -> type[Exception]:
     """What a browser call raises when the sandbox cannot answer."""
     from app.modules.workspace.services.browser_relay_client import (
@@ -90,5 +122,8 @@ __all__ = [
     "BrowserState",
     "browser_unavailable",
     "browser_view_service",
+    "host_browser_for",
     "host_of",
+    "host_render_failed",
+    "render_on_host",
 ]

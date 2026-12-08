@@ -1,0 +1,11 @@
+{
+  "comment": "The agent-browser CLI the Agent Host downloads on first use, for the agent's commands to drive the browser on this Mac. The same version the VM image installs (lemma-backend/sandbox-images/templates/workspace-node/package.json). Pinned: checked against size and sha256 before it runs. To bump, take the release's agent-browser-darwin-arm64 asset from https://github.com/vercel-labs/agent-browser/releases and record its size and `shasum -a 256` (GitHub lists the same digest).",
+  "name": "agent-browser",
+  "version": "0.37.1",
+  "platform": "darwin-arm64",
+  "url": "https://github.com/vercel-labs/agent-browser/releases/download/v0.37.1/agent-browser-darwin-arm64",
+  "size": 12429376,
+  "sha256": "e52f06476ea0f1d14357c1924ce1d7f1bf08279f2642d74ccfa7ee935c46aea1",
+  "archive": "executable",
+  "executable": "agent-browser"
+}

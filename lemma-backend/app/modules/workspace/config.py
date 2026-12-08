@@ -78,6 +78,17 @@ class WorkspaceSettings(BaseSettings):
             "pack; unset, commands use the user's own PATH."
         ),
     )
+    browser_in_linux_sandbox: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("WORKSPACE_BROWSER_IN_LINUX_SANDBOX"),
+        description=(
+            "Desktop only: keep the agent's browser in the Linux sandbox VM "
+            "instead of the headless Chrome the Agent Host runs on the Mac. "
+            "Off by default: on a Mac whose Agent Host reports a browser, the "
+            "browser tool, `web_fetch` rendering, sign-in and the live view all "
+            "use the Mac's. The opt-in Linux sandbox setting turns this on."
+        ),
+    )
     workspace_profile_name: str = Field(
         default="workspace-python-v1",
         validation_alias=AliasChoices("WORKSPACE_PROFILE_NAME"),
