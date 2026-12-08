@@ -234,3 +234,97 @@ async def test_a_partial_upgrade_keeps_failed_and_unrun_removals_recorded():
     assert set(store.writes) == {(StepKind.FUNCTION, "f")}
     assert store.forgotten == [(StepKind.FUNCTION, "gone"), (StepKind.TABLE, "kept")]
     assert store.versions == [(None, None)], "the install keeps its old version"
+
+
+class NamingFingerprints:
+    """Finds each part under the names given, and notes what it was asked."""
+
+    def __init__(self, names):
+        self._names = set(names)
+        self.asked = []
+
+    async def current(self, kind, name):
+        self.asked.append((kind, name))
+        if name not in self._names:
+            return None
+        return Fingerprint(resource_id=PART_ID, content_hash=V2)
+
+
+async def test_a_failed_first_install_records_what_it_made_as_the_bundles():
+    """A first install that stopped at its grants step is recorded all the
+    same: what it made is the bundle's, even the agent whose step went on to
+    fail after making it; what the pod had is adopted; what never ran is not
+    the bundle's yet. No version: it is only part-way in."""
+    store = FakeStore(None)
+    plan = _plan(
+        [
+            _step(StepKind.TABLE, "orders", StepAction.CREATE, StepStatus.DONE),
+            _step(StepKind.AGENT, "helper", StepAction.CREATE, StepStatus.FAILED),
+            _step(
+                StepKind.AGENT_GRANTS, "helper", StepAction.CREATE, StepStatus.FAILED
+            ),
+            _step(StepKind.TABLE, "ledger", StepAction.SKIP, StepStatus.SKIPPED),
+            _step(StepKind.FUNCTION, "later", StepAction.CREATE, StepStatus.PENDING),
+        ]
+    )
+    plan.upgrade = False
+
+    await record_plan(
+        store,
+        NamingFingerprints({"orders", "helper", "ledger"}),
+        plan,
+        user_id=uuid4(),
+        digest="d",
+        partial=True,
+        created=["TABLE:orders", "AGENT:helper", "TABLE_DATA:orders"],
+    )
+
+    origins = {key: write.origin for key, write in store.writes.items()}
+    assert origins == {
+        (StepKind.TABLE, "orders"): PartOrigin.CREATED,
+        (StepKind.AGENT, "helper"): PartOrigin.CREATED,
+        (StepKind.TABLE, "ledger"): PartOrigin.ADOPTED,
+    }
+    assert store.versions == [(None, None)]
+
+
+async def test_a_part_whose_creating_step_rolled_back_is_not_recorded():
+    store = FakeStore(None)
+    plan = _plan(
+        [_step(StepKind.AGENT, "helper", StepAction.CREATE, StepStatus.FAILED)]
+    )
+
+    await record_plan(
+        store,
+        NamingFingerprints(set()),
+        plan,
+        user_id=uuid4(),
+        digest=None,
+        partial=True,
+        created=["AGENT:helper"],
+    )
+
+    assert store.writes == {}
+
+
+async def test_a_surface_is_recorded_under_the_name_it_lives_under():
+    """Its step is named by its bundle directory; the CLI records it by its
+    resolved name, and so does the server now, so both paths agree."""
+    store = FakeStore(None)
+    fingerprints = NamingFingerprints({"support"})
+    plan = _plan(
+        [
+            _step(
+                StepKind.SURFACE,
+                "inbox",
+                StepAction.CREATE,
+                StepStatus.DONE,
+                surface_name="support",
+            )
+        ]
+    )
+
+    await record_plan(store, fingerprints, plan, user_id=uuid4(), digest=None)
+
+    assert set(store.writes) == {(StepKind.SURFACE, "support")}
+    assert fingerprints.asked == [(StepKind.SURFACE, "support")]

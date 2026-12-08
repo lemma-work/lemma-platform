@@ -335,3 +335,171 @@ def test_a_git_credential_it_cannot_read_is_a_usage_error(spec, repos, problem) 
 
 def test_no_git_credential_asks_for_none() -> None:
     assert machine._git_credentials(None, None) is None
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        ["git", "clone", "x", "--repo", "acme/x"],
+        ["git", "push", "--git-credentials=github:write"],
+        ["make", "--time-limit", "30"],
+        ["ls", "--pod", "other"],
+        ["gh", "pr", "create", "--git-permission", "checks"],
+    ],
+)
+def test_exec_refuses_an_exec_only_option_anywhere_in_the_command(
+    runner, patch_run, pod_state, words
+) -> None:
+    machines = FakeMachines(FakeStream([], 0, "succeeded"))
+    _patch(patch_run, pod_state, machines)
+
+    result = runner.invoke(app, ["machine", "exec", "pod:builder", *words])
+
+    assert result.exit_code == 2
+    # Rich boxes the error and wraps it; the border is not the message.
+    message = " ".join(_STYLING.sub("", result.stderr).replace("│", " ").split())
+    assert "options go before the ref" in message
+    assert "put `--` before the command" in message
+    assert machines.calls == []
+
+
+def test_an_exec_only_option_after_a_double_dash_is_the_commands(
+    runner, patch_run, pod_state
+) -> None:
+    machines = FakeMachines(FakeStream([], 0, "succeeded"))
+    _patch(patch_run, pod_state, machines)
+
+    leading = runner.invoke(
+        app, ["machine", "exec", "me", "--", "tool", "--repo", "acme/x"]
+    )
+    inside = runner.invoke(
+        app, ["machine", "exec", "me", "tool", "--", "--repo", "acme/x"]
+    )
+
+    assert leading.exit_code == 0, leading.stderr
+    assert inside.exit_code == 0, inside.stderr
+    assert [call[1][1] for call in machines.calls] == [
+        "tool --repo acme/x",
+        "tool -- --repo acme/x",
+    ]
+
+
+def test_exec_pod_names_the_pod_a_bare_pod_ref_means(
+    runner, patch_run, pod_state
+) -> None:
+    machines = FakeMachines(FakeStream([], 0, "succeeded"))
+    _patch(patch_run, pod_state, machines)
+
+    bare = runner.invoke(app, ["machine", "exec", "--pod", "web", "pod:builder", "ls"])
+    named = runner.invoke(
+        app, ["machine", "exec", "--pod", "web", "pod:api:builder", "ls"]
+    )
+
+    assert bare.exit_code == 0, bare.stderr
+    assert named.exit_code == 0, named.stderr
+    assert [call[1][0] for call in machines.calls] == [
+        "pod:web:builder",
+        "pod:api:builder",
+    ]
+
+
+def test_exec_asks_for_further_app_permissions(runner, patch_run, pod_state) -> None:
+    machines = FakeMachines(FakeStream([], 0, "succeeded"))
+    _patch(patch_run, pod_state, machines)
+
+    result = runner.invoke(
+        app,
+        [
+            "machine",
+            "exec",
+            "--git-credentials",
+            "github:write",
+            "--repo",
+            "acme/api",
+            "--git-permission",
+            "issues",
+            "--git-permission",
+            "checks:read",
+            "pod:builder",
+            "gh issue comment 1 -b done",
+        ],
+    )
+
+    assert result.exit_code == 0, result.stderr
+    asked = machines.calls[0][2]["git_credentials"]
+    assert dict(asked.permissions) == {"issues": "write", "checks": "read"}
+
+
+@pytest.mark.parametrize(
+    ("spec", "permissions", "problem"),
+    [
+        ("github", ["issues"], "--git-permission"),  # write on a read token
+        ("github:write", ["issues:admin"], "--git-permission"),
+        ("github:write", [":read"], "--git-permission"),
+        (None, ["issues"], "--git-permission"),
+    ],
+)
+def test_a_git_permission_it_cannot_read_is_a_usage_error(
+    spec, permissions, problem
+) -> None:
+    with pytest.raises(typer.BadParameter) as refused:
+        machine._git_credentials(spec, ["acme/api"] if spec else None, permissions)
+
+    assert refused.value.param_hint == problem
+
+
+def test_a_read_permission_rides_on_a_read_token() -> None:
+    asked = machine._git_credentials("github", ["acme/api"], ["statuses:read"])
+
+    assert asked.access == "read"
+    assert dict(asked.permissions) == {"statuses": "read"}
+
+
+def _session_pod(monkeypatch, config: dict[str, Any]) -> str | None:
+    """The pod_id ``client_session`` builds the SDK client with."""
+    from lemma_cli.cli_core import state as state_module
+
+    seen: dict[str, Any] = {}
+
+    class FakeLemma:
+        def __init__(self, **kwargs: Any) -> None:
+            seen.update(kwargs)
+
+        def __enter__(self) -> FakeLemma:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+    import lemma_sdk
+
+    monkeypatch.setattr(lemma_sdk, "Lemma", FakeLemma)
+    cli_state = SimpleNamespace(
+        server="default",
+        server_source="config",
+        config=config,
+        base_url="http://127.0.0.1:1",
+        token="t",
+        timeout=5,
+        no_verify_ssl=False,
+    )
+    with state_module.client_session(cli_state):  # type: ignore[arg-type]
+        pass
+    return seen["pod_id"]
+
+
+def test_the_environments_pod_beats_the_stored_default(monkeypatch) -> None:
+    monkeypatch.setenv("LEMMA_POD_ID", "env-pod")
+
+    assert _session_pod(monkeypatch, {"defaults": {"pod_id": "stored"}}) == "env-pod"
+
+
+def test_a_global_pod_beats_the_environments(monkeypatch) -> None:
+    monkeypatch.setenv("LEMMA_POD_ID", "env-pod")
+    config = {"_runtime": {"pod": "flag-pod"}, "defaults": {"pod_id": "stored"}}
+
+    assert _session_pod(monkeypatch, config) == "flag-pod"
+
+
+def test_the_stored_default_is_the_last_word(monkeypatch) -> None:
+    assert _session_pod(monkeypatch, {"defaults": {"pod_id": "stored"}}) == "stored"

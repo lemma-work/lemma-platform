@@ -188,3 +188,15 @@ test("a table named to break out of its own quoting cannot", () => {
 
     assert.match(sql, /FROM "x"" UNION SELECT \* FROM secrets --"/);
 });
+
+test("a Mac's owner is found by what they are called, not their stand-in", () => {
+    const [named, unnamed] = personCandidates({ items: [
+        { pod_member_id: "a", user_email: "owner@this-mac.example.com", user_name: "Asha", roles: ["POD_ADMIN"] },
+        { pod_member_id: "b", user_email: "owner@this-mac.example.com", roles: ["POD_ADMIN"] },
+    ] });
+    assert.equal(named.title, "Asha");
+    assert.equal(named.subtitle, "admin");
+    assert.equal(unnamed.title, "This Mac’s owner");
+    assert.doesNotMatch(named.haystack ?? "", /this-mac/);
+    assert.doesNotMatch(unnamed.haystack ?? "", /this-mac/);
+});

@@ -57,7 +57,9 @@ _SCHEMA: dict[str, object] = {
                     "description": (
                         "Only conversation: acknowledgements, reactions, small "
                         "talk, thinking aloud, or discussing something already "
-                        "on the call. Nothing to do, look up or change."
+                        "on the call. Nothing to do, look up or change. Also a "
+                        "question about the team's tasks -- is it done, what "
+                        "did it find -- that team_status already answers."
                     ),
                 },
                 {
@@ -65,8 +67,9 @@ _SCHEMA: dict[str, object] = {
                     "description": (
                         "A request, question needing facts or current "
                         "information, a correction or addition to work, a "
-                        "question about the status of work, a request to show "
-                        "something, or a cancellation. When in doubt, team."
+                        "question about work that team_status does not answer, "
+                        "a request to show something, or a cancellation. When "
+                        "in doubt, team."
                     ),
                 },
             ],
@@ -95,12 +98,23 @@ class Decide(Protocol):
 
 
 async def route_turn(
-    turn: str, recent: Sequence[str], caller: Caller, *, decide: Decide = decide
+    turn: str,
+    recent: Sequence[str],
+    caller: Caller,
+    *,
+    status: str = "",
+    decide: Decide = decide,
 ) -> Route:
+    """``status`` is the board's note: a status question it answers stays
+    with the voice, which was told the same note."""
     tail = "\n".join(recent)[-_TAIL_CHARS:]
     request = DecisionRequest(
         instruction=_INSTRUCTION,
-        evidence={"recent_call": tail, "latest_turn": turn},
+        evidence={
+            "recent_call": tail,
+            "latest_turn": turn,
+            "team_status": status or "No tasks yet.",
+        },
         schema=_SCHEMA,
         priority="interactive",
     )

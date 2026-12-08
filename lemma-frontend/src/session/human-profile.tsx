@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { source } from "@/data";
 import { lemma } from "./client";
 import { displayName } from "./profile-edit";
+import { MAC_OWNER_NAME, isStandInEmail } from "@/auth/stand-in";
 import { UserIcon, SettingsIcon } from "@/ui/icons";
 
 /** The account, and the way into settings, which are one thing.
@@ -29,7 +30,11 @@ export function HumanProfile({ compact = false, onOpen }: { compact?: boolean; o
         enabled: !sample, staleTime: 5 * 60_000, gcTime: 30 * 60_000,
     });
     const name = sample ? "Sample user" : displayName(user.data);
-    const email = sample ? "Sample workspace" : user.data?.email;
+    /* The stand-in is said as whose Mac this is, unless that is already the
+       name above it. */
+    const stored = user.data?.email;
+    const email = sample ? "Sample workspace"
+        : isStandInEmail(stored) ? (name === MAC_OWNER_NAME ? "On this Mac" : MAC_OWNER_NAME) : stored;
     const initials = name.split(/\s+/).map(part => part[0]).slice(0, 2).join("").toUpperCase();
 
     return (

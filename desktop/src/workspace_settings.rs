@@ -683,6 +683,57 @@ pub(crate) async fn test_server_setup(
         .map_err(|error| error.to_string())?
 }
 
+/// The locald request that signs this Mac's owner in.
+///
+/// Pure, so what reaches the daemon can be asserted without one. Only the
+/// request id crosses, in the backend's own shape: the page names a sign-in
+/// request it opened, never a user, and locald alone holds the key that
+/// vouches for the owner (`lemma-locald`'s `daemon::owner_ops`).
+pub(crate) fn owner_sign_in_request(request_id: &str) -> Result<Value, String> {
+    let shaped = (20..=128).contains(&request_id.len())
+        && request_id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');
+    if !shaped {
+        return Err("That sign-in request isn't valid.".into());
+    }
+    Ok(json!({
+        "cmd": "owner.sign-in",
+        "id": operation_id("workspace-owner-sign-in"),
+        "request_id": request_id,
+    }))
+}
+
+fn owner_sign_in_impl(app: AppHandle, request_id: String) -> Result<(), String> {
+    if current_mode(&app) != "local" {
+        return Err(format!("{THIS_COMPUTER} runs no local Lemma to sign in to"));
+    }
+    let request = owner_sign_in_request(&request_id)?;
+    ensure_locald(&app)?;
+    // The backend may be making the owner's account, and the vault may stop to
+    // ask for the Mac's password the first time the key is read.
+    locald_request(request, Duration::from_secs(60))?;
+    Ok(())
+}
+
+#[tauri::command]
+/// Sign this Mac's owner in, with no email and no password.
+///
+/// The page opened a desktop sign-in request and keeps its verifier; this has
+/// locald complete that request for the owner, and the page then redeems it
+/// as after any desktop sign-in. Only this installation's own workspace, on
+/// its loopback origin, may ask -- the hosted site and a shared origin cannot.
+pub(crate) async fn owner_sign_in(
+    window: Webview,
+    app: AppHandle,
+    request_id: String,
+) -> Result<(), String> {
+    require_local_settings_caller(&window, &app)?;
+    tauri::async_runtime::spawn_blocking(move || owner_sign_in_impl(app, request_id))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
 /// The locald request that turns host execution on or off.
 ///
 /// Pure, so what reaches the daemon can be asserted without one. Only a

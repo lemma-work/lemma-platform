@@ -346,7 +346,7 @@ def build_pod_connections_reader(uow: SqlAlchemyUnitOfWork) -> "PodConnectionsRe
         people = await people_through_contracts(uow, pod_id, limit=MAX_POD_PEOPLE)
         return {one.user_id: one.name for one in people if one.user_id in user_ids}
 
-    async def github(account, *, bind: bool):
+    async def github(account, *, owner: bool):
         from app.modules.connectors.services.auth.github_reconciler import (
             GithubInstallationReconciler,
         )
@@ -354,7 +354,7 @@ def build_pod_connections_reader(uow: SqlAlchemyUnitOfWork) -> "PodConnectionsRe
         try:
             return await GithubInstallationReconciler(
                 get_connector_service(uow), budget=GITHUB_PAGE_BUDGET_SECONDS
-            ).outcome(account, bind=bind)
+            ).outcome(account, owner=owner)
         except (TimeoutError, DomainError) as exc:
             # The page lists every connector; one GitHub account it could not
             # ask about -- slow, or its token dead and not refreshable -- is a

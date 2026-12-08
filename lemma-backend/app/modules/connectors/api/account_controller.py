@@ -5,10 +5,8 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Request
 
 from app.core.api.dependencies import CurrentUser, get_uow_factory
-from app.core.api.schemas import ErrorResponse
 from app.core.api.pagination import parse_uuid_page_token
 from app.core.app_pin import refuse_other_pod
-from app.core.authorization.permissions import Permissions
 from app.core.infrastructure.db.transaction_locks import connection_released
 from app.modules.connectors.api.dependencies import ConnectorServiceDep
 from app.modules.connectors.api.schemas import (
@@ -28,11 +26,11 @@ from app.modules.connectors.domain.github_installation_errors import (
 )
 from app.modules.connectors.services.auth.github_bindings import (
     claim_for_account,
+    record_if_held,
     held_proven_by,
-    release_for_organization,
 )
 from app.modules.connectors.services.auth.github_installation import (
-    administers,
+    administration,
     verify_installation,
 )
 from app.modules.connectors.services.auth.github_reconciler import (
@@ -45,10 +43,6 @@ from app.modules.connectors.services.account_credential_rotation import (
 
 router = APIRouter(
     prefix="/organizations/{organization_id}/connectors/accounts",
-    tags=["Connectors"],
-)
-github_router = APIRouter(
-    prefix="/organizations/{organization_id}/connectors/github",
     tags=["Connectors"],
 )
 
@@ -275,7 +269,15 @@ async def account_installations(
     response_model=AccountResponseSchema,
     operation_id="connector.account.bind_installation",
     summary="Bind Account Installation",
-    description="Bind an account to one of the installations it can reach.",
+    description=(
+        "Bind an account to one of the installations it can reach. An "
+        "installation no organization holds yet needs GitHub's proof that the "
+        "caller controls it: refused with `GITHUB_INSTALLATION_NOT_ADMINISTERED` "
+        "(`details.reason`, `details.owner`) when GitHub says otherwise, and "
+        "`GITHUB_INSTALLATION_MISSING_PERMISSION` (`details.permission`) when "
+        "the installation has not granted the App `members: read`, so GitHub "
+        "cannot say."
+    ),
 )
 async def bind_account_installation(
     user: CurrentUser,
@@ -307,77 +309,37 @@ async def bind_account_installation(
     needs_proof = not await held_proven_by(
         session, data.installation_id, organization_id
     )
-    proved = administered = False
+    proved = False
+    check = None
     if token:
         # The write below wants the session back, so only the round trips to
         # GitHub happen without a pooled connection held.
         async with connection_released(session):
             proved = await verify_installation(str(token), data.installation_id)
             if proved and needs_proof:
-                administered = await administers(str(token), data.installation_id)
+                check = await administration(str(token), data.installation_id)
     if not proved:
         raise ConnectorValidationError(
             "That installation is not one this account can reach."
         )
     # Reaching it is not owning it (audit H4): one this organization does not
-    # hold needs its GitHub owner, whoever else holds it.
+    # hold needs its GitHub owner, whoever else holds it -- and the refusal
+    # names why GitHub did not prove it (not an admin, or the installation has
+    # not granted `members: read` yet).
     await claim_for_account(
-        session, account, data.installation_id, administered=administered
+        session,
+        account,
+        data.installation_id,
+        administered=check is not None and check.administered,
+        refusal=check,
     )
     # The routing key alone: `account` was read before `fresh_credentials`,
     # which may have refreshed its token since, and a whole-row write would
-    # put the spent one back (`AccountRepository.set_external_ref`).
-    await connector_service.account_repository.set_external_ref(
-        account.id, data.installation_id
-    )
+    # put the spent one back. Written under a lock on the binding held to the
+    # commit, so a release racing this claim either clears it or is seen.
+    if not await record_if_held(session, account, data.installation_id):
+        raise GithubInstallationNotHeldError()
     await connector_service.uow.commit()
     account.external_ref = data.installation_id
     await GithubInstallationReconciler(connector_service).invalidate(account.id)
     return await _account_response(connector_service, account)
-
-
-@github_router.delete(
-    "/installations/{installation_id}",
-    response_model=MessageResponseSchema,
-    operation_id="connector.github_installation.release",
-    responses={
-        404: {
-            "model": ErrorResponse,
-            "description": "This organization does not hold that installation",
-        }
-    },
-    summary="Stop Using A GitHub Installation",
-    description=(
-        "This organization lets go of a GitHub App installation it holds. "
-        "Other organizations holding the same installation keep theirs. Its "
-        "accounts naming the installation forget it, and its schedules on it "
-        "are switched off, with the reason. Reading an account does not take "
-        "it back; picking it on an account, or connecting through it, does. "
-        "Needs `org.installation.manage`."
-    ),
-    status_code=200,
-)
-async def release_github_installation(
-    user: CurrentUser,
-    organization_id: UUID,
-    installation_id: str,
-    connector_service: ConnectorServiceDep,
-) -> MessageResponseSchema:
-    await connector_service._require_org_member(
-        user_id=user.id,
-        organization_id=organization_id,
-        permission=Permissions.ORG_INSTALLATION_MANAGE,
-    )
-    forgot = await release_for_organization(
-        connector_service.uow.session, installation_id, organization_id
-    )
-    if forgot is None:
-        raise GithubInstallationNotHeldError()
-    await connector_service.uow.commit()
-    reconciler = GithubInstallationReconciler(connector_service)
-    for account_id in forgot:
-        await reconciler.invalidate(account_id)
-    return MessageResponseSchema(
-        message="This organization no longer uses that GitHub installation.",
-        success=True,
-    )

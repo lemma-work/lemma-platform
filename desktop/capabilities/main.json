@@ -19,6 +19,8 @@
     "allow-get-state",
     "allow-login",
     "allow-prepare-runtime",
+    "allow-remember-first-run",
+    "allow-hold-first-run-open",
     "allow-local-recovery-options",
     "allow-reset-local-data",
     "allow-reset-full-reinstall"

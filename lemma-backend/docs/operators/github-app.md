@@ -81,7 +81,9 @@ For local work `make dev-public` prints the public API URL to use for both.
 | `issues: write` | Issues, comments, labels, assignees |
 | `actions: write` | Runs, re-runs, cancels, `workflow_dispatch` |
 | `checks: write` | `checks_create` and `checks_update`, and reacting to `check_suite` and `check_run` — every action, since GitHub sends `rerequested` and `requested_action` only to Apps with write access |
-| `deployments: write` | Approving pending deployments |
+| `statuses: read` | Reading commit statuses (the checks older CI posts), and narrowing a machine's App token to them (`--git-permission statuses`) |
+| `deployments: write` | Approving pending deployments, and the `deployment_status` event a deployment trigger listens to |
+| `members: read` | Proving a claimant is an admin of the GitHub organization an installation is on (`GET /user/memberships/orgs/{org}`), which binding an installation nobody holds yet requires. Without it GitHub answers 403 "Resource not accessible by integration" and the bind is refused with `GITHUB_INSTALLATION_MISSING_PERMISSION` |
 | `secrets: read`, `actions_variables: read` | Listing only — Lemma never writes either |
 | `vulnerability_alerts: read` | Reading Dependabot alerts (`dependabot_list_alerts_for_repo`, `dependabot_get_alert`), and the `dependabot_alert` event, which GitHub delivers only to an App holding it |
 
@@ -103,6 +105,20 @@ that installed the App to accept the new permissions; until an owner does,
 that installation's tokens work exactly as before and calls needing the new
 permission answer 403. Accepting sends `installation.new_permissions_accepted`.
 A new trigger also needs the catalog imported, as above.
+
+`members: read` is the one whose absence is easy to misread. An organization
+that installed the App before it asked for it cannot have an installation
+bound by anyone: the membership check that proves an admin is refused, so
+every claim fails. The bind says so (`GITHUB_INSTALLATION_MISSING_PERMISSION`,
+with `details.permission: members`) rather than "you are not an admin", and
+the fix is an owner of that GitHub organization accepting the new permissions
+(**Settings → GitHub Apps → Lemma → Review request**), then binding again.
+
+An installation bound before bindings were proven (migration 0063) stays
+unproven until an admin of it binds it again. An APP connector does not act
+on it, and a call naming its owner is refused with `APP_INSTALLATION_UNPROVEN`
+rather than `APP_NOT_INSTALLED`: installing again would not help, binding it
+would.
 
 ## The two tokens, and which acts when
 

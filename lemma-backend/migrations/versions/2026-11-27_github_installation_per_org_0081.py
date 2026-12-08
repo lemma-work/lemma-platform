@@ -7,14 +7,15 @@ becomes one row per (installation, organization): each row is still earned on
 its own claim, with GitHub's proof that the claimant controls the installation
 (``services/auth/github_bindings.py``).
 
-Only the constraint changes. Every existing row is valid under the new one, and
-its leading columns still serve the lookups by installation that the old one
-did. The downgrade first deletes the rows an organization let go of
-(``metadata ? 'released_at'``): the old code has no notion of letting go and
-would read one as a binding. Then it keeps the oldest remaining binding of each
-installation and deletes the others; the accounts on those keep naming it and
-mint nothing for it, as any account on an installation its organization does
-not hold.
+Every row is now also kept only while somebody in its organization still backs
+it, which a daily check confirms (``github_binding_backing``).
+``backing_checked_at`` is when it last looked; NULL, as every existing row
+starts, means "look next".
+
+The constraint's leading columns still serve the lookups by installation that
+the old one did. The downgrade keeps the oldest binding of each installation
+and deletes the others; the accounts on those keep naming it and mint nothing
+for it, as any account on an installation its organization does not hold.
 
 Revision ID: 0081_github_installation_per_org
 Revises: 0080_factory_gaps
@@ -23,6 +24,7 @@ Create Date: 2026-11-27
 
 from __future__ import annotations
 
+import sqlalchemy as sa
 from alembic import op
 
 revision = "0081_github_installation_per_org"
@@ -40,13 +42,14 @@ def upgrade() -> None:
     op.create_unique_constraint(
         _NEW, _TABLE, ["connector_id", "external_id", "organization_id"]
     )
+    op.add_column(
+        _TABLE,
+        sa.Column("backing_checked_at", sa.DateTime(timezone=True), nullable=True),
+    )
 
 
 def downgrade() -> None:
-    # A released row is kept only so the next read cannot take the
-    # installation back. Before the oldest row is chosen, so a let-go row
-    # never survives in place of a live one.
-    op.execute(f"DELETE FROM {_TABLE} WHERE metadata ? 'released_at'")
+    op.drop_column(_TABLE, "backing_checked_at")
     op.execute(
         f"""
         DELETE FROM {_TABLE} later

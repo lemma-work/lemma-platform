@@ -5446,6 +5446,28 @@
         "title": "ChannelUpdateRequest",
         "type": "object"
       },
+      "ClaimInstallPartsRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "all_adopted": {
+            "default": false,
+            "description": "Claim every part the install records as adopted, instead of naming them in `parts`.",
+            "title": "All Adopted",
+            "type": "boolean"
+          },
+          "parts": {
+            "description": "The parts to claim, by kind and name.",
+            "items": {
+              "$ref": "#/components/schemas/PartToForgetRequest"
+            },
+            "maxItems": 2000,
+            "title": "Parts",
+            "type": "array"
+          }
+        },
+        "title": "ClaimInstallPartsRequest",
+        "type": "object"
+      },
       "CodeRequest": {
         "properties": {
           "altcha": {
@@ -5477,7 +5499,7 @@
         "properties": {
           "auto": {
             "default": false,
-            "description": "Whether the column is auto-generated",
+            "description": "Whether the column is auto-generated (SERIAL always is)",
             "title": "Auto",
             "type": "boolean"
           },
@@ -13413,6 +13435,26 @@
             "title": "Connector",
             "type": "string"
           },
+          "permissions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "enum": [
+                    "read",
+                    "write"
+                  ],
+                  "type": "string"
+                },
+                "maxProperties": 6,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Further permissions for a GitHub App token, beyond `contents` (and `pull_requests` to write), e.g. `{\"issues\": \"write\"}`. Only `actions`, `checks`, `deployments`, `issues`, `pull_requests`, `statuses`; `write` needs `access: write`. Refused with `GIT_CREDENTIALS_PERMISSION_NOT_GRANTED` when the installation has not granted the App that permission. Ignored for a connector that runs as a person's account, whose token cannot be narrowed.",
+            "title": "Permissions"
+          },
           "repositories": {
             "anyOf": [
               {
@@ -13479,6 +13521,76 @@
           }
         },
         "title": "GithubBotInstallation",
+        "type": "object"
+      },
+      "GithubInstallationHolderSchema": {
+        "description": "One Lemma organization holding a GitHub App installation.",
+        "properties": {
+          "backing_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was last checked that one of the organization's installation managers is still an admin of it on GitHub.",
+            "title": "Backing Checked At"
+          },
+          "bound_at": {
+            "format": "date-time",
+            "title": "Bound At",
+            "type": "string"
+          },
+          "is_this_organization": {
+            "title": "Is This Organization",
+            "type": "boolean"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "organization_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organization Name"
+          },
+          "proven": {
+            "description": "Whether somebody proved control of it for this organization. False only for a binding derived before proof existed.",
+            "title": "Proven",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "organization_id",
+          "bound_at",
+          "proven",
+          "is_this_organization"
+        ],
+        "title": "GithubInstallationHolderSchema",
+        "type": "object"
+      },
+      "GithubInstallationHoldersSchema": {
+        "description": "Every Lemma organization a GitHub App installation serves.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GithubInstallationHolderSchema"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "GithubInstallationHoldersSchema",
         "type": "object"
       },
       "GithubInstallationOffer": {
@@ -17345,6 +17457,38 @@
         "title": "NeedsYouResponse",
         "type": "object"
       },
+      "NoticeDeliveryResponse": {
+        "description": "One push of the notice to the member, outside Lemma.",
+        "properties": {
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "platform": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Platform"
+          },
+          "status": {
+            "description": "PENDING, SENT, FAILED (to be tried again), SKIPPED or DEAD.",
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "NoticeDeliveryResponse",
+        "type": "object"
+      },
       "NoticeRequest": {
         "properties": {
           "text": {
@@ -17367,10 +17511,30 @@
             "title": "Channel Id",
             "type": "string"
           },
+          "deliveries": {
+            "description": "Where the line has gone outside Lemma so far. A push may be planned after the line is written; read the notice back (`GET .../notices/{message_id}`) to follow it.",
+            "items": {
+              "$ref": "#/components/schemas/NoticeDeliveryResponse"
+            },
+            "title": "Deliveries",
+            "type": "array"
+          },
           "message_id": {
             "format": "uuid",
             "title": "Message Id",
             "type": "string"
+          },
+          "remaining_this_minute": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How many more notices the caller may send this minute. Absent on a read, or when it could not be counted.",
+            "title": "Remaining This Minute"
           }
         },
         "required": [
@@ -37813,7 +37977,7 @@
         }
       },
       "post": {
-        "description": "Bind an account to one of the installations it can reach.",
+        "description": "Bind an account to one of the installations it can reach. An installation no organization holds yet needs GitHub's proof that the caller controls it: refused with `GITHUB_INSTALLATION_NOT_ADMINISTERED` (`details.reason`, `details.owner`) when GitHub says otherwise, and `GITHUB_INSTALLATION_MISSING_PERMISSION` (`details.permission`) when the installation has not granted the App `members: read`, so GitHub cannot say.",
         "operationId": "connector.account.bind_installation",
         "parameters": [
           {
@@ -38409,7 +38573,7 @@
     },
     "/organizations/{organization_id}/connectors/github/installations/{installation_id}": {
       "delete": {
-        "description": "This organization lets go of a GitHub App installation it holds. Other organizations holding the same installation keep theirs. Its accounts naming the installation forget it, and its schedules on it are switched off, with the reason. Reading an account does not take it back; picking it on an account, or connecting through it, does. Needs `org.installation.manage`.",
+        "description": "This organization lets go of a GitHub App installation it holds. Other organizations holding the same installation keep theirs. Its accounts naming the installation forget it, and its schedules on it are switched off, with the reason. Only connecting through it again, or picking it on an account, takes it back, and that switches those schedules on again. Needs `org.installation.manage`.",
         "operationId": "connector.github_installation.release",
         "parameters": [
           {
@@ -38451,7 +38615,7 @@
                 }
               }
             },
-            "description": "This organization does not hold that installation"
+            "description": "That organization does not hold that installation"
           },
           "422": {
             "content": {
@@ -38479,6 +38643,175 @@
           "resource": "connector.github_installation",
           "result": "void",
           "verb": "release"
+        }
+      }
+    },
+    "/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders": {
+      "get": {
+        "description": "Every Lemma organization holding this GitHub App installation, for an admin of it on GitHub: its GitHub user, or an admin of the GitHub organization it is installed on. GitHub is asked with `account_id`'s token; anyone else is refused.",
+        "operationId": "connector.github_installation.holders",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "title": "Installation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.",
+            "in": "query",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "description": "A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.",
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubInstallationHoldersSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Organizations Using A GitHub Installation",
+        "tags": [
+          "Connectors"
+        ],
+        "x-lemma": {
+          "kind": "query",
+          "paginates": false,
+          "resource": "connector.github_installation",
+          "result": "entity",
+          "verb": "holders"
+        }
+      }
+    },
+    "/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders/{holder_organization_id}": {
+      "delete": {
+        "description": "An admin of this GitHub App installation on GitHub ends one Lemma organization's use of it, without uninstalling the App: that organization's accounts forget it and its schedules on it are switched off; every other organization keeps its own. GitHub is asked with `account_id`'s token. The organization can connect it again only on fresh proof.",
+        "operationId": "connector.github_installation.revoke_holder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "title": "Installation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "holder_organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Holder Organization Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.",
+            "in": "query",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "description": "A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.",
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponseSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "That organization does not hold that installation"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "End An Organization's Use Of A GitHub Installation",
+        "tags": [
+          "Connectors"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "connector.github_installation",
+            "connector.account",
+            "schedule"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "connector.github_installation",
+          "result": "void",
+          "verb": "revoke_holder"
         }
       }
     },
@@ -42775,6 +43108,82 @@
           "resource": "pod.bundle.installed",
           "result": "entity",
           "verb": "get"
+        }
+      }
+    },
+    "/pods/{pod_id}/bundle/installed/{bundle_key}/claim": {
+      "post": {
+        "description": "Record parts as made by this bundle (origin=created), fingerprinted now, whatever they were recorded as. The repair for a part an import kept as the pod's own when it was the bundle's -- one a failed import made, found already there by the next import of the bundle. Once claimed, an upgrade rewrites the part and sets its access, and an uninstall removes it. Name the parts, or set all_adopted to claim every part the install records as adopted. 400 names any part the pod lacks; 409 any another installed bundle made; all_adopted on a bundle not installed is 404. Writes nothing when it refuses.",
+        "operationId": "pod.bundle.installed.parts.claim",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "bundle_key",
+            "required": true,
+            "schema": {
+              "maxLength": 100,
+              "minLength": 1,
+              "pattern": "^[a-z0-9][a-z0-9-]*$",
+              "title": "Bundle Key",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimInstallPartsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InstalledBundleResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Claim Installed Bundle Parts",
+        "tags": [
+          "Pod Bundle"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "pod.bundle.installed.parts"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "pod.bundle.installed.parts",
+          "result": "entity",
+          "verb": "claim"
         }
       }
     },
@@ -48148,7 +48557,7 @@
     },
     "/pods/{pod_id}/connectors/{slug}/operations/{operation_name}/execute": {
       "post": {
-        "description": "Run an operation through a pod connector. The account it runs as is decided by the connector: the caller's own for a PER_MEMBER connector, the shared one for a SHARED connector, the organization's GitHub App for an APP connector (whatever `act_as` says; the installation is picked by the payload's `owner`, `org`, or the owner half of `repository`). Typed refusals: `CONNECTION_REQUIRED` and `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with `act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and `APP_IDENTITY_UNAVAILABLE`; on APP, `APP_NOT_INSTALLED`, `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with `details.reason: user_only_operation`.",
+        "description": "Run an operation through a pod connector. The account it runs as is decided by the connector: the caller's own for a PER_MEMBER connector, the shared one for a SHARED connector, the organization's GitHub App for an APP connector (whatever `act_as` says; the installation is picked by the payload's `owner`, `org`, or the owner half of `repository`). Typed refusals: `CONNECTION_REQUIRED` and `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with `act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and `APP_IDENTITY_UNAVAILABLE`; on APP, `APP_NOT_INSTALLED`, `APP_INSTALLATION_UNPROVEN` (installed on that owner, but an admin of it has to bind the installation), `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with `details.reason: user_only_operation`.",
         "operationId": "pod.connector.operation.execute",
         "parameters": [
           {
@@ -55947,7 +56356,7 @@
     },
     "/pods/{pod_id}/members/{member}/notices": {
       "post": {
-        "description": "Tell another member of the pod something, in their own channel. The\nsame `Idempotency-Key` from the same member is the same notice; sent with\nother text, it is refused (422). A member sends at most\n`NOTICES_PER_MINUTE` a minute (429).",
+        "description": "Tell another member of the pod something, in their own channel. A\nmember holds `channel.notify_member` with `channel.write`; a function or\nagent needs it granted on the pod (`resource_type` `pod`, `resource_name`\n`/`), and says the line as an agent for the person it runs as. The same\n`Idempotency-Key` from the same person is the same notice; sent with other\ntext, it is refused (422). At most `NOTICES_PER_MINUTE` a minute for the\nperson, and fewer for one function or agent, whoever it runs for (429,\nwith Retry-After).",
         "operationId": "agent.notice.send",
         "parameters": [
           {
@@ -56013,6 +56422,16 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "The request acts for nobody in this pod."
+          },
           "404": {
             "content": {
               "application/json": {
@@ -56057,6 +56476,90 @@
           "resource": "agent.notice",
           "result": "entity",
           "verb": "send"
+        }
+      }
+    },
+    "/pods/{pod_id}/members/{member}/notices/{message_id}": {
+      "get": {
+        "description": "A notice the caller sent a member, and where it has gone outside\nLemma: each push with its platform and status. Only a notice said for the\nperson the request acts for is found; anybody else's is a 404, like one\nthat does not exist.",
+        "operationId": "agent.notice.get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The member to tell: a pod member id, user id, or email address.",
+            "in": "path",
+            "name": "member",
+            "required": true,
+            "schema": {
+              "description": "The member to tell: a pod member id, user id, or email address.",
+              "maxLength": 320,
+              "minLength": 1,
+              "title": "Member",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "message_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Message Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NoticeResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "No notice of the caller's to that member."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Notice",
+        "tags": [
+          "Agent Surfaces"
+        ],
+        "x-lemma": {
+          "kind": "query",
+          "paginates": false,
+          "resource": "agent.notice",
+          "result": "entity",
+          "verb": "get"
         }
       }
     },

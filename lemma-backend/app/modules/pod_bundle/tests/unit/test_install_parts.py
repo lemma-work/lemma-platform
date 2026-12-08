@@ -97,6 +97,18 @@ def test_an_upgrade_rewrites_only_an_owned_unchanged_function_or_agent() -> None
     assert upgrade_disposition(workflow, HASH) is UpgradeDisposition.KEEP
 
 
+def test_an_owned_unchanged_app_is_redeployed_only_when_its_source_changed() -> None:
+    app = _part(kind=StepKind.APP, name="board")
+    assert upgrade_disposition(app, HASH) is UpgradeDisposition.UPDATE
+    current = upgrade_disposition(app, HASH, bundle_current=True)
+    assert current is UpgradeDisposition.CURRENT
+    # Deployed again by somebody since the install: kept, new source or not.
+    edited = upgrade_disposition(app, EDITED, bundle_current=False)
+    assert edited is UpgradeDisposition.KEEP_EDITED
+    adopted = _part(kind=StepKind.APP, name="board", origin=PartOrigin.ADOPTED)
+    assert upgrade_disposition(adopted, HASH) is UpgradeDisposition.KEEP
+
+
 def test_a_fingerprint_ignores_identity_and_timestamps() -> None:
     first = {"id": "a", "updated_at": "1", "instruction": "x", "nested": [{"id": 1}]}
     second = {"id": "b", "updated_at": "2", "instruction": "x", "nested": [{"id": 2}]}

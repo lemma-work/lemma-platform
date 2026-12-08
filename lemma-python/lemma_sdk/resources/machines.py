@@ -354,11 +354,18 @@ class GitCredentials:
     ``connector.use``: its token cannot be narrowed. The credential is kept in
     a directory of the process's own and removed when it ends; its
     environment names the files and carries no token.
+
+    ``permissions`` adds to an App token what ``access`` does not give, e.g.
+    ``{"issues": "write"}``: one of ``pull_requests``, ``checks``,
+    ``statuses``, ``issues``, ``actions``, ``deployments``, and ``write`` only
+    with ``access="write"``. Refused (``GIT_CREDENTIALS_PERMISSION_NOT_GRANTED``)
+    when the installation has not granted the App that permission.
     """
 
     connector: str = "github"
     access: Literal["read", "write"] = "read"
     repositories: Sequence[str] | None = None
+    permissions: Mapping[str, Literal["read", "write"]] | None = None
 
     def to_dict(self) -> dict[str, object]:
         return compact(
@@ -366,6 +373,7 @@ class GitCredentials:
                 "connector": self.connector,
                 "access": self.access,
                 "repositories": list(self.repositories) if self.repositories else None,
+                "permissions": dict(self.permissions) if self.permissions else None,
             }
         )
 

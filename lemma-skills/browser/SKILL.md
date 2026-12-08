@@ -150,6 +150,8 @@ all. `web_fetch` uses the two-step form and checks the result has text in it.
 
 **A screenshot is a file until you look at it.** `screenshot` writes to your machine and tells you nothing about what it captured; `view_image` with `workspace_file_path` is what puts the picture in front of you. If this agent's model cannot see images, `view_image` asks one that can and hands you back the description — so set `instructions` to the question you actually have ("is the chart's y-axis labelled?"), not "describe this".
 
+**The person does not see what `view_image` shows you.** It lands in your collapsed steps, not in your reply. To show them a screenshot, upload it to the pod (`lemma files upload shot.jpeg /me/...`) and `display_resource(type="FILE", path=<that pod path>)`. Never write "screenshot above" about a picture only you have looked at.
+
 Use it for what a snapshot cannot describe: layout, charts, broken styles, error overlays. Everything textual is cheaper through `snapshot` and `get text`. `--annotate` writes numbered labels keyed to the `@eN` refs, which is how you tell two identical-looking buttons apart. Default to `.jpeg`, and to the viewport. A full-page `.png` is several times the bytes for a photograph of a web page, and a full-page capture of a long article measured 12.4s and 7.0 MB against 2.5s and 76 KB for the viewport. Ask for `--full` only when the part you need is below the fold.
 
 Save pages for later reading/citation (markdown via Readability+Turndown; pdf/jpeg/png direct):
@@ -194,6 +196,8 @@ CLI open it *authenticated* instead of wiring tokens by hand:
 lemma apps open support-app                          # a DEPLOYED app, by slug — resolves its served URL + injects the bearer
 lemma apps open --url http://localhost:5173 --no-auth # a `npm run dev` app — it already self-authenticates via the dev token
 ```
+
+A private app opens for an agent only in the pod it is working in and only if it may read the app; the access lasts about fifteen minutes, so open it again for a long session. If the app's sign-in page refuses you once, stop and tell the person what you couldn't reach — don't retry or hand-wire a token.
 
 `lemma apps open <slug>` seeds the current access token into the app's
 `localStorage` (the browser SDK's `injectedToken` mode — the only signal its auth

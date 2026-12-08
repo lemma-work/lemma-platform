@@ -26,6 +26,7 @@ import type { ConnectRequestInitiateSchema } from '../models/ConnectRequestIniti
 import type { ConnectRequestResponseSchema } from '../models/ConnectRequestResponseSchema.js';
 import type { GitCredentialCreateRequest } from '../models/GitCredentialCreateRequest.js';
 import type { GitCredentialResponse } from '../models/GitCredentialResponse.js';
+import type { GithubInstallationHoldersSchema } from '../models/GithubInstallationHoldersSchema.js';
 import type { InstallationBindSchema } from '../models/InstallationBindSchema.js';
 import type { InstallationImpactResponse } from '../models/InstallationImpactResponse.js';
 import type { InstallationOperationExecutionRequest } from '../models/InstallationOperationExecutionRequest.js';
@@ -366,7 +367,7 @@ export class ConnectorsService {
     }
     /**
      * Bind Account Installation
-     * Bind an account to one of the installations it can reach.
+     * Bind an account to one of the installations it can reach. An installation no organization holds yet needs GitHub's proof that the caller controls it: refused with `GITHUB_INSTALLATION_NOT_ADMINISTERED` (`details.reason`, `details.owner`) when GitHub says otherwise, and `GITHUB_INSTALLATION_MISSING_PERMISSION` (`details.permission`) when the installation has not granted the App `members: read`, so GitHub cannot say.
      * @param organizationId
      * @param accountId
      * @param requestBody
@@ -594,7 +595,7 @@ export class ConnectorsService {
     }
     /**
      * Stop Using A GitHub Installation
-     * This organization lets go of a GitHub App installation it holds. Other organizations holding the same installation keep theirs. Its accounts naming the installation forget it, and its schedules on it are switched off, with the reason. Reading an account does not take it back; picking it on an account, or connecting through it, does. Needs `org.installation.manage`.
+     * This organization lets go of a GitHub App installation it holds. Other organizations holding the same installation keep theirs. Its accounts naming the installation forget it, and its schedules on it are switched off, with the reason. Only connecting through it again, or picking it on an account, takes it back, and that switches those schedules on again. Needs `org.installation.manage`.
      * @param organizationId
      * @param installationId
      * @returns MessageResponseSchema Successful Response
@@ -612,7 +613,69 @@ export class ConnectorsService {
                 'installation_id': installationId,
             },
             errors: {
-                404: `This organization does not hold that installation`,
+                404: `That organization does not hold that installation`,
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Organizations Using A GitHub Installation
+     * Every Lemma organization holding this GitHub App installation, for an admin of it on GitHub: its GitHub user, or an admin of the GitHub organization it is installed on. GitHub is asked with `account_id`'s token; anyone else is refused.
+     * @param organizationId
+     * @param installationId
+     * @param accountId A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.
+     * @returns GithubInstallationHoldersSchema Successful Response
+     * @throws ApiError
+     */
+    public static connectorGithubInstallationHolders(
+        organizationId: string,
+        installationId: string,
+        accountId: string,
+    ): CancelablePromise<GithubInstallationHoldersSchema> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders',
+            path: {
+                'organization_id': organizationId,
+                'installation_id': installationId,
+            },
+            query: {
+                'account_id': accountId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * End An Organization's Use Of A GitHub Installation
+     * An admin of this GitHub App installation on GitHub ends one Lemma organization's use of it, without uninstalling the App: that organization's accounts forget it and its schedules on it are switched off; every other organization keeps its own. GitHub is asked with `account_id`'s token. The organization can connect it again only on fresh proof.
+     * @param organizationId
+     * @param installationId
+     * @param holderOrganizationId
+     * @param accountId A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.
+     * @returns MessageResponseSchema Successful Response
+     * @throws ApiError
+     */
+    public static connectorGithubInstallationRevokeHolder(
+        organizationId: string,
+        installationId: string,
+        holderOrganizationId: string,
+        accountId: string,
+    ): CancelablePromise<MessageResponseSchema> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders/{holder_organization_id}',
+            path: {
+                'organization_id': organizationId,
+                'installation_id': installationId,
+                'holder_organization_id': holderOrganizationId,
+            },
+            query: {
+                'account_id': accountId,
+            },
+            errors: {
+                404: `That organization does not hold that installation`,
                 422: `Validation Error`,
             },
         });
@@ -1235,7 +1298,7 @@ export class ConnectorsService {
     }
     /**
      * Execute Pod Connector Operation
-     * Run an operation through a pod connector. The account it runs as is decided by the connector: the caller's own for a PER_MEMBER connector, the shared one for a SHARED connector, the organization's GitHub App for an APP connector (whatever `act_as` says; the installation is picked by the payload's `owner`, `org`, or the owner half of `repository`). Typed refusals: `CONNECTION_REQUIRED` and `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with `act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and `APP_IDENTITY_UNAVAILABLE`; on APP, `APP_NOT_INSTALLED`, `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with `details.reason: user_only_operation`.
+     * Run an operation through a pod connector. The account it runs as is decided by the connector: the caller's own for a PER_MEMBER connector, the shared one for a SHARED connector, the organization's GitHub App for an APP connector (whatever `act_as` says; the installation is picked by the payload's `owner`, `org`, or the owner half of `repository`). Typed refusals: `CONNECTION_REQUIRED` and `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with `act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and `APP_IDENTITY_UNAVAILABLE`; on APP, `APP_NOT_INSTALLED`, `APP_INSTALLATION_UNPROVEN` (installed on that owner, but an admin of it has to bind the installation), `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with `details.reason: user_only_operation`.
      * @param podId
      * @param slug
      * @param operationName

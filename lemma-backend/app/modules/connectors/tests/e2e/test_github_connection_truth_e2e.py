@@ -14,9 +14,9 @@ usable, and ``me.github`` says why, by who can fix it:
   so GitHub cannot say who its admins are;
 - ``lemma_admin``: they are its GitHub admin, and may not install apps here.
 
-And a GitHub admin who may install apps here is simply ready: the read binds
-the installation for this organization, on their proof, as the account page's
-reconcile does -- also when another organization holds it already.
+- ``choose``: they are its GitHub admin and may install apps here -- also
+  when another organization holds it already. The read binds nothing; picking
+  it on the account is the claim, and the row is ready after.
 
 GitHub is answered at the HTTP boundary (``tests/support/fake_github.py``).
 """
@@ -85,6 +85,17 @@ async def _me(world: GitHubWorld, user: dict) -> dict:
     assert response.status_code == status.HTTP_200_OK, response.text
     (row,) = [one for one in response.json()["items"] if one["slug"] == "github"]
     return row["me"]
+
+
+async def _pick(world: GitHubWorld, user: dict, account_id: str, installation_id):
+    """Picking the installation on the account: the explicit claim."""
+    picked = await world.scenario.async_client.post(
+        f"/organizations/{world.org_id}/connectors/accounts/{account_id}"
+        "/github/installations",
+        headers=auth_headers(user),
+        json={"installation_id": installation_id},
+    )
+    assert picked.status_code == status.HTTP_200_OK, picked.text
 
 
 async def _held_elsewhere(db_session, scenario, installation_id: str) -> UUID:
@@ -185,13 +196,13 @@ async def test_a_github_admin_who_may_not_install_apps_here_waits_on_one_who_may
     assert await _holders(db_session, installation_id) == set()
 
 
-async def test_a_github_admin_who_installs_apps_here_is_ready_beside_another_org(
+async def test_a_github_admin_who_installs_apps_here_picks_it_beside_another_org(
     scenario, db_session, github
 ):
     """The journey that looped: the installation is another Lemma
     organization's already, and this organization's owner administers it on
-    GitHub. Reading the Connections page binds it here too -- ready, and both
-    organizations hold it."""
+    GitHub. The Connections page offers it; picking it binds it here too --
+    ready, and both organizations hold it. Reading alone binds nothing."""
     world = await _github_world(scenario, db_session)
     await _per_member(world)
     token = github.person("owner-gh", admin_of={"octo"})
@@ -199,12 +210,20 @@ async def test_a_github_admin_who_installs_apps_here_is_ready_beside_another_org
     github.install(installation_id, on="octo")
     github.users[token].sees.add(installation_id)
     other = await _held_elsewhere(db_session, scenario, installation_id)
-    await _mine_here(db_session, world, scenario.owner_user, token)
+    account_id = await _mine_here(db_session, world, scenario.owner_user, token)
 
     me = await _me(world, scenario.owner_user)
 
-    assert me["standing"] == "ready"
-    assert me.get("github") is None
+    assert me["standing"] == "install"
+    assert me["github"]["wait"] == "choose"
+    assert [one["installation_id"] for one in me["github"]["choices"]] == [
+        installation_id
+    ]
+    assert await _holders(db_session, installation_id) == {other}
+
+    await _pick(world, scenario.owner_user, account_id, installation_id)
+
+    assert (await _me(world, scenario.owner_user))["standing"] == "ready"
     assert await _holders(db_session, installation_id) == {other, world.org_id}
 
 
@@ -236,7 +255,7 @@ async def test_a_github_that_does_not_answer_cannot_hold_the_page(
 
 async def _shared_github(
     scenario, db_session, github, credentials: dict[str, str] | None = None
-) -> tuple[GitHubWorld, str]:
+) -> tuple[GitHubWorld, str, str]:
     """A SHARED GitHub connector running as the owner's account, which sees an
     installation on ``octo`` -- a GitHub organization the owner administers --
     that no Lemma organization holds yet."""
@@ -273,17 +292,19 @@ async def _shared_github(
         json={"shared_pod_account_id": shared.json()["id"]},
     )
     assert pointed.status_code == status.HTTP_200_OK, pointed.text
-    return world, installation_id
+    return world, installation_id, account_id
 
 
-async def test_a_shared_account_is_bound_on_its_owners_read_and_nobody_elses(
+async def test_a_shared_account_is_offered_to_its_owner_and_bound_on_their_pick(
     scenario, db_session, github
 ):
     """A shared GitHub account runs for everyone, and anyone may open the
     page. Binding hands the organization the App's token on every repository
-    in the installation, so it happens on the owner's own read, on their
-    proof -- not because somebody else loaded the page."""
-    world, installation_id = await _shared_github(scenario, db_session, github)
+    in the installation, so it happens only on the owner's own pick, on their
+    proof -- never because somebody, the owner included, loaded the page."""
+    world, installation_id, account_id = await _shared_github(
+        scenario, db_session, github
+    )
 
     for_alice = await _me(world, world.alice)
 
@@ -294,7 +315,13 @@ async def test_a_shared_account_is_bound_on_its_owners_read_and_nobody_elses(
 
     for_owner = await _me(world, scenario.owner_user)
 
-    assert for_owner["standing"] == "ready"
+    assert for_owner["standing"] == "install"
+    assert for_owner["github"]["wait"] == "choose"
+    assert await _holders(db_session, installation_id) == set()
+
+    await _pick(world, scenario.owner_user, account_id, installation_id)
+
+    assert (await _me(world, scenario.owner_user))["standing"] == "ready"
     assert await _holders(db_session, installation_id) == {world.org_id}
     assert (await _me(world, world.alice))["standing"] == "ready"
 
@@ -309,7 +336,7 @@ async def test_a_shared_account_whose_token_is_dead_still_lists_the_page(
     be asked; the page answers."""
     from datetime import datetime, timedelta, timezone
 
-    world, installation_id = await _shared_github(
+    world, installation_id, _ = await _shared_github(
         scenario,
         db_session,
         github,

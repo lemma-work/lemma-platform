@@ -408,3 +408,25 @@ def test_a_large_read_is_fetched_a_page_at_a_time(monkeypatch, tmp_path) -> None
 
     assert target.read_bytes() == content
     assert asked == [("0", "4"), ("4", "4"), ("8", "4")]
+
+
+def test_a_git_credential_carries_further_app_permissions() -> None:
+    transport = RecordingTransport()
+
+    Machines(transport, pod_id=POD).processes.start(  # type: ignore[arg-type]
+        "pod:builder",
+        "gh issue comment 1 -b done",
+        git_credentials=GitCredentials(
+            access="write",
+            repositories=["acme/api"],
+            permissions={"issues": "write", "checks": "read"},
+        ),
+    )
+
+    body = transport.calls[0][2]["body"].to_dict()
+    assert body["git_credentials"] == {
+        "connector": "github",
+        "access": "write",
+        "repositories": ["acme/api"],
+        "permissions": {"issues": "write", "checks": "read"},
+    }

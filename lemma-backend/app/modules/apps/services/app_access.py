@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
 
+from app.core.authorization.delegation import DelegationClaims
 from app.core.config import settings
 from app.core.crypto import get_secret_signer
 from app.core.infrastructure.cache.resilient_cache import ResilientJsonCache
@@ -32,6 +33,11 @@ from app.modules.apps.config import apps_settings
 
 TICKET_TTL_SECONDS = 60
 COOKIE_TTL_SECONDS = 12 * 60 * 60
+# An agent's cookie is for the run that opened the app, and nothing ends that
+# cookie when the run does -- a delegated session is not revoked at run end. So
+# it is short: a run testing an app for longer opens it again, which re-checks
+# everything a fresh ticket does.
+AGENT_COOKIE_TTL_SECONDS = 15 * 60
 
 
 class AppAccessPurpose(StrEnum):
@@ -51,6 +57,14 @@ class AppAccessClaims:
     grant_id: UUID | None = None
     """The MCP connection an app framed inside an AI tool was opened through.
     Set only there; that access ends when the connection does."""
+    delegation: DelegationClaims | None = None
+    """The agent that opened the app, when an agent did (``lemma apps open``).
+    Its access is the agent's, not its person's: checked with the agent's own
+    grants, in the one pod it was delegated to, every time the cookie is."""
+
+    @property
+    def cookie_ttl_seconds(self) -> int:
+        return AGENT_COOKIE_TTL_SECONDS if self.delegation else COOKIE_TTL_SECONDS
 
 
 def _b64e(raw: bytes) -> str:
@@ -62,7 +76,7 @@ def _b64d(value: str) -> bytes:
 
 
 def mint_app_access_token(purpose: AppAccessPurpose, claims: AppAccessClaims) -> str:
-    fields: dict[str, str | int] = {
+    fields: dict[str, object] = {
         "u": str(claims.user_id),
         "a": str(claims.app_id),
         "o": claims.origin,
@@ -71,6 +85,8 @@ def mint_app_access_token(purpose: AppAccessPurpose, claims: AppAccessClaims) ->
     }
     if claims.grant_id is not None:
         fields["g"] = str(claims.grant_id)
+    if claims.delegation is not None:
+        fields["d"] = claims.delegation.model_dump(mode="json")
     payload = json.dumps(fields, separators=(",", ":")).encode("utf-8")
     # signer.sign returns "<kid>.<sig>"; the token is "<payload>.<kid>.<sig>".
     return f"{_b64e(payload)}.{get_secret_signer().sign(purpose.value, payload)}"
@@ -101,11 +117,15 @@ def verify_app_access_token(
             session_handle=str(data["h"]),
             expires_at=int(data["e"]),
             grant_id=UUID(str(data["g"])) if data.get("g") else None,
+            delegation=(
+                DelegationClaims.model_validate(data["d"]) if data.get("d") else None
+            ),
         )
     # A malformed token is the caller's problem, and the ways this body can be
-    # malformed are few: the split, base64, JSON, `UUID(...)` and `int(...)`
-    # raise ValueError, and a missing claim raises KeyError. Anything else is a
-    # bug here, and must not be reported as somebody's bad cookie.
+    # malformed are few: the split, base64, JSON, `UUID(...)`, `int(...)` and
+    # the delegation's validation raise ValueError (pydantic's ValidationError
+    # is one), and a missing claim raises KeyError. Anything else is a bug
+    # here, and must not be reported as somebody's bad cookie.
     except ValueError, KeyError:
         return None
     if claims.origin != origin:

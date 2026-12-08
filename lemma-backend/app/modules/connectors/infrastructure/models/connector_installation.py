@@ -5,13 +5,15 @@ tenants: one GitHub App serves every organization that installs it, and the
 upstream names each installation by a bare id. Whoever holds that id holds
 the app's power over the tenant -- GitHub App tokens on every repository in
 the installation, and its webhooks (audit H4). So the upstream id cannot be a
-free value on an account; a row here is the installation's owner on the
-Lemma side: each organization that bound it through a verified path. GitHub
-allows one installation per GitHub account, so a GitHub organization worked on
-from several Lemma organizations is one installation with a row for each.
-Every row is earned on its own claim (``github_bindings``); one organization's
-row gives no other anything. ``UNIQUE (connector_id, external_id,
-organization_id)``; migration 0081 widened it from one row per installation.
+free value on an account; a row here is one Lemma organization's hold on the
+installation, written only on an explicit claim proved on GitHub's side, and
+kept only while somebody in the organization still backs it
+(``github_bindings``, ``github_binding_backing``). GitHub allows one
+installation per GitHub account, so a GitHub organization worked on from
+several Lemma organizations is one installation with a row for each; one
+organization's row gives no other anything. ``UNIQUE (connector_id,
+external_id, organization_id)``; migration 0081 widened it from one row per
+installation and added ``backing_checked_at``.
 
 Not an auth config. An auth config is an organization's app *registration* --
 its client id and secret, several per org, unique in no wider sense. This is
@@ -44,8 +46,10 @@ class ConnectorInstallation(UUIDCreatedBase):
     organization_id: Mapped[UUID] = mapped_column(
         ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False
     )
-    #: Who bound it, for the audit trail. Not an authority: the binding is the
-    #: organization's, and survives the person leaving it.
+    #: Who bound it, or who last backed it: the installation manager GitHub
+    #: last said controls it. Not the only one who can -- any of the
+    #: organization's installation managers who is a GitHub admin of it keeps
+    #: the row -- but the one asked first.
     bound_by_user_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
@@ -54,6 +58,11 @@ class ConnectorInstallation(UUIDCreatedBase):
     #: a binding migration 0063 derived from the accounts carrying it, which
     #: nobody proved; the holder's own next proven claim stamps it.
     proven_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    #: When it was last checked that somebody still backs it. NULL is "check
+    #: it next": a new GitHub organization member list, someone leaving.
+    backing_checked_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     #: What a provider records about an installation beyond who owns it.

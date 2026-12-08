@@ -1529,7 +1529,7 @@ def test_apps_init_rewrites_docker_host_urls_for_browser(monkeypatch, tmp_path):
     assert 'VITE_LEMMA_API_URL="http://localhost:8711"' in env_local
     assert 'VITE_LEMMA_AUTH_URL="http://localhost:4173"' in env_local
     assert 'VITE_LEMMA_POD_ID="pod-1"' in env_local
-    assert "only reachable from inside Docker" in result.stdout
+    assert "only reachable from inside Docker" in result.stderr
 
 
 def test_apps_deploy_uses_context_env_and_yes(monkeypatch, tmp_path):

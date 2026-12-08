@@ -25,12 +25,14 @@ IMPLIED_PERMISSIONS: dict[str, frozenset[str]] = {
     # row changing, and so passes the invoker ceiling when their software uses
     # it. Not transitive (`equivalent_permission_ids` reads one level), so
     # `channel.manage` names it as well.
-    # The same for `channel.post`: a member who writes in channels passes the
-    # ceiling of their software granted one group channel.
+    # The same for `channel.post` and `channel.notify_member`: a member who
+    # writes in channels passes the ceiling of their software granted one
+    # group channel, or granted telling one member something.
     Permissions.CHANNEL_WRITE: frozenset(
         {
             Permissions.CHANNEL_READ,
             Permissions.CHANNEL_NOTIFY_SELF,
+            Permissions.CHANNEL_NOTIFY_MEMBER,
             Permissions.CHANNEL_POST,
         }
     ),
@@ -39,6 +41,7 @@ IMPLIED_PERMISSIONS: dict[str, frozenset[str]] = {
             Permissions.CHANNEL_WRITE,
             Permissions.CHANNEL_READ,
             Permissions.CHANNEL_NOTIFY_SELF,
+            Permissions.CHANNEL_NOTIFY_MEMBER,
             Permissions.CHANNEL_POST,
         }
     ),

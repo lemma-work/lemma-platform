@@ -1,8 +1,9 @@
 """The bundles a pod has installed, and what each brought.
 
 Read with ``GET``; the CLI records a client-side import with ``PUT …/parts``
-(a server-side import records itself); ``POST …/uninstall`` removes what a
-bundle made and nobody has changed since, and keeps the rest.
+(a server-side import records itself); ``POST …/claim`` says a part the
+install kept as the pod's own is the bundle's; ``POST …/uninstall`` removes
+what a bundle made and nobody has changed since, and keeps the rest.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from app.core.api.dependencies import CurrentUser, get_uow_factory
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.modules.pod_bundle.api.dependencies import PodEditorDep, PodViewerDep
 from app.modules.pod_bundle.api.installed_schemas import (
+    ClaimInstallPartsRequest,
     InstalledBundleListResponse,
     InstalledBundleResponse,
     RecordInstallPartsRequest,
@@ -121,6 +123,42 @@ async def record_installed_parts(
         digest=data.digest,
         parts=[part.to_domain() for part in data.parts],
         forget=[part.to_domain() for part in data.forget],
+    )
+    return InstalledBundleResponse.from_rows(install, parts)
+
+
+@router.post(
+    "/{pod_id}/bundle/installed/{bundle_key}/claim",
+    response_model=InstalledBundleResponse,
+    status_code=status.HTTP_200_OK,
+    operation_id="pod.bundle.installed.parts.claim",
+    summary="Claim Installed Bundle Parts",
+    description=(
+        "Record parts as made by this bundle (origin=created), fingerprinted "
+        "now, whatever they were recorded as. The repair for a part an import "
+        "kept as the pod's own when it was the bundle's -- one a failed import "
+        "made, found already there by the next import of the bundle. Once "
+        "claimed, an upgrade rewrites the part and sets its access, and an "
+        "uninstall removes it. Name the parts, or set all_adopted to claim "
+        "every part the install records as adopted. 400 names any part the "
+        "pod lacks; 409 any another installed bundle made; all_adopted on a "
+        "bundle not installed is 404. Writes nothing when it refuses."
+    ),
+    dependencies=[PodEditorDep],
+)
+async def claim_installed_parts(
+    pod_id: UUID,
+    bundle_key: BundleKey,
+    data: ClaimInstallPartsRequest,
+    user: CurrentUser,
+    use_cases: UseCasesDep,
+) -> InstalledBundleResponse:
+    install, parts = await use_cases.claim_parts(
+        pod_id=pod_id,
+        user_id=user.id,
+        bundle_key=bundle_key,
+        parts=[part.to_domain() for part in data.parts],
+        every_adopted=data.all_adopted,
     )
     return InstalledBundleResponse.from_rows(install, parts)
 

@@ -13,7 +13,7 @@ from lemma_sdk.openapi_client.models.workflow_update_request import (
 )
 
 from ..confirm import confirm_destructive
-from ..io import emit, to_plain
+from ..io import emit, hint, to_plain
 from ..payload import build_request, read_json
 from ..sdk import pod_client
 from ..state import console, err_console, fail, run_with_client, state_from_ctx
@@ -422,7 +422,7 @@ def list_waiting_runs(
             }
         )
     emit(state, rows)
-    console.print(
+    hint(
         "[dim]Submit with: lemma workflows runs submit-form <run_id> "
         "--data '{...}'[/dim]"
     )

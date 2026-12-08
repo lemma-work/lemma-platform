@@ -11,8 +11,8 @@ for an editor how many members have connected (``pod_connector_coverage``).
 It declares nothing and adds nothing; "use it here" and connecting do that,
 through their own routes. For GitHub it asks where the account in use stands
 with the App's installations, the same reconcile the account page runs (cached,
-and free for an account already bound): that reconcile binds an installation
-this person has just proved they administer, as it does there.
+and free for an account already bound). It binds no installation: one this
+person could claim here is offered, and picking it is the claim.
 """
 
 from __future__ import annotations
@@ -79,11 +79,11 @@ from app.modules.connectors.services.shared_account_use import (
 CoverageReader = Callable[[Context, UUID, str], Awaitable[PodConnectorCoverage]]
 #: ``(user_ids) -> {user_id: name}``: the names the pod shows for people.
 NamesReader = Callable[[UUID, set[UUID]], Awaitable[dict[UUID, str | None]]]
-#: ``(account) -> outcome``: where a GitHub account stands with the App's
-#: installations (``GithubInstallationReconciler.outcome``, cached).
-#: Where a GitHub account stands, or ``None`` when GitHub did not answer in
-#: time to say. ``bind``: whether the read may bind an installation for
-#: the organization -- only on the account owner's own view.
+#: ``(account, *, owner) -> outcome``: where a GitHub account stands with
+#: the App's installations (``GithubInstallationReconciler.outcome``), or
+#: ``None`` when GitHub did not answer in time to say. ``owner``: whether the
+#: reader owns the account -- only then is GitHub asked whether they control
+#: an installation the organization does not hold yet.
 GithubReader = Callable[..., Awaitable[InstallationOutcome | None]]
 
 _WAITS = {
@@ -161,11 +161,12 @@ class PodConnectionsReader:
         this organization holds is behind it, and saying ``ready`` before
         then sends people to a page that reaches no repository.
 
-        ``owned``: the caller is the account's owner. Only then may the read
-        bind a new installation to the organization, on the owner's proof:
-        anyone else's page load would claim it on the owner's behalf. Anyone's
-        read may still record on the account an installation the organization
-        already holds and the account's token reaches."""
+        ``owned``: the caller is the account's owner. Only then is GitHub
+        asked whether they control an installation the organization does not
+        hold yet, so the row can offer it to them to pick. No read binds one:
+        picking it is the claim. Anyone's read may still record on the account
+        an installation the organization already holds and the account's token
+        reaches."""
         if (
             not github
             or self._github is None
@@ -173,7 +174,7 @@ class PodConnectionsReader:
             or account is None
         ):
             return me
-        outcome = await self._github(account, bind=owned)
+        outcome = await self._github(account, owner=owned)
         said = (
             ConnectionGithub(wait=GithubWait.CHECK)
             if outcome is None

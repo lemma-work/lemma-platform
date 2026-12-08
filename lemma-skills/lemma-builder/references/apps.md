@@ -158,11 +158,13 @@ lemma apps open support-app          # open the DEPLOYED app in the agent browse
   `lemma-typescript` checkout / `--sdk-path` is present). Start every new app with `init` —
   don't hand-write `package.json` or copy an old app's stale SDK pin.
 - `deploy` builds with the project env, zips `dist/` + source, uploads, serves.
-- **Auth/testing — one bearer.** The dev server's dev-only plugin resolves the
-  current token via `lemma auth print-token` and seeds `localStorage["lemma_token"]`
-  before the app boots, so opening the dev URL in **any** browser (or the agent
-  browser) is authenticated — no login UI, never written to a file, never shipped
-  in `vite build`. On a Lemma machine use `--proxy` and
+- **Auth/testing — one bearer.** The dev server's dev-only plugin
+  (`lemmaDevAuth` from `lemma-sdk/vite`) resolves the current token via
+  `lemma auth print-token` and seeds `localStorage["lemma_token"]` before the app
+  boots, so opening the dev URL in **any** browser (or the agent browser) is
+  authenticated — no login UI, never written to a file, never shipped in
+  `vite build`. A tab left open past the token's lifetime renews it from the dev
+  server on its own; `new LemmaClient()` needs no token options. On a Lemma machine use `--proxy` and
   `agent-browser open http://localhost:<port>`; for a deployed app use
   `lemma apps open <slug>` (registers the agent bearer scoped to the API origin).
 
@@ -372,6 +374,14 @@ adopt any one design system.
   (`load_skill(name="lemma-app-design", resource_path="references/cover.md")`).
   Without one the host serves a plain lettered cover.
 - Deploy, then `lemma apps open <slug>` and repeat the core scenario served.
+  It opens as **you, the agent**: a private app lets you in only in the pod you
+  work in and only if you may read it, for about fifteen minutes at a time. If
+  the sign-in page refuses you, stop after that one try and tell the person:
+  ask for `app.read` on the app, or for them to check it themselves. Don't
+  switch to testing a copy and report the result as the real app.
+- Say what you verified against: the deployed app on the pod's own data, your
+  own fixtures, a local dev server, or a copy. "Verified against real data"
+  means the first and nothing else.
 - **Confirm the deploy landed** — don't trust CLI "success": note the release
   id/timestamp, re-`lemma apps get <name>`, hard-refresh with cache-busting, and
   check the live DOM for a unique string from this revision. If stale, redeploy.

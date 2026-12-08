@@ -64,6 +64,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | DELETE | `/surfaces/me/telegram-accounts/{account_id}` | `agent.surface.unlink_my_telegram_account` | Unlink My Telegram Account |
 | GET | `/pods/{pod_id}/available-surfaces` | `agent.surface.available` | List Available Surfaces |
 | GET | `/pods/{pod_id}/channels/{channel_id}/sources/{source_id}` | `channel.source.get` | Get Source |
+| GET | `/pods/{pod_id}/members/{member}/notices/{message_id}` | `agent.notice.get` | Get Notice |
 | GET | `/pods/{pod_id}/surface-setup/slack/app-creation` | `agent.surface.slack_app_creation.list` | List Slack App Workspaces |
 | GET | `/pods/{pod_id}/surface-setup/slack/manager` | `agent.surface.slack_manager.list` | List Slack Managed Workspaces |
 | GET | `/pods/{pod_id}/surface-setup/{platform}` | `agent.surface.setup_guide` | Get Surface Setup Guide |
@@ -188,6 +189,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | DELETE | `/organizations/{organization_id}/connectors/accounts/{account_id}` | `connector.account.delete` | Delete Account |
 | DELETE | `/organizations/{organization_id}/connectors/auth-configs/{auth_config_name}` | `connector.auth_config.delete` | Delete Auth Config |
 | DELETE | `/organizations/{organization_id}/connectors/github/installations/{installation_id}` | `connector.github_installation.release` | Stop Using A GitHub Installation |
+| DELETE | `/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders/{holder_organization_id}` | `connector.github_installation.revoke_holder` | End An Organization's Use Of A GitHub Installation |
 | DELETE | `/pods/{pod_id}/connector-accounts/{pod_account_id}` | `pod.connector_account.remove` | Remove An Account From The Pod |
 | DELETE | `/pods/{pod_id}/connectors/{slug}` | `pod.connector.delete` | Remove Pod Connector |
 | GET | `/connectors` | `connector.list` | List Connectors |
@@ -201,6 +203,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | GET | `/organizations/{organization_id}/connectors/accounts/{account_id}/github/installations` | `connector.account.installations` | Account Installations |
 | GET | `/organizations/{organization_id}/connectors/auth-configs` | `connector.auth_config.list` | List Auth Configs |
 | GET | `/organizations/{organization_id}/connectors/auth-configs/{auth_config_name}` | `connector.auth_config.get` | Get Auth Config |
+| GET | `/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders` | `connector.github_installation.holders` | Organizations Using A GitHub Installation |
 | GET | `/organizations/{organization_id}/connectors/status` | `connector.status.get` | Get Connector Status |
 | GET | `/organizations/{organization_id}/connectors/{auth_config_name}/operations` | `connector.operation.discover` | Discover Connector Operations |
 | GET | `/organizations/{organization_id}/connectors/{auth_config_name}/operations/{operation_name}` | `connector.operation.detail` | Get Connector Operation Details |
@@ -436,6 +439,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | POST | `/pods/{pod_id}/bundle/imports` | `pod.bundle.import.start` | Start Pod Import |
 | POST | `/pods/{pod_id}/bundle/imports/{import_id}/apply` | `pod.bundle.import.apply` | Apply Pod Import |
 | POST | `/pods/{pod_id}/bundle/imports/{import_id}/replan` | `pod.bundle.import.replan` | Re-plan Pod Import |
+| POST | `/pods/{pod_id}/bundle/installed/{bundle_key}/claim` | `pod.bundle.installed.parts.claim` | Claim Installed Bundle Parts |
 | POST | `/pods/{pod_id}/bundle/installed/{bundle_key}/uninstall` | `pod.bundle.installed.uninstall` | Uninstall Bundle |
 | POST | `/pods/{pod_id}/bundle/installs` | `pod.bundle.install.start` | Install Plugins |
 | POST | `/pods/{pod_id}/bundle/installs/{install_id}/retry` | `pod.bundle.install.retry` | Retry Failed Plugins |

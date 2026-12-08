@@ -24,6 +24,7 @@ from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.modules.pod_bundle.domain.errors import (
     BundleInstallNotFoundError,
+    BundleInstallPartHeldError,
     BundleInstallPartUnknownError,
 )
 from app.modules.pod_bundle.domain.install_parts import (
@@ -42,6 +43,7 @@ from app.modules.pod_bundle.infrastructure.install_store import (
     PartWrite,
 )
 from app.modules.pod_bundle.infrastructure.part_fingerprints import (
+    PartFingerprints,
     ServicePartFingerprints,
 )
 from app.modules.pod_bundle.infrastructure.part_removal import (
@@ -94,6 +96,8 @@ class _Scope:
     uow: SqlAlchemyUnitOfWork
     ctx: Context
     store: InstallStore
+    #: The pod's parts as they are now, read as the person.
+    fingerprints: PartFingerprints
 
 
 class InstalledBundleUseCases:
@@ -113,7 +117,14 @@ class InstalledBundleUseCases:
                 user_id=user_id, pod_id=pod_id
             )
             async with context_scope(ctx):
-                yield _Scope(uow=uow, ctx=ctx, store=InstallStore(uow.session, pod_id))
+                yield _Scope(
+                    uow=uow,
+                    ctx=ctx,
+                    store=InstallStore(uow.session, pod_id),
+                    fingerprints=ServicePartFingerprints(
+                        uow=uow, ctx=ctx, pod_id=pod_id, user_id=user_id
+                    ),
+                )
 
     async def list_installs(self, *, pod_id: UUID, user_id: UUID) -> list[InstallRow]:
         async with self._scope(pod_id, user_id) as scope:
@@ -141,9 +152,7 @@ class InstalledBundleUseCases:
         the bundle's. Refuses, writing nothing, when the pod lacks a part to
         record, or when only forgetting and the bundle is not installed."""
         async with self._scope(pod_id, user_id) as scope:
-            fingerprints = ServicePartFingerprints(
-                uow=scope.uow, ctx=scope.ctx, pod_id=pod_id, user_id=user_id
-            )
+            fingerprints = scope.fingerprints
             writes: list[PartWrite] = []
             missing: list[str] = []
             for part in parts:
@@ -172,6 +181,68 @@ class InstalledBundleUseCases:
             for kind, name in forget:
                 await scope.store.forget_part(install_id, kind, name)
             await scope.uow.commit()
+            return await _install_with_views(scope, pod_id, user_id, bundle_key)
+
+    async def claim_parts(
+        self,
+        *,
+        pod_id: UUID,
+        user_id: UUID,
+        bundle_key: str,
+        parts: Sequence[tuple[StepKind, str]],
+        every_adopted: bool,
+    ) -> tuple[InstallRow, list[PartView]]:
+        """Record ``parts`` -- or, ``every_adopted``, each part the install
+        records as adopted -- as made by the bundle, fingerprinted now.
+
+        The repair for a part an import kept as the pod's own when it was the
+        bundle's: one a failed import made, which the next import of the
+        bundle found already there. Once claimed, an upgrade rewrites it and
+        sets its access, and an uninstall removes it. Refuses, writing
+        nothing, a part the pod lacks and one another installed bundle made;
+        and ``every_adopted`` on a bundle not installed."""
+        async with self._scope(pod_id, user_id) as scope:
+            if every_adopted:
+                _install, rows = await _install_with_parts(scope.store, bundle_key)
+                parts = [
+                    row.part.key
+                    for row in rows
+                    if row.part.origin is PartOrigin.ADOPTED
+                ]
+            fingerprints = scope.fingerprints
+            writes: list[PartWrite] = []
+            missing: list[str] = []
+            held: list[str] = []
+            for kind, name in parts:
+                label = f"{kind.value.lower()} '{name}'"
+                current = await fingerprints.current(kind, name)
+                if current is None:
+                    missing.append(label)
+                    continue
+                others = await scope.store.made_elsewhere(bundle_key, kind, name)
+                if others:
+                    held.append(f"{label} (bundle {', '.join(others)})")
+                    continue
+                writes.append(
+                    PartWrite(
+                        kind=kind,
+                        name=name,
+                        origin=PartOrigin.CREATED,
+                        resource_id=current.resource_id,
+                        content_hash=current.content_hash,
+                    )
+                )
+            if missing:
+                raise BundleInstallPartUnknownError(missing)
+            if held:
+                raise BundleInstallPartHeldError(held)
+            if writes:
+                install_id = await scope.store.ensure_install(
+                    bundle_key, version=None, digest=None, installed_by=user_id
+                )
+                for write in writes:
+                    await scope.store.claim_part(install_id, write)
+                await scope.uow.commit()
             return await _install_with_views(scope, pod_id, user_id, bundle_key)
 
     async def uninstall(
@@ -234,9 +305,7 @@ class InstalledBundleUseCases:
     ) -> list[RemovalStep]:
         async with self._scope(pod_id, user_id) as scope:
             _install, rows = await _install_with_parts(scope.store, bundle_key)
-            fingerprints = ServicePartFingerprints(
-                uow=scope.uow, ctx=scope.ctx, pod_id=pod_id, user_id=user_id
-            )
+            fingerprints = scope.fingerprints
             removals: list[PlannedRemoval] = []
             for row in rows:
                 part = row.part
@@ -305,9 +374,7 @@ async def _install_with_views(
 ) -> tuple[InstallRow, list[PartView]]:
     """The install with each part's standing now: present, and edited."""
     install, rows = await _install_with_parts(scope.store, bundle_key)
-    fingerprints = ServicePartFingerprints(
-        uow=scope.uow, ctx=scope.ctx, pod_id=pod_id, user_id=user_id
-    )
+    fingerprints = scope.fingerprints
     views: list[PartView] = []
     for row in rows:
         current = await fingerprints.current(row.part.kind, row.part.name)

@@ -43,8 +43,8 @@ where they go -- a session directory, a process directory -- is theirs.
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal, Protocol, cast
 from uuid import UUID
@@ -59,6 +59,12 @@ from app.modules.connectors.contracts.app_connectors import (
     pick_app_installation,
     resolve_pod_connector_or_app,
     resolve_standing_pod_connector_or_app,
+)
+from app.modules.connectors.contracts.git_app_permissions import (
+    InstallationLookup,
+    merged_permissions,
+    refuse_ungrantable,
+    ungranted_permission,
 )
 from app.modules.connectors.contracts.pod_connectors import (
     PodConnectorMode,
@@ -196,6 +202,9 @@ class AppGitGrant:
     #: Names without their owner: the installation is the owner's.
     repositories: tuple[str, ...]
     access: GitAccess
+    #: Further permissions asked for, already kept to the allowlist
+    #: (``git_app_permissions``); added to what ``access`` gives.
+    permissions: Mapping[str, str] = field(default_factory=dict)
 
 
 async def github_credential_as(
@@ -247,65 +256,18 @@ async def github_credential_as(
         return await app_credential(
             uow, resolved, repository, mint=mint_app_git, identify=identify_app
         )
-    return await _account_credential(
+    # The account's half is its own page too, for the same reason.
+    from app.modules.connectors.contracts.git_account_credentials import (
+        account_credential,
+    )
+
+    return await account_credential(
         uow,
         auth_ctx,
         resolved,
         slug=slug,
         user_id=user_id,
         refresh=refresh_credentials,
-    )
-
-
-async def _account_credential(
-    uow: SqlAlchemyUnitOfWork,
-    auth_ctx: Context,
-    resolved: ResolvedConnector,
-    *,
-    slug: str,
-    user_id: UUID,
-    refresh: RefreshCredentials,
-) -> GitCredential | GitCredentialRefusal | None:
-    """The token of the account the connector resolved to, if it may be lent."""
-    borrowed = resolved.owner_user_id != acting_person(auth_ctx)
-    if borrowed and not resolved.allow_sandbox_use:
-        return GitCredentialRefusal(
-            code="SHARED_ACCOUNT_NOT_FOR_SANDBOX",
-            status_code=403,
-            message=(
-                f"this pod's '{slug}' connector runs as an account somebody "
-                "shared with the pod, and a shared account is not put "
-                "inside a workspace unless its owner allows use inside "
-                "sandboxes. Use the GitHub connector operations instead, "
-                "ask the account's owner to allow it, or ask a pod "
-                f"editor for a per-member '{slug}' connector."
-            ),
-        )
-    account = resolved.account
-    # Refreshed if it is due, exactly like every connector operation: an
-    # expired token written onto a machine is a dead one.
-    try:
-        credentials = await refresh(uow, account, user_id)
-    except DomainError as refused:
-        return refusal_of(refused)
-    access_token = (credentials or {}).get("access_token")
-    reveal = getattr(access_token, "get_secret_value", None)
-    if callable(reveal):
-        access_token = reveal()
-    if not isinstance(access_token, str) or not access_token:
-        return None
-    installation = getattr(account, "external_ref", None)
-    connector_id = getattr(resolved, "connector_id", None)
-    return GitCredential(
-        access_token=SecretStr(access_token),
-        login=getattr(account, "display_name", None),
-        email=getattr(account, "email", None),
-        user_id=_github_user_id(credentials),
-        expires_at=_expires_at(credentials),
-        installation_id=str(installation) if installation else None,
-        borrowed_pod_account_id=resolved.pod_account_id if borrowed else None,
-        borrower_user_id=acting_person(auth_ctx) if borrowed else None,
-        connector_id=connector_id if isinstance(connector_id, str) else None,
     )
 
 
@@ -362,6 +324,7 @@ async def git_credential_source(
     slug: str,
     access: GitAccess,
     repositories: tuple[str, ...] = (),
+    permissions: Mapping[str, str] | None = None,
     lookups: GitSourceLookups | None = None,
 ) -> GitCredential | AppGitGrant | GitCredentialRefusal | None:
     """What a process ``ctx`` starts gets for ``git``: an account's token, an
@@ -369,7 +332,9 @@ async def git_credential_source(
 
     ``repositories`` are ``owner/repo``; an APP connector needs them, because
     an installation token is narrowed to them, and they must share an owner,
-    because one installation is one owner's.
+    because one installation is one owner's. ``permissions`` are further App
+    token permissions (``git_app_permissions``); an account's token cannot be
+    narrowed or widened, so they mean nothing for one.
     """
     lookups = lookups or GitSourceLookups()
     try:
@@ -385,6 +350,7 @@ async def git_credential_source(
                 slug=slug,
                 access=access,
                 repositories=named,
+                permissions=refuse_ungrantable(permissions, access=access),
                 resolve_app=lookups.app_for_read
                 if access == "read"
                 else lookups.app_for_use,
@@ -420,6 +386,7 @@ async def _app_grant(
     slug: str,
     access: GitAccess,
     repositories: tuple[tuple[str, str], ...],
+    permissions: Mapping[str, str],
     resolve_app: ResolveApp,
 ) -> AppGitGrant | GitCredentialRefusal:
     if not repositories:
@@ -454,6 +421,7 @@ async def _app_grant(
         installation_id=pick_app_installation(app, owner=owner),
         repositories=tuple(name for _, name in repositories),
         access=access,
+        permissions=dict(permissions),
     )
 
 
@@ -461,22 +429,30 @@ async def mint_app_git_credential(
     grant: AppGitGrant,
     *,
     mint: Callable[..., Awaitable[InstallationToken]] | None = None,
+    installation: InstallationLookup | None = None,
 ) -> GitCredential | GitCredentialRefusal:
     """The installation token ``grant`` decided on, narrowed to its
     repositories and to ``contents`` at its access -- and, to write, to
     ``pull_requests`` too: pushing a branch is half of what writing asks for,
-    and `gh pr create` is the other. Called with no unit of work open: it is
-    a call to GitHub."""
+    and `gh pr create` is the other -- plus any further permissions it asked
+    for, once the installation is seen to grant them. Called with no unit of
+    work open: it is a call to GitHub."""
     from app.modules.connectors.services.auth.github_app import (
         GitHubAppUnavailable,
         scoped_installation_token,
     )
 
+    if grant.permissions:
+        refused = await _ungranted(grant, installation)
+        if refused is not None:
+            return refused
     try:
         minted = await (mint or scoped_installation_token)(
             grant.installation_id,
             repositories=grant.repositories,
-            permissions=app_token_permissions(grant.access),
+            permissions=merged_permissions(
+                app_token_permissions(grant.access), grant.permissions
+            ),
         )
     except GitHubAppUnavailable as refused:
         return GitCredentialRefusal(
@@ -491,6 +467,29 @@ async def mint_app_git_credential(
         expires_at=minted.expires_at,
         installation_id=grant.installation_id,
         connector_id="github",
+    )
+
+
+async def _ungranted(
+    grant: AppGitGrant, installation: InstallationLookup | None
+) -> GitCredentialRefusal | None:
+    """A refusal naming a further permission the installation lacks."""
+    missing = await ungranted_permission(
+        grant.installation_id, grant.permissions, lookup=installation
+    )
+    if missing is None:
+        return None
+    where = f" on '{missing.owner}'" if missing.owner else ""
+    return GitCredentialRefusal(
+        code="GIT_CREDENTIALS_PERMISSION_NOT_GRANTED",
+        status_code=409,
+        message=(
+            f"the GitHub App installation{where} has not granted "
+            f"'{missing.name}: {missing.level}', so '{grant.slug}' cannot put "
+            "it on a token. An owner of that GitHub account can grant it by "
+            "accepting the App's requested permissions (Settings -> GitHub "
+            "Apps), or ask for less."
+        ),
     )
 
 
@@ -549,28 +548,6 @@ async def _refreshed_credentials(
     )
 
     return await fresh_account_credentials(uow, account, user_id)
-
-
-def _expires_at(credentials: dict[str, object] | None) -> datetime | None:
-    from app.modules.connectors.contracts.credentials import credentials_expire_at
-
-    return credentials_expire_at(credentials)
-
-
-def _github_user_id(credentials: dict[str, object] | None) -> str | None:
-    """GitHub's numeric id for the account, out of the stored profile.
-
-    `provider_account_id` is the *login* for this connector, the wrong handle
-    here: the noreply address that survives a rename is keyed by the number.
-    """
-    user_data = (credentials or {}).get("user_data")
-    if not isinstance(user_data, dict):
-        return None
-    profile = user_data.get("profile")
-    if not isinstance(profile, dict):
-        return None
-    identifier = profile.get("id")
-    return str(identifier) if identifier is not None else None
 
 
 __all__ = [

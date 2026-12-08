@@ -71,7 +71,11 @@ RESOURCE_DIR_ALIASES = {
     "file": "files",
     "files": "files",
 }
-SYSTEM_TABLE_COLUMNS = frozenset({"created_at", "updated_at", "user_id"})
+#: The row owner the platform adds to a table with row-level security.
+ROW_OWNER_COLUMN = "user_id"
+#: Names the platform keeps for itself on a table: the timestamps always, and
+#: ``user_id`` only on a table with row-level security (``diff._is_system_table_column``).
+SYSTEM_TABLE_COLUMNS = frozenset({"created_at", "updated_at", ROW_OWNER_COLUMN})
 
 FILES_MANIFEST = ".files.json"
 

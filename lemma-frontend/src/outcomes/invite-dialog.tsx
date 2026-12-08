@@ -12,6 +12,8 @@ import {
 import { lemma } from "@/session/client";
 import { Modal } from "@/shell/modal";
 import { Avatar, Icon } from "./parts";
+import { peopleAdded, type PeopleAdded } from "./people-added";
+import { realEmail } from "@/auth/stand-in";
 
 /* ── what the People page and its dialogs share ───────────────────────── */
 
@@ -470,6 +472,7 @@ export function AddPeopleDialog({ pod, org, onClose }: { pod: Pod; org: Org; onC
     const [busy, setBusy] = useState(false);
     const [problem, setProblem] = useState<string | null>(null);
     const [unsent, setUnsent] = useState<ReturnType<typeof unsentInvitation>>(null);
+    const [done, setDone] = useState<PeopleAdded | null>(null);
     const nameField = useRef<HTMLInputElement>(null);
     const roles = useRef<HTMLDivElement>(null);
     const listId = useId();
@@ -562,7 +565,7 @@ export function AddPeopleDialog({ pod, org, onClose }: { pod: Pod; org: Org; onC
                     await lemma(pod.id).podMembers.add(pod.id, { organization_member_id: who.id, roles: [role] });
                 }
                 await added();
-                onClose();
+                setDone(peopleAdded({ kind: "added", name: who.name, access: lemmaRoleSaid(role) }, pod.name));
                 return;
             }
             const created = (await lemma().organizations.invitations.invite(org.id, {
@@ -578,7 +581,7 @@ export function AddPeopleDialog({ pod, org, onClose }: { pod: Pod; org: Org; onC
             await queryClient.invalidateQueries({ queryKey: ["org-invitations", org.id] });
             const notSent = unsentInvitation(created);
             if (notSent) setUnsent(notSent);
-            else onClose();
+            else setDone(peopleAdded({ kind: "invited", email: typed }, pod.name));
         } catch (error) {
             setProblem(saidAbout(error, action === "add" ? "Couldn’t add them." : "That invitation was not sent."));
         } finally {
@@ -614,6 +617,30 @@ export function AddPeopleDialog({ pod, org, onClose }: { pod: Pod; org: Org; onC
         );
     }
 
+    if (done) {
+        const another = () => {
+            setDone(null);
+            setPicked(null);
+            setName("");
+            setEmail("");
+            requestAnimationFrame(() => nameField.current?.focus());
+        };
+        return (
+            <Modal
+                title={done.title}
+                onClose={onClose}
+                footer={(
+                    <>
+                        <button type="button" className="b b--l b--secondary" onClick={another}>Add someone else</button>
+                        <button type="button" className="b b--l b--primary" onClick={onClose} autoFocus>Done</button>
+                    </>
+                )}
+            >
+                <p className="ox-people-dlg__why" role="status">{done.said}</p>
+            </Modal>
+        );
+    }
+
     const lit2 = Math.min(lit, Math.max(0, shown.length - 1));
     const optionId = (index: number) => listId + "-" + index;
 
@@ -638,7 +665,7 @@ export function AddPeopleDialog({ pod, org, onClose }: { pod: Pod; org: Org; onC
                         <Avatar name={picked.name} size={36} />
                         <span className="ox-people-dlg__pickw">
                             <span className="ox-people-dlg__pickn">{picked.name}</span>
-                            <span className="ox-people-dlg__picks">{picked.email && picked.email !== picked.name ? picked.email + " · " : ""}{picked.orgRole} in {org.name}</span>
+                            <span className="ox-people-dlg__picks">{realEmail(picked.email) && picked.email !== picked.name ? picked.email + " · " : ""}{picked.orgRole} in {org.name}</span>
                         </span>
                         <button type="button" className="b b--s b--quiet b--icon" aria-label="Pick someone else" onClick={unpick}>
                             <Icon name="close" size={16} />
@@ -692,7 +719,7 @@ export function AddPeopleDialog({ pod, org, onClose }: { pod: Pod; org: Org; onC
                                                 <span className="ox-people-dlg__pickw">
                                                     <span className="ox-people-dlg__pickn">{candidate.name}</span>
                                                     <span className="ox-people-dlg__picks">
-                                                        {candidate.email !== candidate.name ? candidate.email : candidate.orgRole}
+                                                        {realEmail(candidate.email) && candidate.email !== candidate.name ? candidate.email : candidate.orgRole}
                                                         {here ? ` · in ${pod.name} already` : ""}
                                                     </span>
                                                 </span>

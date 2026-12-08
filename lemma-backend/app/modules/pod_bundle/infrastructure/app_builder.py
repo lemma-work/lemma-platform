@@ -38,10 +38,8 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import io
 import os
 import shlex
-import zipfile
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -49,7 +47,6 @@ from uuid import UUID
 from lemma_pod_bundle import (
     APP_DIST_ARCHIVE,
     APP_DIST_SOURCE_DIGEST,
-    APP_SOURCE_EXCLUDE_DIRS,
     prebuilt_dist,
 )
 
@@ -57,7 +54,7 @@ from app.core.concurrency.offload import run_blocking
 from app.core.config import settings
 from app.core.log.log import get_logger
 from app.modules.pod_bundle.domain.errors import AppBuildFailedError
-from app.modules.pod_bundle.domain.state import PlanStep, StepKind
+from app.modules.pod_bundle.domain.state import PlanStep, StepAction, StepKind
 from app.modules.pod_bundle.infrastructure.app_build_output import (
     build_failed,
     build_log_kept_on,
@@ -65,6 +62,12 @@ from app.modules.pod_bundle.infrastructure.app_build_output import (
 from app.modules.pod_bundle.infrastructure.app_build_policy import (
     DEFAULT_PNPM_WORKSPACE,
     workspace_for,
+)
+from app.modules.pod_bundle.infrastructure.app_redeploy import redeploy_slug
+from app.modules.pod_bundle.infrastructure.app_source import (
+    source_digest,
+    zip_dir,
+    zip_html_file,
 )
 from app.modules.pod_bundle.infrastructure.kept_parts import CreatedParts
 from sandbox_runtime.paths import WORKSPACE_ROOT
@@ -77,11 +80,6 @@ _BUILD_TIMEOUT_SECONDS = int(
     os.getenv("LEMMA_POD_BUNDLE_APP_BUILD_TIMEOUT_SECONDS", "600")
 )
 _IO_TIMEOUT_SECONDS = 120
-# Source-tree entries never worth shipping/rebuilding from (mirrors the CLI's
-# _should_exclude_source_path so an export→import round-trips cleanly). Shared
-# with the bundle format, so a shipped build's source digest is of exactly the
-# files stored here as the app's source.
-_SOURCE_EXCLUDE_DIRS = APP_SOURCE_EXCLUDE_DIRS
 
 
 # --- pure helpers (unit-testable without a DB or a sandbox) -------------------
@@ -98,37 +96,6 @@ def classify_source_dir(source_dir: Path) -> str:
         f"App source in '{source_dir.name}' has neither a package.json (buildable) "
         "nor an index.html (static site)."
     )
-
-
-def zip_dir(source_dir: Path, *, exclude_build_dirs: bool = True) -> bytes:
-    """Zip a directory tree to bytes, skipping build/vcs junk. ``index.html`` (or
-    any file) keeps its path relative to ``source_dir`` so a static site's entry
-    point lands at the archive root."""
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for path in sorted(source_dir.rglob("*")):
-            if not path.is_file():
-                continue
-            rel = path.relative_to(source_dir)
-            if exclude_build_dirs and any(
-                part in _SOURCE_EXCLUDE_DIRS for part in rel.parts
-            ):
-                continue
-            archive.write(path, arcname=rel.as_posix())
-    return buffer.getvalue()
-
-
-def zip_html_file(html_file: Path) -> bytes:
-    """Zip a single-file app's ``html.html`` as ``index.html``.
-
-    The CLI's bundle format lets a no-build app be one editable file. Without
-    this the server-side importer saw neither a ``source/`` directory nor a
-    ``dist.zip`` and failed a bundle the CLI imports happily.
-    """
-    buffer = io.BytesIO()
-    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("index.html", html_file.read_text(encoding="utf-8"))
-    return buffer.getvalue()
 
 
 def slug_candidates(preferred: str | None, *, pod_id: UUID, app_name: str) -> list[str]:
@@ -333,19 +300,28 @@ class AppStepRunner:
         manifest = self._load_manifest(resource_dir, step.name, replacements)
         created = created or CreatedParts()
 
-        # Phase 1 (short UoW): ensure the app exists with a unique slug. One
-        # already there is finished only when this import made it: anyone
-        # else's -- a build that failed, one never deployed -- is kept.
-        already_ready, app_slug = await self._ensure_app(
-            step.name, manifest, pod_id=pod_id, user_id=user_id
-        )
-        if already_ready is None:
-            created.add(StepKind.APP, step.name)
+        if step.action is StepAction.UPDATE:
+            # An upgrade's: the install's own app, unchanged since, whose
+            # source the bundle changed. Redeployed in place, slug and all.
+            app_slug = await self._redeployable(
+                step, resource_dir, pod_id=pod_id, user_id=user_id
+            )
+            if app_slug is None:
+                return
         else:
-            created.claim(step, resumed=resumed)
-        if already_ready:
-            # Cheap replay: a prior attempt already created + deployed this app.
-            return
+            # Phase 1 (short UoW): ensure the app exists with a unique slug.
+            # One already there is finished only when this import made it:
+            # anyone else's -- a build that failed, one never deployed -- is kept.
+            already_ready, app_slug = await self._ensure_app(
+                step.name, manifest, pod_id=pod_id, user_id=user_id
+            )
+            if already_ready is None:
+                created.add(StepKind.APP, step.name)
+            else:
+                created.claim(step, resumed=resumed)
+            if already_ready:
+                # Cheap replay: a prior attempt already created + deployed it.
+                return
 
         # Phase 2 (no DB connection): assemble source + dist bytes (building in the
         # sandbox for a Vite app, baking the deployed slug).
@@ -359,6 +335,20 @@ class AppStepRunner:
         )
 
     # --- phase 1 ---------------------------------------------------------
+
+    async def _redeployable(
+        self, step: PlanStep, resource_dir: Path, *, pod_id: UUID, user_id: UUID
+    ) -> str | None:
+        """For an upgrade's UPDATE: the slug to redeploy the app under, or
+        ``None`` when there is nothing to do (``app_redeploy.redeploy_slug``)."""
+        from app.modules.apps.contracts.provisioning import find_app_by_name
+
+        bundled = await run_blocking(source_digest, resource_dir, limiter="cpu_bound")
+        async with self._authed_scope(pod_id, user_id) as (uow, ctx):
+            app = await find_app_by_name(
+                uow, pod_id=pod_id, name=step.name, user_id=user_id, ctx=ctx
+            )
+        return redeploy_slug(step, app, bundled)
 
     async def _ensure_app(
         self,

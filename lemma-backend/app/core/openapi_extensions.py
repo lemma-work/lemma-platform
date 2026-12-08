@@ -80,6 +80,16 @@ OVERRIDES: dict[str, dict[str, Any]] = {
             "schedule",
         ],
     },
+    # The same, done by a GitHub admin of the installation to whichever
+    # organization holds it.
+    "connector.github_installation.revoke_holder": {
+        "result": "void",
+        "invalidates": [
+            "connector.github_installation",
+            "connector.account",
+            "schedule",
+        ],
+    },
 }
 
 

@@ -8,6 +8,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from app.core.settings_env import dotenv_path
 
 VoiceEngineName = Literal["gemini_live", "openai_realtime", "cascade"]
+CoordinatorName = Literal["agent", "decision"]
 
 
 class CallsSettings(BaseSettings):
@@ -133,6 +134,16 @@ class CallsSettings(BaseSettings):
         description=(
             "The model the call's coordinator and its sub-agents run on, by "
             "public name. Empty uses the agent's own runtime."
+        ),
+    )
+    call_coordinator: CoordinatorName = Field(
+        default="agent",
+        description=(
+            "What stands between the voice and the work when the caller names "
+            "nothing else: `agent` (a yes/no gate, then one coordinator agent "
+            "that delegates and writes what the voice says) or `decision` (a "
+            "decision routes each turn to an existing task or a new one, and "
+            "another decides whether each task's report is said)."
         ),
     )
     call_max_minutes: int = Field(
