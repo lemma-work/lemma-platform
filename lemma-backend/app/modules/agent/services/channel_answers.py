@@ -87,7 +87,7 @@ from app.modules.channels.contracts import (
     channel_by_id,
     source_by_id,
 )
-from app.modules.channels.contracts.answers import start_answering
+from app.modules.channels.contracts.answers import answered_in_thread, start_answering
 from app.modules.channels.contracts.backgrounds import (
     BACKGROUND_KEY,
     BackgroundRefs,
@@ -315,12 +315,8 @@ async def _members_conversation(
         thread=thread,
     )
     found = (
-        await seats.opened_for_thread(
-            channel_id=channel.id,
-            pod_id=channel.pod_id,
-            agent_id=agent_id,
-            user_id=user_id,
-            thread=thread,
+        await _in_thread(
+            uow, seats, channel=channel, line=line, user_id=user_id, agent_id=agent_id
         )
         if thread
         else await seats.in_channel(
@@ -362,6 +358,50 @@ async def _members_conversation(
         user_id=user_id,
     )
     return opened.conversation_id if isinstance(opened, email_threads.Held) else opened
+
+
+async def _in_thread(
+    uow: SqlAlchemyUnitOfWork,
+    seats: ChannelConversations,
+    *,
+    channel: Channel,
+    line: ChannelMessage,
+    user_id: UUID,
+    agent_id: UUID,
+) -> UUID | None:
+    """The member's conversation with the agent in the line's email thread:
+    the one opened for it, else the one that answered them there before --
+    a conversation from before email was one per thread, or one the schema of
+    that time held them to (``email_threads.Held``), names no thread of its
+    own, so it is found by the lines it answered."""
+    thread = line.external_thread_id
+    assert thread and line.source_id is not None
+    opened = await seats.opened_for_thread(
+        channel_id=channel.id,
+        pod_id=channel.pod_id,
+        agent_id=agent_id,
+        user_id=user_id,
+        thread=thread,
+    )
+    if opened is not None:
+        return opened
+    answered = await answered_in_thread(
+        uow,
+        channel_id=channel.id,
+        source_id=line.source_id,
+        thread=thread,
+        agent_id=agent_id,
+        user_id=user_id,
+    )
+    if answered is None:
+        return None
+    return await seats.still_members_email(
+        answered,
+        channel_id=channel.id,
+        pod_id=channel.pod_id,
+        agent_id=agent_id,
+        user_id=user_id,
+    )
 
 
 async def _heard_on(uow: SqlAlchemyUnitOfWork, line: ChannelMessage) -> str | None:

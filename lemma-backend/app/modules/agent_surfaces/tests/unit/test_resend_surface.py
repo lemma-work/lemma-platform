@@ -1527,11 +1527,24 @@ async def test_a_sent_email_lookup_that_names_no_email_is_not_known():
     """Resend answering the lookup of an email we sent with something that is
     not an email -- JSON ``null`` -- is "not known": the next email threads on
     what it has, and the push it serves goes on."""
+    from app.modules.agent_surfaces.domain.errors import AgentSurfaceValidationError
     from app.modules.agent_surfaces.platforms.resend.adapter import (
         ResendSurfaceAdapter,
     )
 
-    with platform_http(answer_json(None)):
+    def null_body(request: httpx.Request) -> httpx.Response:
+        # ``httpx.Response(json=None)`` sends no body at all, which is the
+        # empty-lookup path; this is Resend saying ``null`` out loud.
+        del request
+        return httpx.Response(
+            200, content=b"null", headers={"content-type": "application/json"}
+        )
+
+    with platform_http(null_body):
+        with pytest.raises(AgentSurfaceValidationError, match="no email"):
+            await ResendPlatformService({"api_key": "re_test"}).fetch_sent_email(
+                "email-1"
+            )
         sent = await ResendSurfaceAdapter().sent_email(
             credentials={"api_key": "re_test"}, external_message_id="email-1"
         )

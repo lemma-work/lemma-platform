@@ -107,6 +107,24 @@ def in_channel_query(
     )
 
 
+def _members_own(
+    *, channel_id: UUID, pod_id: UUID, agent_id: UUID | None, user_id: UUID
+) -> tuple[ColumnElement[bool], ...]:
+    """A member's own live, top-level conversation with this agent in this
+    channel -- never a contact's, nor one a run handed off to."""
+    conversation = ConversationModel
+    agent = effective_agent_id(agent_id, pod_id=pod_id)
+    return (
+        conversation.channel_id == channel_id,
+        conversation.pod_id == pod_id,
+        func.coalesce(conversation.agent_id, conversation.pod_id) == agent,
+        conversation.user_id == user_id,
+        conversation.contact_id.is_(None),
+        conversation.parent_id.is_(None),
+        ~conversation.is_archived,
+    )
+
+
 def _live_in_a_channel(conversation: type[ConversationModel]) -> ColumnElement[bool]:
     """What ``uq_agent_conversations_channel_person`` holds to one per person."""
     return (
@@ -189,18 +207,16 @@ class ChannelConversations(UnitOfWorkRepository):
         thread (``EMAIL_THREAD_KEY``), live: recorded as it opens, before any
         line of the thread is, so a second email racing the first finds it."""
         conversation = ConversationModel
-        agent = effective_agent_id(agent_id, pod_id=pod_id)
         return await self.session.scalar(
             select(conversation.id)
             .where(
-                conversation.channel_id == channel_id,
-                conversation.pod_id == pod_id,
-                func.coalesce(conversation.agent_id, conversation.pod_id) == agent,
-                conversation.user_id == user_id,
-                conversation.contact_id.is_(None),
+                *_members_own(
+                    channel_id=channel_id,
+                    pod_id=pod_id,
+                    agent_id=agent_id,
+                    user_id=user_id,
+                ),
                 conversation.conversation_metadata.contains({EMAIL_THREAD_KEY: thread}),
-                conversation.parent_id.is_(None),
-                ~conversation.is_archived,
             )
             .order_by(conversation.created_at)
             .limit(1)
@@ -212,20 +228,43 @@ class ChannelConversations(UnitOfWorkRepository):
         """The member's one live email conversation with this agent in this
         channel, as the schema before migration 0082 holds it to one."""
         conversation = ConversationModel
-        agent = effective_agent_id(agent_id, pod_id=pod_id)
         return await self.session.scalar(
             select(conversation.id)
             .where(
-                conversation.channel_id == channel_id,
-                conversation.pod_id == pod_id,
-                func.coalesce(conversation.agent_id, conversation.pod_id) == agent,
-                conversation.user_id == user_id,
-                conversation.contact_id.is_(None),
+                *_members_own(
+                    channel_id=channel_id,
+                    pod_id=pod_id,
+                    agent_id=agent_id,
+                    user_id=user_id,
+                ),
                 _platform(conversation) == EMAIL_PLATFORM,
-                conversation.parent_id.is_(None),
-                ~conversation.is_archived,
             )
             .limit(1)
+        )
+
+    async def still_members_email(
+        self,
+        conversation_id: UUID,
+        *,
+        channel_id: UUID,
+        pod_id: UUID,
+        agent_id: UUID | None,
+        user_id: UUID,
+    ) -> UUID | None:
+        """``conversation_id``, if it is still the member's live email
+        conversation with this agent in this channel."""
+        conversation = ConversationModel
+        return await self.session.scalar(
+            select(conversation.id).where(
+                conversation.id == conversation_id,
+                *_members_own(
+                    channel_id=channel_id,
+                    pod_id=pod_id,
+                    agent_id=agent_id,
+                    user_id=user_id,
+                ),
+                _platform(conversation) == EMAIL_PLATFORM,
+            )
         )
 
     async def opened_or_held(

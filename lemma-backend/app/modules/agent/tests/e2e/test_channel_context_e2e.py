@@ -575,7 +575,83 @@ async def test_an_agent_named_in_an_email_answers_in_that_threads_conversation(
     the next email in the thread continues the conversation the first opened
     -- not a new one per email -- and an email in another thread is another
     conversation."""
-    await scenario.create_org_with_pod(name_prefix="Named by email")
+    email = await _members_email(scenario, "Named by email")
+
+    first = await email.answered("draft the invoice", thread="<t-1@x>", id="<t-1@x>")
+    again = await email.answered("make it March", thread="<t-1@x>", id="<t-1b@x>")
+    other = await email.answered("book the venue", thread="<t-2@x>", id="<t-2@x>")
+
+    assert first is not None and other is not None
+    assert again == first
+    assert other != first
+
+
+async def test_an_email_thread_an_agent_answered_before_threads_were_kept_stays_there(
+    scenario,
+):
+    """An agent that answered a member's email thread in a conversation that
+    names no thread -- their one email conversation from before email was one
+    per thread, or the one the old schema held a new thread to as the release
+    rolled out -- keeps answering that thread there: it is found by the lines
+    it answered. Another thread never borrows it, and once archived it is not
+    continued."""
+    email = await _members_email(scenario, "Kept from before")
+    before = await email.answered("draft the invoice", thread="<old@x>", id="<old@x>")
+    assert before is not None
+    async with create_uow_from_session_maker(async_session_maker) as uow:
+        await uow.session.execute(
+            text(
+                "UPDATE agent_conversations"
+                " SET conversation_metadata = conversation_metadata - 'email_thread'"
+                " WHERE id = :id"
+            ),
+            {"id": before},
+        )
+        await uow.commit()
+
+    again = await email.answered("make it March", thread="<old@x>", id="<old-b@x>")
+    other = await email.answered("book the venue", thread="<new@x>", id="<new@x>")
+    assert again == before
+    assert other is not None and other != before
+
+    async with create_uow_from_session_maker(async_session_maker) as uow:
+        await uow.session.execute(
+            text("UPDATE agent_conversations SET is_archived = true WHERE id = :id"),
+            {"id": before},
+        )
+        await uow.commit()
+    after = await email.answered("and April", thread="<old@x>", id="<old-c@x>")
+    assert after is not None and after not in (before, other)
+
+
+class _MembersEmail:
+    """A member's email place, and the pod's agent answering what they say
+    there as an agent their email names."""
+
+    def __init__(self, *, pod_id: UUID, owner: UUID, place) -> None:
+        self.pod_id, self.owner, self.place = pod_id, owner, place
+
+    async def answered(self, words: str, *, thread: str, id: str) -> UUID | None:
+        """Email ``words`` in ``thread``; the conversation that answers."""
+        async with create_uow_from_session_maker(async_session_maker) as uow:
+            line = await post(
+                uow,
+                channel_id=self.place.channel_id,
+                line=NewLine(
+                    sender=Sender.member(self.owner),
+                    text=words,
+                    source_id=self.place.id,
+                    external_thread_id=thread,
+                    external_message_id=id,
+                ),
+            )
+            await uow.commit()
+        assert line is not None
+        return await answer_line(_uows(), message_id=line.id, agent_id=self.pod_id)
+
+
+async def _members_email(scenario, name_prefix: str) -> _MembersEmail:
+    await scenario.create_org_with_pod(name_prefix=name_prefix)
     pod_id, owner = UUID(scenario.pod_id), UUID(scenario.owner_user["id"])
     async with create_uow_from_session_maker(async_session_maker) as uow:
         place = await source_for(
@@ -592,37 +668,4 @@ async def test_an_agent_named_in_an_email_answers_in_that_threads_conversation(
             home=MembersHome(user_id=owner),
         )
         await uow.commit()
-
-    async def emailed(words: str, *, thread: str, message_id: str) -> ChannelMessage:
-        async with create_uow_from_session_maker(async_session_maker) as uow:
-            line = await post(
-                uow,
-                channel_id=place.channel_id,
-                line=NewLine(
-                    sender=Sender.member(owner),
-                    text=words,
-                    source_id=place.id,
-                    external_thread_id=thread,
-                    external_message_id=message_id,
-                ),
-            )
-            await uow.commit()
-        assert line is not None
-        return line
-
-    async def answered_in(line: ChannelMessage) -> UUID | None:
-        return await answer_line(_uows(), message_id=line.id, agent_id=pod_id)
-
-    first = await answered_in(
-        await emailed("draft the invoice", thread="<t-1@x>", message_id="<t-1@x>")
-    )
-    again = await answered_in(
-        await emailed("make it March", thread="<t-1@x>", message_id="<t-1b@x>")
-    )
-    other = await answered_in(
-        await emailed("book the venue", thread="<t-2@x>", message_id="<t-2@x>")
-    )
-
-    assert first is not None and other is not None
-    assert again == first
-    assert other != first
+    return _MembersEmail(pod_id=pod_id, owner=owner, place=place)
