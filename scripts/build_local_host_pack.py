@@ -584,6 +584,82 @@ def install_lemma_cli_into(root: Path, executable: Path, wheels: Path) -> None:
     launcher.chmod(0o755)
 
 
+def install_function_runtime(output: Path, executable: Path, wheels: Path) -> None:
+    """The pods' function runtime that runs on the Mac, and the `uv` that
+    builds their dependencies (docs/architecture/desktop-host-functions.md).
+
+    Its own tree beside the backend's packages, not inside them: the backend
+    starts it with `python -S`, so a function imports what the Linux function
+    image would give it -- the runtime's own locked closure from
+    `sandbox-images/templates/function-python` and Lemma's SDK -- and nothing
+    of the backend's. `app/` holds `sandbox_runtime`, the same files
+    `Dockerfile.function` copies into the image.
+    """
+    runtime = output / "backend" / "function-runtime"
+    project = REPO_ROOT / "lemma-backend/sandbox-images/templates/function-python"
+    requirements = wheels / "function-runtime-requirements.txt"
+    run(
+        "uv",
+        "export",
+        "--project",
+        project,
+        "--frozen",
+        "--no-dev",
+        "--no-emit-project",
+        "--no-emit-package",
+        "lemma-sdk",
+        "--no-hashes",
+        "--quiet",
+        "--output-file",
+        requirements,
+    )
+    run(
+        "uv",
+        "pip",
+        "install",
+        "--python",
+        executable,
+        "--target",
+        runtime / "site-packages",
+        "--find-links",
+        wheels,
+        "--requirements",
+        requirements,
+        one_wheel(wheels, "lemma_sdk"),
+    )
+    source = REPO_ROOT / "lemma-backend" / "sandbox_runtime"
+    destination = runtime / "app" / "sandbox_runtime"
+    destination.mkdir(parents=True, exist_ok=True)
+    for name in ("__init__.py", "tasks.py"):
+        shutil.copy2(source / name, destination / name)
+    shutil.copytree(
+        source / "function",
+        destination / "function",
+        ignore=shutil.ignore_patterns("__pycache__", "tests"),
+    )
+    # Compiled here because it cannot be later: the runtime's Seatbelt profile
+    # lets it read the pack and write none of it.
+    compile_python_runtime(runtime, executable)
+    install_uv(output)
+
+
+def install_uv(output: Path) -> None:
+    """The `uv` that built this pack, shipped in it.
+
+    The backend builds every function's dependencies with it; on a user's Mac
+    there may be no `uv` at all, or one that does not know the pinned Python.
+    """
+    if os.name == "nt":
+        return
+    found = shutil.which("uv")
+    if found is None:
+        raise SystemExit("uv is required to build the host pack")
+    destination = output / "backend" / "bin" / "uv"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(Path(found).resolve(), destination)
+    destination.chmod(0o755)
+
+
 def one_wheel(wheels: Path, distribution: str) -> Path:
     matches = sorted(wheels.glob(f"{distribution}-*.whl"))
     if len(matches) != 1:
@@ -933,6 +1009,9 @@ def main() -> None:
         wheels = Path(wheel_dir)
         executable = install_python(output, args.python, wheels, args.python_root)
         install_lemma_cli(output, executable, wheels)
+        if os.name != "nt":
+            # Functions run on the Mac only; Windows keeps the VM.
+            install_function_runtime(output, executable, wheels)
     copy_backend_assets(output)
     build_runtime_bundle(output)
     build_frontend(output, args.node_root)

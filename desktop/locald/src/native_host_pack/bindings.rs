@@ -67,6 +67,8 @@ pub(crate) fn packaged_bindings(root: &Path) -> io::Result<Bindings> {
         skills: backend_dir.join("assets/lemma-skills"),
         lemma_cli: backend_dir.clone(),
         runtime_bundle: backend_dir.join("assets/runtime-bundle"),
+        function_runtime: Some(backend_dir.join("function-runtime")),
+        uv: backend_dir.join("bin/uv"),
         backend_dir,
         frontend_dir: root.join("frontend"),
         node_env: "production",
@@ -117,6 +119,8 @@ pub(crate) fn source_bindings_with(root: &Path, uv: &Path, node: &Path) -> io::R
         // `lemma`. `make runtime-bundle` writes the bundle here when wanted.
         lemma_cli: backend_dir.join("dist/lemma-cli"),
         runtime_bundle: backend_dir.join("dist/runtime-bundle"),
+        function_runtime: None,
+        uv: uv.to_path_buf(),
         backend_dir,
         frontend_dir,
         node_env: "development",

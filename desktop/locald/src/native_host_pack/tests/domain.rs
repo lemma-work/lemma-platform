@@ -202,11 +202,22 @@ fn no_sandbox_is_given_an_address_only_the_mac_can_resolve() {
     let object = env.as_object().expect("services carry an env map");
 
     // Anything a *sandbox* uses to call back. The workspace pair was
-    // right; the function one did not exist.
+    // right; the function one did not exist. The host function runtime's
+    // gateway is the one exception, and the opposite case: it runs on this
+    // Mac, not in a sandbox, so it must be loopback.
+    let host_facing = "FUNCTION_HOST_RUNTIME_GATEWAY_URL";
+    assert!(
+        env[host_facing]
+            .as_str()
+            .is_some_and(|value| value.starts_with("http://127.0.0.1:")),
+        "{host_facing} is {}, and a runtime on this Mac reaches the backend on loopback",
+        env[host_facing],
+    );
     let sandbox_facing: Vec<&String> = object
         .keys()
         .filter(|name| {
             name.ends_with("_URL")
+                && name.as_str() != host_facing
                 && (name.contains("CALLBACK") || name.contains("RUNTIME_GATEWAY"))
         })
         .collect();

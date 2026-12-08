@@ -4,7 +4,8 @@
 
 **Related:** [Agent Host](agent-host.md#the-link) ·
 [Desktop security](desktop-security.md) ·
-[Sandbox provider adapters](sandbox/provider-adapters.md)
+[Sandbox provider adapters](sandbox/provider-adapters.md) ·
+[Functions on the host](desktop-host-functions.md)
 
 ## 1. What it is for
 
@@ -22,6 +23,11 @@ on the Mac is a separate piece, the
 [loopback relay](desktop-security.md#the-loopback-relay): the VM browser of
 the user this Mac's Agent Host is paired to asks for `localhost:3000`, and when nothing in the sandbox serves it
 the request reaches port 3000 on the Mac's own loopback.
+
+This is about an agent's commands. A pod's *functions* also run on the Mac,
+but for whoever calls them and under a stricter profile, started by the
+backend rather than the Agent Host: see
+[Functions on the host on Desktop](desktop-host-functions.md).
 
 ## 2. Who gets it
 

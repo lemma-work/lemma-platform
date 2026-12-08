@@ -35,6 +35,7 @@ from .runtime_models import (
     WorkerReady,
     WorkerRequest,
     WorkerResponse,
+    runtime_abi,
 )
 from .types import JsonObject
 
@@ -268,12 +269,44 @@ def _end_run_output(
             pass
 
 
+class RevisionBuiltForAnotherRuntime(ValueError):
+    """An artifact whose dependencies were built for another platform."""
+
+
+def _exit_when_orphaned() -> None:
+    """Kill this worker's process group once the runtime that started it dies.
+
+    A worker reads its requests from the runtime, so it notices the runtime
+    has gone only after the call it is running returns -- never, for a call
+    that does not. Its parent changes when the runtime dies; this checks.
+    """
+    parent = os.getppid()
+
+    def watch() -> None:
+        while True:
+            threading.Event().wait(1.0)
+            if os.getppid() != parent:
+                os.killpg(os.getpgid(0), signal.SIGKILL)
+
+    threading.Thread(target=watch, name="parent-watch", daemon=True).start()
+
+
 class LoadedRevision:
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
         self.manifest = FunctionArtifactManifest.model_validate_json(
             (self.root / "manifest.json").read_bytes()
         )
+        expected_abi = runtime_abi()
+        if self.manifest.runtime_abi != expected_abi:
+            # Before anything is imported: a dependency's compiled extension
+            # built for another platform fails to load with a message about
+            # the extension, not about where the function was built.
+            raise RevisionBuiltForAnotherRuntime(
+                f"This revision was built for {self.manifest.runtime_abi}, and "
+                f"functions here run on {expected_abi}. Save the function "
+                "again to rebuild it for where functions now run."
+            )
         dependency_path = self.manifest.dependency_path
         if dependency_path is not None:
             dependencies = (self.root / dependency_path).resolve()
@@ -553,6 +586,7 @@ def serve(root: Path) -> int:
     protocol_out = sys.stdout.buffer
     # User/module output must never corrupt the stdout framing channel.
     sys.stdout = sys.stderr
+    _exit_when_orphaned()
     try:
         revision = LoadedRevision(root)
     except BaseException as exc:

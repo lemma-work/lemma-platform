@@ -184,6 +184,10 @@ class RevisionWorker:
         try:
             process = await asyncio.create_subprocess_exec(
                 sys.executable,
+                # A runtime started without site-packages (the host pack's,
+                # whose interpreter's site-packages are the backend's) starts
+                # its workers the same way; PYTHONPATH carries the rest.
+                *(("-S",) if sys.flags.no_site else ()),
                 "-m",
                 "sandbox_runtime.function.worker",
                 "--serve",

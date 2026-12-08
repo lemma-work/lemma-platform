@@ -176,6 +176,45 @@ def check_lemma_cli(pack: Path) -> None:
     print(f"  cli      {version.splitlines()[0]} at {launcher.relative_to(pack)}")
 
 
+def check_function_runtime(pack: Path) -> None:
+    """The pods' function runtime starts from the pack the way the backend
+    starts it: the packed interpreter, `-S`, and the runtime's own tree.
+
+    Imports what a worker imports -- the SDK and the runtime's server -- and
+    proves the backend's packages are not visible, which is the point of `-S`.
+    """
+    if sys.platform == "win32":
+        return
+    runtime = pack / "backend" / "function-runtime"
+    python = resolve(pack, "backend Python")
+    probe = (
+        "import importlib.util, sys; "
+        "import lemma_sdk, uvicorn, starlette, httpx; "
+        "from sandbox_runtime.function import server, worker; "
+        "assert importlib.util.find_spec('sqlalchemy') is None, "
+        "'the backend packages are visible to functions'; "
+        "print('function runtime: import ok')"
+    )
+    environment = {
+        "PATH": "/usr/bin:/bin",
+        "PYTHONPATH": f"{runtime / 'app'}:{runtime / 'site-packages'}",
+        "PYTHONNOUSERSITE": "1",
+    }
+    output = subprocess.run(
+        [str(python), "-S", "-c", probe],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if output.returncode != 0:
+        raise SystemExit(f"the packed function runtime failed: {output.stderr}")
+    print(f"  {output.stdout.strip()}")
+    uv = pack / "backend" / "bin" / "uv"
+    version = check_output(uv, "--version")
+    print(f"  uv       {version.splitlines()[0]} at {uv.relative_to(pack)}")
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         raise SystemExit(f"usage: {Path(sys.argv[0]).name} <pack-root>")
@@ -188,6 +227,7 @@ def main() -> int:
     check_node(pack)
     check_derived(pack)
     check_lemma_cli(pack)
+    check_function_runtime(pack)
     print("Host pack is startable.")
     return 0
 

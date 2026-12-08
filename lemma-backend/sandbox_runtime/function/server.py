@@ -34,6 +34,7 @@ from .runtime_models import (
     SchemaInspection,
     TerminalReport,
     WorkerRequest,
+    runtime_abi,
 )
 from .trace_context import bind_trace_context
 from .worker_pool import RevisionWorkerRegistry
@@ -424,7 +425,7 @@ async def health(_request: Request) -> JSONResponse:
     return JSONResponse(
         {
             "ready": True,
-            "runtime_abi": "lemma-function-python-3.14-linux-x86_64-1",
+            "runtime_abi": runtime_abi(),
             "protocol_version": 2,
         }
     )

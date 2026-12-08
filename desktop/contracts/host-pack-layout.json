@@ -160,6 +160,27 @@
       "producer_writes": "release.json",
       "must_not_be_empty": true,
       "named_by_consumer": true
+    },
+    {
+      "what": "the function runtime a pod's functions run in on the Mac",
+      "path": "backend/function-runtime/app/sandbox_runtime/function",
+      "producer_writes": "destination / \"function\"",
+      "must_not_be_empty": true,
+      "named_by_consumer": true
+    },
+    {
+      "what": "the function runtime's own packages",
+      "path": "backend/function-runtime/site-packages",
+      "producer_writes": "runtime / \"site-packages\"",
+      "must_not_be_empty": true,
+      "named_by_consumer": false
+    },
+    {
+      "what": "the uv that builds function dependencies",
+      "path": "backend/bin/uv",
+      "producer_writes": "\"bin\" / \"uv\"",
+      "must_not_be_empty": true,
+      "named_by_consumer": true
     }
   ]
 }

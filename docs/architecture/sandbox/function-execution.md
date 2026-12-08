@@ -366,6 +366,12 @@ protocol:
   `endpoint.headers()`. A runtime started without one (Docker and E2B today,
   whose provider headers already gate the port) behaves as before. See
   [Desktop security](../desktop-security.md#what-a-member-gets).
+- Desktop on macOS runs the runtime on the Mac itself by default, one
+  process per pod under its own Seatbelt profile, started by the backend's
+  `HostFunctionProvider` and reached on loopback; revisions are built for
+  macOS arm64 there and carry that ABI. `FUNCTION_RUNTIME_TARGET` chooses
+  between it and the sandbox fabric. See
+  [Functions on the host on Desktop](../desktop-host-functions.md).
 - Function sandboxes have no persistent volume or auto-resume contract.
 - Caches are opportunistic and disappear with the allocation.
 

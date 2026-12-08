@@ -428,3 +428,86 @@ fn the_pack_carries_a_stable_per_install_altcha_key() {
     // The overlay must not blank the key the pack supplies.
     assert!(!shared.contains_key("AUTH_ALTCHA_HMAC_KEY"));
 }
+
+/// Render a pack's manifest and return its backend service's environment.
+fn backend_env_of(pack: &Path, root: &Path) -> (Value, u64) {
+    let paths = LocalPaths::new(root.join("locald"));
+    paths.ensure().unwrap();
+    let output = prepare(
+        &paths,
+        pack,
+        ManagedManifestMaterial {
+            postgres_password: "a".repeat(64),
+            redis_password: "b".repeat(64),
+            bridge_executable: PathBuf::from("/signed/lemma-runtime"),
+        },
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let manifest: Value = serde_json::from_slice(&fs::read(output).unwrap()).unwrap();
+    let backend_port = manifest["managed_runtime"]["ports"]["backend"]
+        .as_u64()
+        .unwrap();
+    (manifest["services"][0]["env"].clone(), backend_port)
+}
+
+/// A pod's function runtime runs on this Mac, so it reaches the backend on
+/// loopback, not at the VM's `host.lemma.internal`; it runs from the pack's
+/// own tree with the pack's Python; and the pack's `uv` builds its
+/// dependencies (docs/architecture/desktop-host-functions.md).
+#[test]
+fn a_pack_with_the_function_runtime_runs_functions_on_this_mac() {
+    let root = tempdir().unwrap();
+    let pack = root.path().join("pack");
+    fs::create_dir_all(&pack).unwrap();
+    fixture(&pack);
+    let runtime = pack.join("backend/function-runtime");
+    fs::create_dir_all(runtime.join("app/sandbox_runtime/function")).unwrap();
+    fs::create_dir_all(pack.join("backend/bin")).unwrap();
+    fs::write(pack.join("backend/bin/uv"), b"fixture").unwrap();
+
+    let (env, backend_port) = backend_env_of(&pack, root.path());
+
+    assert_eq!(
+        env["FUNCTION_HOST_RUNTIME_GATEWAY_URL"],
+        format!("http://127.0.0.1:{backend_port}")
+    );
+    let function_root = env["WORKSPACE_HOST_FUNCTION_ROOT"].as_str().unwrap();
+    assert!(
+        function_root.ends_with("function-runtimes"),
+        "{function_root}"
+    );
+    let runtime_path = env["WORKSPACE_HOST_FUNCTION_RUNTIME_PATH"]
+        .as_str()
+        .unwrap();
+    assert!(
+        runtime_path.ends_with("backend/function-runtime"),
+        "{runtime_path}"
+    );
+    let python = env["WORKSPACE_HOST_FUNCTION_PYTHON"].as_str().unwrap();
+    assert!(python.ends_with("backend/python/bin/python3"), "{python}");
+    let uv = env["FUNCTION_BUILDER_EXECUTABLE"].as_str().unwrap();
+    assert!(uv.ends_with("backend/bin/uv"), "{uv}");
+}
+
+/// A pack built before the runtime shipped has neither: the backend then
+/// keeps its own defaults rather than being pointed at paths that are not
+/// there, and only the loopback gateway and the folder are set.
+#[test]
+fn a_pack_without_the_function_runtime_names_none_of_its_paths() {
+    let root = tempdir().unwrap();
+    let pack = root.path().join("pack");
+    fs::create_dir_all(&pack).unwrap();
+    fixture(&pack);
+
+    let (env, backend_port) = backend_env_of(&pack, root.path());
+
+    assert_eq!(
+        env["FUNCTION_HOST_RUNTIME_GATEWAY_URL"],
+        format!("http://127.0.0.1:{backend_port}")
+    );
+    assert!(env.get("WORKSPACE_HOST_FUNCTION_ROOT").is_some());
+    assert!(env.get("WORKSPACE_HOST_FUNCTION_RUNTIME_PATH").is_none());
+    assert!(env.get("WORKSPACE_HOST_FUNCTION_PYTHON").is_none());
+    assert!(env.get("FUNCTION_BUILDER_EXECUTABLE").is_none());
+}
