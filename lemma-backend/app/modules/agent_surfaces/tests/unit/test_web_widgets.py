@@ -107,23 +107,125 @@ def test_a_widget_naming_no_pages_may_be_embedded_anywhere():
     assert _widget(()).allows_origin("https://anywhere.example")
 
 
+class _FakeUoW:
+    def __init__(self, *, commit_error: Exception | None = None) -> None:
+        self.commit_error = commit_error
+        self.commit_calls = 0
+
+    async def __aenter__(self) -> "_FakeUoW":
+        return self
+
+    async def __aexit__(self, *_exc) -> bool:
+        return False
+
+    async def commit(self) -> None:
+        self.commit_calls += 1
+        if self.commit_error is not None:
+            raise self.commit_error
+
+
+class _FakeLimiter:
+    def __init__(self, *, allow_session_value: bool = True) -> None:
+        self.allow_session_value = allow_session_value
+        self.session_checks = 0
+
+    async def allow_session(self, *, widget_id, address: str) -> bool:
+        self.session_checks += 1
+        return self.allow_session_value
+
+
+class _FakeVisitors:
+    def __init__(self, *, limiter: _FakeLimiter, started=None) -> None:
+        self.limiter = limiter
+        self.started = started
+        self.issued_calls = 0
+
+    async def issue_row_access(self, uow, widget, session, *, secret):
+        self.issued_calls += 1
+        return self.started
+
+
+class _FakeRowStore:
+    def __init__(
+        self,
+        *,
+        opened,
+        kept_session=None,
+        session_pair=None,
+        contact_id=None,
+        stored_plans=(),
+        add_error: Exception | None = None,
+    ) -> None:
+        self.opened = opened
+        self.kept_session = kept_session
+        self.session_pair = session_pair
+        self.contact_id = contact_id
+        self.stored_plans = list(stored_plans)
+        self.add_error = add_error
+        self.opened_sessions = 0
+        self.opened_contacts = 0
+        self.added_rows: list[dict[str, object]] = []
+        self.discarded: list[tuple[object, tuple[object, ...]]] = []
+
+    async def fetch_table(self, uow_factory, widget, *, table: str):
+        return self.opened, False
+
+    async def find_session(self, uow_factory, widget, *, secret: str):
+        return self.kept_session
+
+    async def open_session(self, uow, *, pod_id, widget_id, ip_hash: str):
+        self.opened_sessions += 1
+        assert self.session_pair is not None
+        return self.session_pair
+
+    async def open_contact(self, uow, *, pod_id, session_id):
+        self.opened_contacts += 1
+        assert self.contact_id is not None
+        return self.contact_id
+
+    async def add_row(
+        self,
+        uow_factory,
+        *,
+        pod_id,
+        table: str,
+        answers: dict[str, object],
+        contact_id,
+        vouched: bool,
+        attachments,
+        uow=None,
+    ):
+        self.added_rows.append(
+            {
+                "pod_id": pod_id,
+                "table": table,
+                "answers": answers,
+                "contact_id": contact_id,
+                "vouched": vouched,
+                "attachments": attachments,
+                "uow": uow,
+            }
+        )
+        if self.add_error is not None:
+            raise self.add_error
+        return list(self.stored_plans)
+
+    async def discard_attachments(self, uow, stored) -> None:
+        self.discarded.append((uow, tuple(stored)))
+
+
 @pytest.mark.asyncio
 async def test_anonymous_row_session_respects_rate_limit():
-    from unittest.mock import AsyncMock
     from app.modules.agent_surfaces.domain.web_widgets import WebChatRefused
     from app.modules.agent_surfaces.services.web_chat import WebChat
-    from app.modules.agent_surfaces.services.web_visitors import WebVisitors
     from app.modules.datastore.contracts.public_rows import (
         OpenTable,
         PublicAudience,
         PublicColumn,
     )
 
-    limiter = AsyncMock()
-    limiter.allow_session.return_value = False
-
-    uow_factory = AsyncMock()
-    visitors = WebVisitors(uow_factory, limiter=limiter)
+    limiter = _FakeLimiter(allow_session_value=False)
+    visitors = _FakeVisitors(limiter=limiter)
     widget = _widget(())
     opened = OpenTable(
         pod_id=widget.pod_id,
@@ -132,8 +234,13 @@ async def test_anonymous_row_session_respects_rate_limit():
         contact_owned=False,
         columns=(PublicColumn(name="full_name", type="TEXT", required=True),),
     )
-    chat = WebChat(uow_factory, limiter=limiter, visitors=visitors)
-    chat.visitor_table = AsyncMock(return_value=(opened, False))
+    store = _FakeRowStore(opened=opened)
+    chat = WebChat(
+        lambda: _FakeUoW(),
+        limiter=limiter,  # type: ignore[arg-type]
+        visitors=visitors,  # type: ignore[arg-type]
+        row_store=store,
+    )
 
     with pytest.raises(WebChatRefused) as exc:
         await chat.save_visitor_row(
@@ -145,13 +252,12 @@ async def test_anonymous_row_session_respects_rate_limit():
         )
     assert exc.value.status_code == 429
     assert exc.value.code == "rate_limited"
+    assert store.opened_sessions == 0
 
 
 @pytest.mark.asyncio
-async def test_anonymous_row_validation_failure_does_not_open_session(monkeypatch):
-    from unittest.mock import AsyncMock
+async def test_anonymous_row_validation_failure_does_not_open_session():
     from app.modules.agent_surfaces.domain.web_widgets import WebChatRefused
-    from app.modules.agent_surfaces.services import web_rows
     from app.modules.agent_surfaces.services.web_chat import WebChat
     from app.modules.datastore.contracts.public_rows import (
         OpenTable,
@@ -159,10 +265,8 @@ async def test_anonymous_row_validation_failure_does_not_open_session(monkeypatc
         PublicColumn,
     )
 
-    prepare_row_session = AsyncMock()
-    monkeypatch.setattr(web_rows, "_prepare_row_session", prepare_row_session)
-    visitors = AsyncMock()
-    chat = WebChat(AsyncMock(), limiter=AsyncMock(), visitors=visitors)
+    limiter = _FakeLimiter(allow_session_value=True)
+    visitors = _FakeVisitors(limiter=limiter)
     widget = _widget(())
     opened = OpenTable(
         pod_id=widget.pod_id,
@@ -171,7 +275,13 @@ async def test_anonymous_row_validation_failure_does_not_open_session(monkeypatc
         contact_owned=False,
         columns=(PublicColumn(name="full_name", type="TEXT", required=True),),
     )
-    chat.visitor_table = AsyncMock(return_value=(opened, False))
+    store = _FakeRowStore(opened=opened)
+    chat = WebChat(
+        lambda: _FakeUoW(),
+        limiter=limiter,  # type: ignore[arg-type]
+        visitors=visitors,  # type: ignore[arg-type]
+        row_store=store,
+    )
 
     with pytest.raises(WebChatRefused) as exc:
         await chat.save_visitor_row(
@@ -183,20 +293,16 @@ async def test_anonymous_row_validation_failure_does_not_open_session(monkeypatc
         )
     assert exc.value.status_code == 422
     assert exc.value.code == "bad_answer"
-    prepare_row_session.assert_not_awaited()
+    assert store.opened_sessions == 0
+    assert store.opened_contacts == 0
+    assert visitors.issued_calls == 0
 
 
 @pytest.mark.asyncio
-async def test_anonymous_row_session_resumes_live_kept_secret(monkeypatch):
+async def test_anonymous_row_session_resumes_live_kept_secret():
     from datetime import timedelta
-    from unittest.mock import AsyncMock, MagicMock
-    from uuid import uuid4
-    from app.modules.agent_surfaces.services import web_rows
     from app.modules.agent_surfaces.services.web_chat import WebChat
-    from app.modules.agent_surfaces.services.web_visitors import (
-        StartedSession,
-        WebVisitors,
-    )
+    from app.modules.agent_surfaces.services.web_visitors import StartedSession
     from app.modules.contacts.contracts.visitor_sessions import (
         VisitorSession,
         VisitorStrength,
@@ -228,12 +334,9 @@ async def test_anonymous_row_session_resumes_live_kept_secret(monkeypatch):
         display_name=None,
         expires_in=900,
     )
-    uow = AsyncMock()
-    uow.__aenter__ = AsyncMock(return_value=uow)
-    uow.__aexit__ = AsyncMock(return_value=False)
-    uow_factory = MagicMock(return_value=uow)
-    limiter = AsyncMock()
-    visitors = WebVisitors(uow_factory, limiter=limiter)
+    uow = _FakeUoW()
+    limiter = _FakeLimiter()
+    visitors = _FakeVisitors(limiter=limiter, started=started)
     opened = OpenTable(
         pod_id=widget.pod_id,
         name="signups",
@@ -241,14 +344,13 @@ async def test_anonymous_row_session_resumes_live_kept_secret(monkeypatch):
         contact_owned=False,
         columns=(PublicColumn(name="full_name", type="TEXT", required=True),),
     )
-    chat = WebChat(uow_factory, limiter=limiter, visitors=visitors)
-    chat.visitor_table = AsyncMock(return_value=(opened, False))
-    monkeypatch.setattr(
-        web_rows, "visitor_session_by_secret", AsyncMock(return_value=existing)
+    store = _FakeRowStore(opened=opened, kept_session=existing)
+    chat = WebChat(
+        lambda: uow,
+        limiter=limiter,  # type: ignore[arg-type]
+        visitors=visitors,  # type: ignore[arg-type]
+        row_store=store,
     )
-    monkeypatch.setattr(visitors, "issue_row_access", AsyncMock(return_value=started))
-    add_row = AsyncMock()
-    monkeypatch.setattr(web_rows, "add_visitor_row", add_row)
 
     resumed = await chat.save_visitor_row(
         widget,
@@ -260,10 +362,11 @@ async def test_anonymous_row_session_resumes_live_kept_secret(monkeypatch):
     )
     assert resumed is started
     assert resumed.secret is None
-    assert add_row.await_args.kwargs["contact_id"] == existing.contact_id
-    assert add_row.await_args.kwargs["uow"] is uow
-    uow.commit.assert_awaited_once()
-    limiter.allow_session.assert_not_awaited()
+    assert len(store.added_rows) == 1
+    assert store.added_rows[0]["contact_id"] == existing.contact_id
+    assert store.added_rows[0]["uow"] is uow
+    assert uow.commit_calls == 1
+    assert limiter.session_checks == 0
 
 
 @pytest.mark.asyncio
@@ -275,17 +378,11 @@ async def test_anonymous_row_session_resumes_live_kept_secret(monkeypatch):
     ],
 )
 async def test_anonymous_row_refusal_does_not_commit_session_or_contact(
-    monkeypatch, raised: str, expected_status: int, expected_code: str
+    raised: str, expected_status: int, expected_code: str
 ):
-    from unittest.mock import AsyncMock, MagicMock
-    from uuid import uuid4
     from app.modules.agent_surfaces.domain.web_widgets import WebChatRefused
-    from app.modules.agent_surfaces.services import web_rows
     from app.modules.agent_surfaces.services.web_chat import WebChat
-    from app.modules.agent_surfaces.services.web_visitors import (
-        StartedSession,
-        WebVisitors,
-    )
+    from app.modules.agent_surfaces.services.web_visitors import StartedSession
     from app.modules.contacts.contracts.visitor_sessions import (
         VisitorSession,
         VisitorStrength,
@@ -312,7 +409,7 @@ async def test_anonymous_row_refusal_does_not_commit_session_or_contact(
         expires_at=now,
         revoked_at=None,
     )
-    contact = MagicMock(id=uuid4())
+    contact_id = uuid4()
     started = StartedSession(
         access_token="at_new",
         secret="vs_new",
@@ -320,13 +417,9 @@ async def test_anonymous_row_refusal_does_not_commit_session_or_contact(
         display_name=None,
         expires_in=900,
     )
-    uow = AsyncMock()
-    uow.__aenter__ = AsyncMock(return_value=uow)
-    uow.__aexit__ = AsyncMock(return_value=False)
-    uow_factory = MagicMock(return_value=uow)
-    limiter = AsyncMock()
-    limiter.allow_session.return_value = True
-    visitors = WebVisitors(uow_factory, limiter=limiter)
+    uow = _FakeUoW()
+    limiter = _FakeLimiter(allow_session_value=True)
+    visitors = _FakeVisitors(limiter=limiter, started=started)
     opened = OpenTable(
         pod_id=widget.pod_id,
         name="signups",
@@ -334,24 +427,23 @@ async def test_anonymous_row_refusal_does_not_commit_session_or_contact(
         contact_owned=False,
         columns=(PublicColumn(name="full_name", type="TEXT", required=True),),
     )
-    chat = WebChat(uow_factory, limiter=limiter, visitors=visitors)
-    chat.visitor_table = AsyncMock(return_value=(opened, False))
-    monkeypatch.setattr(
-        web_rows,
-        "open_visitor_session",
-        AsyncMock(return_value=(session, "vs_new")),
-    )
-    monkeypatch.setattr(
-        web_rows, "open_anonymous_contact", AsyncMock(return_value=contact)
-    )
-    monkeypatch.setattr(visitors, "issue_row_access", AsyncMock(return_value=started))
-
     error = (
         PublicRowsClosed("signups")
         if raised == "closed"
         else PublicRowRefused("We couldn't save that answer")
     )
-    monkeypatch.setattr(web_rows, "add_visitor_row", AsyncMock(side_effect=error))
+    store = _FakeRowStore(
+        opened=opened,
+        session_pair=(session, "vs_new"),
+        contact_id=contact_id,
+        add_error=error,
+    )
+    chat = WebChat(
+        lambda: uow,
+        limiter=limiter,  # type: ignore[arg-type]
+        visitors=visitors,  # type: ignore[arg-type]
+        row_store=store,
+    )
 
     with pytest.raises(WebChatRefused) as exc:
         await chat.save_visitor_row(
@@ -363,4 +455,77 @@ async def test_anonymous_row_refusal_does_not_commit_session_or_contact(
         )
     assert exc.value.status_code == expected_status
     assert exc.value.code == expected_code
-    uow.commit.assert_not_awaited()
+    assert uow.commit_calls == 0
+    assert store.discarded == []
+
+
+@pytest.mark.asyncio
+async def test_anonymous_row_commit_failure_discards_stored_attachments():
+    from app.modules.agent_surfaces.services.web_chat import WebChat
+    from app.modules.agent_surfaces.services.web_visitors import StartedSession
+    from app.modules.contacts.contracts.visitor_sessions import (
+        VisitorSession,
+        VisitorStrength,
+    )
+    from app.modules.datastore.contracts.public_rows import (
+        OpenTable,
+        PublicAudience,
+        PublicColumn,
+    )
+
+    now = datetime.now(timezone.utc)
+    widget = _widget(())
+    session = VisitorSession(
+        id=uuid4(),
+        pod_id=widget.pod_id,
+        widget_id=widget.id,
+        contact_id=None,
+        conversation_id=None,
+        strength=VisitorStrength.ANONYMOUS,
+        created_at=now,
+        last_seen_at=now,
+        expires_at=now,
+        revoked_at=None,
+    )
+    contact_id = uuid4()
+    started = StartedSession(
+        access_token="at_new",
+        secret="vs_new",
+        is_contact=False,
+        display_name=None,
+        expires_in=900,
+    )
+    uow = _FakeUoW(commit_error=RuntimeError("commit failed"))
+    limiter = _FakeLimiter(allow_session_value=True)
+    visitors = _FakeVisitors(limiter=limiter, started=started)
+    opened = OpenTable(
+        pod_id=widget.pod_id,
+        name="signups",
+        audience=PublicAudience.ANYONE,
+        contact_owned=False,
+        columns=(PublicColumn(name="full_name", type="TEXT", required=True),),
+    )
+    staged_plan = object()
+    store = _FakeRowStore(
+        opened=opened,
+        session_pair=(session, "vs_new"),
+        contact_id=contact_id,
+        stored_plans=(staged_plan,),
+    )
+    chat = WebChat(
+        lambda: uow,
+        limiter=limiter,  # type: ignore[arg-type]
+        visitors=visitors,  # type: ignore[arg-type]
+        row_store=store,
+    )
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        await chat.save_visitor_row(
+            widget,
+            None,
+            table="signups",
+            answers={"full_name": "Ana"},
+            address="1.2.3.4",
+        )
+    assert uow.commit_calls == 1
+    assert store.discarded == [(uow, (staged_plan,))]

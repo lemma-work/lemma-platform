@@ -17,7 +17,7 @@ never stored for a row that was not added.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from uuid import UUID
@@ -337,7 +337,7 @@ async def add_visitor_row(
     actor: str | None = None,
     attachments: Mapping[str, Attachment] | None = None,
     uow: SqlAlchemyUnitOfWork | None = None,
-) -> None:
+) -> list[CreateFilePlan]:
     """Add one row from outside, for the contact writing it.
 
     Written under the grant of the member who opened the table, so a member
@@ -352,7 +352,9 @@ async def add_visitor_row(
 
     When ``uow`` is provided, writes into that unit of work without committing
     so callers provisioning a contact in the same transaction can roll back
-    atomically if the row write is refused.
+    atomically if the row write is refused. Returns the stored attachment plans
+    still awaiting the caller's ``uow.commit()`` so the caller can discard them
+    via :func:`discard_visitor_row_attachments` if that commit fails.
 
     Raises :class:`PublicRowRefused` for answers that do not fit -- before
     anything is written -- and for any row the database refuses, in one
@@ -362,7 +364,7 @@ async def add_visitor_row(
     """
     outside_actor = actor or (f"contact:{contact_id}" if contact_id else "visitor")
     if uow is not None:
-        await _write_visitor_row(
+        return await _write_visitor_row(
             uow,
             pod_id=pod_id,
             table_name=table_name,
@@ -372,7 +374,6 @@ async def add_visitor_row(
             outside_actor=outside_actor,
             attachments=attachments,
         )
-        return
     async with uow_factory() as own_uow:
         await _write_visitor_row(
             own_uow,
@@ -385,6 +386,7 @@ async def add_visitor_row(
             attachments=attachments,
             commit=True,
         )
+    return []
 
 
 async def _write_visitor_row(
@@ -398,7 +400,7 @@ async def _write_visitor_row(
     outside_actor: str,
     attachments: Mapping[str, Attachment] | None,
     commit: bool = False,
-) -> None:
+) -> list[CreateFilePlan]:
     found = await _open_row(uow, pod_id, table_name)
     opened = _visitor_view(pod_id, *found) if found else None
     if found is None or opened is None:
@@ -421,7 +423,10 @@ async def _write_visitor_row(
         )
         if commit:
             await uow.commit()
+            committed = True
+            return []
         committed = True
+        return stored
     finally:
         if not committed:
             # The rollback takes the files' rows with it; their bytes are
@@ -534,7 +539,14 @@ async def _store(
     return entity.path
 
 
-async def _discard(uow, stored: list[CreateFilePlan]) -> None:
+async def discard_visitor_row_attachments(
+    uow: SqlAlchemyUnitOfWork, stored: Sequence[CreateFilePlan]
+) -> None:
+    """Discard uploaded attachment objects when an externally committed row fails."""
+    await _discard(uow, stored)
+
+
+async def _discard(uow: SqlAlchemyUnitOfWork, stored: Sequence[CreateFilePlan]) -> None:
     files = build_file_service(uow)
     for plan in stored:
         try:

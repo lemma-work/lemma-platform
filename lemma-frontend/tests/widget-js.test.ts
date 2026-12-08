@@ -15,7 +15,7 @@ const SOURCE = readFileSync(new URL("../../lemma-backend/app/modules/agent_surfa
 const API = "https://api.example";
 const BASE = "/public/web/pk_test";
 
-type Call = { method: string; path: string; body: Record<string, unknown> | null };
+type Call = { method: string; path: string; body: Record<string, unknown> | null; headers: Record<string, string> };
 type Route = (call: Call) => Response | Promise<Response>;
 
 interface Hook {
@@ -111,10 +111,21 @@ function load({ body = "", script = "", routes = {}, motion = false, hook = fals
     const answer = { ...ROUTES, ...routes };
     window.fetch = (async (url: string, init: RequestInit = {}) => {
         const target = new URL(url);
+        const headers: Record<string, string> = {};
+        if (init.headers instanceof Headers) {
+            init.headers.forEach((value, key) => {
+                headers[key.toLowerCase()] = value;
+            });
+        } else if (Array.isArray(init.headers)) {
+            for (const [key, value] of init.headers) headers[key.toLowerCase()] = value;
+        } else if (init.headers) {
+            for (const [key, value] of Object.entries(init.headers)) headers[key.toLowerCase()] = value;
+        }
         const call: Call = {
             method: init.method ?? "GET",
             path: target.pathname.replace(BASE, "") + target.search,
             body: typeof init.body === "string" ? JSON.parse(init.body) : null,
+            headers,
         };
         calls.push(call);
         const route = answer[call.method + " " + target.pathname.replace(BASE, "")];
@@ -579,6 +590,11 @@ test("addRow adopts a returned session for subsequent calls", async () => {
         await lemma.readRows("open_slots");
         await lemma.addRow("signups", { full_name: "Bo" });
         assert.deepEqual(page.calls.map((c) => c.path), expectedNextCalls);
+        const expectedAuth = `Bearer ${returnedSession.access_token}`;
+        const readCall = page.calls.find((c) => c.method === "GET" && c.path === "/rows?table=open_slots");
+        const secondAddCall = page.calls.filter((c) => c.method === "POST" && c.path === "/rows")[1];
+        assert.equal(readCall?.headers.authorization, expectedAuth);
+        assert.equal(secondAddCall?.headers.authorization, expectedAuth);
     };
 
     // Confirmed contact: adopts session and skips /challenge?purpose=row on the next addRow.

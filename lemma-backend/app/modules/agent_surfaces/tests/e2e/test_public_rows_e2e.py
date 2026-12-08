@@ -862,8 +862,8 @@ async def test_anonymous_row_submission_closed_between_admit_and_save_creates_no
 ):
     from sqlalchemy import select
     from app.modules.agent_surfaces.domain.web_widgets import WebChatRefused
-    from app.modules.agent_surfaces.services.outsider_limits import WebWidgetLimiter
     from app.modules.agent_surfaces.services.web_chat import WebChat
+    from app.modules.agent_surfaces.services.web_rows import DatabaseVisitorRowStore
     from app.modules.contacts.infrastructure.visitor_sessions import VisitorSessionModel
 
     pod_id = test_pod["id"]
@@ -875,19 +875,65 @@ async def test_anonymous_row_submission_closed_between_admit_and_save_creates_no
     uow_factory = SessionUnitOfWorkFactory(
         async_sessionmaker(db_session.bind, expire_on_commit=False)
     )
-    limiter = WebWidgetLimiter()
-    limiter.allow_session = lambda **_kwargs: _async_true()  # type: ignore[method-assign]
-    chat = WebChat(uow_factory, limiter=limiter)
+
+    class _ClosingRowStore:
+        def __init__(self) -> None:
+            self._inner = DatabaseVisitorRowStore()
+            self._closed = False
+
+        async def fetch_table(self, uow_factory, widget, *, table: str):
+            return await self._inner.fetch_table(uow_factory, widget, table=table)
+
+        async def find_session(self, uow_factory, widget, *, secret: str):
+            return await self._inner.find_session(uow_factory, widget, secret=secret)
+
+        async def open_session(self, uow, *, pod_id, widget_id, ip_hash: str):
+            return await self._inner.open_session(
+                uow, pod_id=pod_id, widget_id=widget_id, ip_hash=ip_hash
+            )
+
+        async def open_contact(self, uow, *, pod_id, session_id):
+            return await self._inner.open_contact(
+                uow, pod_id=pod_id, session_id=session_id
+            )
+
+        async def add_row(
+            self,
+            uow_factory,
+            *,
+            pod_id,
+            table: str,
+            answers: dict[str, object],
+            contact_id,
+            vouched: bool,
+            attachments,
+            uow=None,
+        ):
+            # Simulate the table closing between admission and row insertion.
+            if not self._closed:
+                self._closed = True
+                closed = await authenticated_client.delete(
+                    f"/pods/{pod_id}/datastore/tables/{table}/public-rows"
+                )
+                assert closed.status_code == 204, closed.text
+            return await self._inner.add_row(
+                uow_factory,
+                pod_id=pod_id,
+                table=table,
+                answers=answers,
+                contact_id=contact_id,
+                vouched=vouched,
+                attachments=attachments,
+                uow=uow,
+            )
+
+        async def discard_attachments(self, uow, stored) -> None:
+            await self._inner.discard_attachments(uow, stored)
+
+    chat = WebChat(uow_factory, row_store=_ClosingRowStore())
     widget = await chat.widget_for_key(key)
-    opened, _ = await chat.visitor_table(widget, table=table)
+    await chat.admit_row(widget, None, table=table, address="1.2.3.4")
 
-    closed = await authenticated_client.delete(
-        f"/pods/{pod_id}/datastore/tables/{table}/public-rows"
-    )
-    assert closed.status_code == 204, closed.text
-
-    # Simulate save_visitor_row running right after admit_row saw the table open.
-    chat.visitor_table = lambda *_args, **_kwargs: _async_pair(opened)  # type: ignore[method-assign]
     with pytest.raises(WebChatRefused) as exc:
         await chat.save_visitor_row(
             widget,
@@ -914,11 +960,3 @@ async def test_anonymous_row_submission_closed_between_admit_and_save_creates_no
         .all()
     )
     assert sessions == []
-
-
-async def _async_true() -> bool:
-    return True
-
-
-async def _async_pair(opened):
-    return opened, False

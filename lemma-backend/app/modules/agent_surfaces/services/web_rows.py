@@ -6,8 +6,9 @@ persistence stay modular and concise.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import datetime, timezone
+from typing import Protocol
 from uuid import UUID
 
 from app.core.authorization.anonymous import build_anonymous_context
@@ -36,11 +37,13 @@ from app.modules.contacts.contracts.visitor_sessions import (
 )
 from app.modules.datastore.contracts.public_rows import (
     Attachment,
+    CreateFilePlan,
     OpenTable,
     PublicAudience,
     PublicRowRefused,
     PublicRowsClosed,
     add_visitor_row,
+    discard_visitor_row_attachments,
     public_values,
     visitor_table,
 )
@@ -53,15 +56,136 @@ from app.modules.datastore.contracts.public_tables import (
 from app.modules.pod.contracts.members import pod_organization_id
 
 
+class VisitorRowStore(Protocol):
+    """Persistence boundary for visitor table lookups, sessions, contacts, and rows."""
+
+    async def fetch_table(
+        self, uow_factory: UnitOfWorkFactory, widget: WebWidget, *, table: str
+    ) -> tuple[OpenTable, bool]: ...
+
+    async def find_session(
+        self, uow_factory: UnitOfWorkFactory, widget: WebWidget, *, secret: str
+    ) -> VisitorSession | None: ...
+
+    async def open_session(
+        self,
+        uow: SqlAlchemyUnitOfWork,
+        *,
+        pod_id: UUID,
+        widget_id: UUID,
+        ip_hash: str,
+    ) -> tuple[VisitorSession, str]: ...
+
+    async def open_contact(
+        self, uow: SqlAlchemyUnitOfWork, *, pod_id: UUID, session_id: UUID
+    ) -> UUID: ...
+
+    async def add_row(
+        self,
+        uow_factory: UnitOfWorkFactory,
+        *,
+        pod_id: UUID,
+        table: str,
+        answers: dict[str, object],
+        contact_id: UUID,
+        vouched: bool,
+        attachments: dict[str, Attachment] | None,
+        uow: SqlAlchemyUnitOfWork | None = None,
+    ) -> Sequence[CreateFilePlan]: ...
+
+    async def discard_attachments(
+        self, uow: SqlAlchemyUnitOfWork, stored: Sequence[CreateFilePlan]
+    ) -> None: ...
+
+
+class DatabaseVisitorRowStore:
+    """Default visitor row persistence backed by module contracts."""
+
+    async def fetch_table(
+        self, uow_factory: UnitOfWorkFactory, widget: WebWidget, *, table: str
+    ) -> tuple[OpenTable, bool]:
+        async with uow_factory() as uow:
+            opened = await visitor_table(uow, pod_id=widget.pod_id, table_name=table)
+        if opened is None or not opened.columns:
+            raise refused("There is nothing to fill in here", 404, "table_closed")
+        return opened, opened.audience is PublicAudience.CONTACTS
+
+    async def find_session(
+        self, uow_factory: UnitOfWorkFactory, widget: WebWidget, *, secret: str
+    ) -> VisitorSession | None:
+        async with uow_factory() as uow:
+            return await visitor_session_by_secret(
+                uow, widget_id=widget.id, secret=secret
+            )
+
+    async def open_session(
+        self,
+        uow: SqlAlchemyUnitOfWork,
+        *,
+        pod_id: UUID,
+        widget_id: UUID,
+        ip_hash: str,
+    ) -> tuple[VisitorSession, str]:
+        return await open_visitor_session(
+            uow,
+            pod_id=pod_id,
+            widget_id=widget_id,
+            contact_id=None,
+            strength=VisitorStrength.ANONYMOUS,
+            ip_hash=ip_hash,
+        )
+
+    async def open_contact(
+        self, uow: SqlAlchemyUnitOfWork, *, pod_id: UUID, session_id: UUID
+    ) -> UUID:
+        contact = await open_anonymous_contact(
+            uow, pod_id=pod_id, session_id=session_id
+        )
+        return contact.id
+
+    async def add_row(
+        self,
+        uow_factory: UnitOfWorkFactory,
+        *,
+        pod_id: UUID,
+        table: str,
+        answers: dict[str, object],
+        contact_id: UUID,
+        vouched: bool,
+        attachments: dict[str, Attachment] | None,
+        uow: SqlAlchemyUnitOfWork | None = None,
+    ) -> Sequence[CreateFilePlan]:
+        return await add_visitor_row(
+            uow_factory,
+            pod_id=pod_id,
+            table_name=table,
+            answers=answers,
+            contact_id=contact_id,
+            vouched=vouched,
+            actor=f"contact:{contact_id}",
+            attachments=attachments,
+            uow=uow,
+        )
+
+    async def discard_attachments(
+        self, uow: SqlAlchemyUnitOfWork, stored: Sequence[CreateFilePlan]
+    ) -> None:
+        await discard_visitor_row_attachments(uow, stored)
+
+
+_DEFAULT_ROW_STORE = DatabaseVisitorRowStore()
+
+
 async def fetch_visitor_table(
-    uow_factory: UnitOfWorkFactory, widget: WebWidget, *, table: str
+    uow_factory: UnitOfWorkFactory,
+    widget: WebWidget,
+    *,
+    table: str,
+    row_store: VisitorRowStore | None = None,
 ) -> tuple[OpenTable, bool]:
     """What a page may ask for on ``table``, and whether only contacts may send."""
-    async with uow_factory() as uow:
-        opened = await visitor_table(uow, pod_id=widget.pod_id, table_name=table)
-    if opened is None or not opened.columns:
-        raise refused("There is nothing to fill in here", 404, "table_closed")
-    return opened, opened.audience is PublicAudience.CONTACTS
+    store = row_store or _DEFAULT_ROW_STORE
+    return await store.fetch_table(uow_factory, widget, table=table)
 
 
 async def admit_table_row(
@@ -96,12 +220,11 @@ async def _find_live_kept_session(
     uow_factory: UnitOfWorkFactory,
     widget: WebWidget,
     kept_secret: str,
+    *,
+    row_store: VisitorRowStore,
 ) -> VisitorSession | None:
     now = datetime.now(timezone.utc)
-    async with uow_factory() as uow:
-        existing = await visitor_session_by_secret(
-            uow, widget_id=widget.id, secret=kept_secret
-        )
+    existing = await row_store.find_session(uow_factory, widget, secret=kept_secret)
     if (
         existing is None
         or not existing.is_live(now)
@@ -118,33 +241,31 @@ async def _prepare_row_session(
     *,
     address: str,
     existing: VisitorSession | None,
+    row_store: VisitorRowStore,
 ) -> tuple[StartedSession, UUID]:
     if existing is not None:
         contact_id = existing.contact_id
         if contact_id is None:
-            contact = await open_anonymous_contact(
+            contact_id = await row_store.open_contact(
                 uow, pod_id=widget.pod_id, session_id=existing.id
             )
-            contact_id = contact.id
             existing = existing.model_copy(update={"contact_id": contact_id})
         started = await visitors.issue_row_access(uow, widget, existing, secret=None)
         return started, contact_id
-    session, secret = await open_visitor_session(
+    session, secret = await row_store.open_session(
         uow,
         pod_id=widget.pod_id,
         widget_id=widget.id,
-        contact_id=None,
-        strength=VisitorStrength.ANONYMOUS,
         ip_hash=address_hash(address),
     )
-    contact = await open_anonymous_contact(
+    contact_id = await row_store.open_contact(
         uow, pod_id=widget.pod_id, session_id=session.id
     )
-    session_with_contact = session.model_copy(update={"contact_id": contact.id})
+    session_with_contact = session.model_copy(update={"contact_id": contact_id})
     started = await visitors.issue_row_access(
         uow, widget, session_with_contact, secret=secret
     )
-    return started, contact.id
+    return started, contact_id
 
 
 async def _persist_visitor_row(
@@ -157,16 +278,16 @@ async def _persist_visitor_row(
     vouched: bool,
     attachments: dict[str, Attachment] | None,
     uow: SqlAlchemyUnitOfWork | None = None,
-) -> None:
+    row_store: VisitorRowStore,
+) -> Sequence[CreateFilePlan]:
     try:
-        await add_visitor_row(
+        return await row_store.add_row(
             uow_factory,
             pod_id=pod_id,
-            table_name=table,
+            table=table,
             answers=answers,
             contact_id=contact_id,
             vouched=vouched,
-            actor=f"contact:{contact_id}",
             attachments=attachments,
             uow=uow,
         )
@@ -191,8 +312,10 @@ async def save_table_row(
     address: str | None = None,
     kept_secret: str | None = None,
     resolve_writer: Callable[[Visitor], Awaitable[UUID]],
+    row_store: VisitorRowStore | None = None,
 ) -> StartedSession | None:
     """Validate answers, provision an anonymous contact if needed, and save."""
+    store = row_store or _DEFAULT_ROW_STORE
     vouched = visitor is not None and visitor.session.is_vouched
     try:
         public_values(opened.columns, answers, attached=set(attachments or {}))
@@ -208,12 +331,13 @@ async def save_table_row(
             contact_id=contact_id,
             vouched=vouched,
             attachments=attachments,
+            row_store=store,
         )
         return None
     if address is None:
         raise refused("Could not identify client address", 400, "bad_address")
     existing = (
-        await _find_live_kept_session(uow_factory, widget, kept_secret)
+        await _find_live_kept_session(uow_factory, widget, kept_secret, row_store=store)
         if kept_secret
         else None
     )
@@ -225,9 +349,9 @@ async def save_table_row(
     # closed-table or database refusal rolls back the anonymous contact cleanly.
     async with uow_factory() as uow:
         started_session, contact_id = await _prepare_row_session(
-            uow, visitors, widget, address=address, existing=existing
+            uow, visitors, widget, address=address, existing=existing, row_store=store
         )
-        await _persist_visitor_row(
+        stored = await _persist_visitor_row(
             uow_factory,
             pod_id=widget.pod_id,
             table=table,
@@ -236,8 +360,14 @@ async def save_table_row(
             vouched=vouched,
             attachments=attachments,
             uow=uow,
+            row_store=store,
         )
-        await uow.commit()
+        try:
+            await uow.commit()
+        except BaseException:
+            if stored:
+                await store.discard_attachments(uow, stored)
+            raise
     return started_session
 
 

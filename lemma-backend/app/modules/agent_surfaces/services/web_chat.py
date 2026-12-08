@@ -55,6 +55,8 @@ from app.modules.agent_surfaces.services.outsider_limits import (
 )
 from app.modules.agent_surfaces.services.visitor_access import Visitor
 from app.modules.agent_surfaces.services.web_rows import (
+    DatabaseVisitorRowStore,
+    VisitorRowStore,
     admit_table_row,
     fetch_visitor_table,
     read_visitor_public_rows,
@@ -91,6 +93,7 @@ class WebChat:
         limiter: WebWidgetLimiter | None = None,
         turns: ContactTurnLimiter | None = None,
         visitors: WebVisitors | None = None,
+        row_store: VisitorRowStore | None = None,
     ) -> None:
         self.uow_factory = uow_factory
         self.limiter = limiter or WebWidgetLimiter()
@@ -98,6 +101,7 @@ class WebChat:
         #: door for people outside the pod counts turns with.
         self.turns = turns or ContactTurnLimiter()
         self.visitors = visitors or WebVisitors(uow_factory, limiter=self.limiter)
+        self.row_store: VisitorRowStore = row_store or DatabaseVisitorRowStore()
 
     async def widget_for_key(self, public_key: str) -> WebWidget:
         widget = await widget_by_key(public_key, uow_factory=self.uow_factory)
@@ -422,7 +426,9 @@ class WebChat:
         A table open to contacts only is still described to a stranger, so the
         page can ask them to confirm their email before they answer.
         """
-        return await fetch_visitor_table(self.uow_factory, widget, table=table)
+        return await fetch_visitor_table(
+            self.uow_factory, widget, table=table, row_store=self.row_store
+        )
 
     async def admit_row(
         self,
@@ -470,6 +476,7 @@ class WebChat:
             address=address,
             kept_secret=kept_secret,
             resolve_writer=self._writer,
+            row_store=self.row_store,
         )
 
     async def _writer(self, visitor: Visitor) -> UUID:

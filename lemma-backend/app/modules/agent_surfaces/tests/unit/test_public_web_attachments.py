@@ -308,17 +308,20 @@ def test_multipart_row_new_session_preserves_nullable_display_name():
 
 
 def test_multipart_row_resolves_kept_chat_cookie_without_overwriting_it(monkeypatch):
+    from app.core.crypto import get_secret_cipher
     from app.core.public_web import public_web_settings
-    from app.modules.agent_surfaces.api import kept_chats
     from app.modules.agent_surfaces.services.web_visitors import StartedSession
 
     monkeypatch.setattr(
         public_web_settings, "public_pages_url", "https://pages.example"
     )
-    monkeypatch.setattr(kept_chats, "kept_secret", lambda request, widget: "vs_kept")
 
     class _Widget:
         id = uuid4()
+
+    widget = _Widget()
+    sealed = get_secret_cipher().encrypt_str("vs_kept")
+    assert sealed is not None
 
     class _KeptSessionChat(_Chat):
         async def widget_title(self, widget):
@@ -356,7 +359,7 @@ def test_multipart_row_resolves_kept_chat_cookie_without_overwriting_it(monkeypa
     api = FastAPI()
     register_exception_handlers(api)
     api.include_router(public_web_controller.router)
-    api.dependency_overrides[public_dependencies.public_widget] = lambda: _Widget()
+    api.dependency_overrides[public_dependencies.public_widget] = lambda: widget
     api.dependency_overrides[public_dependencies.optional_visitor] = lambda: None
     api.dependency_overrides[public_dependencies.visitor_address] = lambda: "1.2.3.4"
     api.dependency_overrides[public_dependencies.web_chat] = lambda: chat
@@ -366,7 +369,10 @@ def test_multipart_row_resolves_kept_chat_cookie_without_overwriting_it(monkeypa
         URL,
         data=_values(full_name="Ana"),
         files={"cv": ("cv.pdf", b"%PDF-1.7", "application/pdf")},
-        headers={"Host": "pages.example"},
+        headers={
+            "Host": "pages.example",
+            "Cookie": f"lemma_chat_{widget.id.hex}={sealed}",
+        },
     )
     assert response.status_code == 201, response.text
     assert chat.last_kept_secret == "vs_kept"
