@@ -365,7 +365,7 @@ export class ConnectorsService {
     }
     /**
      * Bind Account Installation
-     * Bind an account to one of the installations it can reach.
+     * Bind an account to one of the installations it can reach. An installation no organization holds yet needs GitHub's proof that the caller controls it: refused with `GITHUB_INSTALLATION_NOT_ADMINISTERED` (`details.reason`, `details.owner`) when GitHub says otherwise, and `GITHUB_INSTALLATION_MISSING_PERMISSION` (`details.permission`) when the installation has not granted the App `members: read`, so GitHub cannot say.
      * @param organizationId
      * @param accountId
      * @param requestBody
@@ -1268,7 +1268,7 @@ export class ConnectorsService {
     }
     /**
      * Execute Pod Connector Operation
-     * Run an operation through a pod connector. The account it runs as is decided by the connector: the caller's own for a PER_MEMBER connector, the shared one for a SHARED connector, the organization's GitHub App for an APP connector (whatever `act_as` says; the installation is picked by the payload's `owner`, `org`, or the owner half of `repository`). Typed refusals: `CONNECTION_REQUIRED` and `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with `act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and `APP_IDENTITY_UNAVAILABLE`; on APP, `APP_NOT_INSTALLED`, `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with `details.reason: user_only_operation`.
+     * Run an operation through a pod connector. The account it runs as is decided by the connector: the caller's own for a PER_MEMBER connector, the shared one for a SHARED connector, the organization's GitHub App for an APP connector (whatever `act_as` says; the installation is picked by the payload's `owner`, `org`, or the owner half of `repository`). Typed refusals: `CONNECTION_REQUIRED` and `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with `act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and `APP_IDENTITY_UNAVAILABLE`; on APP, `APP_NOT_INSTALLED`, `APP_INSTALLATION_UNPROVEN` (installed on that owner, but an admin of it has to bind the installation), `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with `details.reason: user_only_operation`.
      * @param podId
      * @param slug
      * @param operationName

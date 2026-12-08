@@ -916,13 +916,17 @@ async def test_a_replan_does_not_load_rows_twice(tmp):
 class _Held:
     """What each kept workload lacks, by name."""
 
-    def __init__(self, lacking):
+    def __init__(self, lacking, *, empty=()):
         self._lacking = lacking
+        self._empty = set(empty)
         self.asked = []
 
     async def lacking(self, grants, *, grantee_type, grantee_name):
         self.asked.append((grantee_type, grantee_name))
         return self._lacking.get(grantee_name, [])
+
+    async def holds_none_of(self, grants, *, grantee_type, grantee_name):
+        return grantee_name in self._empty
 
 
 async def test_a_kept_agent_lacking_its_bundled_access_is_named(tmp):
@@ -940,6 +944,22 @@ async def test_a_kept_agent_lacking_its_bundled_access_is_named(tmp):
     [warning] = [w for w in plan.warnings if "'bot'" in w]
     assert "keeps its own access" in warning
     assert "table.read on table 'leads'" in warning
+
+
+async def test_a_kept_agent_holding_nothing_at_all_says_it_cannot_do_anything(tmp):
+    """An agent a failed import made holds no grant at all: kept, it can do
+    nothing, and the plan says how to hand it to the bundle."""
+    root = _bundle_with_everything(tmp)
+    held = _Held({"bot": ["table.read on table 'leads'"]}, empty={"bot"})
+
+    plan = await PlanBuilder(FakeExisting(agents={"bot"}), held=held).build_plan(
+        bundle_root=root
+    )
+
+    [warning] = [w for w in plan.warnings if "'bot'" in w]
+    assert "has no access at all" in warning
+    assert "can't do anything until granted" in warning
+    assert "lemma pods installed claim" in warning
 
 
 async def test_a_kept_agent_holding_its_access_says_nothing(tmp):

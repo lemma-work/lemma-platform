@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -72,10 +73,12 @@ _ACCOUNT_KEY = "account"
 InstallationFetcher = Callable[[str], Awaitable[AppInstallation | None]]
 
 
-def _from_details(installation_id: str, details: object) -> AppInstallation:
+def _from_details(
+    installation_id: str, details: object, *, proven: bool = True
+) -> AppInstallation:
     account = details.get(_ACCOUNT_KEY) if isinstance(details, dict) else None
     if not isinstance(account, dict):
-        return AppInstallation(installation_id=installation_id)
+        return AppInstallation(installation_id=installation_id, proven=proven)
 
     def text(key: str) -> str | None:
         value = account.get(key)
@@ -87,6 +90,7 @@ def _from_details(installation_id: str, details: object) -> AppInstallation:
         account_type=text("type"),
         repository_selection=text("repository_selection"),
         checked=bool(account.get("checked_at")),
+        proven=proven,
     )
 
 
@@ -102,26 +106,34 @@ def _checked_at(details: object) -> datetime | None:
 
 
 async def bound_app_installations(
-    session: AsyncSession, organization_id: UUID
+    session: AsyncSession, organization_id: UUID, *, include_unproven: bool = False
 ) -> tuple[AppInstallation, ...]:
     """The organization's proven bindings, with what GitHub said of each.
 
-    Unproven bindings are left out: a binding nobody proved may be one that
-    was squatted on before bindings were checked, and the bot acting on it
-    would act on somebody else's repositories.
+    Unproven bindings are left out unless asked for, and never count
+    (``AppInstallation.proven``): a binding nobody proved may be one that was
+    squatted on before bindings were checked, and the bot acting on it would
+    act on somebody else's repositories. A call picks among them only to say
+    so (``APP_INSTALLATION_UNPROVEN``) rather than "not installed".
     """
+    query = select(
+        ConnectorInstallation.external_id,
+        ConnectorInstallation.details,
+        ConnectorInstallation.proven_at,
+    ).where(
+        ConnectorInstallation.connector_id == GITHUB,
+        ConnectorInstallation.organization_id == organization_id,
+    )
+    if not include_unproven:
+        query = query.where(ConnectorInstallation.proven_at.is_not(None))
     rows = await session.execute(
-        select(ConnectorInstallation.external_id, ConnectorInstallation.details)
-        .where(
-            ConnectorInstallation.connector_id == GITHUB,
-            ConnectorInstallation.organization_id == organization_id,
-            ConnectorInstallation.proven_at.is_not(None),
-        )
-        .order_by(ConnectorInstallation.created_at, ConnectorInstallation.id)
-        .limit(_MAX_INSTALLATIONS)
+        query.order_by(
+            ConnectorInstallation.created_at, ConnectorInstallation.id
+        ).limit(_MAX_INSTALLATIONS)
     )
     return tuple(
-        _from_details(str(external_id), details) for external_id, details in rows.all()
+        _from_details(str(external_id), details, proven=proven_at is not None)
+        for external_id, details, proven_at in rows.all()
     )
 
 
@@ -232,17 +244,35 @@ async def _ask(
 
 
 def _from_payload(installation_id: str, payload: dict[str, object]) -> AppInstallation:
-    """GitHub's installation JSON, narrowed to the three fields kept."""
+    """GitHub's installation JSON, narrowed to the fields read: the three kept
+    on the binding, and the permissions it granted, for whoever just asked."""
     account = payload.get("account")
     account = account if isinstance(account, dict) else {}
     login, kind = account.get("login"), account.get("type")
     selection = payload.get("repository_selection")
+    granted = payload.get("permissions")
     return AppInstallation(
         installation_id=installation_id,
         account_login=str(login) if login else None,
         account_type=str(kind) if kind else None,
         repository_selection=str(selection) if selection else None,
         checked=True,
+        permissions={str(k): str(v) for k, v in granted.items()}
+        if isinstance(granted, dict)
+        else None,
+    )
+
+
+def _answered(
+    candidates: Sequence[AppInstallation], answers: dict[str, AppInstallation]
+) -> tuple[AppInstallation, ...]:
+    """Each candidate replaced by GitHub's answer, keeping whether it was
+    proven: GitHub says what an installation is, not who proved it."""
+    return tuple(
+        replace(answers[one.installation_id], proven=one.proven)
+        if one.installation_id in answers
+        else one
+        for one in candidates
     )
 
 
@@ -294,7 +324,9 @@ async def checked_bound_app_installations(
     fetch: InstallationFetcher | None = None,
     budget: timedelta = ASK_BUDGET,
 ) -> tuple[AppInstallation, ...]:
-    """``bound_app_installations``, with any never checked asked about now.
+    """``bound_app_installations``, unproven ones included (they never count,
+    but a call naming their owner is told so), with any never checked asked
+    about now.
 
     For whatever has to decide about the bot without the Connections page
     having been opened first: a connector's status, a schedule's routing key,
@@ -307,14 +339,16 @@ async def checked_bound_app_installations(
     and never longer than ``budget``. Day-old answers are left to the
     Connections read to refresh.
     """
-    found = await bound_app_installations(session, organization_id)
+    found = await bound_app_installations(
+        session, organization_id, include_unproven=True
+    )
     unchecked = [one.installation_id for one in found if not one.checked]
     if not unchecked:
         return found
     answers = await ask_github(unchecked, fetch=fetch, budget=budget)
     if answers:
         await record_app_installations(session, list(answers.values()))
-    return tuple(answers.get(one.installation_id, one) for one in found)
+    return _answered(found, answers)
 
 
 async def checked_app_installations(
@@ -334,7 +368,7 @@ async def checked_app_installations(
         fetch=fetch,
         budget=budget,
     )
-    return tuple(answers.get(one.installation_id, one) for one in candidates)
+    return _answered(candidates, answers)
 
 
 async def refresh_app_installations(

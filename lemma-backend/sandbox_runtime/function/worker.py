@@ -340,19 +340,35 @@ def _invocation_environment(
             os.environ.pop(key, None)
         else:
             os.environ[key] = value
+    previous_cwd: str | None = None
     if scratch is not None:
         # ``tempfile`` caches its directory on first use, so the variable alone
         # would not move a process that had already asked.
         tempfile.tempdir = str(scratch)
+        # A relative path is a temporary file too: ``open("out.csv", "w")``
+        # goes with the run, not into the directory every later run inherits.
+        previous_cwd = os.getcwd()
+        os.chdir(scratch)
     try:
         yield
     finally:
+        if previous_cwd is not None:
+            _restore_cwd(previous_cwd)
         tempfile.tempdir = previous_tempdir
         for key, value in previous.items():
             if value is _MISSING_ENV:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = str(value)
+
+
+def _restore_cwd(previous: str) -> None:
+    # Even after a function's own chdir: the next run on this worker must not
+    # start wherever this one left it, nor inside a scratch about to go.
+    try:
+        os.chdir(previous)
+    except OSError:
+        os.chdir(_SCRATCH_ROOT)
 
 
 def _optional(value: object | None) -> str | None:

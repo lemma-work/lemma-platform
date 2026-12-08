@@ -172,6 +172,27 @@ class InstallStore:
         )
         return sorted(set(rows))
 
+    async def made_elsewhere(
+        self, bundle_key: str, kind: StepKind, name: str
+    ) -> list[str]:
+        """The other installs in the pod that record this part as made by them."""
+        rows = await self._session.scalars(
+            select(PodBundleInstall.bundle_key)
+            .join(
+                PodBundleInstallPart,
+                PodBundleInstallPart.install_id == PodBundleInstall.id,
+            )
+            .where(
+                PodBundleInstallPart.pod_id == self._pod_id,
+                PodBundleInstallPart.kind == kind.value,
+                PodBundleInstallPart.name == name,
+                PodBundleInstallPart.origin == PartOrigin.CREATED.value,
+                PodBundleInstall.bundle_key != bundle_key,
+            )
+            .limit(MAX_INSTALLS_PER_POD)
+        )
+        return sorted(set(rows))
+
     async def ensure_install(
         self,
         bundle_key: str,
@@ -248,6 +269,32 @@ class InstallStore:
                 constraint="uq_pod_bundle_install_parts_part"
             )
         await self._session.execute(statement)
+
+    async def claim_part(self, install_id: UUID, write: PartWrite) -> None:
+        """Record one part as made by the bundle, whatever it was recorded as:
+        a person saying the part is the bundle's (``InstalledBundleUseCases.
+        claim_parts``), unlike an import, which never turns ``adopted`` into
+        ``created`` (:meth:`record_part`). Fingerprinted now."""
+        statement = insert(PodBundleInstallPart).values(
+            install_id=install_id,
+            pod_id=self._pod_id,
+            kind=write.kind.value,
+            name=write.name,
+            resource_id=write.resource_id,
+            origin=PartOrigin.CREATED.value,
+            content_hash=write.content_hash,
+            created_at=datetime.now(timezone.utc),
+        )
+        await self._session.execute(
+            statement.on_conflict_do_update(
+                constraint="uq_pod_bundle_install_parts_part",
+                set_={
+                    "origin": PartOrigin.CREATED.value,
+                    "content_hash": write.content_hash,
+                    "resource_id": write.resource_id,
+                },
+            )
+        )
 
     async def forget_part(self, install_id: UUID, kind: StepKind, name: str) -> None:
         await self._session.execute(

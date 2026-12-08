@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import typer
 from lemma_sdk.openapi_client.models.add_column_request import AddColumnRequest
@@ -94,10 +95,30 @@ def get_table(
         emit(state, result)
 
 
+def _table_name(table: str | None, payload: dict[str, Any]) -> str:
+    """The table's name from the argument or the body (``name`` or
+    ``table_name``), refusing two that disagree rather than picking one."""
+    body = payload.get("name") or payload.get("table_name")
+    if table and body and str(body) != table:
+        raise typer.BadParameter(
+            f"argument {table!r} and body name {str(body)!r} differ; drop one.",
+            param_hint="TABLE",
+        )
+    name = table or body
+    if not name:
+        raise typer.BadParameter(
+            "give the table name: as the TABLE argument, or as `name` in the body.",
+            param_hint="TABLE",
+        )
+    return str(name)
+
+
 @tables_app.command("create")
 def create_table(
     ctx: typer.Context,
-    table: str = typer.Argument(...),
+    table: str | None = typer.Argument(
+        None, help="Table name; or give it as `name` in the body."
+    ),
     json_payload: str | None = typer.Option(
         None, "--data", "-d", help="Raw JSON payload."
     ),
@@ -124,6 +145,8 @@ def create_table(
     lemma tables create expenses --data '{"columns":[{"name":"day","type":"DATE"},{"name":"amount","type":"FLOAT"}],"enable_rls":false}'
     """
     payload = read_json(json_payload, file, required=True)
+    name = _table_name(table, payload)
+    body = {key: value for key, value in payload.items() if key != "table_name"}
     state = state_from_ctx(ctx)
     result = run_with_client(
         ctx,
@@ -131,8 +154,8 @@ def create_table(
             build_request(
                 CreateTableRequest,
                 {
-                    **payload,
-                    "name": payload.get("name", table),
+                    **body,
+                    "name": name,
                     "columns": canonical_columns(payload.get("columns", [])),
                 },
                 context="table",

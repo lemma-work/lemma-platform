@@ -18,8 +18,11 @@ from uuid import uuid4
 import pytest
 
 from app.modules.connectors.services.auth import github_reconciler
-from app.modules.connectors.services.auth.github_installation import (
+from app.modules.connectors.domain.github_administration import (
     Administration,
+    AdministrationCheck,
+)
+from app.modules.connectors.services.auth.github_installation import (
     InstallationChoice,
     InstallationOutcome,
     InstallState,
@@ -98,7 +101,7 @@ def _held_by(account, installation_id: str = "158040062", **kwargs) -> _Bindings
 
 
 async def _administered(_token: str, _installation_id: str) -> Administration:
-    return Administration.ADMINISTERS
+    return AdministrationCheck(Administration.ADMINISTERED)
 
 
 def _reconciler(service, cache, *, bindings=None, prove=_administered, budget=None):
@@ -146,7 +149,7 @@ async def test_a_budget_bounds_a_slow_github_and_remembers_nothing(answers):
 
     async def _hangs(_token: str, _installation_id: str) -> Administration:
         await asyncio.sleep(30)
-        return Administration.ADMINISTERS
+        return AdministrationCheck(Administration.ADMINISTERED)
 
     service, cache, bindings = _Service(), _Cache(), _Bindings()
     reconciler = _reconciler(
@@ -292,9 +295,17 @@ class TestAReadNeverBinds:
 @pytest.mark.parametrize(
     ("said", "may_claim", "waits_on"),
     [
-        (Administration.DOES_NOT, True, WaitingOn.GITHUB_ADMIN),
-        (Administration.CANNOT_TELL, True, WaitingOn.GITHUB_PERMISSION),
-        (Administration.ADMINISTERS, False, WaitingOn.LEMMA_ADMIN),
+        (AdministrationCheck(Administration.NOT_ADMIN), True, WaitingOn.GITHUB_ADMIN),
+        (
+            AdministrationCheck(Administration.MISSING_MEMBERS_PERMISSION),
+            True,
+            WaitingOn.GITHUB_PERMISSION,
+        ),
+        (
+            AdministrationCheck(Administration.ADMINISTERED),
+            False,
+            WaitingOn.LEMMA_ADMIN,
+        ),
     ],
 )
 async def test_a_wait_says_whose_act_it_waits_on(answers, said, may_claim, waits_on):
@@ -324,7 +335,7 @@ class TestSomebodyElsesRead:
 
         async def _prove(token, installation_id):
             proved.append(installation_id)
-            return Administration.ADMINISTERS
+            return AdministrationCheck(Administration.ADMINISTERED)
 
         cache = _Cache()
         outcome = await _reconciler(_Service(), cache, prove=_prove).outcome(
@@ -435,7 +446,7 @@ async def test_a_wait_survives_the_cache(answers):
     setter(_one())
 
     async def _cannot_tell(_token, _installation_id):
-        return Administration.CANNOT_TELL
+        return AdministrationCheck(Administration.MISSING_MEMBERS_PERMISSION)
 
     reconciler = _reconciler(_Service(), _Cache(), prove=_cannot_tell)
     account = _account()

@@ -53,8 +53,10 @@ REMOVABLE_KINDS = frozenset(
     {StepKind.TABLE, StepKind.FUNCTION, StepKind.AGENT, StepKind.WORKFLOW}
 )
 
-#: The kinds an upgrade rewrites when this install owns them, unchanged.
-UPDATABLE_KINDS = frozenset({StepKind.FUNCTION, StepKind.AGENT})
+#: The kinds an upgrade rewrites when this install owns them, unchanged. An
+#: app is redeployed only when the bundle's source differs from what it serves
+#: (``bundle_current``): a rebuild takes minutes, and gains nothing.
+UPDATABLE_KINDS = frozenset({StepKind.FUNCTION, StepKind.AGENT, StepKind.APP})
 
 #: Removal order: what refers to a part goes before the part.
 _REMOVAL_ORDER = (
@@ -131,6 +133,9 @@ class UpgradeDisposition(str, Enum):
     KEEP_EDITED = "KEEP_EDITED"
     #: Not this install's to rewrite (adopted, or not recorded): kept.
     KEEP = "KEEP"
+    #: This install made it, it is unchanged, and it is already what the new
+    #: bundle brings: nothing to do.
+    CURRENT = "CURRENT"
 
 
 def _stable(value: object) -> object:
@@ -189,8 +194,14 @@ def upgrade_disposition(
     part: RecordedPart | None,
     current_hash: str | None,
     current_resource_id: UUID | None = None,
+    *,
+    bundle_current: bool = False,
 ) -> UpgradeDisposition:
-    """What an upgrade does with a part the pod has and the new bundle names."""
+    """What an upgrade does with a part the pod has and the new bundle names.
+
+    ``bundle_current``: the new bundle's part is what the pod's already is --
+    an app whose bundled source is the one it serves. Only an unchanged part
+    of the install's own asks; the caller need not work it out for others."""
     if part is None or part.origin is not PartOrigin.CREATED:
         return UpgradeDisposition.KEEP
     if not same_resource(part.resource_id, current_resource_id):
@@ -199,6 +210,8 @@ def upgrade_disposition(
         return UpgradeDisposition.KEEP
     if not unchanged(part, current_hash):
         return UpgradeDisposition.KEEP_EDITED
+    if bundle_current:
+        return UpgradeDisposition.CURRENT
     return UpgradeDisposition.UPDATE
 
 

@@ -38,18 +38,19 @@ workload's `permissions.grants`:
 ### Telling people something from a function or agent
 
 `channel.write` (writing to anybody, starting groups) is never grantable to a
-workload. Two narrower grants are:
+workload. Three narrower grants are:
 
 | Grant | What it lets the workload do | Call |
 |---|---|---|
 | `{"resource_type": "pod", "resource_name": "/", "permission_ids": ["channel.notify_self"]}` | Write a line in the **own channel of the person it runs as**, and nobody else's. | `pod.channels.notify_me(text)` (`POST /pods/{pod}/members/me/notices`) |
+| `{"resource_type": "pod", "resource_name": "/", "permission_ids": ["channel.notify_member"]}` | Write a line in **any one member's own channel**, one notice at a time; read it back to see where it was pushed. A workload also has its own budget of 10 notices a minute, whoever it runs for. | `pod.channels.notify(to, text)` / `pod.channels.notice(to, message_id)` (`POST /pods/{pod}/members/{member}/notices`) |
 | `{"resource_type": "channel", "resource_name": "<group channel id>", "permission_ids": ["channel.post"]}` | Post in **that one group channel**. A person's own channel or a contact's cannot be granted. | `pod.channels.post(channel_id, text)` (`POST /pods/{pod}/channels/{id}/messages`) |
 
-Both follow the intersection rule: the person it runs as must be able to do the
-same (members hold both through `channel.write`; a viewer holds neither) and,
+All three follow the intersection rule: the person it runs as must be able to do
+the same (members hold them through `channel.write`; a viewer holds none) and,
 for `channel.post`, see the channel. The line is said by the agent — a named
 agent by itself, a function by the pod's agent — on that person's behalf, never
-as them. Both share one budget of 20 lines a minute per person per pod (429 with
+as them. They share one budget of 20 lines a minute per person per pod (429 with
 `Retry-After` past it). A **person-less run** (a function serving a contact or
 an anonymous form) has nobody to tell or speak for and may do neither. A
 channel grant is named by the channel's id, so a bundle carrying one only
@@ -189,10 +190,19 @@ friendly verbs, or raw permission ids when you need one the presets don't cover.
 | `schedule:nightly:read` / `:write` | `schedule` → `schedule.read` / `.update` | inspect or retarget a schedule |
 | `app:dashboard:read` / `:write` / `:publish` | `app` → `app.*` | a Lemma **app** in this pod |
 | `pod:/:channel.notify_self` | `pod` `/` → `channel.notify_self` | tell **the person it runs as** something, in their own channel (below) |
+| `pod:/:notify-member` | `pod` `/` → `channel.notify_member` | tell **any one member** something, in their own channel |
+| `channel:<group channel id>:post` | `channel` → `channel.post` | post in that one group channel |
 | `pod:/:agent.execute` (or `agent:pod_default:execute`) | `pod` `/` → `agent.execute` | start the Lemma's **own assistant** for the person it runs as |
 
 > `app:<name>:use` is the pre-rename spelling of a **connector** grant and still
 > works, with a note. Write `connector:<name>:use`. Bare `app:` now means a Lemma app.
+
+The pod (`/`) takes only three grants: `channel.notify_self`,
+`channel.notify_member` and `agent.execute` (its assistant). Anything else a person does
+on the pod as a whole is not grantable to a named agent or a function:
+`schedule.create` among them, so such a workload cannot make schedules (the
+pod's own assistant can, with its person's access). Model "do this later" inside
+a workflow instead (`modelling-patterns.md` §1 and §2).
 
 ### Connectors: the grant names the pod connector
 
@@ -288,6 +298,10 @@ their own account once. A **pod** uses them through rows of its own:
     `connect_url`.
   - **SHARED** — every call runs as **one** pod account its owner shared. A
     shared mailbox, a telemetry key, a bot.
+  - **APP** (GitHub only) — every call acts as the organization's GitHub App,
+    on an installation an admin of that GitHub organization has bound and
+    proven. No account is involved, so nothing stops when a person leaves
+    (`connectors.md`, `modelling-patterns.md` §6).
 - **Pod account** — one org account in use in the pod, owned by its owner,
   `PERSONAL` (only the owner's own calls), `POD` (shared with the pod) or
   `RESTRICTED` (shared with some members or roles).

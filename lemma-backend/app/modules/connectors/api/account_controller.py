@@ -26,7 +26,7 @@ from app.modules.connectors.services.auth.github_bindings import (
     held_proven_by,
 )
 from app.modules.connectors.services.auth.github_installation import (
-    administers,
+    administration,
     verify_installation,
 )
 from app.modules.connectors.services.auth.github_reconciler import (
@@ -265,7 +265,15 @@ async def account_installations(
     response_model=AccountResponseSchema,
     operation_id="connector.account.bind_installation",
     summary="Bind Account Installation",
-    description="Bind an account to one of the installations it can reach.",
+    description=(
+        "Bind an account to one of the installations it can reach. An "
+        "installation no organization holds yet needs GitHub's proof that the "
+        "caller controls it: refused with `GITHUB_INSTALLATION_NOT_ADMINISTERED` "
+        "(`details.reason`, `details.owner`) when GitHub says otherwise, and "
+        "`GITHUB_INSTALLATION_MISSING_PERMISSION` (`details.permission`) when "
+        "the installation has not granted the App `members: read`, so GitHub "
+        "cannot say."
+    ),
 )
 async def bind_account_installation(
     user: CurrentUser,
@@ -297,22 +305,29 @@ async def bind_account_installation(
     needs_proof = not await held_proven_by(
         session, data.installation_id, organization_id
     )
-    proved = administered = False
+    proved = False
+    check = None
     if token:
         # The write below wants the session back, so only the round trips to
         # GitHub happen without a pooled connection held.
         async with connection_released(session):
             proved = await verify_installation(str(token), data.installation_id)
             if proved and needs_proof:
-                administered = await administers(str(token), data.installation_id)
+                check = await administration(str(token), data.installation_id)
     if not proved:
         raise ConnectorValidationError(
             "That installation is not one this account can reach."
         )
     # Reaching it is not owning it (audit H4): one this organization does not
-    # hold needs its GitHub owner, whoever else holds it.
+    # hold needs its GitHub owner, whoever else holds it -- and the refusal
+    # names why GitHub did not prove it (not an admin, or the installation has
+    # not granted `members: read` yet).
     await claim_for_account(
-        session, account, data.installation_id, administered=administered
+        session,
+        account,
+        data.installation_id,
+        administered=check is not None and check.administered,
+        refusal=check,
     )
     # The routing key alone: `account` was read before `fresh_credentials`,
     # which may have refreshed its token since, and a whole-row write would

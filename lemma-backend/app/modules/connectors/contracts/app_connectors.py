@@ -33,6 +33,7 @@ from app.modules.connectors.domain.pod_connector import PodConnectorMode
 from app.modules.connectors.domain.pod_connector_errors import (
     AppConnectorUnsupportedError,
     AppInstallationAmbiguousError,
+    AppInstallationUnprovenError,
     AppNotInstalledError,
 )
 from app.modules.connectors.services.pod_connector_repoint import (
@@ -76,7 +77,9 @@ def pick_app_installation(app: PodConnectorApp, *, owner: str | None) -> str:
     Only installations GitHub has confirmed are on a GitHub organization: a
     binding that routes deliveries decides without asking GitHub, and must
     not settle on one that may be a person's own. Refuses with
-    ``APP_NOT_INSTALLED`` or ``APP_INSTALLATION_AMBIGUOUS``.
+    ``APP_NOT_INSTALLED``, ``APP_INSTALLATION_UNPROVEN`` (the owner's
+    installation is bound here unproven: an admin of it has to bind it) or
+    ``APP_INSTALLATION_AMBIGUOUS``.
     """
     from app.modules.connectors.services.auth.github_installation import (
         install_url,
@@ -186,6 +189,7 @@ __all__ = [
     "AppConnectorUnsupportedError",
     "bind_pod_connector_or_app",
     "AppInstallationAmbiguousError",
+    "AppInstallationUnprovenError",
     "AppNotInstalledError",
     "PodConnectorApp",
     "pick_app_installation",

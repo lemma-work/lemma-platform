@@ -35,6 +35,7 @@ from app.modules.apps.services.app_storage_phase import (
     AppStoragePhase,
     _UploadPlan,
     _WrittenBundle,
+    source_digest_of,
 )
 
 
@@ -103,6 +104,13 @@ async def find_app_by_name(
     )
 
 
+def deployed_source_digest(app: AppEntity) -> str | None:
+    """The sha256 (hex) of the source archive ``app`` holds now, or ``None``
+    when it holds none. Read from the archive's stored path, which is named by
+    it: no storage read, and a new upload is always a new path."""
+    return source_digest_of(app.source_archive_path)
+
+
 async def create_app(uow, *, app: AppEntity, user_id: UUID, ctx: Context) -> AppEntity:
     """Create an app. Raises ``AppConflictError`` when its public slug is taken."""
     return await build_app_service(uow).create_app_with_context(app, user_id, ctx=ctx)
@@ -157,6 +165,7 @@ async def finalize_app_bundle_upload(
 
 __all__ = [
     "create_app",
+    "deployed_source_digest",
     "finalize_app_bundle_upload",
     "find_app_by_name",
     "list_app_names",

@@ -16,6 +16,7 @@
     "issues": "write",
     "actions": "write",
     "checks": "write",
+    "statuses": "read",
     "deployments": "write",
     "secrets": "read",
     "actions_variables": "read",
@@ -34,6 +35,7 @@
     "check_run",
     "release",
     "dependabot_alert",
+    "deployment_status",
     "organization"
   ]
 }

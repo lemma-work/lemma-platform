@@ -33,11 +33,14 @@ from app.core.infrastructure.cache.redis_json_cache import RedisJsonCache
 from app.core.infrastructure.db.transaction_locks import connection_released
 from app.core.log.log import get_logger
 from app.modules.connectors.domain.account import AccountEntity
+from app.modules.connectors.domain.github_administration import (
+    Administration,
+    AdministrationCheck,
+)
 from app.modules.connectors.services.auth.github_bindings import (
     InstallationBindings,
 )
 from app.modules.connectors.services.auth.github_installation import (
-    Administration,
     InstallationChoice,
     InstallationOutcome,
     InstallState,
@@ -53,7 +56,15 @@ GITHUB = "github"
 
 #: Asks GitHub whether a token's user controls an installation. A plain
 #: ``bool`` is read as a yes or a no.
-Prove = Callable[[str, str], Awaitable[Administration | bool]]
+Prove = Callable[[str, str], Awaitable[AdministrationCheck | bool]]
+
+
+def _reason(said: AdministrationCheck | bool | None) -> Administration:
+    """What a proof said, as one of GitHub's reasons."""
+    if isinstance(said, AdministrationCheck):
+        return said.reason
+    return Administration.ADMINISTERED if said is True else Administration.NOT_ADMIN
+
 
 #: Short. This exists to stop a page that renders several unbound accounts, or a
 #: person clicking about, from spending one GitHub call each -- not to remember
@@ -243,16 +254,17 @@ class GithubInstallationReconciler:
             return outcome
         if await self._bindings.holds(account.organization_id, installation_id):
             return outcome
-        said: Administration | bool = Administration.DOES_NOT
+        said: AdministrationCheck | bool | None = None
         if token:
             async with connection_released(self._session), self._bounded():
                 said = await self._prove(token, installation_id)
-        if not (said is True or said is Administration.ADMINISTERS):
+        reason = _reason(said)
+        if reason is not Administration.ADMINISTERED:
             return InstallationOutcome(
                 InstallState.PENDING_APPROVAL,
                 choices=outcome.choices,
                 waiting_on=WaitingOn.GITHUB_PERMISSION
-                if said is Administration.CANNOT_TELL
+                if reason is Administration.MISSING_MEMBERS_PERMISSION
                 else WaitingOn.GITHUB_ADMIN,
             )
         if not await self._bindings.may_claim(account.user_id, account.organization_id):

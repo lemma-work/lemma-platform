@@ -2,8 +2,8 @@
 
 A named function or agent tells the person it runs as something through
 ``POST /members/me/notices``, which asks for this permission on the pod. What
-keeps it narrow is pinned here: on a pod only it and running the pod's assistant are
-grantable, ``channel.write`` is not; people hold it through ``channel.write`` and never the
+keeps it narrow is pinned here: on a pod only it, a notice to one member and
+running the pod's assistant are grantable, ``channel.write`` is not; people hold it through ``channel.write`` and never the
 other way round; another pod over a link can never hold it; and the pod is
 named ``/`` in a grant, by nothing else.
 """
@@ -69,9 +69,10 @@ def _assembled() -> None:
     configure_resource_names(OSS_MODULES)
 
 
-def test_a_pod_takes_only_it_and_running_its_assistant() -> None:
+def test_a_pod_takes_only_notices_and_running_its_assistant() -> None:
     assert RESOURCE_ACTIONS[ResourceType.POD] == (
         NOTIFY_SELF,
+        Permissions.CHANNEL_NOTIFY_MEMBER,
         Permissions.AGENT_EXECUTE,
     )
     validate_pod_resource_grant_permissions(

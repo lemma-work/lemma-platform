@@ -39,7 +39,6 @@ from app.modules.connectors.services.auth.github_bindings import (
     is_github,
 )
 from app.modules.connectors.services.auth.github_installation import (
-    Administration,
     administration,
 )
 from app.modules.connectors.services.auth.github_reconciler import (
@@ -76,11 +75,13 @@ async def _proved_admin(connector_service, account, installation_id: str) -> Non
     reveal = getattr(token, "get_secret_value", None)
     if callable(reveal):
         token = reveal()
-    said = Administration.DOES_NOT
+    administered = False
     if token:
         async with connection_released(connector_service.uow.session):
-            said = await administration(str(token), installation_id)
-    if said is not Administration.ADMINISTERS:
+            administered = (
+                await administration(str(token), installation_id)
+            ).administered
+    if not administered:
         logger.warning("connectors.github_installation_holders.not_administered.denied")
         raise GithubInstallationAdminRequiredError()
 

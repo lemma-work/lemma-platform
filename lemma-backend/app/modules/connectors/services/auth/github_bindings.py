@@ -61,9 +61,10 @@ from app.core.authorization.permissions import Permissions
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.log.log import get_logger
 from app.modules.connectors.domain.account import AccountEntity
+from app.modules.connectors.domain.github_administration import AdministrationCheck
 from app.modules.connectors.domain.github_installation_errors import (
-    GithubInstallationNotAdministeredError,
     InstallationClaimNotPermittedError,
+    not_administered_error,
 )
 from app.modules.connectors.infrastructure.adapters.organization_access import (
     SqlAlchemyOrganizationAccessAdapter,
@@ -246,6 +247,7 @@ async def claim_installation(
     organization_id: UUID,
     user_id: UUID | None,
     administered: bool,
+    refusal: AdministrationCheck | None = None,
 ) -> None:
     """Hold an installation for this organization, or refuse.
 
@@ -259,7 +261,9 @@ async def claim_installation(
     claimant controls it) and the claimant may install apps for the
     organization in Lemma (``org.installation.manage``). Another
     organization's row is neither a reason to refuse nor a reason to accept,
-    and this claim never touches it.
+    and this claim never touches it. ``refusal``, when the caller has GitHub's
+    reason, picks the refusal: a missing ``members`` permission is not "not an
+    admin".
     """
     proven = await session.scalar(
         select(ConnectorInstallation.proven_at.is_not(None)).where(
@@ -279,7 +283,7 @@ async def claim_installation(
             "connectors.github_bindings.claim_unproven.denied",
             organization_id=str(organization_id),
         )
-        raise GithubInstallationNotAdministeredError()
+        raise not_administered_error(refusal)
     if not await may_install(session, user_id, organization_id):
         logger.warning(
             "connectors.github_bindings.claim_not_permitted.denied",
@@ -351,6 +355,7 @@ async def claim_for_account(
     installation_id: str | None,
     *,
     administered: bool,
+    refusal: AdministrationCheck | None = None,
 ) -> None:
     """``claim_installation`` for the organization and person an account is."""
     if not installation_id or not is_github(account.connector_id):
@@ -361,6 +366,7 @@ async def claim_for_account(
         organization_id=account.organization_id,
         user_id=account.user_id,
         administered=administered,
+        refusal=refusal,
     )
 
 
