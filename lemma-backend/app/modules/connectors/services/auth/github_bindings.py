@@ -33,15 +33,13 @@ organization's members changed. A row nobody backs any more is deleted, its
 organization's accounts forget the installation and its schedules on it stand
 down, with the reason; it can be claimed again on fresh proof.
 
-Letting go is the same deletion, asked for by the organization itself, or by a
-GitHub admin of the installation for any organization holding it -- so the
-installation's owner can end one organization's use without uninstalling the
-App for all of them. Uninstalling on GitHub (``installation.deleted``) deletes
-every row.
+Letting go is the same deletion, by the organization itself or by a GitHub
+admin of the installation for any organization holding it, so its owner can
+end one organization's use without uninstalling the App. Uninstalling on
+GitHub (``installation.deleted``) deletes every row.
 
-Migration 0063 derived rows nobody proved (``proven_at`` NULL). They keep
-working for the organization holding them, the bot (APP mode) never acts on
-them, and the same daily check stamps them proven or ends them.
+Rows migration 0063 derived (``proven_at`` NULL) keep routing; the bot (APP
+mode) never acts on them, and the same check stamps or ends them.
 """
 
 from __future__ import annotations
@@ -50,7 +48,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID, uuid7
 
-from sqlalchemy import delete, exists, func, literal, select, tuple_, update
+from sqlalchemy import delete, func, literal, select, tuple_, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -369,19 +367,24 @@ async def claim_for_account(
 async def record_if_held(
     session: AsyncSession, account: AccountEntity, installation_id: str
 ) -> bool:
-    """Write the account's routing key, only while its organization holds the
-    installation -- in the same statement, so a release committing in between
-    cannot leave the account naming an installation nobody here holds."""
-    written = await session.execute(
-        update(Account)
-        .where(
-            Account.id == account.id,
-            exists().where(*_row(installation_id, account.organization_id)),
-        )
-        .values(external_ref=str(installation_id))
-        .returning(Account.id)
+    """Write the account's routing key while its organization holds the
+    installation; False, writing nothing, when it does not. The binding row is
+    locked (``FOR SHARE``) to the caller's commit, serializing this with a
+    release: an ``EXISTS`` would see a row a release deleted but had not yet
+    committed, and write a key its account update never clears."""
+    held = await session.scalar(
+        select(ConnectorInstallation.id)
+        .where(*_row(installation_id, account.organization_id))
+        .with_for_update(read=True)
     )
-    return written.scalar() is not None
+    if held is None:
+        return False
+    await session.execute(
+        update(Account)
+        .where(Account.id == account.id)
+        .values(external_ref=str(installation_id))
+    )
+    return True
 
 
 async def release_installation(session: AsyncSession, installation_id: str) -> int:

@@ -21,8 +21,12 @@ from app.modules.connectors.api.schemas import (
 )
 from app.modules.connectors.contracts.github import install_state_for
 from app.modules.connectors.domain.errors import ConnectorValidationError
+from app.modules.connectors.domain.github_installation_errors import (
+    GithubInstallationNotHeldError,
+)
 from app.modules.connectors.services.auth.github_bindings import (
     claim_for_account,
+    record_if_held,
     held_proven_by,
 )
 from app.modules.connectors.services.auth.github_installation import (
@@ -331,10 +335,10 @@ async def bind_account_installation(
     )
     # The routing key alone: `account` was read before `fresh_credentials`,
     # which may have refreshed its token since, and a whole-row write would
-    # put the spent one back (`AccountRepository.set_external_ref`).
-    await connector_service.account_repository.set_external_ref(
-        account.id, data.installation_id
-    )
+    # put the spent one back. Written under a lock on the binding held to the
+    # commit, so a release racing this claim either clears it or is seen.
+    if not await record_if_held(session, account, data.installation_id):
+        raise GithubInstallationNotHeldError()
     await connector_service.uow.commit()
     account.external_ref = data.installation_id
     await GithubInstallationReconciler(connector_service).invalidate(account.id)
