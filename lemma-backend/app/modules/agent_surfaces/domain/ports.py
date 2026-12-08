@@ -270,6 +270,7 @@ class SurfaceNotificationEgressPort(Protocol):
         conversation_id: UUID,
         message: str,
         metadata: dict[str, Any] | None = None,
+        sender_only: bool = False,
         at: Source | None = None,
     ) -> DeliveryReceipt | None: ...
 

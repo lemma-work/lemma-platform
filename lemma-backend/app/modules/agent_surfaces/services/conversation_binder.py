@@ -29,6 +29,7 @@ from app.core.authorization.factory import create_authorization_data_service
 from app.core.domain.errors import DomainError
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.agent.contracts import channels as agent_conversations
+from app.modules.agent.contracts import email_threads
 from app.modules.agent_surfaces.domain.channel_names import configured_channel_name
 from app.modules.agent_surfaces.domain.conversation_surface import (
     ConversationSurface,
@@ -289,46 +290,94 @@ class ConversationBinder:
             )
             # Another email of theirs in this thread may have opened it while
             # they were being authorized.
-            if thread:
-                again = await members_own(
-                    self.uow,
-                    await self.seats.conversation_at(
-                        source.id,
-                        sender_external_id=resolved_user.external_user_id,
-                        external_thread_id=thread,
-                    ),
-                    user_id=user_id,
-                    pod_id=route.pod_id,
+            if thread and (
+                again := await self._opened_in_thread(
+                    source, resolved_user, route=route, user_id=user_id, thread=thread
                 )
-                if again is not None:
-                    return again.id, None, None
-            opened = await agent_conversations.open_surface_conversation(
+            ):
+                return again, None, None
+
+            async def opening() -> agent_conversations.SurfaceConversation:
+                return await agent_conversations.open_surface_conversation(
+                    self.uow,
+                    pod_id=route.pod_id,
+                    agent_name=route.agent_name,
+                    user_id=user_id,
+                    channel_id=source.channel_id,
+                    platform=source.platform,
+                    title=_email_title(
+                        parsed, fallback=f"{surface.surface_type.value} Conversation"
+                    ),
+                    metadata=email_threads.thread_metadata(thread),
+                    started_on=surface.surface_type.value,
+                    # Checked above, so nothing between the lock and the insert
+                    # releases the connection.
+                    require_execute_grant=False,
+                )
+
+            opened = await email_threads.opened_or_held(
                 self.uow,
-                pod_id=route.pod_id,
-                agent_name=route.agent_name,
-                user_id=user_id,
+                opening,
                 channel_id=source.channel_id,
-                platform=source.platform,
-                title=_email_title(
-                    parsed, fallback=f"{surface.surface_type.value} Conversation"
-                ),
-                started_on=surface.surface_type.value,
-                # Checked above, so nothing between the lock and the insert
-                # releases the connection.
-                require_execute_grant=False,
+                pod_id=route.pod_id,
+                agent_id=route.agent_id,
+                user_id=user_id,
+            )
+            conversation_id, title = (
+                (opened.conversation_id, None)
+                if isinstance(opened, email_threads.Held)
+                else (opened.id, opened.title)
             )
             if found.answers_line is not None:
                 # What they are answering, which no conversation of theirs
                 # holds: the line we emailed them.
                 await agent_conversations.append_notification_message(
                     self.uow,
-                    conversation_id=opened.id,
+                    conversation_id=conversation_id,
                     message=found.answers_line.text,
                     notification_id=found.answers_line.id,
                 )
-            return opened.id, opened.title, None
+            return conversation_id, title, None
         finally:
             reset_current_context(token)
+
+    async def _opened_in_thread(
+        self,
+        source: Source,
+        resolved_user: ResolvedSurfaceUser,
+        *,
+        route: ResolvedSurfaceRoute,
+        user_id: UUID,
+        thread: str,
+    ) -> UUID | None:
+        """The conversation with ``route``'s agent this thread already has: the
+        one opened for it, or the one that took up a line of it. Never another
+        agent's -- the one ``_answering_in`` turned away is still there."""
+        opened = await email_threads.conversation_opened_for_thread(
+            self.uow,
+            channel_id=source.channel_id,
+            pod_id=route.pod_id,
+            agent_id=route.agent_id,
+            user_id=user_id,
+            thread=thread,
+        )
+        if opened is not None:
+            return opened
+        taken = await members_own(
+            self.uow,
+            await self.seats.conversation_at(
+                source.id,
+                sender_external_id=resolved_user.external_user_id,
+                external_thread_id=thread,
+            ),
+            user_id=user_id,
+            pod_id=route.pod_id,
+        )
+        if taken is None or effective_agent_id(
+            taken.agent_id, pod_id=route.pod_id
+        ) != effective_agent_id(route.agent_id, pod_id=route.pod_id):
+            return None
+        return taken.id
 
     async def _persons_conversation(
         self,

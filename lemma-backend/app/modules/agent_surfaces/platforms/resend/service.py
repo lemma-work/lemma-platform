@@ -269,7 +269,15 @@ class ResendPlatformService:
                 headers={"Authorization": f"Bearer {self._api_key}"},
             )
             response.raise_for_status()
-            return response.json() if response.content else {}
+        try:
+            sent = response.json() if response.content else {}
+        except ValueError as malformed:
+            raise AgentSurfaceValidationError(
+                "Resend lookup returned no JSON."
+            ) from malformed
+        if not isinstance(sent, dict):
+            raise AgentSurfaceValidationError("Resend lookup returned no email.")
+        return sent
 
     async def list_received_emails(
         self, *, after: str | None = None, limit: int = 20

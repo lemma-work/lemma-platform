@@ -23,6 +23,7 @@ from app.modules.channels.domain.entities import (
     Source,
 )
 from app.modules.channels.infrastructure.accounts import AccountRepository
+from app.modules.channels.infrastructure.heard_refs import heard_ref
 from app.modules.channels.infrastructure.members import MemberRepository
 from app.modules.channels.infrastructure.repository import ChannelRepository
 from app.modules.channels.infrastructure.rows import now
@@ -136,10 +137,7 @@ async def heard_in(
     conversation -- its reply target -- or None if they have said nothing
     there in it. Never the place's last word, which may be another
     conversation's."""
-    found = await SourceRepository(uow.session).reply_address(
-        conversation_id, at_source_id=source_id
-    )
-    return dict(found[1]) if found is not None and found[1] else None
+    return await heard_ref(uow.session, conversation_id, source_id=source_id)
 
 
 async def places_hearing(

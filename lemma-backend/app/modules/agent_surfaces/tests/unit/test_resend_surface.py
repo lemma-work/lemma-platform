@@ -1521,3 +1521,19 @@ async def test_a_database_failure_degrades_rather_than_killing_the_creation(
 
     assert surface is None
     assert cause, "a None with no cause tells the caller nothing"
+
+
+async def test_a_sent_email_lookup_that_names_no_email_is_not_known():
+    """Resend answering the lookup of an email we sent with something that is
+    not an email -- JSON ``null`` -- is "not known": the next email threads on
+    what it has, and the push it serves goes on."""
+    from app.modules.agent_surfaces.platforms.resend.adapter import (
+        ResendSurfaceAdapter,
+    )
+
+    with platform_http(answer_json(None)):
+        sent = await ResendSurfaceAdapter().sent_email(
+            credentials={"api_key": "re_test"}, external_message_id="email-1"
+        )
+
+    assert sent is None

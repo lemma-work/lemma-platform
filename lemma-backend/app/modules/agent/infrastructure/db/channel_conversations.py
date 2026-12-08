@@ -6,12 +6,17 @@ itself (no platform). There is one per agent, person and platform
 (``uq_agent_conversations_channel_person``): however many threads, numbers or
 days the person writes across on a platform, their messages there continue
 it, and what they say on another is another conversation -- so an answer, and
-what the agent reads, never crosses from one to the other. These are the reads and
-writes of that placement, and of whom a conversation answers.
+what the agent reads, never crosses from one to the other. A member's email is
+the exception: one conversation per thread, recorded on it as it opens
+(``opened_for_thread``). These are the reads and writes of that placement, and
+of whom a conversation answers.
 """
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import TypeVar
 from uuid import UUID
 
 from sqlalchemy import (
@@ -25,16 +30,39 @@ from sqlalchemy import (
     text,
     update,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from app.core.authorization.delegation import effective_agent_id
+from app.core.infrastructure.db.integrity import violated_constraint
+from app.core.log.log import get_logger
 from app.modules.agent.domain.value_objects import ConversationOrigin
 from app.modules.agent.infrastructure.db.base import UnitOfWorkRepository
 from app.modules.agent.infrastructure.models.conversation import (
     IN_LEMMA,
     ConversationModel,
 )
-from app.modules.agent.infrastructure.models.seat_predicates import MEMBER_EMAIL
+from app.modules.agent.infrastructure.models.seat_predicates import (
+    EMAIL_PLATFORM,
+    MEMBER_EMAIL,
+)
+
+#: The metadata a member's email conversation records its thread under.
+EMAIL_THREAD_KEY = "email_thread"
+
+_SEAT_INDEX = "uq_agent_conversations_channel_person"
+
+logger = get_logger(__name__)
+
+T = TypeVar("T")
+
+
+@dataclass(frozen=True, slots=True)
+class Held:
+    """The member's one email conversation, which the schema before migration
+    0082 would not let a second open beside."""
+
+    conversation_id: UUID
 
 
 def _platform(conversation: type[ConversationModel]) -> ColumnElement[str]:
@@ -147,6 +175,89 @@ class ChannelConversations(UnitOfWorkRepository):
             .order_by(conversation.created_at)
             .limit(1)
         )
+
+    async def opened_for_thread(
+        self,
+        *,
+        channel_id: UUID,
+        pod_id: UUID,
+        agent_id: UUID | None,
+        user_id: UUID,
+        thread: str,
+    ) -> UUID | None:
+        """The member's email conversation with this agent opened for this
+        thread (``EMAIL_THREAD_KEY``), live: recorded as it opens, before any
+        line of the thread is, so a second email racing the first finds it."""
+        conversation = ConversationModel
+        agent = effective_agent_id(agent_id, pod_id=pod_id)
+        return await self.session.scalar(
+            select(conversation.id)
+            .where(
+                conversation.channel_id == channel_id,
+                conversation.pod_id == pod_id,
+                func.coalesce(conversation.agent_id, conversation.pod_id) == agent,
+                conversation.user_id == user_id,
+                conversation.contact_id.is_(None),
+                conversation.conversation_metadata.contains({EMAIL_THREAD_KEY: thread}),
+                conversation.parent_id.is_(None),
+                ~conversation.is_archived,
+            )
+            .order_by(conversation.created_at)
+            .limit(1)
+        )
+
+    async def held_email(
+        self, *, channel_id: UUID, pod_id: UUID, agent_id: UUID | None, user_id: UUID
+    ) -> UUID | None:
+        """The member's one live email conversation with this agent in this
+        channel, as the schema before migration 0082 holds it to one."""
+        conversation = ConversationModel
+        agent = effective_agent_id(agent_id, pod_id=pod_id)
+        return await self.session.scalar(
+            select(conversation.id)
+            .where(
+                conversation.channel_id == channel_id,
+                conversation.pod_id == pod_id,
+                func.coalesce(conversation.agent_id, conversation.pod_id) == agent,
+                conversation.user_id == user_id,
+                conversation.contact_id.is_(None),
+                _platform(conversation) == EMAIL_PLATFORM,
+                conversation.parent_id.is_(None),
+                ~conversation.is_archived,
+            )
+            .limit(1)
+        )
+
+    async def opened_or_held(
+        self,
+        opening: Callable[[], Awaitable[T]],
+        *,
+        channel_id: UUID,
+        pod_id: UUID,
+        agent_id: UUID | None,
+        user_id: UUID,
+    ) -> T | Held:
+        """``opening()`` in a savepoint -- or, refused by the schema before
+        migration 0082, which holds a member's email to one conversation per
+        agent, the one they have (``held_email``). The savepoint leaves the
+        transaction usable after the refusal."""
+        try:
+            async with self.session.begin_nested():
+                return await opening()
+        except IntegrityError as error:
+            if violated_constraint(error) != _SEAT_INDEX:
+                raise
+            held = await self.held_email(
+                channel_id=channel_id, pod_id=pod_id, agent_id=agent_id, user_id=user_id
+            )
+            if held is None:
+                raise
+            logger.info(
+                "agent.channel_conversations.email_held_to_one.observed",
+                conversation_id=str(held),
+                channel_id=str(channel_id),
+            )
+            return Held(conversation_id=held)
 
     async def lock_person(
         self,

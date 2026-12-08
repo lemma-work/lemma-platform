@@ -10,9 +10,12 @@ them and skips the index.
 
 LIVE_SEAT = "channel_id IS NOT NULL AND parent_id IS NULL AND NOT is_archived"
 
-MEMBER_EMAIL = "COALESCE(platform, '') = 'RESEND' AND contact_id IS NULL"
+#: The platform a member's email is kept on.
+EMAIL_PLATFORM = "RESEND"
+
+MEMBER_EMAIL = f"COALESCE(platform, '') = '{EMAIL_PLATFORM}' AND contact_id IS NULL"
 
 #: The index's whole predicate.
 HELD_TO_ONE = f"{LIVE_SEAT} AND NOT ({MEMBER_EMAIL})"
 
-__all__ = ["HELD_TO_ONE", "LIVE_SEAT", "MEMBER_EMAIL"]
+__all__ = ["EMAIL_PLATFORM", "HELD_TO_ONE", "LIVE_SEAT", "MEMBER_EMAIL"]

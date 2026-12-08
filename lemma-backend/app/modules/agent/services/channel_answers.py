@@ -47,6 +47,8 @@ from app.core.log.log import get_logger
 from app.modules.agent.infrastructure.db.channel_conversations import (
     ChannelConversations,
 )
+from app.modules.agent.contracts import email_threads
+from app.modules.agent.infrastructure.models.seat_predicates import EMAIL_PLATFORM
 from app.modules.agent.contracts.channel_replies import (
     answer_line_client_id,
 )
@@ -297,8 +299,12 @@ async def _members_conversation(
 ) -> UUID:
     """The member's conversation with the agent on the line's platform: the
     one a heard line came from, or Lemma itself for one typed here -- never
-    the one they keep with it on WhatsApp or by email."""
+    the one they keep with it on WhatsApp or by email. A member's email is one
+    conversation per thread, so there it is the agent's in the line's thread
+    (``email_threads``)."""
     platform = await _heard_on(uow, line)
+    email = platform == EMAIL_PLATFORM
+    thread = line.external_thread_id if email else None
     seats = ChannelConversations(uow)
     await seats.lock_person(
         channel_id=channel.id,
@@ -306,28 +312,56 @@ async def _members_conversation(
         agent_id=agent_id,
         person_id=user_id,
         platform=platform,
+        thread=thread,
     )
-    found = await seats.in_channel(
-        channel_id=channel.id,
-        pod_id=channel.pod_id,
-        agent_id=agent_id,
-        person_id=user_id,
-        platform=platform,
+    found = (
+        await seats.opened_for_thread(
+            channel_id=channel.id,
+            pod_id=channel.pod_id,
+            agent_id=agent_id,
+            user_id=user_id,
+            thread=thread,
+        )
+        if thread
+        else await seats.in_channel(
+            channel_id=channel.id,
+            pod_id=channel.pod_id,
+            agent_id=agent_id,
+            person_id=user_id,
+            platform=platform,
+        )
     )
     if found is not None:
         return found
-    opened = await StartConversation.build(uow).start(
-        pod_id=channel.pod_id,
-        agent_name=agent_name,
-        user_id=user_id,
-        title=(channel.title or "Lemma")[:255],
-        metadata={"channel_kind": channel.kind.value},
-        origin=ConversationOrigin.CHANNEL,
-        require_execute_grant=False,
+
+    async def opening() -> UUID:
+        opened = await StartConversation.build(uow).start(
+            pod_id=channel.pod_id,
+            agent_name=agent_name,
+            user_id=user_id,
+            title=(channel.title or "Lemma")[:255],
+            metadata={
+                "channel_kind": channel.kind.value,
+                **email_threads.thread_metadata(thread),
+            },
+            origin=ConversationOrigin.CHANNEL,
+            require_execute_grant=False,
+            channel_id=channel.id,
+            platform=platform,
+        )
+        return opened.id
+
+    if not email:
+        return await opening()
+    opened = await email_threads.opened_or_held(
+        uow,
+        opening,
         channel_id=channel.id,
-        platform=platform,
+        pod_id=channel.pod_id,
+        agent_id=agent_id,
+        user_id=user_id,
     )
-    return opened.id
+    return opened.conversation_id if isinstance(opened, email_threads.Held) else opened
 
 
 async def _heard_on(uow: SqlAlchemyUnitOfWork, line: ChannelMessage) -> str | None:

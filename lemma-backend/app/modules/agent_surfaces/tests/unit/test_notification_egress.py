@@ -19,6 +19,7 @@ not exist.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, create_autospec
@@ -225,9 +226,22 @@ def conversations(monkeypatch):
     return operations
 
 
+@asynccontextmanager
+async def _savepoint():
+    yield
+
+
+def _uow() -> AsyncMock:
+    """A unit of work whose session can open a savepoint: opening a member's
+    email conversation is one (``email_threads.opened_or_held``)."""
+    uow = AsyncMock()
+    uow.session.begin_nested = _savepoint
+    return uow
+
+
 def _egress(egress_port, *, seats=None) -> NotificationEgress:
     return NotificationEgress(
-        egress=egress_port, uow=AsyncMock(), seats=seats or InMemoryChannelSeats()
+        egress=egress_port, uow=_uow(), seats=seats or InMemoryChannelSeats()
     )
 
 
@@ -525,7 +539,7 @@ def _pushes(*, provisioner=None, email_budget=None, **collaborators) -> MemberPu
     """`MemberPushes` over the same doubles, its places in memory."""
     surface_repo, external_users, membership = _collaborators(**collaborators)
     return MemberPushes(
-        uow=AsyncMock(),
+        uow=_uow(),
         surface_repository=surface_repo,
         external_user_repository=external_users,
         egress=_egress_double(),
@@ -1566,6 +1580,8 @@ async def test_a_conversations_next_email_answers_the_one_before():
     _, kwargs = egress_port.deliver_message.call_args
     assert kwargs["conversation_id"] == brief
     assert kwargs["at"].id == place.id
+    # To them alone: a push is theirs, never copied to whoever their mail did.
+    assert kwargs["sender_only"] is True
     target = kwargs["at"].delivery_ref["reply_target"]
     assert target["in_reply_to"] == "<m-1@resend.dev>"
     assert target["references"] == [
@@ -1606,6 +1622,7 @@ async def test_their_last_email_in_the_conversation_is_what_the_next_answers():
 
     _, kwargs = egress_port.deliver_message.call_args
     assert kwargs["at"].delivery_ref == theirs
+    assert kwargs["sender_only"] is True
     egress_port.sent_email.assert_not_awaited()
     egress_port.open_cold_email_thread.assert_not_awaited()
 

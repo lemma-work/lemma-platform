@@ -145,12 +145,14 @@ class NotificationEgress:
         )
         if thread is not None:
             # The conversation has written to them by email before, or they to
-            # it: this goes in that thread, answering the last of it.
+            # it: this goes in that thread, answering the last of it -- to them
+            # alone, never to whoever their last email copied.
             receipt = await self.egress.deliver_message(
                 conversation_id=conversation_id,
                 message=message,
                 metadata=metadata,
                 at=thread,
+                sender_only=True,
             )
             return (
                 PlatformSent(external_message_id=receipt.external_message_id)
@@ -395,11 +397,25 @@ class NotificationEgress:
         if opened is not None:
             return opened
         place = await self._email_place(channel, outbound=outbound)
-        return await self.open_conversation(
-            channel,
-            outbound=outbound,
+
+        async def opening() -> UUID | None:
+            return await self.open_conversation(
+                channel,
+                outbound=outbound,
+                channel_id=place.channel_id,
+                platform=place.platform,
+            )
+
+        opened = await email_threads.opened_or_held(
+            self.uow,
+            opening,
             channel_id=place.channel_id,
-            platform=place.platform,
+            pod_id=outbound.pod_id,
+            agent_id=channel.surface.agent_id,
+            user_id=outbound.recipient_user_id,
+        )
+        return (
+            opened.conversation_id if isinstance(opened, email_threads.Held) else opened
         )
 
     async def persist_outbound(

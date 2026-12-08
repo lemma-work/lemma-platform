@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
 
 from app.modules.agent.contracts import channels as agent_conversations
+from app.modules.agent.contracts import email_threads
 from app.modules.agent_surfaces.domain.entities import (
     ConversationType,
     ParsedInboundSurfaceEvent,
@@ -283,6 +284,73 @@ async def test_a_new_thread_is_opened_under_a_lock_on_the_thread():
     [taken] = locked
     assert taken["thread"] == "<new-1@example.com>"
     assert taken["person_id"] == user_id
+    # Recorded on the conversation as it opens, before the email is a line.
+    kwargs = agent_conversations.open_surface_conversation.await_args.kwargs
+    assert kwargs["metadata"] == {"email_thread": "<new-1@example.com>"}
+
+
+async def test_an_email_racing_the_first_of_its_thread_continues_what_it_opened():
+    """The first email of a thread opened its conversation and committed, but
+    is not a line yet: the second, waiting on the thread's lock, finds the
+    conversation by the thread it recorded rather than opening another."""
+    surface = _resend_surface()
+    user_id = uuid4()
+    binder, _ = _binder(surface)
+    racing = uuid4()
+    email_threads.conversation_opened_for_thread.return_value = racing
+
+    bound = await binder.bind_conversation(
+        surface=surface,
+        parsed=_email(root="<new-1@example.com>", message_id="<new-2@example.com>"),
+        resolved_user=_member(user_id),
+        route=_route(surface),
+    )
+
+    assert bound.conversation_id == racing
+    agent_conversations.open_surface_conversation.assert_not_awaited()
+    asked = email_threads.conversation_opened_for_thread.await_args.kwargs
+    assert (asked["agent_id"], asked["thread"]) == (
+        surface.agent_id,
+        "<new-1@example.com>",
+    )
+
+
+async def test_a_reply_to_an_agent_they_may_not_run_opens_a_new_conversation():
+    """The thread's conversation is another agent's, which they may no longer
+    run: the inbox's agent answers, in a conversation of its own -- never
+    handed the other agent's under the lock."""
+    surface = _resend_surface()
+    user_id = uuid4()
+    binder, seats = _binder(surface)
+    root = "<first-1@example.com>"
+    gone = surface_conversation(
+        user_id=user_id, pod_id=surface.pod_id, agent_id=uuid4()
+    )
+    _known(gone)
+    await binder.bind_conversation(
+        surface=surface,
+        parsed=_email(root=root, message_id=root),
+        resolved_user=_member(user_id),
+        route=_route(surface),
+    )
+    [place] = seats.sources.values()
+    seats.answer(
+        gone.id, place, {"sender_external_user_id": ADDRESS, "external_thread_id": root}
+    )
+    opened = _conversation(surface, user_id)
+    agent_conversations.open_surface_conversation.return_value = opened
+    # That agent is gone.
+    agent_conversations.surface_agent_identity.return_value = None
+
+    bound = await binder.bind_conversation(
+        surface=surface,
+        parsed=_email(root=root, message_id="<second-2@example.com>"),
+        resolved_user=_member(user_id),
+        route=_route(surface),
+    )
+
+    assert bound.conversation_id == opened.id
+    assert bound.route is None
 
 
 async def test_a_contacts_email_keeps_one_conversation_per_contact():
