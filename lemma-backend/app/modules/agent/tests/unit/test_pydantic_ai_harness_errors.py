@@ -365,3 +365,18 @@ class TestAFailureMessageNamesOnlyControlsThatWork:
 
         assert "Retry" not in message
         assert "send another message" in message
+
+
+def test_a_switched_off_linux_sandbox_says_so_rather_than_blaming_the_model() -> None:
+    """With Desktop's VM off, the refusal read "check the model settings", with
+    a button to them, on a run whose model was fine."""
+    from app.modules.agent.services.run_finalizer import (
+        run_failure_code,
+        run_failure_message,
+    )
+    from app.modules.workspace.contracts.linux_sandbox import LinuxSandboxOff
+
+    message = run_failure_message(LinuxSandboxOff())
+    assert "Linux sandbox" in message
+    assert "Settings → Models" not in message
+    assert run_failure_code(LinuxSandboxOff()) == "MACHINE_LINUX_SANDBOX_OFF"

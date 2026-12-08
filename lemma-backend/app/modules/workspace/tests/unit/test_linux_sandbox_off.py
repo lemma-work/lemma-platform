@@ -262,3 +262,29 @@ async def test_a_switched_off_vm_is_not_recorded_as_an_unreachable_one(
         )
 
     assert sandbox_health.sandbox_capability()["status"] == "ready"
+
+
+@pytest.mark.asyncio
+async def test_a_runs_machine_brief_says_nothing_rather_than_failing_the_run(
+    monkeypatch,
+):
+    """Building a run's context resolves its machine. With the VM off that
+    refused, and every Desktop turn failed before the agent said a word."""
+    from uuid import uuid4
+
+    from app.modules.workspace.contracts import agent_machines
+
+    async def refuse(**_kwargs):
+        raise LinuxSandboxOff()
+
+    monkeypatch.setattr(agent_machines, "resolve_agent_machine", refuse)
+    brief = await agent_machines.machine_brief(
+        ref=None,
+        user_id=uuid4(),
+        pod_id=uuid4(),
+        agent_id=None,
+        agent_name=None,
+        conversation_id=None,
+        run_id=None,
+    )
+    assert brief is None

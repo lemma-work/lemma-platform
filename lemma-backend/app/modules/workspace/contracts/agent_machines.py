@@ -33,6 +33,7 @@ from app.modules.workspace.domain.machine_errors import (
     MachineAccessDenied,
     MachineNotFound,
 )
+from app.modules.workspace.domain.linux_sandbox import LinuxSandboxOff
 from app.modules.workspace.services.linux_sandbox import (
     in_absent_linux_sandbox,
     refuse_without_linux_sandbox,
@@ -519,9 +520,11 @@ async def machine_brief(
             conversation_id=conversation_id,
             run_id=run_id,
         )
-    except MachineNotFound, MachineAccessDenied:
+    except MachineNotFound, MachineAccessDenied, LinuxSandboxOff:
         # Held for approval included: the brief says nothing of a machine the
-        # run cannot use yet, and building it must not fail the run.
+        # run cannot use yet, and building it must not fail the run. Nor one
+        # in a Linux sandbox that is off: that failed every Desktop turn,
+        # "hi" included, before the agent said a word.
         return None
     machine = target.machine
     compute_left = None
