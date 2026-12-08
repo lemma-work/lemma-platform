@@ -474,20 +474,23 @@ fn a_pack_with_the_function_runtime_runs_functions_on_this_mac() {
     );
     let function_root = env["WORKSPACE_HOST_FUNCTION_ROOT"].as_str().unwrap();
     assert!(
-        function_root.ends_with("function-runtimes"),
+        Path::new(function_root).ends_with("function-runtimes"),
         "{function_root}"
     );
     let runtime_path = env["WORKSPACE_HOST_FUNCTION_RUNTIME_PATH"]
         .as_str()
         .unwrap();
     assert!(
-        runtime_path.ends_with("backend/function-runtime"),
+        Path::new(runtime_path).ends_with("backend/function-runtime"),
         "{runtime_path}"
     );
     let python = env["WORKSPACE_HOST_FUNCTION_PYTHON"].as_str().unwrap();
-    assert!(python.ends_with("backend/python/bin/python3"), "{python}");
+    assert!(
+        Path::new(python).ends_with("backend/python/bin/python3"),
+        "{python}"
+    );
     let uv = env["FUNCTION_BUILDER_EXECUTABLE"].as_str().unwrap();
-    assert!(uv.ends_with("backend/bin/uv"), "{uv}");
+    assert!(Path::new(uv).ends_with("backend/bin/uv"), "{uv}");
 }
 
 /// A pack built before the runtime shipped has neither: the backend then
