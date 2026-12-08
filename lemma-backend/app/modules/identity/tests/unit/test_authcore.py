@@ -173,3 +173,39 @@ def test_embedded_key_routing_resets_to_the_sdk_lookup():
 
     assert jwks.get_latest_keys is sdk_lookup
     assert jwks_guard._key_source is None
+
+
+def test_an_access_token_never_outlives_its_session():
+    from app.modules.identity.infrastructure.authcore.context import CoreContext
+    from app.modules.identity.infrastructure.authcore.models import AuthCoreSession
+    from app.modules.identity.infrastructure.authcore.sessions import _access_token
+
+    keys = CoreKeys(SECRET)
+    ctx = CoreContext(
+        keys=keys,
+        session_maker=None,  # type: ignore[arg-type] - no query here
+        access_token_validity_ms=7_200_000,  # longer than the session has left
+        refresh_token_validity_ms=3_600_000,
+        clock=lambda: 1_000.0,
+    )
+    row = AuthCoreSession(
+        handle="h",
+        user_id="u",
+        tenant_id="public",
+        refresh_hash2="x",
+        user_data_in_jwt={},
+        user_data_in_database={},
+        created_at=1_000_000,
+        expires_at=1_000_000 + 600_000,  # ten minutes left
+    )
+
+    issued = _access_token(ctx, row, refresh_token_hash1="r")
+
+    assert issued["expiry"] == row.expires_at
+    claims = jwt.decode(
+        issued["token"],
+        keys.verification_key.key,
+        algorithms=["ES256"],
+        options={"verify_exp": False},
+    )
+    assert claims["exp"] * 1000 == row.expires_at

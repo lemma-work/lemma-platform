@@ -87,6 +87,10 @@ def _access_token(
         if expires_at_s is not None
         else iat + ctx.access_token_validity_ms // 1000
     )
+    # No access token outlives its session, whatever the two lifetimes are set
+    # to: verification is local, so an over-long `exp` would keep working after
+    # the session row has expired. With the defaults this never bites.
+    exp = min(exp, row.expires_at // 1000)
     payload: CoreJson = {
         **row.user_data_in_jwt,
         "iat": iat,
