@@ -66,6 +66,27 @@ OVERRIDES: dict[str, dict[str, Any]] = {
     # A delete that answers with what it did: which organizations went with
     # the account and which it left.
     "user.current.delete": {"result": "entity"},
+    # Answers a message, not the installation. Clears the routing key on the
+    # organization's accounts that named it and switches off its schedules
+    # routing on it.
+    "connector.github_installation.release": {
+        "result": "void",
+        "invalidates": [
+            "connector.github_installation",
+            "connector.account",
+            "schedule",
+        ],
+    },
+    # The same, done by a GitHub admin of the installation to whichever
+    # organization holds it.
+    "connector.github_installation.revoke_holder": {
+        "result": "void",
+        "invalidates": [
+            "connector.github_installation",
+            "connector.account",
+            "schedule",
+        ],
+    },
 }
 
 

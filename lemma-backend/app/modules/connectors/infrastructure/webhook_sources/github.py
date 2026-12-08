@@ -63,6 +63,11 @@ SUPPORTED_EVENTS = frozenset(
     }
 )
 
+#: Events the App subscribes to for itself, not for any trigger: who is in a
+#: GitHub organization decides whether a Lemma organization's hold on its
+#: installation is still backed (``github_binding_backing``).
+APP_EVENTS = frozenset({"organization"})
+
 # Events whose subject is one pull request, and so whose branch is its head.
 _PULL_REQUEST_EVENTS = frozenset(
     {"pull_request", "pull_request_review", "pull_request_review_comment"}
@@ -103,13 +108,13 @@ class GitHubWebhookSource:
 
     def __init__(
         self,
-        bound_organization: Callable[[WebhookPayload], Awaitable[str | None]]
+        bound_organizations: Callable[[WebhookPayload], Awaitable[frozenset[str]]]
         | None = None,
     ) -> None:
-        """``bound_organization`` finds which Lemma organization a delivery's
-        installation is bound to; the binding table unless a caller says
-        otherwise."""
-        self._bound_organization = bound_organization or _bound_organization
+        """``bound_organizations`` finds which Lemma organizations a
+        delivery's installation is bound to; the binding table unless a caller
+        says otherwise."""
+        self._bound_organizations = bound_organizations or _bound_organizations
 
     async def verify(self, delivery: WebhookDelivery) -> VerifiedDelivery:
         import json
@@ -135,7 +140,7 @@ class GitHubWebhookSource:
         return VerifiedDelivery(
             delivery=delivery,
             payload=payload,
-            organization_id=await self._bound_organization(payload),
+            organization_ids=await self._bound_organizations(payload),
         )
 
     async def observe(self, verified: VerifiedDelivery) -> None:
@@ -158,10 +163,13 @@ class GitHubWebhookSource:
             from app.modules.connectors.services.auth import github_app_events as e
 
             e.warn_on_missing_events(verified.payload)  # every trigger subscribed?
-        if event != "installation" or action not in {"deleted", "suspend"}:
-            return
         installation_id = (verified.payload.get("installation") or {}).get("id")
         if installation_id is None:
+            return
+        if (event, action) in _BACKING_MAY_HAVE_CHANGED:
+            await _recheck_backing(str(installation_id))
+            return
+        if event != "installation" or action not in {"deleted", "suspend"}:
             return
         await _retire_installation(str(installation_id), action=str(action))
 
@@ -182,7 +190,7 @@ class GitHubWebhookSource:
             )
             return None
 
-        if verified.organization_id is None:
+        if not verified.organization_ids:
             # Bound to no Lemma organization, so no schedule anywhere is its
             # schedule (audit H4). Acknowledged rather than refused: a non-2xx
             # answer has GitHub retry and then disable the hook for everyone.
@@ -213,7 +221,7 @@ class GitHubWebhookSource:
             match=match,
             refine=_narrower(repository_id, payload.get("action")),
             context=_repo_context(payload, event),
-            organization_id=verified.organization_id,
+            organization_ids=verified.organization_ids,
         )
 
 
@@ -331,25 +339,50 @@ def _narrower(
     return accepts
 
 
-async def _bound_organization(payload: WebhookPayload) -> str | None:
-    """The Lemma organization this delivery's installation is bound to.
+async def _bound_organizations(payload: WebhookPayload) -> frozenset[str]:
+    """The Lemma organizations this delivery's installation is bound to.
 
     Looked up rather than inferred from whichever schedules carry the id: the
-    binding is the one place an installation's owner is written down, and a
-    schedule's routing key is only a copy of it.
+    bindings are the one place an installation's holders are written down, and
+    a schedule's routing key is only a copy of one.
     """
     installation_id = (payload.get("installation") or {}).get("id")
     if installation_id is None:
-        return None
+        return frozenset()
     from app.core.api.dependencies import get_uow_factory
     from app.core.authorization.scope import uow_scope
     from app.modules.connectors.services.auth.github_bindings import (
-        bound_organization,
+        bound_organizations,
     )
 
     async with uow_scope(get_uow_factory()) as uow:
-        organization_id = await bound_organization(uow.session, str(installation_id))
-    return str(organization_id) if organization_id is not None else None
+        organization_ids = await bound_organizations(uow.session, str(installation_id))
+    return frozenset(str(one) for one in organization_ids)
+
+
+#: Deliveries after which who backs a Lemma organization's hold on the
+#: installation may have changed: somebody left or joined the GitHub
+#: organization, or an owner just accepted Members: read, without which
+#: nobody's control could be checked (``github_binding_backing``).
+_BACKING_MAY_HAVE_CHANGED = frozenset(
+    {
+        ("organization", "member_removed"),
+        ("organization", "member_added"),
+        ("installation", "new_permissions_accepted"),
+    }
+)
+
+
+async def _recheck_backing(installation_id: str) -> None:
+    """Have every organization's hold on the installation checked on the
+    backing job's next run, rather than up to a day later."""
+    from app.core.api.dependencies import get_uow_factory
+    from app.core.authorization.scope import uow_scope
+    from app.modules.connectors.services.auth.github_bindings import mark_due
+
+    async with uow_scope(get_uow_factory()) as uow:
+        await mark_due(uow.session, installation_id=installation_id)
+        await uow.commit()
 
 
 async def _retire_installation(installation_id: str, *, action: str) -> None:

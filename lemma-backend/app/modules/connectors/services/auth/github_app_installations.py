@@ -32,7 +32,8 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import httpx
-from sqlalchemy import select, update
+from sqlalchemy import literal, select, update
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
@@ -162,21 +163,22 @@ async def installations_to_check(
 async def record_app_installations(
     session: AsyncSession, found: Sequence[AppInstallation]
 ) -> None:
-    """Keep what GitHub said of each installation on its binding."""
+    """Keep what GitHub said of each installation on its bindings.
+
+    Merged into each organization's row in place: one installation has a row
+    per organization holding it, and each row keeps its own other keys. In
+    installation order, so two organizations refreshing the same installations
+    take their rows' locks in the same order and cannot deadlock.
+    """
     stamp = datetime.now(UTC).isoformat()
-    for installation in found:
-        current = await session.scalar(
-            select(ConnectorInstallation.details).where(
-                ConnectorInstallation.connector_id == GITHUB,
-                ConnectorInstallation.external_id == installation.installation_id,
-            )
-        )
-        details = dict(current) if isinstance(current, dict) else {}
-        details[_ACCOUNT_KEY] = {
-            "login": installation.account_login,
-            "type": installation.account_type,
-            "repository_selection": installation.repository_selection,
-            "checked_at": stamp,
+    for installation in sorted(found, key=lambda one: one.installation_id):
+        said = {
+            _ACCOUNT_KEY: {
+                "login": installation.account_login,
+                "type": installation.account_type,
+                "repository_selection": installation.repository_selection,
+                "checked_at": stamp,
+            }
         }
         await session.execute(
             update(ConnectorInstallation)
@@ -184,7 +186,11 @@ async def record_app_installations(
                 ConnectorInstallation.connector_id == GITHUB,
                 ConnectorInstallation.external_id == installation.installation_id,
             )
-            .values(details=details)
+            .values(
+                details=ConnectorInstallation.details.op("||", return_type=JSONB)(
+                    literal(said, JSONB)
+                )
+            )
         )
 
 

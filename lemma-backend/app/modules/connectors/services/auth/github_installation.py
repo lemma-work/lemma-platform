@@ -108,6 +108,22 @@ class InstallationChoice:
         )
 
 
+class WaitingOn(str, enum.Enum):
+    """Whose act a PENDING_APPROVAL installation waits on, so the person is
+    told who can unblock it rather than only that something is in the way."""
+
+    #: An admin of the GitHub organization (or the GitHub user) it is on: this
+    #: person can see it and does not control it.
+    GITHUB_ADMIN = "github_admin"
+    #: An owner of the GitHub organization, to accept the App's Members: read
+    #: permission on the installation. Without it GitHub will not say who its
+    #: admins are, so nobody's control of it can be proved.
+    GITHUB_PERMISSION = "github_permission"
+    #: Someone who may install apps for the Lemma organization: this person
+    #: controls the installation on GitHub, and may not install it here.
+    LEMMA_ADMIN = "lemma_admin"
+
+
 @dataclass(frozen=True, slots=True)
 class InstallationOutcome:
     """What a connect attempt established, and what is still outstanding."""
@@ -115,6 +131,8 @@ class InstallationOutcome:
     state: InstallState
     installation_id: str | None = None
     choices: tuple[InstallationChoice, ...] = ()
+    #: Set with PENDING_APPROVAL when it is known whose act it waits on.
+    waiting_on: WaitingOn | None = None
 
     @property
     def is_ready(self) -> bool:
