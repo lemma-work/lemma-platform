@@ -1151,7 +1151,10 @@ and the backend answers the part of the Core API its recipes call in-process
 tables in the `auth_core` schema of the `lemma` database. The keys it signs
 sessions with derive from `AUTH_CORE_SECRET`, which locald mints once into the
 vault (`secret.auth_core`, beside the owner key) and never shows anywhere else.
-Losing it ends every session and nothing more.
+Losing or changing it ends every session and invalidates every pending
+password-reset link, email-verification token and email sign-in code, since
+each is stored as a keyed hash under a key derived from it. Stored passwords and
+application data are not affected.
 
 Desktop injects a local context before application scripts. Local mode:
 

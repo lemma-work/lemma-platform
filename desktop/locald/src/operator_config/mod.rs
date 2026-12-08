@@ -56,7 +56,8 @@ pub(crate) const OWNER_KEY_NAME: &str = "secret.owner_key";
 /// Not one of `SECRET_NAMES` either, for the same reasons: the installation
 /// secret of the backend's embedded auth core (`AUTH_CORE_SECRET`), from which
 /// it derives its session-signing, refresh-token and lookup keys. Losing it
-/// ends every session; nothing else is keyed by it.
+/// ends every session and invalidates pending reset links, verification
+/// tokens and email sign-in codes; stored passwords and data are unaffected.
 pub(crate) const AUTH_CORE_SECRET_NAME: &str = "secret.auth_core";
 
 mod apply;
