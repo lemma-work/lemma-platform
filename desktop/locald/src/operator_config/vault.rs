@@ -125,10 +125,11 @@ pub fn purge_secrets(install_id: &str) -> Vec<String> {
 
 pub(crate) fn purge_vault_secrets(vault: &dyn SecretVault, install_id: &str) -> Vec<String> {
     let mut failures = Vec::new();
-    for name in SECRET_NAMES
-        .into_iter()
-        .chain(["secret.encryption_keyset", OWNER_KEY_NAME])
-    {
+    for name in SECRET_NAMES.into_iter().chain([
+        "secret.encryption_keyset",
+        OWNER_KEY_NAME,
+        AUTH_CORE_SECRET_NAME,
+    ]) {
         if let Err(error) = vault.delete(install_id, name) {
             failures.push(format!("{name}: {error}"));
             // A denied or stalled store must not produce another consent prompt
@@ -273,17 +274,34 @@ impl OperatorConfigStore {
     /// backend kept one, the sign-in presented the other, and the owner was
     /// refused until the next restart.
     pub(crate) fn owner_key(&self, install_id: &str) -> io::Result<String> {
+        self.minted_secret(install_id, OWNER_KEY_NAME)
+    }
+
+    /// The embedded auth core's installation secret (`AUTH_CORE_SECRET`),
+    /// minted on first use like the owner key. Every backend process of the
+    /// installation derives the same keys from it, so it must be stable: a new
+    /// one would end every session.
+    pub(crate) fn auth_core_secret(&self, install_id: &str) -> io::Result<String> {
+        self.minted_secret(install_id, AUTH_CORE_SECRET_NAME)
+    }
+
+    /// A random key locald mints once and keeps in the vault, under `name`.
+    ///
+    /// One minter at a time, across every such key: two first uses that both
+    /// read an empty vault would otherwise each mint one, and the two halves
+    /// of the installation would disagree until the next restart.
+    fn minted_secret(&self, install_id: &str, name: &str) -> io::Result<String> {
         static MINTING: Mutex<()> = Mutex::new(());
         let _minting = MINTING
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(existing) = self.vault.get(install_id, OWNER_KEY_NAME)? {
+        if let Some(existing) = self.vault.get(install_id, name)? {
             if !existing.trim().is_empty() {
                 return Ok(existing);
             }
         }
         let key = fernet_key()?;
-        self.vault.set(install_id, OWNER_KEY_NAME, &key)?;
+        self.vault.set(install_id, name, &key)?;
         Ok(key)
     }
 

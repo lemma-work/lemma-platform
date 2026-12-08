@@ -205,10 +205,8 @@ pub(crate) fn build(
                 material.redis_password
             ),
         ),
-        (
-            "SUPERTOKENS_CORE_URL",
-            format!("http://127.0.0.1:{SUPERTOKENS_PORT}"),
-        ),
+        // No SUPERTOKENS_CORE_URL: locald renders `AUTH_CORE=embedded`, and the
+        // backend answers the core API itself.
         ("LOCAL_KREUZBERG_ENABLED", "false".to_owned()),
         ("KREUZBERG_URL", String::new()),
         ("DOCUMENT_PROCESSOR", "xberg".to_owned()),

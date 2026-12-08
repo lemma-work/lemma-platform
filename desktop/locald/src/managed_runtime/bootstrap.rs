@@ -119,7 +119,6 @@ impl ManagedRuntimeBootstrap {
             last_clock_error: Mutex::new(None),
             sandbox_images: Mutex::new(SandboxImageStatus::default()),
             prepared_images: paths.root.join("sandbox-images.json"),
-            pending_auth: Mutex::new(None),
             pending_images: Mutex::new(None),
             cancellation: lemma_desktop_process::Cancellation::default(),
             host_loopback: HostLoopbackState::default(),
@@ -233,12 +232,11 @@ impl ManagedRuntimeController {
                 "private runtime is not ready for host processes",
             )
         })?;
-        let (host, postgres, redis, supertokens) = if cfg!(target_os = "macos") {
+        let (host, postgres, redis) = if cfg!(target_os = "macos") {
             (
                 Ipv4Addr::LOCALHOST,
                 self.spec.ports.postgres,
                 self.spec.ports.redis,
-                self.spec.ports.supertokens,
             )
         } else {
             (
@@ -257,7 +255,6 @@ impl ManagedRuntimeController {
                 )?,
                 5432,
                 6379,
-                3567,
             )
         };
         let capability_file = runtime_path_value(self.runtime.capability_file())?;
@@ -283,10 +280,6 @@ impl ManagedRuntimeController {
                     "redis://:{}@{host}:{redis}",
                     self.spec.credentials.redis_password
                 ),
-            ),
-            (
-                "SUPERTOKENS_CORE_URL".into(),
-                format!("http://{host}:{supertokens}"),
             ),
             // The backend invokes the narrow runtime bridge for the sandbox runtime
             // lifecycle operations. Pass explicit paths to the app-owned

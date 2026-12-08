@@ -66,11 +66,6 @@ pub struct ManagedRuntimeController {
     sandbox_images: Mutex<SandboxImageStatus>,
     /// `sandbox-images.json`: see [`PreparedSandboxImages`].
     prepared_images: PathBuf,
-    /// The auth service, still coming up while the backend boots.
-    ///
-    /// See `start_with_progress`. Joined by `await_private_services` before
-    /// anything reports ready, so this is a reordering and not a weakening.
-    pending_auth: Mutex<Option<thread::JoinHandle<io::Result<()>>>>,
     pending_images: Mutex<Option<thread::JoinHandle<()>>>,
     cancellation: lemma_desktop_process::Cancellation,
     /// The paired user's loopback relay and the ports it refuses. See

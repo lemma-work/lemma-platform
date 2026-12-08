@@ -99,7 +99,7 @@ impl ManagedRuntimeController {
         if let Err(error) = self.ensure_forwarders(&status).and_then(|()| {
             self.wait_for_service_connections(
                 &status,
-                &PRIVATE_SERVICE_PORTS[..2],
+                &PRIVATE_SERVICE_PORTS,
                 Duration::from_secs(30),
                 &checkpoint,
             )
@@ -110,50 +110,6 @@ impl ManagedRuntimeController {
             return Err(error);
         }
 
-        // The auth service starts here and is *waited for* later, because the
-        // backend does not need it to boot.
-        //
-        // `core.supertokens` does not return when the container starts; it
-        // returns when the service answers, and getting a JVM to answer took
-        // 5.13s of a 19.9s cold start on the machine this was measured on. That
-        // wait sat on the critical path in front of a backend that spends its
-        // own ~4s importing and binding, and `initialize_supertokens` only
-        // writes local configuration -- the first call to the auth service
-        // happens on the first authenticated request, long after.
-        //
-        // On a thread rather than by reordering the request, because the guest
-        // control channel is single: the host bridge holds one vsock connection
-        // behind a process-wide mutex and guestd handles connections inline on
-        // its accept loop, so this request occupies that channel either way.
-        // What it must not also occupy is *this* thread, which is what the
-        // daemon needs back in order to start the backend at all.
-        checkpoint()?;
-        progress(
-            "supertokens",
-            "Starting local authentication",
-            64,
-            "preparing the private auth service",
-        );
-        let auth = {
-            let controller = Arc::clone(self);
-            let parameters = parameters.clone();
-            thread::Builder::new()
-                .name("lemma-locald-supertokens".into())
-                .spawn(move || {
-                    controller
-                        .runtime
-                        .request_cancellable(
-                            "core.supertokens",
-                            parameters,
-                            controller.cancellation.clone(),
-                        )
-                        .map(|_| ())
-                })?
-        };
-        *self
-            .pending_auth
-            .lock()
-            .expect("pending auth lock poisoned") = Some(auth);
         *self.status.lock().expect("managed runtime status poisoned") = Some(status);
         self.start_clock_keeper();
         Ok(())
@@ -255,14 +211,6 @@ impl ManagedRuntimeController {
         // while holding the mutex that thread may itself want is how a
         // shutdown turns into a deadlock, and at best it makes every reader of
         // these two wait for work that is finishing anyway.
-        let auth = self
-            .pending_auth
-            .lock()
-            .expect("pending auth lock poisoned")
-            .take();
-        if let Some(auth) = auth {
-            let _ = auth.join();
-        }
         let images = self
             .pending_images
             .lock()

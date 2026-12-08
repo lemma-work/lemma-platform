@@ -26,7 +26,6 @@ lemma-locald ─────────────── process ledger / netw
        └─ private Linux runtime
             ├─ PostgreSQL: lemma + sandbox databases
             ├─ Redis
-            ├─ SuperTokens
             ├─ containerd
             └─ workspace and function containers
 ```
@@ -135,7 +134,7 @@ avoided on Apple Silicon; see the same disk-cache workaround in
 [Lima's VZ driver](https://github.com/lima-vm/lima/blob/master/pkg/driver/vz/vm_darwin.go).
 
 `locald/runtime/macos/data.raw` is the sole sparse mutable disk. Guest mount
-setup binds persistent paths for PostgreSQL, Redis, SuperTokens, containerd,
+setup binds persistent paths for PostgreSQL, Redis, containerd,
 and sandbox workspaces from that disk. Ephemeral runtime paths use tmpfs.
 
 The guest formats the disk only when it has no filesystem signature *and* the
@@ -248,7 +247,6 @@ VM start
 core.images
 core.postgres
 core.redis
-core.supertokens
 migrations
 backend
 frontend
@@ -367,8 +365,7 @@ Inside the guest (`system.shutdown`), sandboxes stop first (1s grace each),
 then every core container at once, one engine call each: Postgres with its
 image's `SIGINT` (fast shutdown, clean, no recovery on the next start) and
 Redis with `SIGTERM` (a `SHUTDOWN` that fsyncs the append-only file and saves
-per its save points), both with 15s grace; SuperTokens, which keeps nothing
-and never answers `SIGTERM`, with 1s. The guest then powers off; the host
+per its save points), both with 15s grace. The guest then powers off; the host
 polls the VM's exit, and signals it only after 20s. On Windows the
 distribution is terminated with `wsl --terminate` instead.
 
@@ -1000,7 +997,7 @@ the way in skips them later. `desktop/src/first_run.rs` holds the rules:
   it; going back to the chooser clears it.
 
 On macOS, host services reach the private VM over virtio vsock, not over its
-network address. PostgreSQL, Redis and SuperTokens each have a vsock port that
+network address. PostgreSQL and Redis each have a vsock port that
 the guest's `lemma-service@<port>.socket` hands to `systemd-socket-proxyd` on
 the guest's loopback; guestd's control channel is vsock 42411; the backend
 reaches a sandbox's published ports through guestd's tunnel on vsock 42412
@@ -1147,6 +1144,14 @@ refresh, timestamps, copy, and Open logs folder without covering action
 controls.
 
 ## 10. Local authentication and configuration
+
+There is no SuperTokens Core on Desktop. locald renders `AUTH_CORE=embedded`,
+and the backend answers the part of the Core API its recipes call in-process
+(`lemma-backend/app/modules/identity/infrastructure/authcore/`), keeping its
+tables in the `auth_core` schema of the `lemma` database. The keys it signs
+sessions with derive from `AUTH_CORE_SECRET`, which locald mints once into the
+vault (`secret.auth_core`, beside the owner key) and never shows anywhere else.
+Losing it ends every session and nothing more.
 
 Desktop injects a local context before application scripts. Local mode:
 
