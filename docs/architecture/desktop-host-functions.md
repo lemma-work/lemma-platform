@@ -80,9 +80,21 @@ not locald:
 
 The runtime cannot outlive the backend. It is started with its stdin a pipe
 from the backend and `--exit-with-stdin`, so when the backend dies for any
-reason the pipe closes and the runtime stops; each revision worker kills its
-own process group when its parent changes. A graceful stop closes stdin,
-waits, then signals the process group.
+reason the pipe closes and the runtime stops, waiting at most
+`HOST_GRACEFUL_SHUTDOWN_SECONDS` for open requests -- a synchronous run's
+request lasts as long as the run, and a dead backend is not there to signal
+the group. Each revision worker is passed the runtime's pid and kills its own
+process group when its parent is no longer that runtime, including a runtime
+that died before the worker ran a line. A graceful stop closes stdin, waits,
+then signals the process group.
+
+**Idle release.** Idle is counted from the last lease, so a long run looks
+idle the whole time it runs. Before the idle sweep releases a host runtime it
+asks it what it has in flight (`GET /activity`: every unsettled run, every
+schema inspection), through the provider's `list_processes`; a runtime that
+cannot answer is busy. **Destroy** removes the pod's folder, which carries no
+epoch, under the sandbox's lock that `create` takes, and not while a newer
+epoch of the same sandbox runs in it.
 
 ## 4. The process
 
@@ -131,7 +143,11 @@ for anyone who can call it:
   resolving a path walks every folder above it; contents are not. A checkout
   adds its virtual environment and SDK source, and may list (not read) the
   backend's source root so the import system finds `sandbox_runtime` in it.
-- **Writes:** the pod's own folder, `/dev/null` and `/dev/zero`.
+- **Writes:** the pod's own folder, `/dev/null` and `/dev/zero`. So
+  anything in that folder may be a link the function planted: the backend,
+  which is not confined, opens the runtime's log there with `O_NOFOLLOW` after
+  removing anything but a plain file with one link, and follows nothing else
+  in it.
 - **Network:** open, for now; outbound restriction is later work. Unix-domain
   sockets are refused except DNS.
 
@@ -159,7 +175,7 @@ carries them -- `WORKSPACE_HOST_FUNCTION_RUNTIME_PATH`,
 | Lane | What it proves |
 |---|---|
 | Backend unit (`test_host_function_launch.py`, `test_host_routing.py`, `test_function_artifact_builder.py`, `test_function_runtime_gateway_url.py`) | the launch plan as data (`-S` in a pack, an environment with none of the backend's, canonical Seatbelt parameters, a folder per pod); the target truth table and the profile per target; the build platform, and the macOS message; loopback gateway on the host; host function ids routed to the host provider only |
-| Backend, real process (`test_host_function_runtime_process.py`) | the provider starts a runtime that fetches and runs an artifact without the backend's environment; release stops it; it stops when its stdin closes; it refuses a Linux artifact; on macOS (`local_host`), under the real profile, a file outside the pod's folder is unreadable and unwritable and its own folder writable |
-| `sandbox_runtime` (`test_function_resource_limits.py`) | the rlimits are applied when asked and untouched otherwise |
+| Backend, real process (`test_host_function_runtime_process.py`) | the provider starts a runtime that fetches and runs an artifact without the backend's environment; release stops it; it stops when its stdin closes, within its grace even mid-run; a run in flight is listed for the idle sweep; a link planted at `runtime.log` is replaced, not written through; destroying an old epoch, or one still stopping, never removes the folder a newer epoch runs in; it refuses a Linux artifact; on macOS (`local_host`), under the real profile, a file outside the pod's folder is unreadable and unwritable and its own folder writable |
+| `sandbox_runtime` (`test_function_resource_limits.py`, `test_function_worker_orphan.py`, `test_function_server.py`) | the rlimits are lowered when asked, never raised, and untouched otherwise; a worker whose runtime died before it started is killed; `/activity` lists unsettled runs and inspections |
 | Backend e2e (`test_host_function_execution_e2e.py`) | no sandbox fabric up: saving a function with a third-party package (and a compiled one on macOS) builds for the host; an API run through the HTTP API writes a record through the Lemma API with its delegated token; a workflow function node's run, started by its `function.run` item, runs on the same runtime |
 | locald (`native_host_pack/tests/manifest.rs`, `domain.rs`, `layout.rs`) | the loopback gateway and folder always; the runtime, Python and `uv` only from a pack that carries them; the layout contract |

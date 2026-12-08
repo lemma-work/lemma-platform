@@ -398,6 +398,10 @@ async def _resolve_artifact_root(
         )
 
 
+#: How long a host runtime waits for open requests once told to stop.
+HOST_GRACEFUL_SHUTDOWN_SECONDS = 3
+
+
 def apply_resource_limits() -> None:
     """Bound this process and every worker it starts, when the host asks.
 
@@ -470,7 +474,18 @@ def main() -> None:
         max_cached_revisions=args.max_cached_revisions,
     )
     if args.fd is not None:
-        uvicorn.run(app, fd=args.fd, log_level="warning", access_log=False)
+        # Bounded: uvicorn otherwise waits on every open request before the
+        # lifespan stops the workers, and a synchronous run's request lasts as
+        # long as the run. Shorter than the provider's grace before it signals
+        # the group (`host_function._STOP_GRACE_SECONDS`), which a backend that
+        # has died is not there to send.
+        uvicorn.run(
+            app,
+            fd=args.fd,
+            log_level="warning",
+            access_log=False,
+            timeout_graceful_shutdown=HOST_GRACEFUL_SHUTDOWN_SECONDS,
+        )
         return
     uvicorn.run(
         app,

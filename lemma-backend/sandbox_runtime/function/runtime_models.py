@@ -106,6 +106,17 @@ class WorkerRequest(RuntimeModel):
     deadline_at: datetime | None = None
 
 
+class RuntimeActivity(RuntimeModel):
+    """What a runtime has in flight: the idle sweep releases one with none.
+
+    A run accepted asynchronously runs with no request open, so only the
+    runtime can say it is still running.
+    """
+
+    runs: tuple[UUID, ...] = ()
+    inspections: int = 0
+
+
 class RuntimeFailure(RuntimeModel):
     name: str
     message: str

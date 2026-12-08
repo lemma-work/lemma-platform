@@ -393,3 +393,74 @@ async def test_a_gateway_outside_the_allowlist_is_refused(monkeypatch) -> None:
                 json=_invocation(function_id).model_dump(mode="json"),
             )
             assert response.status_code == status, gateway
+
+
+async def test_activity_names_each_run_and_inspection_until_it_settles(
+    monkeypatch,
+) -> None:
+    """The idle sweep asks this before stopping a host runtime. An accepted
+    run has no request open, so only the runtime knows it is still going."""
+
+    monkeypatch.setenv("LEMMA_FUNCTION_RUNTIME_TOKEN", "sandbox-credential")
+    app = create_app(max_workers=1, max_cached_revisions=1)
+    service = FunctionRuntimeService(max_workers=1, max_cached_revisions=1)
+    app.state.runtime = service
+    function_id = uuid4()
+    run_id = uuid4()
+    finish_run = asyncio.Event()
+    finish_inspection = asyncio.Event()
+
+    async def execute(**_kwargs):
+        await finish_run.wait()
+        return _report()
+
+    async def artifact_root(*_args, **_kwargs):
+        await finish_inspection.wait()
+        raise RuntimeError("no artifact here")
+
+    monkeypatch.setattr(service, "_execute", execute)
+    monkeypatch.setattr(service, "_artifact_root", artifact_root)
+    credential = {"X-Lemma-Runtime-Token": "sandbox-credential"}
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://runtime.test"
+        ) as client:
+            assert (await client.get("/activity")).status_code == 401
+            assert (await client.get("/activity", headers=credential)).json() == {
+                "runs": [],
+                "inspections": 0,
+            }
+            await service.accept(
+                function_token="function-token",
+                function_id=function_id,
+                revision_hash=f"sha256:{'a' * 64}",
+                run_id=run_id,
+                gateway_url="https://gateway.lemma.test",
+                invocation=_invocation(function_id),
+            )
+            inspection = asyncio.create_task(
+                service.inspect_schemas(
+                    function_token="function-token",
+                    function_id=function_id,
+                    revision_hash=f"sha256:{'a' * 64}",
+                    gateway_url="https://gateway.lemma.test",
+                )
+            )
+            await asyncio.sleep(0)
+            assert (await client.get("/activity", headers=credential)).json() == {
+                "runs": [str(run_id)],
+                "inspections": 1,
+            }
+
+            finish_run.set()
+            finish_inspection.set()
+            await service._runs[run_id].task
+            assert not (await inspection).ok
+            assert (await client.get("/activity", headers=credential)).json() == {
+                "runs": [],
+                "inspections": 0,
+            }
+    finally:
+        finish_run.set()
+        finish_inspection.set()
+        await service.close()

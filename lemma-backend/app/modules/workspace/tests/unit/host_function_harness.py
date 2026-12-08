@@ -144,6 +144,21 @@ class StartedRuntime:
         return response.json()
 
 
+def spec_for(sandbox_id: UUID, *, epoch: int) -> ProviderCreateSpec:
+    """What the service asks the provider for: one epoch of a host function
+    sandbox."""
+    return ProviderCreateSpec(
+        sandbox_id=sandbox_id,
+        kind=SandboxKind.FUNCTION,
+        epoch=epoch,
+        name=naming.container_name(sandbox_id, SandboxKind.FUNCTION, epoch),
+        image="host",
+        profile_name="function-python-v1-host",
+        profile_digest=f"sha256:{'2' * 64}",
+        deadline_at=datetime.now(timezone.utc) + timedelta(seconds=60),
+    )
+
+
 @contextlib.asynccontextmanager
 async def started_runtime(
     root: Path,
@@ -163,18 +178,7 @@ async def started_runtime(
     sandbox_id = host_function_sandbox_id(uuid4())
     deadline = datetime.now(timezone.utc) + timedelta(seconds=60)
     try:
-        instance = await provider.create(
-            ProviderCreateSpec(
-                sandbox_id=sandbox_id,
-                kind=SandboxKind.FUNCTION,
-                epoch=1,
-                name=naming.container_name(sandbox_id, SandboxKind.FUNCTION, 1),
-                image="host",
-                profile_name="function-python-v1-host",
-                profile_digest=f"sha256:{'2' * 64}",
-                deadline_at=deadline,
-            )
-        )
+        instance = await provider.create(spec_for(sandbox_id, epoch=1))
         await provider.wait_ready(
             instance, kind=SandboxKind.FUNCTION, deadline_at=deadline
         )
@@ -231,4 +235,27 @@ async def execute(context, data: Input) -> Output:
         wrote_home=_attempt(lambda: home.write_text("x")),
         environment=sorted(os.environ),
     )
+"""
+
+
+#: A function that sleeps as long as it is asked to: a run that is still going.
+SLEEP_CODE = """# input_type_name: Input
+# output_type_name: Output
+# function_name: execute
+import asyncio
+
+from pydantic import BaseModel
+
+
+class Input(BaseModel):
+    seconds: int
+
+
+class Output(BaseModel):
+    slept: int
+
+
+async def execute(context, data: Input) -> Output:
+    await asyncio.sleep(data.seconds)
+    return Output(slept=data.seconds)
 """

@@ -29,6 +29,7 @@ from .runner import (
 from .runtime_models import (
     FunctionArtifactManifest,
     RunAccepted,
+    RuntimeActivity,
     RuntimeFailure,
     RuntimeInvocation,
     SchemaInspection,
@@ -63,6 +64,7 @@ class FunctionRuntimeService:
         self._gateways: dict[str, GatewayClient] = {}
         self._lock = asyncio.Lock()
         self._eviction_lock = asyncio.Lock()
+        self._inspections = 0
 
     async def invoke(
         self,
@@ -119,6 +121,7 @@ class FunctionRuntimeService:
 
         deadline_at = datetime.now(timezone.utc) + timedelta(seconds=60)
         gateway = await self._gateway(gateway_url)
+        self._inspections += 1
         try:
             root = await self._artifact_root(
                 gateway,
@@ -142,6 +145,16 @@ class FunctionRuntimeService:
                 ok=False,
                 error=RuntimeFailure(name=type(exc).__name__, message=str(exc)),
             )
+        finally:
+            self._inspections -= 1
+
+    async def activity(self) -> RuntimeActivity:
+        """Every run not yet settled, and every schema inspection under way."""
+        async with self._lock:
+            runs = tuple(
+                run_id for run_id, run in self._runs.items() if not run.task.done()
+            )
+        return RuntimeActivity(runs=runs, inspections=self._inspections)
 
     async def _start(
         self,
@@ -511,6 +524,11 @@ async def inspect_schemas(request: Request) -> JSONResponse:
             )
 
 
+async def activity(request: Request) -> JSONResponse:
+    service: FunctionRuntimeService = request.app.state.runtime
+    return JSONResponse((await service.activity()).model_dump(mode="json"))
+
+
 async def cancel(request: Request) -> JSONResponse:
     try:
         function_id = UUID(request.path_params["function_id"])
@@ -610,6 +628,7 @@ def create_app(
     app = Starlette(
         routes=[
             Route("/healthz", health, methods=["GET"]),
+            Route("/activity", activity, methods=["GET"]),
             # Before the run route, which would otherwise take it: `{run_id}`
             # matches `<uuid>:cancel`, fails to parse, and every cancellation
             # the backend sent was answered 422 without reaching `cancel`.

@@ -311,6 +311,11 @@ kills/discards its worker process group. (The route is matched ahead of the run
 route: with the run route first, `{run_id}` took `<uuid>:cancel` and every
 cancellation was answered 422 without reaching the runtime.)
 
+`GET /activity` answers which runs are still unsettled and how many schema
+inspections are under way, under the same runtime credential. The host
+function provider asks it before the idle sweep stops a runtime on Desktop
+([desktop-host-functions.md](../desktop-host-functions.md)).
+
 Cancellation uses the cached lease when available. Otherwise it asks the sandbox runtime to
 lease only an existing allocation without calling `ensure_sandbox`, so it never
 creates a sandbox. If the allocation is gone, its work is already gone. A late

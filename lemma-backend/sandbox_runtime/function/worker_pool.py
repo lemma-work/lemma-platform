@@ -193,6 +193,10 @@ class RevisionWorker:
                 "--serve",
                 "--artifact-root",
                 str(root),
+                # Read here, before the worker exists: one that read its own
+                # parent after this runtime died would watch the wrong one.
+                "--runtime-pid",
+                str(os.getpid()),
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

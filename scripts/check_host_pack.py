@@ -133,7 +133,20 @@ def check_node(pack: Path) -> None:
     print(f"  node     {version} at {node.relative_to(pack)}, server parses, launcher runs")
 
 
-def check_derived(pack: Path) -> None:
+def derived_for(platform: str) -> list[dict[str, object]]:
+    """The derived paths a pack built on ``platform`` carries.
+
+    A Windows pack has no function runtime and no `uv` (`absent_on`): the
+    producer skips both there, so requiring them would refuse every pack.
+    """
+    return [
+        entry
+        for entry in CONTRACT["derived"]
+        if platform not in entry.get("absent_on", ())
+    ]
+
+
+def check_derived(pack: Path, platform: str = sys.platform) -> None:
     """Present, and not empty where emptiness means broken.
 
     An existence check passes on a zero-byte `lemma-client.js`, an empty
@@ -142,7 +155,8 @@ def check_derived(pack: Path) -> None:
     fails here.
     """
     problems = []
-    for entry in CONTRACT["derived"]:
+    derived = derived_for(platform)
+    for entry in derived:
         path = pack / entry["path"]
         if not path.exists():
             problems.append(f"{entry['what']} is missing ({entry['path']})")
@@ -156,7 +170,7 @@ def check_derived(pack: Path) -> None:
             problems.append(f"{entry['what']} is empty ({entry['path']})")
     if problems:
         raise SystemExit("the pack is not usable: " + "; ".join(problems))
-    print(f"  assets   {len(CONTRACT['derived'])} derived paths present and non-empty")
+    print(f"  assets   {len(derived)} derived paths present and non-empty")
 
 
 def check_lemma_cli(pack: Path) -> None:

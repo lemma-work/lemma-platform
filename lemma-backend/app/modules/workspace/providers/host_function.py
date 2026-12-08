@@ -31,6 +31,7 @@ import secrets
 import shutil
 import signal
 import socket
+import stat
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -38,6 +39,9 @@ from typing import IO, NoReturn
 from uuid import UUID
 
 import httpx
+
+from sandbox_runtime.function.runtime_models import RuntimeActivity
+from sandbox_runtime.protocol import ProcessState
 
 from app.core.concurrency.offload import run_blocking
 from app.core.log.log import get_logger
@@ -48,6 +52,7 @@ from app.modules.workspace.domain.host_functions import (
 from app.modules.workspace.domain.sandbox import SandboxKind
 from app.modules.workspace.providers import naming
 from app.modules.workspace.providers.base import (
+    ProcessDescriptor,
     ProviderCapability,
     ProviderCreateSpec,
     ProviderFailed,
@@ -128,6 +133,7 @@ class HostFunctionProvider:
                 for runtime in self._runtimes.values()
                 if runtime.sandbox_id == spec.sandbox_id
             ]:
+                self._runtimes.pop(stale.name, None)
                 await self._stop(stale)
             runtime = await self._start(spec)
             self._runtimes[spec.name] = runtime
@@ -188,13 +194,32 @@ class HostFunctionProvider:
             await self._stop(runtime)
 
     async def destroy(self, name: str, *, deadline_at: datetime) -> None:
+        """Stop the process and remove the pod's folder -- unless a newer
+        epoch of the same sandbox is running in it.
+
+        The folder carries no epoch, so it is the replacement's too. The
+        service commits a destroy before calling here, and provisions the next
+        epoch without waiting for it: under the sandbox's lock, which ``create``
+        takes, the stop and the removal cannot interleave with that start.
+        """
         del deadline_at
-        runtime = self._runtimes.pop(name, None)
-        if runtime is not None:
-            await self._stop(runtime)
         parsed = naming.parse_container_name(name)
-        if parsed is not None:
-            await run_blocking(shutil.rmtree, pod_root(self._config, parsed[0]), True)
+        if parsed is None:
+            runtime = self._runtimes.pop(name, None)
+            if runtime is not None:
+                await self._stop(runtime)
+            return
+        sandbox_id = parsed[0]
+        async with self._lock(sandbox_id):
+            runtime = self._runtimes.pop(name, None)
+            if runtime is not None:
+                await self._stop(runtime)
+            if any(
+                other.sandbox_id == sandbox_id and other.running
+                for other in self._runtimes.values()
+            ):
+                return
+            await run_blocking(shutil.rmtree, pod_root(self._config, sandbox_id), True)
 
     async def find_volume(
         self, *, sandbox_id: UUID, deadline_at: datetime
@@ -234,6 +259,53 @@ class HostFunctionProvider:
         )
 
     # ---------------------------------------------------------------- ops
+
+    async def list_processes(
+        self, instance: ProviderInstance, *, deadline_at: datetime
+    ) -> tuple[ProcessDescriptor, ...]:
+        """Each run and schema inspection the runtime has in flight.
+
+        The idle sweep's question: idle is counted from the last lease, so a
+        long run looks idle the whole time it runs, and only this keeps the
+        sweep from stopping the runtime underneath it. Asked of the runtime,
+        which alone knows -- an asynchronous run is accepted and then runs
+        with no request open. A runtime that cannot answer raises, which the
+        sweep reads as busy; a stopped one runs nothing.
+        """
+        runtime = self._runtimes.get(instance.name)
+        if runtime is None or not runtime.running:
+            return ()
+        remaining = (deadline_at - datetime.now(timezone.utc)).total_seconds()
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(max(0.1, min(remaining, 5.0))),
+                trust_env=False,
+            ) as client:
+                response = await client.get(
+                    f"http://127.0.0.1:{runtime.port}/activity",
+                    headers={RUNTIME_TOKEN_HEADER: runtime.token},
+                )
+            response.raise_for_status()
+            activity = RuntimeActivity.model_validate_json(response.content)
+        except (httpx.HTTPError, ValueError) as exc:
+            raise ProviderNotReady(
+                "the function runtime did not say what it is running"
+            ) from exc
+        return tuple(
+            ProcessDescriptor(
+                process_id=str(run_id),
+                state=ProcessState.RUNNING,
+                command="function run",
+            )
+            for run_id in activity.runs
+        ) + tuple(
+            ProcessDescriptor(
+                process_id=f"schema-inspection-{index}",
+                state=ProcessState.RUNNING,
+                command="function schema inspection",
+            )
+            for index in range(activity.inspections)
+        )
 
     async def reach_port(
         self, instance: ProviderInstance, *, port: int, deadline_at: datetime
@@ -359,14 +431,48 @@ def _prepare_pod_root(root: Path, log_path: Path) -> IO[bytes]:
     # Run scratch belongs to the runs of the runtime that made it.
     shutil.rmtree(root / "runs", ignore_errors=True)
     (root / "runs").mkdir(mode=0o700, exist_ok=True)
-    if log_path.exists() and log_path.stat().st_size > _LOG_LIMIT_BYTES:
-        log_path.unlink()
-    return log_path.open("ab")
+    return _open_runtime_log(log_path)
+
+
+def _open_runtime_log(log_path: Path) -> IO[bytes]:
+    """The runtime's log, opened by this unconfined backend without trusting
+    what the confined function may have left at its path.
+
+    The folder is the function's to write, so ``runtime.log`` may be a symlink
+    or a hard link to any file this user can write -- a shell profile, a
+    LaunchAgent -- and appending the runtime's output, which the function
+    controls, through it would write outside the sandbox. Anything but a
+    plain file with one link is removed, never followed, and the open refuses
+    a link that appears in between (``O_NOFOLLOW``) and checks what it got.
+    """
+    try:
+        existing = os.lstat(log_path)
+    except FileNotFoundError:
+        existing = None
+    if existing is not None and (
+        not stat.S_ISREG(existing.st_mode)
+        or existing.st_nlink != 1
+        or existing.st_size > _LOG_LIMIT_BYTES
+    ):
+        if stat.S_ISDIR(existing.st_mode):
+            shutil.rmtree(log_path)
+        else:
+            log_path.unlink()
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+    descriptor = os.open(log_path, flags, 0o600)
+    opened = os.fstat(descriptor)
+    if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
+        os.close(descriptor)
+        raise ProviderFailed(
+            "The function runtime's log on this Mac is not a plain file"
+        )
+    return os.fdopen(descriptor, "ab")
 
 
 def _log_tail(path: Path) -> str:
     try:
-        with path.open("rb") as handle:
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, "rb") as handle:
             handle.seek(0, os.SEEK_END)
             handle.seek(max(0, handle.tell() - _LOG_TAIL_BYTES))
             return handle.read().decode(errors="replace").strip() or "no output"
