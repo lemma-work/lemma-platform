@@ -28,11 +28,13 @@ from sqlalchemy import (
 from sqlalchemy.orm import aliased
 
 from app.core.authorization.delegation import effective_agent_id
+from app.modules.agent.domain.value_objects import ConversationOrigin
 from app.modules.agent.infrastructure.db.base import UnitOfWorkRepository
 from app.modules.agent.infrastructure.models.conversation import (
     IN_LEMMA,
     ConversationModel,
 )
+from app.modules.agent.infrastructure.models.seat_predicates import MEMBER_EMAIL
 
 
 def _platform(conversation: type[ConversationModel]) -> ColumnElement[str]:
@@ -50,10 +52,15 @@ def in_channel_query(
 ) -> Select[tuple[UUID]]:
     """Spelled as ``uq_agent_conversations_channel_person`` spells its columns
     and predicate, so that index answers it: ``coalesce`` for the platform,
-    the agent and the person, and ``NOT is_archived`` -- ``is_archived IS
-    false`` is not taken to imply the index's predicate. A contact's id never
-    names a member, so the person's id alone tells the two apart. ``platform``
-    None is the person's conversation kept in Lemma itself."""
+    the agent and the person, ``NOT is_archived`` -- ``is_archived IS
+    false`` is not taken to imply the index's predicate -- and the member's
+    email it leaves out, verbatim. A contact's id never names a member, so the
+    person's id alone tells the two apart. ``platform`` None is the person's
+    conversation kept in Lemma itself.
+
+    A member's email has no one conversation to find here: it is one per
+    thread (``agent_surfaces/services/email_conversations``), so this finds
+    none of them."""
     conversation = ConversationModel
     agent = effective_agent_id(agent_id, pod_id=pod_id)
     return (
@@ -66,6 +73,7 @@ def in_channel_query(
             func.coalesce(conversation.contact_id, conversation.user_id) == person_id,
             conversation.parent_id.is_(None),
             ~conversation.is_archived,
+            text(f"NOT ({MEMBER_EMAIL})"),
         )
         .limit(1)
     )
@@ -119,6 +127,27 @@ class ChannelConversations(UnitOfWorkRepository):
             )
         )
 
+    async def opened_for_line(
+        self, *, pod_id: UUID, user_id: UUID, line_id: UUID
+    ) -> UUID | None:
+        """The conversation a push of this line opened for this person, if
+        one did: a retried push continues it rather than opening another."""
+        conversation = ConversationModel
+        return await self.session.scalar(
+            select(conversation.id)
+            .where(
+                conversation.pod_id == pod_id,
+                conversation.user_id == user_id,
+                conversation.origin == ConversationOrigin.NOTIFICATION,
+                conversation.conversation_metadata.contains(
+                    {"channel_message_id": str(line_id)}
+                ),
+                conversation.parent_id.is_(None),
+            )
+            .order_by(conversation.created_at)
+            .limit(1)
+        )
+
     async def lock_person(
         self,
         *,
@@ -127,18 +156,18 @@ class ChannelConversations(UnitOfWorkRepository):
         agent_id: UUID | None,
         person_id: UUID,
         platform: str | None,
+        thread: str | None = None,
     ) -> None:
         """Serialise finding-or-opening one person's conversation on a
-        platform until this transaction ends."""
+        platform until this transaction ends -- in one ``thread`` of it, where
+        a thread is a conversation of its own (a member's email)."""
         agent = effective_agent_id(agent_id, pod_id=pod_id)
+        key = f"channel-person:{channel_id}:{platform or IN_LEMMA}:{agent}:{person_id}"
+        if thread:
+            key = f"{key}:{thread}"
         await self.session.execute(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-            {
-                "key": (
-                    f"channel-person:{channel_id}:{platform or IN_LEMMA}:"
-                    f"{agent}:{person_id}"
-                )
-            },
+            {"key": key},
         )
 
     async def place(

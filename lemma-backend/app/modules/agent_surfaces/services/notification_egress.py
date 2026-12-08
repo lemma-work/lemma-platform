@@ -22,6 +22,7 @@ from app.core.authorization.delegation import is_pod_default_agent
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.log.log import get_logger
 from app.modules.agent.contracts import channels as agent_conversations
+from app.modules.agent.contracts import email_threads
 from app.modules.agent_surfaces.domain.adapter_port import IDEMPOTENCY_KEY
 from app.modules.agent_surfaces.domain.conversation_surface import (
     ConversationSurface,
@@ -33,7 +34,11 @@ from app.modules.agent_surfaces.domain.ports import (
     ColdEmailThread,
     SurfaceNotificationEgressPort,
 )
-from app.modules.agent_surfaces.services.cold_email_thread import cold_thread_seed_id
+from app.modules.agent_surfaces.services.cold_email_thread import (
+    conversation_thread_seed_id,
+    next_in_thread,
+)
+from app.modules.agent_surfaces.services.email_conversations import members_own
 from app.modules.agent_surfaces.services.group_names import sender_name_for
 from app.modules.agent_surfaces.domain.external_accounts import account_of
 from app.modules.agent_surfaces.services.channel_places import (
@@ -135,12 +140,90 @@ class NotificationEgress:
             agent_name=agent_name,
             pod_id=channel.surface.pod_id,
         )
+        thread = await self._email_thread(
+            channel, conversation_id=conversation_id, outbound=outbound
+        )
+        if thread is not None:
+            # The conversation has written to them by email before, or they to
+            # it: this goes in that thread, answering the last of it.
+            receipt = await self.egress.deliver_message(
+                conversation_id=conversation_id,
+                message=message,
+                metadata=metadata,
+                at=thread,
+            )
+            return (
+                PlatformSent(external_message_id=receipt.external_message_id)
+                if receipt is not None
+                else None
+            )
         return await self._send_cold_email(
             channel,
             conversation_id=conversation_id,
             outbound=outbound,
             message=message,
             metadata=metadata,
+        )
+
+    async def _email_thread(
+        self,
+        channel: DeliveryChannel,
+        *,
+        conversation_id: UUID,
+        outbound: Outbound,
+    ) -> Source | None:
+        """Their email place, aimed at this conversation's thread with them --
+        or None when the conversation has never emailed them, nor they it.
+
+        The thread is the conversation's own, never the place's last word: one
+        person's place on the inbox carries every conversation's email with
+        them. What answers it is the last email they sent in it, else the one
+        the conversation last sent them (its ``Message-ID``, as the provider
+        kept it).
+        """
+        # Found, never made: a place made before anything is sent there would
+        # take a reply into a conversation nothing reached.
+        address = (channel.email_address or "").strip().lower()
+        places = await self.seats.person_places(
+            platform=channel.platform.value,
+            external_user_id=address,
+            surface_ids=[channel.surface.id],
+            pod_id=outbound.pod_id,
+            limit=1,
+        )
+        if not places:
+            return None
+        place = places[0]
+        heard = await self.seats.heard_in(conversation_id, source_id=place.id)
+        if heard:
+            return place.model_copy(update={"delivery_ref": dict(heard)})
+        sent_id = await self.seats.last_sent_by_conversation(
+            conversation_id=conversation_id,
+            platform=channel.platform.value,
+            recipient_user_id=outbound.recipient_user_id,
+            source_id=place.id,
+        )
+        if sent_id is None:
+            return None
+        previous = await self.egress.sent_email(
+            surface=channel.surface, external_message_id=sent_id
+        )
+        if previous is None:
+            logger.info(
+                "agent_surfaces.notification_egress.thread_unnamed.observed",
+                conversation_id=str(conversation_id),
+                platform=channel.platform.value,
+            )
+        return place.model_copy(
+            update={
+                "delivery_ref": next_in_thread(
+                    surface=channel.surface,
+                    conversation_id=conversation_id,
+                    recipient_email=channel.email_address or "",
+                    previous=previous,
+                    subject=outbound.title,
+                )
+            }
         )
 
     async def _send_cold_email(
@@ -165,8 +248,10 @@ class NotificationEgress:
             recipient_email=channel.email_address,
             subject=outbound.title,
             message=message,
-            thread_seed_id=cold_thread_seed_id(
-                notification_id=outbound.id, surface=channel.surface
+            # The conversation's: a reply to it, or to any email it sends them
+            # after, continues it (``email_conversations``).
+            thread_seed_id=conversation_thread_seed_id(
+                conversation_id=conversation_id, surface=channel.surface
             ),
             metadata=metadata,
         )
@@ -197,12 +282,16 @@ class NotificationEgress:
         outbound: Outbound,
         message: str,
     ) -> None:
-        """How to write to the recipient's email place from now: the thread
-        this mail opened, so their reply continues this conversation. Its
-        address is the thread's opening mail: nothing has been heard there yet.
+        """Give a new email place something to answer with: the thread this
+        mail opened. Only a place with nothing yet -- the place carries every
+        conversation's email with this person, and which thread a later email
+        goes in is its conversation's to say (``_email_thread``), never
+        whichever mail went last. Their reply is matched by its thread
+        (``email_conversations``), not by this.
         """
         source = await self._email_place(channel, outbound=outbound)
-        await self.seats.addressed_at(source.id, thread.last_event)
+        if not source.delivery_ref:
+            await self.seats.addressed_at(source.id, thread.last_event)
 
     async def _email_place(
         self, channel: DeliveryChannel, *, outbound: Outbound
@@ -253,7 +342,7 @@ class NotificationEgress:
             if not channel.email_address:
                 # No chat and no address: nowhere their reply could arrive.
                 return None
-            place = await self._email_place(channel, outbound=outbound)
+            return await self._email_conversation(channel, outbound=outbound)
         channel_id = place.channel_id
 
         async def theirs(found: UUID) -> UUID:
@@ -279,6 +368,40 @@ class NotificationEgress:
             opening=opening,
         )
 
+    async def _email_conversation(
+        self, channel: DeliveryChannel, *, outbound: Outbound
+    ) -> UUID | None:
+        """The conversation an email to a member belongs to.
+
+        The one that wrote the line, when it is theirs: their reply continues
+        it, with everything it knew. Otherwise -- a notice, a contact's line,
+        another member's run -- a conversation of its own for this line, opened
+        once: a retried push finds the one it opened (``email_conversations``).
+        """
+        own = await members_own(
+            self.uow,
+            outbound.conversation_id,
+            user_id=outbound.recipient_user_id,
+            pod_id=outbound.pod_id,
+        )
+        if own is not None:
+            return own.id
+        opened = await email_threads.conversation_opened_for_line(
+            self.uow,
+            pod_id=outbound.pod_id,
+            user_id=outbound.recipient_user_id,
+            line_id=outbound.id,
+        )
+        if opened is not None:
+            return opened
+        place = await self._email_place(channel, outbound=outbound)
+        return await self.open_conversation(
+            channel,
+            outbound=outbound,
+            channel_id=place.channel_id,
+            platform=place.platform,
+        )
+
     async def persist_outbound(
         self,
         *,
@@ -292,7 +415,12 @@ class NotificationEgress:
         model history, so this costs a write rather than a migration — and it is
         what makes the recipient's agent able to answer "yes" six hours later
         against a question it can actually see.
+
+        Not into the conversation that wrote it: the line is its own words,
+        already in its history.
         """
+        if conversation_id == outbound.conversation_id:
+            return
         await agent_conversations.append_notification_message(
             self.uow,
             conversation_id=conversation_id,

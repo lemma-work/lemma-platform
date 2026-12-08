@@ -15,11 +15,16 @@ from app.modules.agent_surfaces.domain.entities import (
     SurfaceConfig,
     SurfacePlatform,
 )
-from app.modules.agent_surfaces.domain.models import ColdEmailSendResult
+from app.modules.agent_surfaces.domain.models import ColdEmailSendResult, SentEmail
 from app.modules.agent_surfaces.services.cold_email_thread import (
     MAX_THREAD_ID_LENGTH,
+    Seeded,
     build_cold_email_thread,
     cold_thread_seed_id,
+    conversation_thread_seed_id,
+    follow_up_seed_id,
+    next_in_thread,
+    seeded_by,
 )
 
 
@@ -90,3 +95,86 @@ def test_the_stored_event_parses_back_as_an_inbound_event():
     # match is exact.
     assert event.sender_external_user_id == "bob@example.com"
     assert thread.external_channel_id == "pod-1@ops.lemma.work"
+
+
+# ----------------------------------------- a member's email is its conversation's
+
+
+def test_a_conversations_seed_names_it_back():
+    """A reply's root is our seed: reading it back is how the reply finds the
+    conversation that sent the email."""
+    conversation_id = uuid4()
+    seed = conversation_thread_seed_id(
+        conversation_id=conversation_id, surface=_surface()
+    )
+
+    assert seed.startswith("<lemma-conversation-")
+    assert len(seed) <= MAX_THREAD_ID_LENGTH
+    assert seeded_by(seed) == Seeded(kind="conversation", id=conversation_id)
+
+
+def test_a_notifications_seed_names_its_line():
+    """Emails sent before seeds named conversations still find their way back,
+    through the line they carried."""
+    line_id = uuid4()
+    seed = cold_thread_seed_id(notification_id=line_id, surface=_surface())
+
+    assert seeded_by(seed) == Seeded(kind="notification", id=line_id)
+
+
+def test_a_thread_somebody_else_started_names_nothing():
+    for root in (
+        None,
+        "",
+        "<CAF=abc123@mail.gmail.com>",
+        follow_up_seed_id(_surface()),
+        "<lemma-conversation-not-a-uuid@ops.lemma.work>",
+    ):
+        assert seeded_by(root) is None
+
+
+def test_the_next_email_names_the_one_before_it():
+    """Gmail threads a message only on a reference to one it holds, with the
+    same subject: so the next email answers the last one's Message-ID."""
+    surface, conversation_id = _surface(), uuid4()
+    seed = conversation_thread_seed_id(conversation_id=conversation_id, surface=surface)
+
+    event = ParsedInboundSurfaceEvent.model_validate(
+        next_in_thread(
+            surface=surface,
+            conversation_id=conversation_id,
+            recipient_email="Asha@Example.com",
+            previous=SentEmail(message_id="<m-1@resend.dev>", subject="Morning brief"),
+            subject="ignored once the last email names its own",
+        )
+    )
+
+    target = event.reply_target
+    assert target["recipient_email"] == "asha@example.com"
+    assert target["in_reply_to"] == "<m-1@resend.dev>"
+    assert target["references"] == [seed, "<m-1@resend.dev>"]
+    assert target["subject"] == "Morning brief"
+    # Its root is still the conversation's, as the reply's will be.
+    assert event.external_thread_id == seed
+
+
+def test_without_the_last_message_id_the_seed_and_subject_still_go():
+    """A key restricted to sending cannot look the last email up: the next one
+    still carries the conversation's seed and the subject."""
+    surface, conversation_id = _surface(), uuid4()
+
+    target = ParsedInboundSurfaceEvent.model_validate(
+        next_in_thread(
+            surface=surface,
+            conversation_id=conversation_id,
+            recipient_email="asha@example.com",
+            previous=None,
+            subject="Morning brief",
+        )
+    ).reply_target
+
+    assert target["in_reply_to"] is None
+    assert target["references"] == [
+        conversation_thread_seed_id(conversation_id=conversation_id, surface=surface)
+    ]
+    assert target["subject"] == "Morning brief"

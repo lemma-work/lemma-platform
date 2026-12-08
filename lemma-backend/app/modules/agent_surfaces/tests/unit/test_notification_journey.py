@@ -183,6 +183,7 @@ class AgentSide:
         **_,
     ):
         conversation = self.open(agent_name=agent_name, user_id=user_id, title=title)
+        conversation.metadata = dict(metadata or {})
         if channel_id is not None:
             self.seats.seat(
                 conversation.id,
@@ -193,6 +194,18 @@ class AgentSide:
                 person=contact_id or user_id,
             )
         return conversation
+
+    async def conversation_opened_for_line(self, uow, *, pod_id, user_id, line_id):
+        return next(
+            (
+                conversation.id
+                for conversation in self.conversations.values()
+                if conversation.user_id == user_id
+                and getattr(conversation, "metadata", {}).get("channel_message_id")
+                == str(line_id)
+            ),
+            None,
+        )
 
     async def append_notification_message(
         self, uow, *, conversation_id, message, notification_id
@@ -359,6 +372,10 @@ class World:
                 f"app.modules.agent.contracts.channels.{name}",
                 getattr(agent_side, name),
             )
+        monkeypatch.setattr(
+            "app.modules.agent.contracts.email_threads.conversation_opened_for_line",
+            agent_side.conversation_opened_for_line,
+        )
         monkeypatch.setattr(
             "app.modules.agent.contracts.agents.agent_name_for_id",
             AsyncMock(

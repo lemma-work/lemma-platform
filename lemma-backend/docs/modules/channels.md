@@ -12,6 +12,17 @@ there. A member's
 WhatsApp chat and their email are two sources of their `DIRECT` channel, and
 two conversations.
 
+A member's email is the one exception: it is one conversation per email
+thread, because a thread is about one thing. An email belongs to the
+conversation that sent it -- a chat, a task, a scheduled run writing a line
+that is pushed to them by email -- and every email that conversation sends
+them is one thread, carrying its seed and naming the one before. A reply
+continues that conversation, with its own agent; a new email from them starts
+a new one; a notice no conversation of theirs wrote opens one of its own
+(`agent_surfaces/services/email_conversations`). The unique index that keeps
+everyone else to one conversation per platform leaves a member's email out
+(migration `0082`). A contact's email is still one conversation per contact.
+
 Three kinds, decided by who the channel is about:
 
 | Kind | Holds |

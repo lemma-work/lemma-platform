@@ -29,6 +29,7 @@ from app.modules.agent_surfaces.platforms.envelope_delivery import (
 )
 from app.modules.agent_surfaces.domain.models import (
     ColdEmailSendResult,
+    SentEmail,
     StreamAppendResult,
     SurfaceApprovalRenderPlan,
     SurfaceContextMessage,
@@ -225,6 +226,14 @@ class BaseSurfaceAdapter(EnvelopeDeliveryMixin):
         instead.
         """
         del credentials, recipient_email, subject, message, thread_seed_id, metadata
+        return None
+
+    async def sent_email(
+        self, *, credentials: SurfaceCredentials, external_message_id: str
+    ) -> SentEmail | None:
+        """An email this surface sent, as its provider keeps it. Default: the
+        platform sends no email → None."""
+        del credentials, external_message_id
         return None
 
     async def parse_inbound_interaction(

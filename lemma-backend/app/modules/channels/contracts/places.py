@@ -50,6 +50,7 @@ __all__ = [
     "find_place",
     "forget_chat",
     "forget_pending_group",
+    "heard_in",
     "joined_place",
     "left_place",
     "open_pending_group",
@@ -126,6 +127,19 @@ async def reply_address(
         asked = await sources.get(at_source_id)
         found = (asked, asked.delivery_ref) if asked is not None else None
     return ReplyAddress(source=found[0], ref=found[1]) if found else None
+
+
+async def heard_in(
+    uow: SqlAlchemyUnitOfWork, conversation_id: UUID, *, source_id: UUID
+) -> dict[str, object] | None:
+    """What answers the latest line a person said at ``source_id`` in this
+    conversation -- its reply target -- or None if they have said nothing
+    there in it. Never the place's last word, which may be another
+    conversation's."""
+    found = await SourceRepository(uow.session).reply_address(
+        conversation_id, at_source_id=source_id
+    )
+    return dict(found[1]) if found is not None and found[1] else None
 
 
 async def places_hearing(
