@@ -7,8 +7,8 @@ thing everywhere. It is read from configuration locald writes at start
 stop reaching for a guest that is not there.
 
 Which sandboxes it covers is decided by id, the way `HostRoutingProvider`
-routes them: a host sandbox (a run on the Mac) or a host function sandbox is
-never in the VM, and every other `lemma_local` sandbox is.
+routes them: a host sandbox (a run on the Mac) is never in the VM, and every
+other `lemma_local` sandbox is.
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ from uuid import UUID
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.modules.workspace.config import workspace_settings
 from app.modules.workspace.domain.host_execution import is_host_sandbox_id
-from app.modules.workspace.domain.host_functions import is_host_function_sandbox_id
 from app.modules.workspace.domain.linux_sandbox import LinuxSandboxOff
 
 
@@ -32,11 +31,7 @@ def linux_sandbox_off() -> bool:
 
 def in_absent_linux_sandbox(sandbox_id: UUID) -> bool:
     """Whether ``sandbox_id`` lives in the VM, and the VM is off."""
-    return (
-        linux_sandbox_off()
-        and not is_host_sandbox_id(sandbox_id)
-        and not is_host_function_sandbox_id(sandbox_id)
-    )
+    return linux_sandbox_off() and not is_host_sandbox_id(sandbox_id)
 
 
 def refuse_without_linux_sandbox(sandbox_id: UUID) -> None:
