@@ -928,9 +928,13 @@ async def _fail_import(
             error_payload(state.error, state.seq),
         )
     except Exception:  # noqa: BLE001 - failure bookkeeping is best-effort
-        logger.debug(
-            "pod_bundle.handlers.persist_state_import_s_s.diagnostic",
+        # Said out loud: the item ends either way, so a failure that is not
+        # recorded leaves the import showing as in progress, with nothing left
+        # to move it, until the stale sweep ends it 40 minutes later.
+        logger.warning(
+            "pod_bundle.handlers.import_failure_unrecorded.failed",
             import_id=state.import_id,
+            exc_info=True,
         )
 
 

@@ -83,7 +83,11 @@ export function ModelPicker({
        one row that explains the default. */
     const resolved = fallback?.model || runtime?.defaultModel || "";
     const resolvedLabel = models.find((model) => model.name === resolved)?.label || shortModel(resolved);
-    const defaultLabel = "Default (" + (resolvedLabel || "no model set") + ")";
+    /* A coding agent may name its own default model "Default (recommended)";
+       wrapping that again read "Default (Default (recommended))". */
+    const defaultLabel = /^default\b/i.test(resolvedLabel)
+        ? resolvedLabel
+        : "Default (" + (resolvedLabel || "no model set") + ")";
 
     const chosen = conversationId ? pin.data ?? null : picked;
     const value = chosen?.model ?? "";
