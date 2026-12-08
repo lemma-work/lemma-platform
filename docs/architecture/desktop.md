@@ -22,16 +22,50 @@ lemma-locald ─────────────── process ledger / netw
   ├─ optional exact-owned ngrok or cloudflared child
   ├─ all-in-one Python backend (API + worker + scheduler + sandboxes + documents)
   ├─ lemma-frontend (Next.js behind its own server.mjs)
+  ├─ PostgreSQL 18 + pgvector and Valkey (macOS: on the Mac, Unix sockets only)
   └─ lemma-runtime bridge
-       └─ private Linux runtime
-            ├─ PostgreSQL: lemma + sandbox databases
-            ├─ Redis
+       └─ private Linux runtime (macOS: only with the Linux sandbox on)
+            ├─ PostgreSQL and Redis (Windows only)
             ├─ containerd
             └─ workspace and function containers
 ```
 
 macOS uses an app-owned Virtualization.framework VM. Windows uses a private
 WSL2 distribution and places host children in a kill-on-close Job Object.
+
+### Native core services (macOS)
+
+On macOS, PostgreSQL and Valkey run on the Mac itself, from the host pack's
+`infra/` tree (`scripts/build_native_infra.py`: PostgreSQL 18 with `btree_gin`
+and pgvector, Valkey 8.1, from pinned and checksummed sources, relocatable and
+ad-hoc signed). locald starts them before migrations
+(`managed_runtime/native.rs`) and the VM is not started at all unless the
+Linux sandbox is on.
+
+- **Where.** `<root>/native/postgres` is the cluster, `<root>/native/valkey`
+  Valkey's append-only file, and `<root>/native/run` (mode `0700`) both
+  sockets. Neither listens on TCP. The backend gets
+  `postgresql+asyncpg://postgres:…@/lemma?host=<run>` and
+  `unix://:…@<run>/valkey.sock`.
+- **Credentials.** The installation's `infra.secrets.json` passwords, the same
+  ones the guest's services used. The socket folder keeps out other users; the
+  passwords keep out this user's own confined commands.
+- **Not children of locald.** `pg_ctl` and Valkey's `daemonize` detach them, so
+  a locald that is killed leaves a database that keeps its data safe. The next
+  start adopts a running PostgreSQL and a Valkey that answers its password, and
+  stops a Valkey that does not.
+- **Health.** The status monitor checks both every probe; a failure is a lost
+  runtime and recovery starts them again.
+- **Migration stamps** are bound to the cluster's `PG_VERSION` identity, so a
+  cluster created again re-runs migrations.
+- **Reset** stops both and deletes `<root>/native`, then the VM's sandboxes:
+  asked to go if the VM is running, its data disk discarded if not.
+- **The Linux sandbox** (`<root>/linux-sandbox.json`, `{"enabled": true}`, or
+  `LEMMA_LOCALD_LINUX_SANDBOX=1` for a dev run) boots the VM again, for
+  sandboxes only; its guest no longer starts PostgreSQL or Redis. Read at each
+  start. A pack without `infra/` keeps the guest's services, as before.
+- **Not yet:** a pre-migration copy of the cluster. The VM's data-disk clone
+  still covers sandboxes only.
 
 ## 2. Artifact model
 

@@ -37,6 +37,44 @@ mod disk;
 mod host_loopback;
 mod images;
 mod lifecycle;
+// PostgreSQL and Valkey on the Mac itself. Unix sockets and `pg_ctl`, so not
+// on Windows, whose guest keeps running them.
+#[cfg(unix)]
+mod native;
+#[cfg(not(unix))]
+mod native {
+    use super::*;
+
+    /// Windows keeps the guest's services; nothing here ever runs.
+    pub(crate) struct NativeInfra;
+
+    impl NativeInfra {
+        pub(crate) fn locate(_pack_root: Option<&Path>) -> Option<PathBuf> {
+            None
+        }
+        pub(crate) fn new(_binaries: PathBuf, _root: &Path, _secrets: &InfraSecrets) -> Self {
+            Self
+        }
+        pub(crate) fn start_postgres(&self) -> io::Result<()> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+        pub(crate) fn start_valkey(&self) -> io::Result<()> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+        pub(crate) fn healthy(&self) -> io::Result<()> {
+            Err(io::ErrorKind::Unsupported.into())
+        }
+        pub(crate) fn stop(&self) -> io::Result<()> {
+            Ok(())
+        }
+        pub(crate) fn discard_data(&self) -> io::Result<u64> {
+            Ok(0)
+        }
+        pub(crate) fn backend_environment(&self) -> io::Result<HashMap<String, String>> {
+            Ok(HashMap::new())
+        }
+    }
+}
 mod probe;
 mod services;
 mod spec;
@@ -45,6 +83,7 @@ pub(crate) use bootstrap::*;
 pub(crate) use clock::*;
 pub(crate) use host_loopback::*;
 pub(crate) use images::*;
+pub(crate) use native::NativeInfra;
 pub(crate) use probe::*;
 pub(crate) use services::*;
 pub(crate) use spec::*;
@@ -71,4 +110,31 @@ pub struct ManagedRuntimeController {
     /// The paired user's loopback relay and the ports it refuses. See
     /// `host_loopback`.
     host_loopback: HostLoopbackState,
+    /// PostgreSQL and Valkey on this Mac, when the pack carries them. With
+    /// them the VM is needed only for the Linux sandbox, and boots only when
+    /// that is turned on.
+    native: Option<NativeInfra>,
+    /// Whether this start booted the VM. Without native services it always
+    /// does; with them, only for the Linux sandbox.
+    vm_active: AtomicBool,
+    /// `linux-sandbox.json`: see [`LINUX_SANDBOX_FILE`].
+    linux_sandbox: PathBuf,
+}
+
+/// The one setting that brings the VM back: `{"enabled": true}` runs agent
+/// commands and functions that are not on this Mac in a Linux VM again.
+/// Absent means off. Read at each start, so turning it on takes a restart.
+pub(crate) const LINUX_SANDBOX_FILE: &str = "linux-sandbox.json";
+/// Forces the Linux sandbox on for one run, whatever the file says.
+pub(crate) const LINUX_SANDBOX_ENV: &str = "LEMMA_LOCALD_LINUX_SANDBOX";
+
+pub(crate) fn linux_sandbox_enabled(path: &Path) -> bool {
+    if env::var_os(LINUX_SANDBOX_ENV).is_some_and(|value| value == "1") {
+        return true;
+    }
+    fs::read(path)
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+        .and_then(|value| value.get("enabled").and_then(serde_json::Value::as_bool))
+        .unwrap_or(false)
 }

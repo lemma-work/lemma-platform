@@ -14,6 +14,8 @@ pub(crate) const PROBE_FAILURE_TOLERANCE: u32 = 3;
 #[derive(Debug)]
 pub enum ProbeOutcome {
     Healthy(ManagedRuntimeStatus),
+    /// PostgreSQL and Valkey answer on this Mac, and no VM is running to ask.
+    ServicesHealthy,
     /// The probe failed without establishing that the guest is gone, and not
     /// yet often enough to matter. Forwarders and the last known status are
     /// deliberately retained.
@@ -24,7 +26,10 @@ pub enum ProbeOutcome {
 
 impl ProbeOutcome {
     pub fn is_healthy(&self) -> bool {
-        matches!(self, ProbeOutcome::Healthy(_))
+        matches!(
+            self,
+            ProbeOutcome::Healthy(_) | ProbeOutcome::ServicesHealthy
+        )
     }
 }
 
@@ -87,6 +92,16 @@ impl ManagedRuntimeController {
     /// repeated past [`PROBE_FAILURE_TOLERANCE`] -- clears the forwarders and
     /// the cached status.
     pub fn probe(&self) -> ProbeOutcome {
+        // The Mac's own services first. They answer locally, so a failure is
+        // not a busy channel: it is lost, and recovery starts them again.
+        if let Some(native) = self.native.as_ref() {
+            if let Err(error) = native.healthy() {
+                return ProbeOutcome::Lost(error);
+            }
+            if !self.vm_active() {
+                return ProbeOutcome::ServicesHealthy;
+            }
+        }
         match self.runtime.health() {
             Ok(status) => {
                 *self.status.lock().expect("managed runtime status poisoned") =

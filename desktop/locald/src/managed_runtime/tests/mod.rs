@@ -59,6 +59,9 @@ pub(super) fn test_controller() -> (tempfile::TempDir, ManagedRuntimeController)
         pending_images: Mutex::new(None),
         cancellation: lemma_desktop_process::Cancellation::default(),
         host_loopback: HostLoopbackState::default(),
+        native: None,
+        vm_active: AtomicBool::new(false),
+        linux_sandbox: root.path().join("linux-sandbox.json"),
         status: Mutex::new(Some(ManagedRuntimeStatus {
             endpoint_host: Some("192.168.64.10".into()),
             host_gateway: "192.168.64.1".into(),

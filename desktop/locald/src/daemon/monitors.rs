@@ -109,7 +109,7 @@ impl Daemon {
             return ControlFlow::Break(());
         }
         match probe {
-            ProbeOutcome::Healthy(_) => {
+            ProbeOutcome::Healthy(_) | ProbeOutcome::ServicesHealthy => {
                 manager.mark_dependency_ready();
                 watch.healthy();
             }

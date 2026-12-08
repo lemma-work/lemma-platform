@@ -215,6 +215,13 @@ pub(crate) fn build(
         // user is waiting on; the default of four slots, sized for a worker
         // with a container to itself, is felt here as UI latency.
         ("WORK_SLOTS_JSON", r#"{"ingestion": 1}"#.to_owned()),
+        // This installation's own file. The default is one shared path in the
+        // system temporary folder, which any other Lemma backend on the Mac --
+        // a dev run, a test -- also writes, and readiness reads.
+        (
+            "WORKER_HEARTBEAT_PATH",
+            path_text(&paths.root.join("run/worker-heartbeat"))?,
+        ),
         // Sandboxes are provisioned in-process by the workspace module, so
         // there is no manager URL, key or database of its own here.
         ("WORKSPACE_PROVIDER", "lemma_local".to_owned()),

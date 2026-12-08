@@ -139,6 +139,10 @@ impl ManagedRuntimeController {
         let Some(status) = status else {
             return Ok(());
         };
+        // On the Mac they were started, and answered, before migrations.
+        if self.native.is_some() {
+            return Ok(());
+        }
         // The same check as before, in the same place in the sequence relative
         // to anything that uses these services -- only now the services had the
         // backend's boot to finish coming up in, so it usually finds them ready.
@@ -199,10 +203,16 @@ impl ManagedRuntimeController {
         #[cfg(target_os = "macos")]
         self.ensure_loopback_relay();
         #[cfg(target_os = "macos")]
-        for (label, port, guest_port) in [
-            ("postgres", self.spec.ports.postgres, 5432),
-            ("redis", self.spec.ports.redis, 6379),
-        ] {
+        let guest_services = if self.native.is_some() {
+            Vec::new()
+        } else {
+            vec![
+                ("postgres", self.spec.ports.postgres, 5432),
+                ("redis", self.spec.ports.redis, 6379),
+            ]
+        };
+        #[cfg(target_os = "macos")]
+        for (label, port, guest_port) in guest_services {
             match TcpForwarder::start_private(
                 label,
                 SocketAddr::from((Ipv4Addr::LOCALHOST, port)),

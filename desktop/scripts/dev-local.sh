@@ -171,6 +171,24 @@ if (( fresh )); then
     echo "An Agent Host from ${dev_support_root} is still stopping; run this again in a moment." >&2
     exit 1
   fi
+  # PostgreSQL and Valkey are detached on purpose, so a daemon that is gone
+  # leaves them running. Deleting their folder under them is worse than
+  # leaving them: the old postmaster notices its data is gone, exits, and on
+  # the way out unlinks its socket by path -- which by then is the *new*
+  # cluster's socket, leaving a server nobody can reach.
+  native_root="${dev_locald_root}/native"
+  postmaster="${native_root}/postgres/postmaster.pid"
+  if [[ -f "${postmaster}" ]]; then
+    pg_pid="$(head -1 "${postmaster}")"
+    kill -INT "${pg_pid}" 2>/dev/null || true
+    for _ in $(seq 1 40); do kill -0 "${pg_pid}" 2>/dev/null || break; sleep 0.25; done
+  fi
+  valkey_pattern="valkey-server unixsocket:${native_root//./\\.}/run/"
+  pkill -f "${valkey_pattern}" >/dev/null 2>&1 || true
+  for _ in $(seq 1 20); do
+    pgrep -f "${valkey_pattern}" >/dev/null 2>&1 || break
+    sleep 0.25
+  done
   rm -rf "${dev_support_root}"
   echo "Starting from an empty dev root at ${dev_support_root}"
 fi
@@ -209,7 +227,31 @@ if (( source_mode )); then
   # runtime's Postgres and Redis passwords -- it generates them and boots the VM
   # with them -- so a manifest rendered out here could not agree with the
   # database the backend is about to connect to.
+  # A checkout that has never run the frontend -- a new worktree -- has
+  # neither its packages nor the built SDK it imports, and fails only once the
+  # window opens: "Cannot find package 'next'", then "Can't resolve
+  # 'lemma-sdk'".
+  if [[ ! -f "${repo_root}/lemma-typescript/dist/index.js" ]]; then
+    echo "Building lemma-sdk (once)..."
+    npm --prefix "${repo_root}/lemma-typescript" ci --no-audit --no-fund
+    npm --prefix "${repo_root}/lemma-typescript" run build
+  fi
+  if [[ ! -d "${repo_root}/lemma-frontend/node_modules/next" ]]; then
+    echo "Installing lemma-frontend packages (once)..."
+    npm --prefix "${repo_root}/lemma-frontend" ci --no-audit --no-fund
+  fi
+  # PostgreSQL and Valkey run on the Mac (docs/architecture/desktop.md). A
+  # checkout has no pack to take them from, so build them once per version of
+  # the build script -- a few minutes, then cached.
+  infra_key="$(shasum -a 256 "${repo_root}/scripts/build_native_infra.py" | cut -c1-12)"
+  native_infra="${LEMMA_DESKTOP_NATIVE_INFRA_ROOT:-${HOME}/Library/Caches/lemma-desktop/native-infra-${infra_key}}"
+  if [[ ! -x "${native_infra}/postgres/bin/postgres" ]]; then
+    echo "Building native PostgreSQL and Valkey into ${native_infra} (once)..."
+    rm -rf "${native_infra}"
+    python3 "${repo_root}/scripts/build_native_infra.py" --output "${native_infra}"
+  fi
   source_env=(
+    "LEMMA_LOCALD_NATIVE_INFRA_ROOT=${native_infra}"
     "LEMMA_LOCALD_SOURCE_ROOT=${repo_root}"
     "LEMMA_LOCALD_SOURCE_RELEASE_MANIFEST=${release_manifest}"
     "LEMMA_LOCALD_MANAGED_RUNTIME_ARTIFACT_ROOT=${installed_runtime}"
