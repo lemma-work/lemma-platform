@@ -749,3 +749,159 @@ fn the_host_execution_status_matches_the_contract() {
     assert_eq!(keys(&serialized), listed("keys"));
     assert_eq!(keys(&serialized["browser"]), listed("browser_keys"));
 }
+
+/// The session worker the host pack ships, run by whatever `python3` this
+/// machine has: the worker is stdlib-only, as the pack's copy of it is.
+fn python_interpreter() -> Option<Value> {
+    let python = which_python()?;
+    let worker = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../lemma-backend/sandbox_runtime/workspace/python_worker.py");
+    let worker = std::fs::canonicalize(worker).ok()?;
+    Some(json!([python, worker]))
+}
+
+fn which_python() -> Option<String> {
+    [
+        "/usr/bin/python3",
+        "/usr/local/bin/python3",
+        "/opt/homebrew/bin/python3",
+    ]
+    .into_iter()
+    .find(|candidate| {
+        std::process::Command::new(candidate)
+            .arg("-c")
+            .arg("pass")
+            .output()
+            .is_ok_and(|output| output.status.success())
+    })
+    .map(str::to_owned)
+}
+
+async fn execute(fixture: &Fixture, interpreter: &Value, operation: &str, code: &str) -> Value {
+    call(
+        &fixture.server,
+        method::PYTHON_EXECUTE,
+        json!({
+            "session_id": "s1",
+            "cwd": fixture.root,
+            "interpreter": interpreter,
+            "operation_id": operation,
+            "code": code,
+            "environment": [{ "name": "GREETING", "value": "hello" }],
+            "output_limit_bytes": 4096,
+            "timeout_ms": 10_000,
+        }),
+    )
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_python_session_keeps_its_namespace_between_calls() {
+    let Some(interpreter) = python_interpreter() else {
+        eprintln!("no python3 here; skipped");
+        return;
+    };
+    let fixture = fixture().await;
+    let ensured = call(
+        &fixture.server,
+        method::PYTHON_ENSURE,
+        json!({ "session_id": "s1", "cwd": fixture.root, "interpreter": interpreter }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ensured["created"], true);
+    assert!(ensured["group"].as_i64().is_some(), "{ensured}");
+
+    let first = execute(
+        &fixture,
+        &interpreter,
+        "op-1",
+        "import os\nx = 41\nprint(os.getcwd())",
+    )
+    .await;
+    assert_eq!(first["state"], "succeeded", "{first}");
+    assert_eq!(
+        std::fs::canonicalize(first["stdout"].as_str().unwrap().trim()).unwrap(),
+        std::fs::canonicalize(&fixture.root).unwrap()
+    );
+    let second = execute(&fixture, &interpreter, "op-2", "x + 1").await;
+    assert_eq!(second["result"], "42", "{second}");
+    let environment = execute(&fixture, &interpreter, "op-3", "os.environ['GREETING']").await;
+    assert_eq!(environment["result"], "'hello'");
+
+    // A retried operation is answered again, not run again.
+    let again = execute(&fixture, &interpreter, "op-1", "x = 0").await;
+    assert_eq!(again, first);
+    let still = execute(&fixture, &interpreter, "op-4", "x").await;
+    assert_eq!(still["result"], "41");
+
+    let failed = execute(&fixture, &interpreter, "op-5", "1 / 0").await;
+    assert_eq!(failed["state"], "failed");
+    assert_eq!(failed["error_name"], "ZeroDivisionError");
+}
+
+#[tokio::test]
+async fn a_python_session_that_runs_too_long_is_stopped_and_starts_fresh() {
+    let Some(interpreter) = python_interpreter() else {
+        eprintln!("no python3 here; skipped");
+        return;
+    };
+    let fixture = fixture().await;
+    let set = execute(&fixture, &interpreter, "op-1", "x = 1").await;
+    assert_eq!(set["state"], "succeeded", "{set}");
+    let slow = call(
+        &fixture.server,
+        method::PYTHON_EXECUTE,
+        json!({
+            "session_id": "s1",
+            "cwd": fixture.root,
+            "interpreter": interpreter,
+            "operation_id": "op-2",
+            "code": "import time\ntime.sleep(30)",
+            "timeout_ms": 300,
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(slow["state"], "timed_out", "{slow}");
+    let fresh = execute(&fixture, &interpreter, "op-3", "'x' in dir()").await;
+    assert_eq!(fresh["result"], "False", "{fresh}");
+}
+
+#[tokio::test]
+async fn a_python_session_is_deleted_and_bounded_to_the_workspace() {
+    let Some(interpreter) = python_interpreter() else {
+        eprintln!("no python3 here; skipped");
+        return;
+    };
+    let fixture = fixture().await;
+    execute(&fixture, &interpreter, "op-1", "x = 1").await;
+    let deleted = call(
+        &fixture.server,
+        method::PYTHON_DELETE,
+        json!({ "session_id": "s1" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(deleted["existed"], true);
+    let fresh = execute(&fixture, &interpreter, "op-2", "'x' in dir()").await;
+    assert_eq!(fresh["result"], "False");
+
+    let outside = call(
+        &fixture.server,
+        method::PYTHON_ENSURE,
+        json!({ "session_id": "s2", "cwd": fixture.outside, "interpreter": interpreter }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(outside.kind, kind::OUTSIDE_WORKSPACE);
+    let no_program = call(
+        &fixture.server,
+        method::PYTHON_ENSURE,
+        json!({ "session_id": "s3", "cwd": fixture.root, "interpreter": [] }),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(no_program.kind, kind::INVALID_REQUEST);
+}

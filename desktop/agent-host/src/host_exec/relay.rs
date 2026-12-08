@@ -107,6 +107,7 @@ impl Launcher for ProcessLauncher {
             .env_clear()
             .envs(&snapshot.variables)
             .envs(super::seatbelt::cache_environment(&spec.confinement.cache))
+            .envs(spec.confinement.tools_environment())
             .env("HOME", &spec.confinement.home)
             .env("TMPDIR", &spec.confinement.tmp)
             // Its log lines land in the host's log, not on a terminal.

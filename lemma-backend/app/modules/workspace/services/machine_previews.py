@@ -165,6 +165,43 @@ def refuse_unpreviewable_port(kind: MachineKind, port: int) -> None:
         )
 
 
+def lemma_ports_on_this_machine() -> frozenset[int]:
+    """The loopback ports Lemma itself listens on here: its API and its app.
+
+    On Desktop the backend shares the Mac's loopback with a host sandbox, so
+    a preview of one of these would hand Lemma itself -- signed-in session
+    and all -- to whoever holds the link.
+    """
+    from urllib.parse import urlsplit
+
+    ports: set[int] = set()
+    for url in (settings.api_url, settings.frontend_url, settings.cli_api_url):
+        if not url:
+            continue
+        parts = urlsplit(url)
+        if parts.hostname not in {"localhost", "127.0.0.1", "::1"}:
+            continue
+        try:
+            port = parts.port
+        except ValueError:
+            continue
+        ports.add(port or (443 if parts.scheme == "https" else 80))
+    return frozenset(ports)
+
+
+def refuse_unpreviewable_host_port(port: int) -> None:
+    """A host sandbox's ports are the Mac's: DevTools is the person's real
+    browser, and Lemma's own ports are Lemma."""
+    from sandbox_runtime.workspace.port_relay import DEVTOOLS_DEFAULT_PORTS
+
+    if port in DEVTOOLS_DEFAULT_PORTS or port in lemma_ports_on_this_machine():
+        raise MachineConflict(
+            f"Port {port} is one Lemma or your browser uses on this Mac. Run "
+            "the server on another port and preview that.",
+            code="MACHINE_PORT_RESERVED",
+        )
+
+
 class MachinePreviews:
     def __init__(self, uow_factory: UnitOfWorkFactory) -> None:
         self._uow_factory = uow_factory

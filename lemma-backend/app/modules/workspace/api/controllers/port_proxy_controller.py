@@ -221,7 +221,11 @@ async def _resolve_target(token: str) -> SandboxEndpoint | None:
     deadline_at = datetime.now(timezone.utc) + timedelta(seconds=30)
     try:
         handle = await service.ensure(grant.sandbox_id)
-        require_capability(service._provider, ProviderCapability.PORT_REACH)
+        require_capability(
+            service._provider,
+            ProviderCapability.PORT_REACH,
+            sandbox_id=grant.sandbox_id,
+        )
         return await service._provider.reach_port(
             ProviderInstance(
                 provider_id=handle.provider_id, name=handle.provider_id, running=True
@@ -307,7 +311,11 @@ async def proxy_sandbox_port(token: str, request: Request, path: str = "") -> Re
     deadline_at = datetime.now(timezone.utc) + timedelta(seconds=30)
     try:
         handle = await service.ensure(grant.sandbox_id)
-        require_capability(service._provider, ProviderCapability.PORT_REACH)
+        require_capability(
+            service._provider,
+            ProviderCapability.PORT_REACH,
+            sandbox_id=grant.sandbox_id,
+        )
         endpoint = await service._provider.reach_port(
             ProviderInstance(
                 provider_id=handle.provider_id, name=handle.provider_id, running=True

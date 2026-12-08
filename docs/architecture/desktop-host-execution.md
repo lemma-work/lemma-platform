@@ -215,6 +215,9 @@ output then says where something was dropped (`process_output`).
 | `file.move` | `source`, `destination` | `{}` |
 | `file.delete` | `path`, `recursive` | `existed` |
 | `secret.deliver` | `path`, `data` | `{}` (written 0600, parent 0700) |
+| `python.ensure` | `session_id`, `cwd`, `interpreter` `[program, args…]` | `created` |
+| `python.execute` | `session_id`, `cwd`, `interpreter`, `operation_id`, `code` (≤ 256 KiB), `environment` `[{name,value}]`, `output_limit_bytes` (≤ 256 KiB), `timeout_ms` | the worker's `PythonResult`: `operation_id`, `state` (`succeeded`\|`failed`\|`timed_out`), `stdout`, `stderr`, `result`, `error_name`, `error_message`, `traceback`, `output_truncated` |
+| `python.delete` | `session_id` | `existed` |
 
 `file.write` writes each chunk to a temporary sibling. `final` verifies the
 digest, `fsync`s and renames it into place, so a reader never sees a partial
@@ -264,11 +267,38 @@ An op carries `deadline_ms` (default 120 s); past it the host answers
 `exec_server_unavailable` and `timeout` only. The methods and kinds are listed
 in `wire_contract.json` under `host_execution`, which both sides test against.
 
-**Not offered on the host.** The provider does not declare
-`ProviderCapability.PORT_REACH`. Persistent Python sessions raise
-`SandboxCapabilityUnsupported` with a sentence that tells the agent to run
-`python3` through `exec_command`. There is no Python runtime we can rely on on
-the user's Mac.
+**Python sessions.** A persistent session is one interpreter per
+`session_id`, its namespace kept between `python.execute` calls, as the VM
+runtime's `python_session_manager` keeps one. The interpreter is the same
+stdlib-only worker (`sandbox_runtime/workspace/python_worker.py`, copied into
+the host pack as `tools/python_worker.py`) run by the pack's `tools/bin/python3`
+(§6); the backend names the command in `interpreter`, because the pack is its
+own release on the same Mac (`providers/host_tools.py`). The exec-server
+(`host_exec/python.rs`) starts it in `cwd`, with its scrubbed environment,
+inside the same Seatbelt confinement, leading its own process group (reported
+as `group`, like `process.start`'s). Every `python.execute` carries `cwd` and
+`interpreter`, so a session the Mac lost -- the Agent Host restarted, the
+worker died -- is started again with an empty namespace rather than refused.
+`timeout_ms` is the op's deadline less a margin: past it the worker's group is
+killed and the answer is `timed_out`, in time to arrive. A call cut off before
+its answer leaves the worker owing a line nobody will read, so the next call
+replaces that worker. The last 16 answers are kept, so a retried
+`operation_id` is answered again rather than run twice. A backend without a
+host pack (development) raises `SandboxCapabilityUnsupported` with a sentence
+that tells the agent to run `python3` through `exec_command`.
+
+**Ports.** The provider declares `ProviderCapability.PORT_REACH`: Desktop's
+backend runs on the same Mac, so a server a host command started is reached
+at `http://127.0.0.1:<port>` with nothing in front of it, and the port proxy
+and machine previews work on a host sandbox as on a VM machine
+(`require_capability(..., sandbox_id=)` asks the fabric that sandbox is on).
+`exec_command(service=...)` starts a named service on the host sandbox, on the
+Mac the run recorded. `expose_port` on a host run with no machine named answers
+the Mac's own `http://localhost:<port>/` -- Desktop sets no preview domain, and
+the person is at that Mac -- or, where a preview domain is configured, a
+preview of the host sandbox. DevTools' ports and the ports Lemma itself listens
+on (its API and its app) are refused: a preview of either would hand Lemma or
+the person's browser to whoever holds the link.
 
 ## 5. Paths
 
@@ -381,6 +411,23 @@ sandbox.
   whatever the owner installed, if anything. The launcher finds its Python
   from `$0`, never `cd ..`: under the profile the pack's parents are denied,
   and `cd` through them fails.
+- **The workspace toolchain.** The VM's image carries Python with NumPy,
+  pandas, matplotlib, openpyxl, Pillow, ipykernel and the rest
+  (`sandbox-images/templates/workspace-python`), and Node packages --
+  liteparse's `lit`, readability, jsdom, turndown, pnpm
+  (`templates/workspace-node`). A macOS host pack ships the same locked sets
+  under the CLI root, `backend/tools/` (`install_host_tools` in
+  `scripts/build_local_host_pack.py`), so it is readable exactly where `lemma`
+  is and nothing is installed on the Mac: `tools/python` (the image's closure,
+  installed `--target`), `tools/node` (the pack's Node and a hoisted
+  `node_modules`, the browser excluded -- it is its own piece), and launchers.
+  `tools/bin` -- `python3`, `python`, `pip`, `pip3`, `lit`, `pnpm` -- goes on
+  `PATH` right after `bin/`; `tools/fallback-bin/node` goes last, so an owner's
+  own Node, the version their projects pin, wins. The Python launcher runs the
+  pack's interpreter with `tools/python` and the CLI's packages on
+  `PYTHONPATH` (a venv names its base by absolute path, and the pack is
+  unpacked wherever the app keeps it). `NODE_PATH` names the toolchain's
+  `node_modules`, so a script run by any `node` can `require` readability.
 - **What is deliberately readable:** the login keychain file
   (`~/Library/Keychains/login.keychain-db`) and `~/.config/gh`. `gh` and git's
   osxkeychain helper open the keychain file in-process to find their item and
@@ -408,7 +455,9 @@ sandbox.
     `npm_config_devdir`, `YARN_CACHE_FOLDER`, `BUN_INSTALL_CACHE_DIR`,
     `COREPACK_HOME`, `DENO_DIR`, `PIP_CACHE_DIR`, `UV_CACHE_DIR`,
     `POETRY_CACHE_DIR`, `CARGO_HOME`, `GOMODCACHE`, `GOCACHE`,
-    `GRADLE_USER_HOME` and `CLANG_MODULE_CACHE_PATH`. It is outside every root
+    `GRADLE_USER_HOME`, `CLANG_MODULE_CACHE_PATH`, `PYTHONUSERBASE` (where
+    `pip install` lands, the pack being read-only) and `MPLCONFIGDIR`
+    (matplotlib's font cache). It is outside every root
     so a bound project does not fill up with caches. Maven's
     `~/.m2/repository` has no environment variable and is not redirected, so
     Maven downloads fail on the host.
@@ -475,7 +524,8 @@ processes (§8).
   its own. An in-process run's workspace guidance is the Mac's, not
   the VM's (`prompts/workspace_cli_host_execution.md` replaces the sections of
   `workspace_cli.md` that describe the VM): no persistent home to install
-  into, no preinstalled libraries, no `execute_python`, no `lit`. A skill
+  into; the toolchain is the pack's (§6), with `execute_python` on the same
+  interpreter, and `pip install` reaches these commands only. A skill
   loaded on such a run is told to use the tools the run has -- `exec_command`
   on the Mac and the `browser` tool, or on an Agent Host run its own shell and
   `lemma_browser` -- never `lemma_exec_command`, which it was not given
@@ -488,10 +538,10 @@ processes (§8).
 
 | Lane | What it proves |
 |---|---|
-| Rust unit (`make desktop-test`) | exec-server op handling, output ring and sequences, chunked write and digest, path policy including symlink escape, env scrubbing (`src/host_exec/`) |
+| Rust unit (`make desktop-test`) | exec-server op handling, output ring and sequences, chunked write and digest, path policy including symlink escape, env scrubbing; Python sessions keeping their namespace, a retried operation answered once, a timeout killing the worker and starting fresh, a session's `cwd` held to the workspace; the toolchain on `PATH` and `NODE_PATH` (`src/host_exec/`) |
 | Rust, macOS only (`tests/seatbelt.rs`) | under the real profile, with a test-made `HOME`: a host pack's `bin/lemma` runs with `LEMMA_CLI` set and not without it, stays unwritable, and the pairing secrets beside the pack stay unreadable; through the relay, the `lemma` a command finds is the one `workspace.open` named; `cat ~/.ssh/x` denied, including through a symbolic link, `touch ~/x` denied; the app's WebKit and HTTPStorages data, `~/.git-credentials`, `~/.codex/auth.json`, shell history and `~/.lemma` unreadable, `~/.config/gh` readable; writes in the root, `CACHE` (through the package managers' environment variables) and both temporary folders allowed; `~/.npm/_npx`, `~/Library/pnpm`, `~/Library/Caches`, `~/.cache`, `~/.cargo/registry` and `/private/tmp` denied; in an existing repository `.git/hooks`, `.git/config` and `.git` itself kept, `.claude`, `.mcp.json`, `.envrc` and `.vscode` kept, while commit and branch work; `git init` of a fresh root works; a Unix-domain socket connect refused while names still resolve; grants; `curl` to loopback; and the real exec-server binary under `sandbox-exec`, driven through the relay |
 | Link tests (`src/link/tests.rs`) | `op` → relay → exec-server → `op_ok` across a real WebSocket, disabled host, no handler, unopened workspace, exec-server restart, a crashed exec-server's commands killed by the relay, root-hint admissibility, a folder under `~/lemma` given only to the workspace that owns it, a conversation re-opening in the folder it remembers (and a folder the owner binds later winning), a waiting read not blocking other ops |
-| Backend unit | provider maps every op and every failure kind; selection truth table (paired user, user with no host, another user's own host, steered, inbound, host offline, toggle off, cloud); tool filtering for Agent Host runs |
+| Backend unit | provider maps every op and every failure kind, the Python ops (the pack's interpreter named, output and timeout bounded, no pack → the `exec_command` sentence) and port reach at `127.0.0.1`; selection truth table (paired user, user with no host, another user's own host, steered, inbound, host offline, toggle off, cloud); tool filtering for Agent Host runs |
 | Bulk bytes (`src/link/tests.rs`, `transfer.rs`, `runtime/event_payloads.rs`; backend `test_agent_host_transfers.py`, `test_agent_host_transfers_e2e.py`) | a 1 MiB chunk written and read through transfers with no frame near the ceiling, digest and size refusals, `max_bytes` bounding output reads; event batches bounded by bytes, images uploaded as blobs and named, oversized events cut; the routes' refusals (no or unknown secret, another host, used, expired, too large, wrong digest, a run the host does not hold); a host without `transfers` served inline by its link session |
 | Backend e2e | the real `lemma-agent-host` binary on the link runs `exec_command` for the paired user's run on the host; `lemma me get` in a host command runs the CLI the backend named -- built by the host pack's own step -- and answers as the paired user, with the run's `LEMMA_CONVERSATION_ID`; and a run of a user with no host lands in the VM; after the binary restarts, the next command re-opens the workspace in the same folder with nothing about the folder stored by Lemma. Over the link: a `control` without `host_execution` keeps the stored report; a host sandbox follows the conversation's latest host run |
 
