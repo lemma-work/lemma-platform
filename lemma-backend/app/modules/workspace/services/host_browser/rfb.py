@@ -45,6 +45,7 @@ import struct
 import time
 
 from app.core.log.log import get_logger
+from app.core.request_context import create_inherited_task
 from app.modules.workspace.services.host_browser import keys
 from app.modules.workspace.services.host_browser.clipboard import (
     CLIP_NOTIFY,
@@ -229,7 +230,9 @@ class RfbBridge:
         self._extended_clipboard = False
         #: A paste announced and asked for, whose text has not come yet.
         self._clipboard_asked = False
-        self._paste_waiting = False
+        #: The page session a Ctrl+V was pressed on while its text was still
+        #: on the way: the text goes there, or nowhere.
+        self._paste_waiting: str | None = None
 
     async def run(self) -> None:
         """Serve the viewer until it leaves or the browser goes."""
@@ -242,10 +245,10 @@ class RfbBridge:
         self._sent_size = (width, height)
         self._shown = self._frame
         tasks = [
-            asyncio.create_task(self._read_messages()),
-            asyncio.create_task(self._pump_frames()),
-            asyncio.create_task(self._follow_loop()),
-            asyncio.create_task(self._cdp.closed.wait()),
+            create_inherited_task(self._read_messages()),
+            create_inherited_task(self._pump_frames()),
+            create_inherited_task(self._follow_loop()),
+            create_inherited_task(self._cdp.closed.wait()),
         ]
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
@@ -341,6 +344,9 @@ class RfbBridge:
         if not targets or targets[0]["id"] == self._target:
             return
         await self._stop_screencast()
+        # The old page's picture is not this one's: no input lands until the
+        # viewer has been sent a frame of the page it would land on.
+        self._frame = self._shown = None
         target = targets[0]["id"]
         try:
             attached = await self._cdp.call(
@@ -430,8 +436,8 @@ class RfbBridge:
             self._clipboard_asked = False
             if text is not None:
                 self._cut_text = text
-            if self._paste_waiting:
-                self._paste_waiting = False
+            waiting, self._paste_waiting = self._paste_waiting, None
+            if waiting is not None and waiting == self._session:
                 self._insert_cut_text()
 
     def _insert_cut_text(self) -> None:
@@ -452,7 +458,7 @@ class RfbBridge:
                 if self._frame is not None:
                     self._fresh.set()
             return
-        if self._mode != CONTROL or self._session is None:
+        if not self._steerable():
             return
         if kind == _POINTER_EVENT:
             mask, x, y = struct.unpack(">BHH", body)
@@ -460,6 +466,17 @@ class RfbBridge:
         elif kind == _KEY_EVENT:
             down, keysym = struct.unpack(">BxxI", body)
             await self._key(keysym, down=bool(down))
+
+    def _steerable(self) -> bool:
+        """Whether input may go to the page: a controlling viewer, looking at
+        a frame of the page it would land on."""
+        shown = self._shown
+        return (
+            self._mode == CONTROL
+            and self._session is not None
+            and shown is not None
+            and shown.session == self._session
+        )
 
     def _css(self, x: int, y: int) -> tuple[float, float]:
         frame = self._shown or self._frame
@@ -535,8 +552,8 @@ class RfbBridge:
                 self._modifiers &= ~key.modifier
         if down and self._is_paste(key):
             if self._clipboard_asked:
-                # The text is on its way; type it when it lands.
-                self._paste_waiting = True
+                # The text is on its way; type it when it lands, on this page.
+                self._paste_waiting = self._session
             else:
                 self._insert_cut_text()
             return

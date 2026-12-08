@@ -1558,6 +1558,25 @@ class TestARenderOnTheMac:
         assert "filled in after it loaded" in markdown
         assert not any("save-webpage" in cmd for cmd in session.commands)
 
+    async def test_a_canvas_only_page_keeps_its_screenshot(self):
+        from app.modules.workspace.services.host_browser.capture import RenderedPage
+
+        async def renderer(_browser, url, *, formats, timeout):
+            return RenderedPage(
+                url=url,
+                title="Chart",
+                html="<html><body><canvas></canvas></body></html>",
+                files={"png": b"\x89PNG"},
+            )
+
+        session = _FakeSession()
+        page = await self._capture(session, renderer, ["png"])
+
+        assert page.files.get("png") == "research/example.com-app.png", page.error
+        assert session.files["research/example.com-app.png"] == b"\x89PNG"
+        markdown = session.files["research/example.com-app.md"].decode()
+        assert "Source: https://example.com/app" in markdown
+
     async def test_a_render_that_failed_says_why(self):
         from app.modules.workspace.services.host_browser.capture import RenderFailed
 

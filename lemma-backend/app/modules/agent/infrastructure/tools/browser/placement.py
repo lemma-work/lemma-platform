@@ -99,10 +99,13 @@ async def host_browser_of_run(
         opened = await open_workspace(ctx, browser.host_id)
         if opened is None:
             return None
-        return browser, ctx.model_copy(update={"host_workspace": opened})
-    if host.host_id is not None and host.host_id != browser.host_id:
+        host = opened
+    elif host.host_id is not None and host.host_id != browser.host_id:
         return None
-    return browser, ctx
+    # A browser-only copy: the agent's own `machine:` routes its shell, and a
+    # named machine would send this command to that machine's session instead
+    # of the Mac the browser is on.
+    return browser, ctx.model_copy(update={"host_workspace": host, "machine": None})
 
 
 __all__ = ["host_browser_of_run", "on_the_mac"]

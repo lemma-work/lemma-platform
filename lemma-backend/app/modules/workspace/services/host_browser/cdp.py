@@ -28,6 +28,7 @@ from websockets.asyncio.client import ClientConnection
 
 from app.core.concurrency.offload import run_blocking
 from app.core.log.log import get_logger
+from app.core.request_context import create_inherited_task
 
 logger = get_logger(__name__)
 
@@ -117,7 +118,7 @@ class Connection:
         self._ids = itertools.count(1)
         self._pending: dict[int, asyncio.Future[CdpObject]] = {}
         self._listeners: dict[str, list[Listener]] = {}
-        self._reader = asyncio.create_task(self._read())
+        self._reader = create_inherited_task(self._read())
         self.closed = asyncio.Event()
 
     @classmethod
@@ -174,7 +175,7 @@ class Connection:
             with suppress(CdpError):
                 await self.call(method, params, session=session)
 
-        task = asyncio.create_task(_send())
+        task = create_inherited_task(_send())
         task.add_done_callback(lambda done: done.exception())
 
     async def close(self) -> None:

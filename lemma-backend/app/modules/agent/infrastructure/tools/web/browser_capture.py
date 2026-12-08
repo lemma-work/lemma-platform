@@ -194,12 +194,15 @@ async def _save_rendered(
     paths = expected_files(out_dir, name, formats)
     await session.exec_command(cmd=f"mkdir -p {shlex.quote(out_dir)}", timeout=20)
     title, markdown = await extract_markdown_off_loop(rendered.html, url=rendered.url)
-    if markdown and "markdown" in paths:
+    # Written even with no text: a canvas-only page still has its provenance,
+    # and `finish` keys the capture on this file before it looks at the
+    # screenshot. Its thin-content check still refuses a text-only empty page.
+    if "markdown" in paths:
         document = render_document(
             ExtractedPage(
                 url=url,
                 title=title or rendered.title or None,
-                markdown=markdown,
+                markdown=markdown or "",
                 content_type="text/html",
                 final_url=rendered.url,
             )

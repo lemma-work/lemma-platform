@@ -13,6 +13,7 @@ import struct
 import zlib
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
@@ -28,6 +29,7 @@ from app.modules.workspace.services.host_browser.placement import HostBrowser
 from app.modules.workspace.services.host_browser.relay import HostBrowserRelay
 from app.modules.workspace.services.host_browser.rfb import (
     CONTROL,
+    Frame,
     VIEW,
     RfbBridge,
     compact_length,
@@ -59,6 +61,7 @@ class FakeChrome:
         self._screencast: str | None = None
         self.html = "<html><head><title>Late</title></head><body>later</body></html>"
         self.navigate_error = ""
+        self.documents: list[str] = []
         self.port = 0
         self._server = None
         self._sockets: list[Any] = []
@@ -152,6 +155,16 @@ class FakeChrome:
         if method == "Target.attachToTarget":
             return {"sessionId": f"S-{params['targetId']}"}, events
         if method == "Page.navigate":
+            # Each document request the page makes, its redirects included,
+            # paused for the client to decide when it enabled `Fetch`.
+            for index, url in enumerate(self.documents):
+                events.append(
+                    {
+                        "method": "Fetch.requestPaused",
+                        "sessionId": session,
+                        "params": {"requestId": f"R{index}", "request": {"url": url}},
+                    }
+                )
             if self.navigate_error:
                 return {"errorText": self.navigate_error}, events
             events.append(
@@ -388,6 +401,23 @@ async def test_a_page_the_browser_cannot_open_is_a_reason_not_a_crash():
         assert chrome.params_of("Target.closeTarget"), "the tab is closed anyway"
 
 
+async def test_a_redirect_to_this_macs_own_services_is_never_requested():
+    """A public page that redirects to loopback: the redirect's request is
+    failed before Chrome makes it. (Chrome then fails the navigation with
+    `net::ERR_BLOCKED_BY_CLIENT`, which is a `RenderFailed` like any other.)"""
+    async with FakeChrome() as chrome:
+        chrome.documents = ["https://public.test/", "http://127.0.0.1:8711/admin"]
+        await render_page(chrome.port, "https://public.test/", formats=[], timeout=20)
+        (enabled,) = chrome.params_of("Fetch.enable")
+        assert enabled["patterns"] == [
+            {"resourceType": "Document", "requestStage": "Request"}
+        ]
+    assert chrome.params_of("Fetch.continueRequest") == [{"requestId": "R0"}]
+    assert chrome.params_of("Fetch.failRequest") == [
+        {"requestId": "R1", "errorReason": "BlockedByClient"}
+    ]
+
+
 async def test_no_browser_is_a_reason():
     with pytest.raises(RenderFailed, match="did not answer"):
         await render_page(1, "https://a.test/", formats=[], timeout=5)
@@ -429,7 +459,8 @@ async def test_the_toolbar_navigates_the_page_in_front():
         )
         assert response.status_code == 200, response.text
         (navigated,) = chrome.params_of("Page.navigate")
-        assert navigated["url"].startswith("https://example.com")
+        target = urlsplit(navigated["url"])
+        assert (target.scheme, target.hostname) == ("https", "example.com")
         assert response.json()["tabs"][0]["id"] == "T1"
 
 
@@ -655,3 +686,66 @@ async def test_the_pane_is_told_vnc_up_front_rather_than_failing_over():
         details = await stream_details(_relay(chrome), uuid4())
     assert details["transport"] == "vnc"
     assert details["size"] == "1440x960"
+
+
+class _RecordingCdp:
+    """Only what input reaches: the CDP messages sent without waiting."""
+
+    def __init__(self) -> None:
+        self.sent: list[tuple[str, dict[str, Any], str | None]] = []
+
+    def send_nowait(self, method, params=None, *, session=None):
+        self.sent.append((method, params or {}, session))
+
+
+async def _no_viewer(_data: bytes) -> None:
+    return None
+
+
+async def _nothing() -> bytes | None:
+    return None
+
+
+def _shown(session: str) -> Frame:
+    return Frame(
+        jpeg=b"", width=800, height=600, css_width=800, css_height=600, session=session
+    )
+
+
+def _bridge_on(session: str, *, shown: str) -> tuple[RfbBridge, _RecordingCdp]:
+    cdp = _RecordingCdp()
+    bridge = RfbBridge(cdp, port=0, mode=CONTROL, send=_no_viewer, receive=_nothing)
+    bridge._session = session
+    bridge._shown = _shown(shown)
+    return bridge, cdp
+
+
+async def test_no_input_lands_on_a_page_the_viewer_has_not_been_shown():
+    # The screencast moved to page B; the viewer still looks at A's picture.
+    bridge, cdp = _bridge_on("S-B", shown="S-A")
+    await bridge._handle(5, struct.pack(">BHH", 1, 10, 10))
+    await bridge._handle(4, struct.pack(">BxxI", 1, ord("a")))
+    assert cdp.sent == []
+
+    # Once a frame of B has been sent, input goes to B.
+    bridge._shown = _shown("S-B")
+    await bridge._handle(5, struct.pack(">BHH", 1, 10, 10))
+    assert [(method, session) for method, _p, session in cdp.sent] == [
+        ("Input.dispatchMouseEvent", "S-B")
+    ]
+
+
+async def test_a_paste_waiting_for_its_text_lands_only_on_the_page_it_was_pressed_on():
+    bridge, cdp = _bridge_on("S-A", shown="S-A")
+    bridge._clipboard_asked = True
+    bridge._modifiers = keys.CONTROL
+    await bridge._key(ord("v"), down=True)
+    assert cdp.sent == [], "nothing typed before the text"
+
+    bridge._session = "S-B"  # the screencast followed another tab meanwhile
+    data = b"secret\0"
+    provide = struct.pack(">I", _CLIP_PROVIDE | _CLIP_TEXT) + zlib.compress(
+        struct.pack(">I", len(data)) + data
+    )
+    await bridge._extended_cut_text(provide)
+    assert not [m for m, _p, _s in cdp.sent if m == "Input.insertText"]

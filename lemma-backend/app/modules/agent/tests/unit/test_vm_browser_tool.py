@@ -316,3 +316,17 @@ async def test_a_coding_agent_run_drives_it_from_its_conversations_workspace_on_
     assert opened == [_MAC]
     assert browser_ctx.host_workspace.root == "/Users/o/lemma/c/x"
     assert ctx.host_workspace is None, "the run's own context is not changed"
+
+
+async def test_an_agents_own_machine_does_not_pull_the_macs_browser_elsewhere():
+    async def find(_user_id):
+        return HostBrowser(host_id=_MAC, cdp_port=4242, profile=None, installed=True)
+
+    ctx = _host_ctx().model_copy(update={"machine": "me"})
+    placed = await host_browser_of_run(ctx, find=find)
+
+    assert placed is not None
+    _browser, browser_ctx = placed
+    assert browser_ctx.machine is None
+    assert browser_ctx.host_workspace == ctx.host_workspace
+    assert ctx.machine == "me", "the run's own context is not changed"

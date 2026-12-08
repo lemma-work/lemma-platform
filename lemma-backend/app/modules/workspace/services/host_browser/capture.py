@@ -15,6 +15,13 @@ asks Chrome directly instead:
 
 Nothing here runs on the agent's side of the Seatbelt: the bytes come back to
 this process, and the caller writes them into the workspace.
+
+**Every document request is checked, redirects included.** `web_fetch` checks
+the URL it was given, but a public page may redirect to this Mac's own
+services, and Chrome follows a top-level redirect to loopback without asking.
+So the tab intercepts each document request (`Fetch`, at the request stage)
+and lets it go only if it passes the same policy (`assert_safe_url`); a
+refused main-frame hop fails the navigation, and nothing from it is saved.
 """
 
 from __future__ import annotations
@@ -22,10 +29,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from dataclasses import dataclass, field
 
 from app.core.concurrency.offload import run_blocking
+from app.core.net.url_guard import UnsafeUrlError, assert_safe_url
+from app.core.request_context import create_inherited_task
 from app.modules.workspace.services.host_browser.cdp import (
     CdpError,
     CdpObject,
@@ -63,17 +73,33 @@ class RenderedPage:
     files: dict[str, bytes] = field(default_factory=dict)
 
 
+async def may_open(url: str) -> bool:
+    """Whether the browser may request ``url`` for a render: `web_fetch`'s own
+    outbound policy, applied to every hop."""
+    try:
+        await assert_safe_url(url)
+    except UnsafeUrlError:
+        return False
+    return True
+
+
 async def render_page(
-    port: int, url: str, *, formats: list[str], timeout: float
+    port: int,
+    url: str,
+    *,
+    formats: list[str],
+    timeout: float,
+    allow: Callable[[str], Awaitable[bool]] = may_open,
 ) -> RenderedPage:
     """Render ``url`` in a new background tab and take what was asked for.
 
+    ``allow`` decides each document request the tab makes (see the module).
     Raises `RenderFailed` when the browser cannot be reached, refuses the
     address, or the whole render outlives ``timeout``.
     """
     try:
         async with asyncio.timeout(timeout):
-            return await _render(port, url, formats)
+            return await _render(port, url, formats, allow)
     except TimeoutError as exc:
         raise RenderFailed(
             f"The browser did not finish this page within {int(timeout)}s -- "
@@ -85,7 +111,44 @@ async def render_page(
         ) from exc
 
 
-async def _render(port: int, url: str, formats: list[str]) -> RenderedPage:
+def _guard_documents(
+    cdp: Connection, session: str, allow: Callable[[str], Awaitable[bool]]
+) -> set[asyncio.Task[None]]:
+    """Hold each document request of ``session`` until ``allow`` answers.
+
+    Decided in a task of its own: a listener runs on the connection's reader,
+    which has to stay free to deliver the replies the decision waits on.
+    """
+    deciding: set[asyncio.Task[None]] = set()
+
+    async def _decide(params: CdpObject) -> None:
+        request_id = params.get("requestId")
+        address = str((params.get("request") or {}).get("url") or "")
+        if await allow(address):
+            cdp.send_nowait(
+                "Fetch.continueRequest", {"requestId": request_id}, session=session
+            )
+        else:
+            cdp.send_nowait(
+                "Fetch.failRequest",
+                {"requestId": request_id, "errorReason": "BlockedByClient"},
+                session=session,
+            )
+
+    def _on_paused(message: CdpObject) -> None:
+        if message.get("sessionId") != session:
+            return
+        task = create_inherited_task(_decide(message.get("params") or {}))
+        deciding.add(task)
+        task.add_done_callback(deciding.discard)
+
+    cdp.on("Fetch.requestPaused", _on_paused)
+    return deciding
+
+
+async def _render(
+    port: int, url: str, formats: list[str], allow: Callable[[str], Awaitable[bool]]
+) -> RenderedPage:
     cdp = await Connection.open(port)
     target = ""
     try:
@@ -104,6 +167,12 @@ async def _render(port: int, url: str, formats: list[str]) -> RenderedPage:
                 loaded.set()
 
         cdp.on("Page.loadEventFired", _on_load)
+        _guard_documents(cdp, session, allow)
+        await cdp.call(
+            "Fetch.enable",
+            {"patterns": [{"resourceType": "Document", "requestStage": "Request"}]},
+            session=session,
+        )
         await cdp.call("Page.enable", session=session)
         navigated = await cdp.call(
             "Page.navigate", {"url": url}, session=session, timeout=LOAD_SECONDS
@@ -174,4 +243,4 @@ async def _screenshot(cdp: Connection, session: str, fmt: str) -> bytes:
     return base64.b64decode(shot["data"])
 
 
-__all__ = ["RenderFailed", "RenderedPage", "render_page"]
+__all__ = ["RenderFailed", "RenderedPage", "may_open", "render_page"]

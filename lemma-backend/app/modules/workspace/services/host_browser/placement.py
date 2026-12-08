@@ -43,17 +43,44 @@ def browser_in_linux_sandbox() -> bool:
     return bool(workspace_settings.browser_in_linux_sandbox)
 
 
-async def host_browser_for(user_id: UUID) -> HostBrowser | None:
-    """This person's browser on their Mac, or `None` for the VM's."""
-    from app.modules.identity.contracts.installation import is_desktop_installation
+def _local_host_ids() -> frozenset[UUID]:
+    from app.modules.workspace.services.host_loopback_policy import (
+        local_agent_host_ids,
+    )
 
-    if not is_desktop_installation() or browser_in_linux_sandbox():
-        return None
+    return local_agent_host_ids(workspace_settings.desktop_agent_host_config_path)
+
+
+async def _reported(user_id: UUID, *, among: frozenset[UUID]):
     from app.modules.agent.contracts.host_execution import (
         host_browser_for as reported,
     )
 
-    found = await reported(user_id)
+    return await reported(user_id, among=among)
+
+
+async def host_browser_for(
+    user_id: UUID,
+    *,
+    local_host_ids=_local_host_ids,
+    reported=_reported,
+) -> HostBrowser | None:
+    """This person's browser on their Mac, or `None` for the VM's.
+
+    Only this machine's own Agent Host counts (`local_host_ids`): its Chrome is
+    the one on this backend's loopback. Asking by user alone would pick
+    whichever of their Macs was seen last, and hand this Mac's loopback another
+    Mac's port. Because the choice is by machine, not by heartbeat order, the
+    live view and the agent's browser tool agree on it.
+    """
+    from app.modules.identity.contracts.installation import is_desktop_installation
+
+    if not is_desktop_installation() or browser_in_linux_sandbox():
+        return None
+    among = local_host_ids()
+    if not among:
+        return None
+    found = await reported(user_id, among=among)
     if found is None:
         return None
     host_id, capability = found

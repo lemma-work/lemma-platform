@@ -650,7 +650,12 @@ The browser tool, `web_fetch`'s render and browser sign-in need no VM. The
 Agent Host runs **Chrome for Testing**, headless, on the Mac; every path that
 reaches "the browser" asks one seam, `host_browser_for`
 (`workspace/services/host_browser/placement.py`), and `WORKSPACE_BROWSER_IN_LINUX_SANDBOX`
-puts all of them back on the VM browser at once.
+puts all of them back on the VM browser at once. locald sets it whenever it
+boots the Linux sandbox VM, so the browser stays beside the sandbox the agent's
+commands run in. Only this machine's own Agent Host counts
+(`DESKTOP_AGENT_HOST_CONFIG_PATH`): the backend reaches Chrome on its own
+loopback, so another of the person's Macs, however recently seen, is never the
+answer, and the live view and the browser tool agree on the Mac.
 
 - **Install.** The pinned Chrome (`resources/chrome-for-testing.lock.json`,
   about 200 MB) and the pinned `agent-browser` (`resources/agent-browser.lock.json`,
@@ -677,7 +682,10 @@ puts all of them back on the VM browser at once.
 - **`web_fetch`.** The backend, on the same Mac, renders a page in a
   background tab of its own over CDP (`host_browser/capture.py`), reduces the
   HTML with the http path's extractor and writes the files into the run's
-  workspace. No shell script, Node or capture lock on the Mac.
+  workspace. No shell script, Node or capture lock on the Mac. The tab holds
+  every document request, redirects included (`Fetch` at the request stage),
+  until it passes `web_fetch`'s own outbound policy (`assert_safe_url`), so a
+  public page cannot redirect the render to the Mac's own services.
 - **The live view.** No X server: an RFB server in the API process
   (`host_browser/rfb.py`) fed by `Page.startScreencast` JPEG frames, each sent
   as one Tight-JPEG rectangle the size of the frame, so the existing noVNC
