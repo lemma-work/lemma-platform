@@ -6,6 +6,7 @@ Its behaviour against the SDK is held by the e2e suite, run both ways
 
 from __future__ import annotations
 
+import asyncio
 import json
 
 import jwt
@@ -128,6 +129,71 @@ def test_the_core_tables_stay_out_of_the_application_schema():
     assert core_tables
     assert all(name.startswith(f"{SCHEMA}.") for name in core_tables)
     assert not core_tables & set(Base.metadata.tables)
+
+
+class _StuckCoreApp:
+    """The real `EmbeddedCoreApp.__call__` in front of a handler that never answers."""
+
+    def __init__(self) -> None:
+        from app.modules.identity.infrastructure.authcore.app import EmbeddedCoreApp
+
+        self.started = asyncio.Event()
+        self.cancelled = False
+        self.sent: list[dict] = []
+        self.app = EmbeddedCoreApp.__new__(EmbeddedCoreApp)
+        self.app._respond = self._respond  # type: ignore[method-assign]
+
+    async def _respond(self, _request):
+        self.started.set()
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+
+    async def call(self) -> None:
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/recipe/signin",
+            "headers": [],
+            "query_string": b"",
+        }
+
+        async def receive():
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            self.sent.append(message)
+
+        await self.app(scope, receive, send)
+
+
+async def test_a_core_request_past_its_deadline_fails_as_a_timeout(monkeypatch):
+    """The ASGI transport ignores the querier's 30 s; the app enforces it."""
+    from app.modules.identity.infrastructure.authcore import app as core_app
+
+    monkeypatch.setattr(core_app, "REQUEST_DEADLINE_SECONDS", 0.05)
+    stuck = _StuckCoreApp()
+
+    with pytest.raises(TimeoutError):
+        await stuck.call()
+
+    assert stuck.cancelled  # the handler was stopped, not left running
+    assert stuck.sent == []  # and nothing half-answered
+
+
+async def test_cancelling_a_core_request_cancels_its_handler():
+    stuck = _StuckCoreApp()
+    task = asyncio.create_task(stuck.call())
+    await stuck.started.wait()
+
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert stuck.cancelled
+    assert stuck.sent == []
 
 
 @pytest.mark.parametrize("token", ["é.x", "abc.é", "ünïcode"])
