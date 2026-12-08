@@ -46,6 +46,7 @@ The table below is generated from the committed OpenAPI specification by `script
 | `pod.connector.create` | POST | `/pods/{pod_id}/connectors` | Declare A Pod Connector |
 | `pod.connector.delete` | DELETE | `/pods/{pod_id}/connectors/{slug}` | Remove Pod Connector |
 | `pod.connector.get` | GET | `/pods/{pod_id}/connectors/{slug}` | Get Pod Connector |
+| `pod.connector.git_credential.create` | POST | `/pods/{pod_id}/connectors/{slug}/git-credential` | Get An App Git Token For One Repository |
 | `pod.connector.list` | GET | `/pods/{pod_id}/connectors` | List Pod Connectors |
 | `pod.connector.operation.execute` | POST | `/pods/{pod_id}/connectors/{slug}/operations/{operation_name}/execute` | Execute Pod Connector Operation |
 | `pod.connector.operation.get` | GET | `/pods/{pod_id}/connectors/{slug}/operations/{operation_name}` | Get Pod Connector Operation |

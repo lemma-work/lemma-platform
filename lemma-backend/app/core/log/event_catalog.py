@@ -778,6 +778,8 @@ EVENT_CATALOG: dict[str, EventSpec] = {
     'connector_catalog.unmanaged_composio_default.installs_disabled': EventSpec('warning', frozenset({'accounts_flagged', 'connector_id', 'count'})),
     'connectors.account_identity.telegram_getme_while_resolving_account.diagnostic': EventSpec('debug', frozenset()),
     'connectors.account_revocation.skipped_without_install': EventSpec('info', frozenset({'connector_id'})),
+    'connectors.app_git_credential.issued': EventSpec('info', frozenset({'access', 'pod_connector', 'pod_id'})),
+    'connectors.app_git_credential.refused': EventSpec('info', frozenset({'access', 'error_code', 'pod_connector', 'pod_id'})),
     'connectors.breaker.opened.degraded': EventSpec('warning', frozenset({'connector_id', 'cooldown_seconds', 'failures', 'operation_name', 'organization_id'})),
     'connectors.breaker.recovered': EventSpec('info', frozenset({'connector_id', 'operation_name', 'organization_id'})),
     'connectors.breaker.rejected.degraded': EventSpec('warning', frozenset({'connector_id', 'cooldown_seconds', 'operation_name', 'organization_id'})),

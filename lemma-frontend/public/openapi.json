@@ -13328,6 +13328,72 @@
         "title": "GenerationSettings",
         "type": "object"
       },
+      "GitCredentialCreateRequest": {
+        "properties": {
+          "access": {
+            "default": "read",
+            "description": "`read` needs `connector.read` and can only read code. `write` needs `connector.use` and can also push and open pull requests.",
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Access",
+            "type": "string"
+          },
+          "repository": {
+            "description": "The one `owner/repo` the token is for.",
+            "maxLength": 140,
+            "minLength": 3,
+            "title": "Repository",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repository"
+        ],
+        "title": "GitCredentialCreateRequest",
+        "type": "object"
+      },
+      "GitCredentialResponse": {
+        "properties": {
+          "access": {
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Access",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "repository": {
+            "title": "Repository",
+            "type": "string"
+          },
+          "token": {
+            "description": "The App's installation token, narrowed to `repository` and `access`. Put it where only the process that needs it reads it.",
+            "title": "Token",
+            "type": "string"
+          },
+          "username": {
+            "description": "What git sends as the user name: `x-access-token`.",
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "token",
+          "expires_at",
+          "repository",
+          "access"
+        ],
+        "title": "GitCredentialResponse",
+        "type": "object"
+      },
       "GitCredentialsRequest": {
         "properties": {
           "access": {
@@ -47851,6 +47917,77 @@
           "resource": "pod.connector",
           "result": "entity",
           "verb": "coverage"
+        }
+      }
+    },
+    "/pods/{pod_id}/connectors/{slug}/git-credential": {
+      "post": {
+        "description": "For a connector that acts as the organization's GitHub App: an installation token on one repository, to read code or (with `write`) to push and open pull requests, lasting at most an hour. The installation is the one the organization holds on the repository's owner. A sandbox's git asks for it on every fetch and push. Typed refusals: `GIT_CREDENTIAL_APP_ONLY` (the connector runs as a person's account), `GIT_CREDENTIALS_REPOSITORY_INVALID`, `APP_NOT_INSTALLED`, `GITHUB_APP_UNAVAILABLE`.",
+        "operationId": "pod.connector.git_credential.create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitCredentialCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitCredentialResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get An App Git Token For One Repository",
+        "tags": [
+          "Connectors"
+        ],
+        "x-lemma": {
+          "invalidates": [],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "pod.connector.git_credential",
+          "result": "entity",
+          "verb": "create"
         }
       }
     },

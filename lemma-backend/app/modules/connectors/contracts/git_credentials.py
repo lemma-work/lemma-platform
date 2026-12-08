@@ -23,14 +23,12 @@ Both ask here which credential that is, so the rule is one rule:
   process it mints an installation token narrowed to the repositories named
   and to ``contents: read``, or ``contents`` and ``pull_requests: write``
   (so `gh pr create` works); reading needs only ``connector.read``. For the
-  agent bridge it mints the same write token (``app_sandbox_token``), on the
-  installation of the conversation's repository owner and narrowed to that
-  repository when there is one, else on the pod's only installation; several
-  with no repository named is refused (``APP_INSTALLATION_AMBIGUOUS``). It
-  needs ``connector.use``, as every operation on the App does, and signs
-  commits as ``{slug}[bot]``. A caller that must ask GitHub as a person --
-  the repository picker -- passes ``as_app=False`` and is refused
-  (``APP_CONNECTOR_UNSUPPORTED``).
+  agent bridge it writes no token: a credential helper asks Lemma for the
+  App's token on each repository git reaches, one at a time
+  (``git_app_credentials``), with ``connector.use``, as every operation on
+  the App needs, and commits are signed as ``{slug}[bot]``. A caller that
+  must ask GitHub as a person -- the repository picker -- passes
+  ``as_app=False`` and is refused (``APP_CONNECTOR_UNSUPPORTED``).
 
 Where a credential may go is the caller's rule, not this one's: a process on
 a pod machine takes only an App token (``workspace``'s
@@ -73,6 +71,8 @@ from app.modules.connectors.contracts.pod_connectors import (
 # Re-exported: rendering is part of this contract, kept on a page of its own.
 from app.modules.connectors.contracts.git_credential_files import (
     GH_HOSTS_NAME,
+    app_git_helper_script,
+    app_gitconfig,
     gh_hosts,
     git_config_value,
     git_credential_store,
@@ -82,7 +82,8 @@ from app.modules.connectors.contracts.git_credential_files import (
 
 if TYPE_CHECKING:
     from app.modules.connectors.contracts.git_app_credentials import (
-        MintAppToken,
+        AppGitHelper,
+        MintAppGit,
         NamedRepository,
     )
     from app.modules.connectors.services.auth.github_app import InstallationToken
@@ -174,9 +175,6 @@ class GitCredential:
     borrower_user_id: UUID | None = None
     # Which connector the account is on, when the resolver said.
     connector_id: str | None = None
-    # The token is the organization's GitHub App's, not a person's: an APP
-    # connector, which has no account.
-    acts_as_app: bool = False
 
     def __post_init__(self) -> None:
         token: object = self.access_token
@@ -210,9 +208,10 @@ async def github_credential_as(
     resolve_connector: ResolveConnector | None = None,
     refresh_credentials: RefreshCredentials | None = None,
     repository: NamedRepository | None = None,
-    mint_app_token: MintAppToken | None = None,
+    mint_app_git: MintAppGit | None = None,
+    identify_app: Callable[[], Awaitable[object]] | None = None,
     as_app: bool = True,
-) -> GitCredential | GitCredentialRefusal | None:
+) -> GitCredential | AppGitHelper | GitCredentialRefusal | None:
     """The token a machine would hold for whoever ``auth_ctx`` is.
 
     The rule with the caller choosing the authority: a run's tools pass the
@@ -245,7 +244,9 @@ async def github_credential_as(
 
         if not as_app:
             return app_needs_a_person(slug)
-        return await app_credential(uow, resolved, repository, mint_app_token)
+        return await app_credential(
+            uow, resolved, repository, mint=mint_app_git, identify=identify_app
+        )
     return await _account_credential(
         uow,
         auth_ctx,
@@ -583,6 +584,8 @@ __all__ = [
     "ResolveConnector",
     "ResolvedConnector",
     "app_token_permissions",
+    "app_git_helper_script",
+    "app_gitconfig",
     "gh_hosts",
     "git_config_value",
     "git_credential_source",

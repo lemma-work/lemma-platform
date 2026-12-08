@@ -14972,6 +14972,30 @@ var LemmaClient = (() => {
       });
     }
     /**
+     * Get An App Git Token For One Repository
+     * For a connector that acts as the organization's GitHub App: an installation token on one repository, to read code or (with `write`) to push and open pull requests, lasting at most an hour. The installation is the one the organization holds on the repository's owner. A sandbox's git asks for it on every fetch and push. Typed refusals: `GIT_CREDENTIAL_APP_ONLY` (the connector runs as a person's account), `GIT_CREDENTIALS_REPOSITORY_INVALID`, `APP_NOT_INSTALLED`, `GITHUB_APP_UNAVAILABLE`.
+     * @param podId
+     * @param slug
+     * @param requestBody
+     * @returns GitCredentialResponse Successful Response
+     * @throws ApiError
+     */
+    static podConnectorGitCredentialCreate(podId, slug, requestBody) {
+      return request(OpenAPI, {
+        method: "POST",
+        url: "/pods/{pod_id}/connectors/{slug}/git-credential",
+        path: {
+          "pod_id": podId,
+          "slug": slug
+        },
+        body: requestBody,
+        mediaType: "application/json",
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
      * Discover Pod Connector Operations
      * @param podId
      * @param slug

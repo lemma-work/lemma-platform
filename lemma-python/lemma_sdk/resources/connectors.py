@@ -107,6 +107,7 @@ from ..openapi_client.api.connectors import (
     pod_connector_create,
     pod_connector_delete,
     pod_connector_get,
+    pod_connector_git_credential_create,
     pod_connector_list,
     pod_connector_operation_execute,
     pod_connector_operation_get,
@@ -123,6 +124,10 @@ from ..openapi_client.models.installation_operation_execution_request import (
 from ..openapi_client.models.pod_operation_execution_request import (
     PodOperationExecutionRequest,
 )
+from ..openapi_client.models.git_credential_create_request import (
+    GitCredentialCreateRequest,
+)
+from ..openapi_client.models.git_credential_response import GitCredentialResponse
 from ..openapi_client.models.pod_account_create_request import PodAccountCreateRequest
 from ..openapi_client.models.pod_account_list_response import PodAccountListResponse
 from ..openapi_client.models.pod_account_response import PodAccountResponse
@@ -499,6 +504,28 @@ class BoundConnectors(BoundResource):
             # Not a slug: most likely an installation name, as written before
             # pod connectors. The server answers that one with its own warning.
             return self.operations.execute(connector, operation, payload)
+
+    def git_credential(
+        self,
+        connector: str,
+        repository: str,
+        *,
+        access: Literal["read", "write"] = "read",
+    ) -> GitCredentialResponse:
+        """The organization's GitHub App's token on one ``owner/repo``, for
+        git: ``read`` reads code (``connector.read``), ``write`` can also push
+        and open pull requests (``connector.use``). Lasts an hour at most.
+
+        Only for a connector that acts as the App (``GIT_CREDENTIAL_APP_ONLY``
+        otherwise). The token is a secret: hand it to git and nothing else.
+        """
+        return self._call(
+            pod_connector_git_credential_create,
+            self._pod_uuid(),
+            connector,
+            body={"repository": repository, "access": access},
+            body_model=GitCredentialCreateRequest,
+        )
 
     def pod_connectors(self) -> PodConnectorListResponse:
         """The connectors this pod declares, with their mode and status."""

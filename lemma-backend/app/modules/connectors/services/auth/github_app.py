@@ -197,16 +197,19 @@ async def scoped_installation_token(
     to fewer permissions than the App holds.
 
     ``repositories`` are names without their owner: an installation is one
-    account's, so the owner is already decided. None named reaches every
-    repository the installation does, still at ``permissions`` -- a
-    conversation's sandbox that names no repository. Never cached -- the
-    shared cache above holds the App's whole reach, and a narrowed token is
-    minted for one holder (a process on a machine, a sandbox) that keeps it
-    until it expires.
+    account's, so the owner is already decided. At least one is required:
+    GitHub reads an empty list as every repository the installation reaches,
+    and a narrowed token is never that wide. Never cached -- the shared cache
+    above holds the App's whole reach, and a narrowed token is minted for one
+    holder (a process on a machine, a sandbox's git) that keeps it until it
+    expires.
     """
-    narrowed: dict[str, object] = {"permissions": dict(permissions)}
-    if repositories:
-        narrowed["repositories"] = list(repositories)
+    if not repositories:
+        raise ValueError("a narrowed installation token names its repositories")
+    narrowed: dict[str, object] = {
+        "permissions": dict(permissions),
+        "repositories": list(repositories),
+    }
     try:
         return await _mint(installation_id, client=client, narrowed=narrowed)
     except GitHubTokenRefused as refused:
@@ -218,8 +221,6 @@ async def scoped_installation_token(
         where = (
             f"{', '.join(repr(name) for name in repositories)} "
             f"{'is' if len(repositories) == 1 else 'are'} not"
-            if repositories
-            else "the repositories are not"
         )
         raise GitHubTokenRefused(
             refused.status,
@@ -232,31 +233,55 @@ async def scoped_installation_token(
         ) from None
 
 
+#: The App's name and id on GitHub change only if the App is renamed.
+_IDENTITY_TTL_SECONDS = 24 * 3600
+
+
+def _identity_cache() -> RedisJsonCache:
+    return RedisJsonCache(
+        redis_url=settings.redis_url,
+        key_prefix="connectors:github:app-bot-identity",
+        ttl_seconds=_IDENTITY_TTL_SECONDS,
+    )
+
+
 async def app_bot_identity(
-    token: str, *, client: httpx.AsyncClient | None = None
+    *, client: httpx.AsyncClient | None = None, cache: RedisJsonCache | None = None
 ) -> BotIdentity:
-    """The App's commit identity, asked of GitHub with ``token``.
+    """The App's commit identity, kept in Redis for a day.
 
     ``{slug}[bot]`` is the App's user on GitHub. Its numeric id goes in the
     noreply address (``{id}+{slug}[bot]@users.noreply.github.com``), which is
     what makes GitHub show a commit as the App's. The slug comes from the
     deployment's setting, or from GitHub (``GET /app``) when that is unset: an
     App works without the setting, and a machine with no name to sign with
-    fails every ``git commit``. Best effort: a GitHub that does not answer for
-    the id still leaves the name to sign with.
+    fails every ``git commit``. The bot's id is public (``GET /users/{login}``,
+    asked with no token: no installation's is needed to read it). Best
+    effort: a GitHub that does not answer for the id still leaves the name to
+    sign with, and an answer without the id is not kept.
     """
+    cache = cache or _identity_cache()
+    kept = await cache.get_json("current")
+    if isinstance(kept, dict) and kept.get("login") and kept.get("user_id"):
+        return BotIdentity(login=str(kept["login"]), user_id=str(kept["user_id"]))
     if client is not None:
-        return await _bot_identity_with(client, token)
-    async with httpx.AsyncClient(timeout=_MINT_TIMEOUT_SECONDS) as owned:
-        return await _bot_identity_with(owned, token)
+        identity = await _bot_identity_with(client)
+    else:
+        async with httpx.AsyncClient(timeout=_MINT_TIMEOUT_SECONDS) as owned:
+            identity = await _bot_identity_with(owned)
+    if identity.login and identity.user_id:
+        await cache.set_json(
+            "current", {"login": identity.login, "user_id": identity.user_id}
+        )
+    return identity
 
 
-async def _bot_identity_with(client: httpx.AsyncClient, token: str) -> BotIdentity:
+async def _bot_identity_with(client: httpx.AsyncClient) -> BotIdentity:
     slug = connector_settings.connector_github_app_slug or await _asked_slug(client)
     if not slug:
         return BotIdentity(login=None, user_id=None)
     login = f"{slug}[bot]"
-    answer = await _ask(client, f"/users/{quote(login, safe='')}", token)
+    answer = await _ask(client, f"/users/{quote(login, safe='')}", None)
     identifier = answer.get("id") if answer else None
     return BotIdentity(
         login=login, user_id=str(identifier) if identifier is not None else None
@@ -275,18 +300,17 @@ async def _asked_slug(client: httpx.AsyncClient) -> str | None:
 
 
 async def _ask(
-    client: httpx.AsyncClient, path: str, bearer: str
+    client: httpx.AsyncClient, path: str, bearer: str | None
 ) -> dict[str, object] | None:
     """GitHub's JSON answer to a GET, or None when it gives none."""
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    if bearer is not None:
+        headers["Authorization"] = f"Bearer {bearer}"
     try:
-        response = await client.get(
-            f"{_GITHUB_API}{path}",
-            headers={
-                "Authorization": f"Bearer {bearer}",
-                "Accept": "application/vnd.github+json",
-                "X-GitHub-Api-Version": "2022-11-28",
-            },
-        )
+        response = await client.get(f"{_GITHUB_API}{path}", headers=headers)
     except httpx.HTTPError:
         return None
     if response.status_code != 200:

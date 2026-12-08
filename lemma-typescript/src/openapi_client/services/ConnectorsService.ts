@@ -24,6 +24,8 @@ import type { ConnectorSkillResponse } from '../models/ConnectorSkillResponse.js
 import type { ConnectorStatusResponse } from '../models/ConnectorStatusResponse.js';
 import type { ConnectRequestInitiateSchema } from '../models/ConnectRequestInitiateSchema.js';
 import type { ConnectRequestResponseSchema } from '../models/ConnectRequestResponseSchema.js';
+import type { GitCredentialCreateRequest } from '../models/GitCredentialCreateRequest.js';
+import type { GitCredentialResponse } from '../models/GitCredentialResponse.js';
 import type { InstallationBindSchema } from '../models/InstallationBindSchema.js';
 import type { InstallationImpactResponse } from '../models/InstallationImpactResponse.js';
 import type { InstallationOperationExecutionRequest } from '../models/InstallationOperationExecutionRequest.js';
@@ -1141,6 +1143,34 @@ export class ConnectorsService {
                 'pod_id': podId,
                 'slug': slug,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Get An App Git Token For One Repository
+     * For a connector that acts as the organization's GitHub App: an installation token on one repository, to read code or (with `write`) to push and open pull requests, lasting at most an hour. The installation is the one the organization holds on the repository's owner. A sandbox's git asks for it on every fetch and push. Typed refusals: `GIT_CREDENTIAL_APP_ONLY` (the connector runs as a person's account), `GIT_CREDENTIALS_REPOSITORY_INVALID`, `APP_NOT_INSTALLED`, `GITHUB_APP_UNAVAILABLE`.
+     * @param podId
+     * @param slug
+     * @param requestBody
+     * @returns GitCredentialResponse Successful Response
+     * @throws ApiError
+     */
+    public static podConnectorGitCredentialCreate(
+        podId: string,
+        slug: string,
+        requestBody: GitCredentialCreateRequest,
+    ): CancelablePromise<GitCredentialResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/pods/{pod_id}/connectors/{slug}/git-credential',
+            path: {
+                'pod_id': podId,
+                'slug': slug,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

@@ -35,6 +35,9 @@ def _routers():
     from app.modules.connectors.api.pod_connector_controller import (
         router as pod_connector,
     )
+    from app.modules.connectors.api.pod_git_credential_controller import (
+        router as pod_git_credential,
+    )
 
     return [
         connector,
@@ -48,6 +51,7 @@ def _routers():
         account,
         github_router,
         pod_connector,
+        pod_git_credential,
         me_router,
         installation_router,
     ]

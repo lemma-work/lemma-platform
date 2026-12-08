@@ -48,14 +48,17 @@ from app.core.log.log import get_logger
 from app.modules.agent.domain.context import ToolContext
 from app.modules.agent.infrastructure.tools.authority import tool_authorization_context
 from app.modules.agent.infrastructure.tools.workspace_cli.github_credential import (
+    AppGitHelper,
     GithubRefusal,
-    MintAppToken,
+    MintAppGit,
     _GithubCredential,
     _ResolveConnector,
     github_credential_as,
 )
 from app.modules.connectors.contracts.git_credentials import (
     GH_HOSTS_NAME as _GH_HOSTS_NAME,
+    app_git_helper_script,
+    app_gitconfig,
     gh_hosts,
     git_credential_store,
     gitconfig,
@@ -149,7 +152,7 @@ async def ensure_github_credentials(
     redis: "Redis | None" = None,
     resolve_credential: Callable[
         [ToolContext],
-        Awaitable["_GithubCredential | GithubRefusal | None"],
+        Awaitable["_GithubCredential | AppGitHelper | GithubRefusal | None"],
     ]
     | None = None,
     sandbox_use_allowed: "LoanCheck | None" = None,
@@ -215,6 +218,14 @@ async def ensure_github_credentials(
         took_back = True
 
     credential = await resolve_credential(ctx)
+    if isinstance(credential, AppGitHelper):
+        return await _provision_app_helper(
+            workspace_session,
+            session_id,
+            credential,
+            redis=redis,
+            marker_key=marker_key,
+        )
     if not isinstance(credential, _GithubCredential):
         await redis.set(marker_key, "unavailable", ex=_UNAVAILABLE_TTL_SECONDS)
         if credential is not None:
@@ -237,29 +248,7 @@ async def ensure_github_credentials(
         gitconfig(credential, credentials_path).encode(),
     )
 
-    session_dir = session_config_dir(session_id)
-    await workspace_session.exec_command(
-        cmd=" && ".join(
-            [
-                f"chmod 700 {shlex.quote(session_dir)}",
-                f"chmod 700 {shlex.quote(session_gh_config_dir(session_id))}",
-                f"chmod 600 {shlex.quote(credentials_path)}",
-                f"chmod 600 {shlex.quote(gh_hosts_path)}",
-                # Other sessions' directories nobody has refreshed in
-                # `_STALE_SESSION_MINUTES` are of sessions that ended: a live
-                # one is rewritten well within that. Nothing else ever removes
-                # them, and each held a GitHub credential readable to any
-                # process in the sandbox. This one's was just written.
-                # In a subshell, so a failed sweep never hides a failed chmod.
-                (
-                    f"(find {shlex.quote(SESSION_CONFIG_ROOT)} -mindepth 1 "
-                    f"-maxdepth 1 -type d -mmin +{_STALE_SESSION_MINUTES} "
-                    "-exec rm -rf {} + 2>/dev/null || true)"
-                ),
-            ]
-        ),
-        timeout=15,
-    )
+    await _lock_down(workspace_session, session_id, credentials_path, gh_hosts_path)
 
     loan = _loan_of(credential, ctx)
     if loan is not None:
@@ -275,6 +264,83 @@ async def ensure_github_credentials(
     marker_value = loan.marker() if loan is not None else "provisioned"
     await redis.set(marker_key, marker_value, ex=_provisioned_ttl(credential))
     return None
+
+
+#: The App's credential helper, in the session's own directory.
+_APP_HELPER_NAME = "git-credential-lemma-app.py"
+
+
+async def _provision_app_helper(
+    workspace_session,
+    session_id: str,
+    helper: AppGitHelper,
+    *,
+    redis: "Redis",
+    marker_key: str,
+) -> str | None:
+    """Sign the session's git in as the App: a helper that asks Lemma for a
+    token on each repository git reaches, and no token on disk for git.
+
+    `gh` gets the App's token on the conversation's repository when it names
+    one; otherwise its hosts file is emptied, so nothing an earlier
+    provisioning wrote for it outlives this one. An account's credential file
+    from earlier in the session is emptied the same way.
+    """
+    credentials_path = session_git_credentials_path(session_id)
+    gh_hosts_path = f"{session_gh_config_dir(session_id)}/{_GH_HOSTS_NAME}"
+    script_path = f"{session_config_dir(session_id)}/{_APP_HELPER_NAME}"
+    await workspace_session.write_file(
+        script_path, app_git_helper_script(helper).encode()
+    )
+    await workspace_session.write_file(credentials_path, b"")
+    await workspace_session.write_file(
+        gh_hosts_path, gh_hosts(helper.gh).encode() if helper.gh else b""
+    )
+    await workspace_session.write_file(
+        session_gitconfig_path(session_id),
+        app_gitconfig(helper, script_path).encode(),
+    )
+    await _lock_down(
+        workspace_session, session_id, credentials_path, gh_hosts_path, script_path
+    )
+    await redis.set(marker_key, "provisioned", ex=_provisioned_ttl(helper))
+    return None if helper.gh is not None else _APP_GH_WITHOUT_REPOSITORY
+
+
+_APP_GH_WITHOUT_REPOSITORY = (
+    "[workspace notice] git signs in to GitHub as the organization's GitHub "
+    "App here, one repository at a time: clone, fetch and push work on any "
+    "repository the App is installed on. `gh` has no token in this workspace, "
+    "because it names no repository: open pull requests and comment through "
+    "the GitHub connector's operations."
+)
+
+
+async def _lock_down(workspace_session, session_id: str, *files: str) -> None:
+    """Only the sandbox's user reads the session's credential files, and
+    directories of ended sessions go."""
+    session_dir = session_config_dir(session_id)
+    await workspace_session.exec_command(
+        cmd=" && ".join(
+            [
+                f"chmod 700 {shlex.quote(session_dir)}",
+                f"chmod 700 {shlex.quote(session_gh_config_dir(session_id))}",
+                *(f"chmod 600 {shlex.quote(path)}" for path in files),
+                # Other sessions' directories nobody has refreshed in
+                # `_STALE_SESSION_MINUTES` are of sessions that ended: a live
+                # one is rewritten well within that. Nothing else ever removes
+                # them, and each held a GitHub credential readable to any
+                # process in the sandbox. This one's was just written.
+                # In a subshell, so a failed sweep never hides a failed chmod.
+                (
+                    f"(find {shlex.quote(SESSION_CONFIG_ROOT)} -mindepth 1 "
+                    f"-maxdepth 1 -type d -mmin +{_STALE_SESSION_MINUTES} "
+                    "-exec rm -rf {} + 2>/dev/null || true)"
+                ),
+            ]
+        ),
+        timeout=15,
+    )
 
 
 _SANDBOX_USE_WITHDRAWN = GithubRefusal(
@@ -304,7 +370,7 @@ def _loan_of(credential: _GithubCredential, ctx: ToolContext) -> "BorrowedLoan |
     )
 
 
-def _provisioned_ttl(credential: "_GithubCredential") -> int:
+def _provisioned_ttl(credential: "_GithubCredential | AppGitHelper") -> int:
     """How long the copy in the sandbox may be trusted before it is rewritten.
 
     The provider's own expiry when there is one, less a margin so a command
@@ -334,13 +400,14 @@ async def _resolve_github_credential(
         [SqlAlchemyUnitOfWork, object, UUID], Awaitable[dict[str, object] | None]
     ]
     | None = None,
-    mint_app_token: MintAppToken | None = None,
-) -> _GithubCredential | GithubRefusal | None:
+    mint_app_git: MintAppGit | None = None,
+    identify_app: Callable[[], Awaitable[object]] | None = None,
+) -> _GithubCredential | AppGitHelper | GithubRefusal | None:
     """The token of the account the pod's `github` connector resolves to.
 
-    Or, for a `github` running as the organization's GitHub App, the App's
-    own sandbox token, on the installation the conversation's repository is
-    on (``github_credential``).
+    Or, for a `github` running as the organization's GitHub App, the helper
+    that signs git in as the App one repository at a time
+    (``git_app_credentials``).
 
     Resolved as the run's actor -- a named agent as its person intersected
     with its own grants, the assistant as the person -- through the same
@@ -371,7 +438,8 @@ async def _resolve_github_credential(
                 resolve_connector=resolve_connector,
                 refresh_credentials=refresh_credentials,
                 repository=ctx.workspace_repo,
-                mint_app_token=mint_app_token,
+                mint_app_git=mint_app_git,
+                identify_app=identify_app,
             )
         finally:
             reset_current_context(token)
