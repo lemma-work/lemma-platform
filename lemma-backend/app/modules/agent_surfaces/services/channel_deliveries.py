@@ -19,6 +19,9 @@ What goes to a place:
 
 * **A run's answer** goes where its conversation answers, finishing a live
   stream in place where there is one (``run_answer_sends``).
+* **A paused run's question** at the place the run was asked is the prompt
+  the surface showed there as the run stopped: recorded with that prompt's
+  id, and sent only when it showed none (``shown_prompts``).
 * **Any other line** goes where it was written: a reply in a thread to the
   platform thread its root is in; a line at the top of a shared place to the
   place itself, not the thread of whoever spoke last (``place_threads``).
@@ -76,6 +79,10 @@ from app.modules.agent_surfaces.services.delivery_outcome import (
     timed_out,
 )
 from app.modules.agent_surfaces.services.push_sends import PushesFor, push_outcome
+from app.modules.agent_surfaces.services.shown_prompts import (
+    is_paused_question,
+    shown_when_paused,
+)
 from app.modules.agent_surfaces.services.surface_problems import heed_send
 from app.modules.agent_surfaces.services.place_aim import aimed_at
 from app.modules.agent_surfaces.services.run_answer_sends import (
@@ -290,7 +297,7 @@ class ChannelDeliveries:
             source = await source_by_id(uow, source_id)
             conversation_id = (
                 line.conversation_id
-                if answer
+                if answer or is_paused_question(line)
                 else await conversation_at(uow, source.id)
                 if source is not None
                 else None
@@ -307,6 +314,9 @@ class ChannelDeliveries:
                 code=Code.PLACE_GONE,
                 platform=platform,
             )
+        if (shown := await shown_when_paused(line, source)) is not None:
+            # A paused run's question its surface showed there already.
+            return shown
         outcome = await self._to_source(work, source, conversation_id)
         await heed_send(self.uow_factory, channel, source, outcome)
         return outcome

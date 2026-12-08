@@ -567,6 +567,8 @@ EVENT_CATALOG: dict[str, EventSpec] = {
     'agent_surfaces.service.whatsapp_message_partially_delivered.degraded': EventSpec('warning', frozenset({'sent_parts', 'total_parts'})),
     'agent_surfaces.service.whatsapp_questions_partially_delivered.degraded': EventSpec('warning', frozenset({'sent_questions', 'total_questions'})),
     'agent_surfaces.service.whatsapp_reaction_indicator_best_effort.observed': EventSpec('info', frozenset()),
+    'agent_surfaces.shown_prompts.not_read.degraded': EventSpec('warning', frozenset()),
+    'agent_surfaces.shown_prompts.not_stored.degraded': EventSpec('warning', frozenset()),
     'agent_surfaces.slack.place_privacy_unknown.observed': EventSpec('info', frozenset({'error_code'})),
     'agent_surfaces.slack_app_creation.app_delete.degraded': EventSpec('warning', frozenset({'app_id', 'slack_error'})),
     'agent_surfaces.slack_app_creation.create_key_unavailable.degraded': EventSpec('warning', frozenset()),
