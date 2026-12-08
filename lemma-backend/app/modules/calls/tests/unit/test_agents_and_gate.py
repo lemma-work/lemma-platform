@@ -10,12 +10,14 @@ import pytest
 
 from app.modules.calls.services.agents import CallAgents
 from app.modules.calls.services.caller import Party
+from app.modules.calls.domain.board import TaskState
 from app.modules.calls.services.signals import (
     Failed,
     Finished,
     Relay,
     RunStarted,
     Shown,
+    TaskUpdate,
     Working,
 )
 from app.modules.test_support.e2e.waiters import eventually
@@ -788,3 +790,315 @@ async def test_a_relay_recovered_while_a_run_waits_to_hear_cancels_its_finish(
     signals = _signals(agents)
     assert Relay(text="India 143 for 1.", urgency="when_idle") in signals
     assert not [s for s in signals if isinstance(s, Finished)]
+
+
+async def test_a_delegated_task_is_named_by_its_brief_and_reports_its_last_words() -> (
+    None
+):
+    agents, watched = _agents()
+    flights, hotels = uuid4(), uuid4()
+    agents._read(
+        agents.call_id,
+        _message(
+            "TOOL_CALL",
+            "delegate",
+            "d1",
+            agent_run_id="r1",
+            tool_args={
+                "tasks": [
+                    {"brief": "Find flights to Goa\nfor twelve, under 8k"},
+                    {"brief": "Shortlist hotels near Baga"},
+                ],
+                "wait": "none",
+            },
+        ),
+    )
+    agents._read(
+        agents.call_id,
+        _message(
+            "TOOL_RETURN",
+            "delegate",
+            "d1",
+            agent_run_id="r1",
+            tool_result={
+                "success": True,
+                "children": [
+                    {"task": 0, "conversation_id": str(flights)},
+                    {"task": 1, "conversation_id": str(hotels)},
+                ],
+            },
+        ),
+    )
+    tasks = [s for s in _signals(agents) if isinstance(s, TaskUpdate)]
+    assert tasks == [
+        TaskUpdate(flights, TaskState.WORKING, label="Find flights to Goa"),
+        TaskUpdate(hotels, TaskState.WORKING, label="Shortlist hotels near Baga"),
+    ]
+    agents._read(flights, _run_frame("message", "c1", data={}))
+    agents._read(
+        flights,
+        {
+            "type": "message",
+            "agent_run_id": "c1",
+            "data": {
+                "agent_run_id": "c1",
+                "role": "assistant",
+                "kind": "TEXT",
+                "text": "Indigo at 6:10, 4.2k each.",
+            },
+        },
+    )
+    agents._read(flights, _run_frame("completed", "c1", data={}))
+    agents._read(hotels, _run_frame("message", "c2", data={}))
+    agents._read(hotels, _run_frame("error", "c2", data="the site is down"))
+    signals = _signals(agents)
+    tasks = [s for s in signals if isinstance(s, TaskUpdate)]
+    assert (
+        TaskUpdate(flights, TaskState.DONE, report="Indigo at 6:10, 4.2k each.")
+        in tasks
+    )
+    assert TaskUpdate(hotels, TaskState.FAILED, report="the site is down") in tasks
+    # A worker's failure is its task's, not the coordinator's run failing.
+    assert not any(isinstance(s, Failed) for s in signals)
+    await agents.close()
+
+
+async def test_a_sub_agents_own_sub_agent_is_not_a_task_of_the_call() -> None:
+    agents, _ = _agents()
+    worker, grandchild = uuid4(), uuid4()
+    agents._read(
+        worker,
+        _message(
+            "TOOL_CALL",
+            "delegate",
+            "d9",
+            tool_args={"tasks": [{"brief": "dig deeper"}]},
+        ),
+    )
+    agents._read(
+        worker,
+        _message(
+            "TOOL_RETURN",
+            "delegate",
+            "d9",
+            tool_result={"children": [{"task": 0, "conversation_id": str(grandchild)}]},
+        ),
+    )
+    agents._read(grandchild, _run_frame("completed", "g1", data={}))
+    assert not any(isinstance(s, TaskUpdate) for s in _signals(agents))
+    await agents.close()
+
+
+def test_a_report_delivered_marked_as_said_is_said_once_by_the_call() -> None:
+    agents, _ = _agents()
+    report = {
+        "type": "message",
+        "agent_run_id": "r2",
+        "data": {
+            "id": "m1",
+            "agent_run_id": "r2",
+            "role": "user",
+            "kind": "TEXT",
+            "text": "[call] The person already heard this report ...",
+            "metadata": {"source": "subagent_result", "call_voiced": "It's sunny, 31."},
+        },
+    }
+    agents._read(agents.call_id, report)
+    # Heard again -- a reconnect's catch-up reads it back -- it is not said twice.
+    agents._read(agents.call_id, report)
+    relays = [s for s in _signals(agents) if isinstance(s, Relay)]
+    assert relays == [Relay(text="It's sunny, 31.", urgency="when_idle")]
+    # The same metadata on a sub-agent's own message is nobody's to say.
+    agents._read(uuid4(), report)
+    assert not any(isinstance(s, Relay) for s in _signals(agents))
+
+
+async def test_a_task_the_call_opened_is_followed_before_it_is_given_anything() -> None:
+    agents, watched = _agents()
+    task = uuid4()
+    await agents.watch_task(task, "Find flights")
+    assert task in watched
+    # Named on the board from the start, not as "a task".
+    assert _signals(agents) == [
+        TaskUpdate(task, TaskState.WORKING, label="Find flights")
+    ]
+    agents._read(task, _run_frame("message", "c1", data={}))
+    assert TaskUpdate(task, TaskState.WORKING) in _signals(agents)
+    await agents.close()
+
+
+async def test_a_task_whose_stream_never_subscribes_is_not_given_its_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.modules.calls.services import agents as agents_module
+
+    monkeypatch.setattr(agents_module, "_SUBSCRIBE_WAIT_SECONDS", 0.01)
+
+    @asynccontextmanager
+    async def never(conversation_id):
+        await asyncio.Event().wait()
+        yield
+
+    agents = CallAgents(
+        call_id=uuid4(), party=Party(user_id=uuid4(), pod_id=uuid4()), stream=never
+    )
+    with pytest.raises(TimeoutError):
+        await agents.watch_task(uuid4(), "Find flights")
+    assert _signals(agents) == []
+    await agents.close()
+
+
+async def test_a_task_that_ended_before_delegate_returned_keeps_its_report() -> None:
+    # With wait="all" the return comes after its children ended.
+    agents, _ = _agents()
+    child = uuid4()
+    agents._read(
+        agents.call_id,
+        _message(
+            "TOOL_CALL",
+            "delegate",
+            "d2",
+            agent_run_id="r1",
+            tool_args={"tasks": [{"brief": "Weather in Pune"}]},
+        ),
+    )
+    agents._read(child, _run_frame("message", "c1", data={}))
+    agents._read(
+        child,
+        {
+            "type": "message",
+            "data": {
+                "agent_run_id": "c1",
+                "role": "assistant",
+                "kind": "TEXT",
+                "text": "Sunny, 31.",
+            },
+        },
+    )
+    agents._read(child, _run_frame("completed", "c1", data={}))
+    assert not any(isinstance(s, TaskUpdate) for s in _signals(agents))
+    agents._read(
+        agents.call_id,
+        _message(
+            "TOOL_RETURN",
+            "delegate",
+            "d2",
+            agent_run_id="r1",
+            tool_result={"children": [{"task": 0, "conversation_id": str(child)}]},
+        ),
+    )
+    assert TaskUpdate(
+        child, TaskState.DONE, label="Weather in Pune", report="Sunny, 31."
+    ) in _signals(agents)
+    await agents.close()
+
+
+def test_a_run_that_only_read_a_report_already_said_is_not_announced() -> None:
+    # The coordinator is told not to relay a report the person heard; its run
+    # then ends with one line of its own, which must not be said as news.
+    agents, _ = _agents()
+    agents._read(agents.call_id, _run_frame("message", "r3", data={}))
+    agents._read(
+        agents.call_id,
+        {
+            "type": "message",
+            "agent_run_id": "r3",
+            "data": {
+                "id": "m3",
+                "role": "user",
+                "kind": "TEXT",
+                "text": "[call] The person already heard this report ...",
+                "metadata": {"call_voiced": "It's sunny, 31."},
+            },
+        },
+    )
+    agents._read(
+        agents.call_id,
+        {
+            "type": "message",
+            "data": {
+                "agent_run_id": "r3",
+                "role": "assistant",
+                "kind": "TEXT",
+                "text": "Already heard.",
+            },
+        },
+    )
+    agents._read(agents.call_id, _run_frame("completed", "r3", data={}))
+    signals = _signals(agents)
+    assert Relay(text="It's sunny, 31.", urgency="when_idle") in signals
+    assert not any(isinstance(s, Finished) for s in signals)
+
+
+def test_a_task_that_ends_while_the_call_reads_it_back_is_reported_as_heard() -> None:
+    from app.modules.agent.contracts.calls import CallTask
+    from app.modules.calls.services.tasks import TaskTracker
+
+    tracker, ended, going, started = TaskTracker(), uuid4(), uuid4(), uuid4()
+    # Heard after subscribing, before the store was read.
+    tracker.ended(ended, error=None)
+    tracker.started(started)
+    updates = tracker.restore(
+        [
+            CallTask(ended, "Weather in Pune", "working", None),
+            CallTask(going, "Flights to Goa", "working", None),
+            CallTask(started, "Hotels", "done", "Two near Baga."),
+        ]
+    )
+    assert updates == [
+        # News to this connection: reported, not just listed.
+        TaskUpdate(ended, TaskState.DONE, label="Weather in Pune"),
+        TaskUpdate(going, TaskState.WORKING, label="Flights to Goa", restored=True),
+        # Its new run is newer than what the store said it reported.
+        TaskUpdate(started, TaskState.WORKING, label="Hotels", restored=True),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("stored", "moved", "streams", "expected"),
+    [
+        # Nothing moved during the read: the store's answer stands.
+        (True, False, False, True),
+        (False, False, True, False),
+        # A run started during the read: the streams add it.
+        (False, True, True, True),
+        # A run ended during the read while one older, silent run still goes:
+        # the streams never knew of it, so they do not take it away.
+        (True, True, False, True),
+        (False, True, False, False),
+    ],
+)
+def test_a_start_up_read_trusts_the_streams_only_to_add_a_run(
+    stored: bool, moved: bool, streams: bool, expected: bool
+) -> None:
+    from app.modules.calls.services.tasks import working_after
+
+    assert working_after(stored, moved=moved, streams=streams) is expected
+
+
+def test_a_task_that_ended_unheard_keeps_the_report_the_store_has() -> None:
+    # It wrote its answer before this connection listened, and ended after.
+    from app.modules.agent.contracts.calls import CallTask
+    from app.modules.calls.services.tasks import TaskTracker
+
+    tracker, task = TaskTracker(), uuid4()
+    tracker.ended(task, error=None, run_id="b")
+    [update] = tracker.restore(
+        [CallTask(task, "Weather", "done", "Sunny, 31.", run_id="b")]
+    )
+    assert update == TaskUpdate(
+        task, TaskState.DONE, label="Weather", report="Sunny, 31."
+    )
+
+
+def test_a_report_of_another_run_is_not_given_to_the_one_that_ended() -> None:
+    # The store read run A's report; run B then ended with nothing heard.
+    from app.modules.agent.contracts.calls import CallTask
+    from app.modules.calls.services.tasks import TaskTracker
+
+    tracker, task = TaskTracker(), uuid4()
+    tracker.ended(task, error=None, run_id="b")
+    [update] = tracker.restore(
+        [CallTask(task, "Weather", "done", "A's answer.", run_id="a")]
+    )
+    assert update == TaskUpdate(task, TaskState.DONE, label="Weather")

@@ -143,6 +143,13 @@ test("on the computer you are at, a fix names the command and the button", () =>
     const unknown = readLocalAgent({ id: "h3", harness_key: "something", health: "PROBE_FAILED" });
     assert.ok(unknown);
     assert.match(agentFix(unknown, "this PC"), /on this PC/);
+
+    /* An agent still being set up here is this app's own doing, not "that
+       computer's": the first-run AI step showed the far-away sentence. */
+    const starting = readLocalAgent({ id: "h4", harness_key: "codex", health: "INSTALLING" });
+    assert.ok(starting);
+    assert.equal(agentFix(starting, "this Mac"), "Lemma is getting it ready on this Mac. Usually under a minute.");
+    assert.doesNotMatch(agentFix(starting, "this Mac"), /That computer/);
 });
 
 test("a computer whose app is too old says it needs an update", () => {

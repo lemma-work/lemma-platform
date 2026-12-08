@@ -28,7 +28,7 @@ export type { AddedApp } from "./install-run";
  *  and the line under them names everything that goes in, and where. Any
  *  app opens in place to show its screens and what it does. Somebody who
  *  may not change this Lemma gets each app's own page instead. */
-export function AppsStep({ name, podId, lemmaName, lemmaIcon, shared, asksWork, onDone, onStage, onLanded }: {
+export function AppsStep({ name, podId, lemmaName, lemmaIcon, shared, asksWork, initialJobs = [], onDone, onStage, onLanded }: {
     name: string;
     podId: string | null;
     lemmaName: string;
@@ -37,6 +37,9 @@ export function AppsStep({ name, podId, lemmaName, lemmaIcon, shared, asksWork, 
     /** Whether the job answer still needs saving: not for somebody who
      *  answered on another way in. */
     asksWork: boolean;
+    /** What they already said they do, on Lemma Desktop's download page:
+     *  picked to start with, still theirs to change. */
+    initialJobs?: readonly JobId[];
     onDone: (picked: BuiltPlugin[], answer: WorkAnswer) => void;
     /** What the Lemma on the left should hold: the picks, and which of them
      *  are still flying over. */
@@ -46,7 +49,7 @@ export function AppsStep({ name, podId, lemmaName, lemmaIcon, shared, asksWork, 
 }) {
     const queryClient = useQueryClient();
     /* In the order they were picked, so the latest is the tab in front. */
-    const [jobs, setJobs] = useState<ReadonlySet<JobId>>(new Set());
+    const [jobs, setJobs] = useState<ReadonlySet<JobId>>(() => new Set(initialJobs));
     const [writing, setWriting] = useState(false);
     const [other, setOther] = useState("");
     const [picks, setPicks] = useState<ReadonlySet<string> | null>(null);

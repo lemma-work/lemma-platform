@@ -16,6 +16,8 @@ import { InstallStrip } from "./install-strip";
 import type { InstallRun } from "./install-run";
 import { NOTHING_REACHABLE_YET, heardOn, helloLink, missingLine, placesFrom, type Place, type PlaceKey } from "./reach";
 import { PlaceLogo } from "./stage";
+import { TelegramOnThisMac } from "./telegram-on-this-mac";
+import { desktopBridgeAvailable } from "@/desktop/bridge";
 
 const NAMES: Record<PlaceKey, string> = { EMAIL: "Email", WHATSAPP: "WhatsApp", TELEGRAM: "Telegram", SLACK: "Slack" };
 
@@ -120,6 +122,13 @@ export function ReachStep({ pod, orgId, team, firstName, plugins, run, onChange,
     const phone = ((me.data as { mobile_number?: string | null } | undefined)?.mobile_number ?? "").replace(/[^\d]/g, "");
 
     const who = firstName.trim() ? `, ${firstName.trim()}` : "";
+    /* Lemma Desktop's own install: whoever is reading runs this server, so
+       nothing here is somebody else's to switch on. */
+    const onThisMac = desktopBridgeAvailable();
+    const configured = () => {
+        void queryClient.invalidateQueries({ queryKey: ["arrival-surfaces", pod.id] });
+        void queryClient.invalidateQueries({ queryKey: ["arrival-connectable", pod.id] });
+    };
 
     return (
         <>
@@ -128,7 +137,9 @@ export function ReachStep({ pod, orgId, team, firstName, plugins, run, onChange,
             <p className="ar__model">
                 {places.some((one) => one.state !== "missing") || reading
                     ? "You don’t have to open Lemma to talk to me. Turn on the places you’d like to reach me, and I’ll answer right where you write."
-                    : NOTHING_REACHABLE_YET}
+                    : onThisMac
+                        ? "Once these are set up on this Mac, you can talk to me from any of them and I’ll answer right where you write. Until then, talk to me inside Lemma."
+                        : NOTHING_REACHABLE_YET}
             </p>
             {reading ? (
                 <p className="ar__note" role="status">Finding where you can reach {pod.name}…</p>
@@ -144,6 +155,8 @@ export function ReachStep({ pod, orgId, team, firstName, plugins, run, onChange,
                             turning={turning === place.key}
                             slackWaiting={slackWaiting}
                             phone={phone}
+                            onThisMac={onThisMac}
+                            onConfigured={configured}
                             onTurnOn={() => turnOn.mutate(place.key)}
                             onSlack={() => addSlack.mutate()}
                         />
@@ -160,7 +173,7 @@ export function ReachStep({ pod, orgId, team, firstName, plugins, run, onChange,
     );
 }
 
-function PlaceRow({ place, pod, heard, listening, turning, slackWaiting, phone, onTurnOn, onSlack }: {
+function PlaceRow({ place, pod, heard, listening, turning, slackWaiting, phone, onThisMac, onConfigured, onTurnOn, onSlack }: {
     place: Place;
     pod: Pod;
     heard: boolean;
@@ -168,10 +181,14 @@ function PlaceRow({ place, pod, heard, listening, turning, slackWaiting, phone, 
     turning: boolean;
     slackWaiting: boolean;
     phone: string;
+    /** Lemma Desktop's own install, where the reader runs this server. */
+    onThisMac: boolean;
+    onConfigured: () => void;
     onTurnOn: () => void;
     onSlack: () => void;
 }) {
     const name = NAMES[place.key];
+    const [settingUp, setSettingUp] = useState(false);
     const link = helloLink(place.key, place.handle, pod.name);
     const state = heard ? "heard"
         : place.state === "on" ? "on"
@@ -185,7 +202,9 @@ function PlaceRow({ place, pod, heard, listening, turning, slackWaiting, phone, 
         : state === "on"
             ? <><span className="arp__on"><i />On</span>{place.key === "EMAIL" ? " · ready now, nothing to turn on" : place.key === "SLACK" ? ` · message @${pod.name}` : " · say hi to start"}</>
             : state === "missing"
-                ? <span className="arp__missing"><WarningIcon size={13} weight="regular" aria-hidden="true" />{missingLine(place, name, pod.name)}</span>
+                ? (onThisMac
+                    ? <span className="arp__missing">{missingOnThisMac(place, pod.name)}</span>
+                    : <span className="arp__missing"><WarningIcon size={13} weight="regular" aria-hidden="true" />{missingLine(place, name, pod.name)}</span>)
             : state === "waiting"
                 ? "Finish in the Slack tab. I’ll notice when you’re done."
                 : state === "turning"
@@ -193,7 +212,9 @@ function PlaceRow({ place, pod, heard, listening, turning, slackWaiting, phone, 
                     : place.key === "SLACK"
                         ? "For the Slack you work in. Message me there, or @mention me where your team talks."
                         : "One tap. Then message me like any contact.";
-    const action = state === "off"
+    const action = state === "missing" && onThisMac && place.key === "TELEGRAM" && place.why !== "later"
+        ? <button type="button" className="ar__btn ar__btn--small" aria-expanded={settingUp} onClick={() => setSettingUp((was) => !was)}>{settingUp ? "Not now" : "Set up"}</button>
+        : state === "off"
         ? place.key === "SLACK"
             ? <button type="button" className="ar__btn ar__btn--small" onClick={onSlack}>Add to Slack <ExternalIcon size={13} /></button>
             : <button type="button" className="ar__btn ar__btn--small" onClick={onTurnOn}>Turn on</button>
@@ -217,6 +238,7 @@ function PlaceRow({ place, pod, heard, listening, turning, slackWaiting, phone, 
                 </span>
                 {action}
             </div>
+            {settingUp && state === "missing" && <TelegramOnThisMac onSaved={() => { setSettingUp(false); onConfigured(); }} />}
             {state === "heard" && (
                 <div className="arp__body">
                     <span className="ar__note">Message me on {name} any time; I answer there.</span>
@@ -267,4 +289,20 @@ function Handle({ text }: { text: string }) {
             </button>
         </span>
     );
+}
+
+/** What a place not set up yet takes, on Lemma Desktop's own install: said to
+ *  the person who runs it, with where to do it, never "ask whoever runs it". */
+function missingOnThisMac(place: Place, lemmaName: string): string {
+    if (place.why === "later") return `${NAMES[place.key]} isn’t a one-tap setup on this Mac yet. You can connect it yourself from ${lemmaName} later.`;
+    switch (place.key) {
+        case "TELEGRAM":
+            return "Give me a Telegram account of my own with @BotFather. It needs no Lemma account, and answers while this Mac is awake.";
+        case "WHATSAPP":
+            return "Needs this Mac reachable from the internet: turn on Public sharing in Settings, or keep Lemma in the cloud.";
+        case "EMAIL":
+            return "Needs a mail service set up on this Mac. You can add one in Settings › This Mac.";
+        case "SLACK":
+            return "Needs a Slack app of your own on this Mac. You can add one in Settings › This Mac.";
+    }
 }

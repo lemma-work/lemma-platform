@@ -4,6 +4,8 @@
 #   dev-local.sh --source                          run this checkout's code
 #   dev-local.sh /absolute/path/to/local-runtime   run a released host pack
 #   dev-local.sh --source --control                ...and open Local settings
+#   dev-local.sh --source --fresh                  ...from an empty dev root
+#   dev-local.sh --source --chooser --fresh        ...a first run, at the chooser
 #
 # Opens the workspace, like the packaged app does. This script used to force
 # Local settings open because iterating on that page was the only thing it was
@@ -29,11 +31,15 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 dev_support_root="${LEMMA_DESKTOP_APP_SUPPORT_DIR:-/tmp/lemma-desktop-dev}"
 source_mode=0
 open_control=0
+show_chooser=0
+fresh=0
 host_pack_root="${LEMMA_DESKTOP_HOST_PACK_ROOT:-}"
 for argument in "$@"; do
   case "${argument}" in
     --source) source_mode=1 ;;
     --control) open_control=1 ;;
+    --chooser) show_chooser=1 ;;
+    --fresh) fresh=1 ;;
     -*) echo "Unknown option: ${argument}" >&2; exit 1 ;;
     *) host_pack_root="${argument}" ;;
   esac
@@ -44,7 +50,7 @@ if [[ "$(uname -s)" != "Darwin" ]]; then
   exit 1
 fi
 if (( ! source_mode )) && [[ -z "${host_pack_root}" || ! -f "${host_pack_root}/release.json" ]]; then
-  echo "Usage: desktop/scripts/dev-local.sh --source [--control]" >&2
+  echo "Usage: desktop/scripts/dev-local.sh --source [--control] [--chooser] [--fresh]" >&2
   echo "   or: desktop/scripts/dev-local.sh /absolute/path/to/local-runtime" >&2
   echo "The host pack must contain release.json." >&2
   exit 1
@@ -107,10 +113,66 @@ fi
 #
 # The helper takes its runtime path in argv, so unlike locald it can be matched
 # without risking the real install's VM.
-if pgrep -f "lemma-vz .*${dev_locald_root}" >/dev/null 2>&1; then
+vz_pattern="lemma-vz .*${dev_locald_root}"
+if pgrep -f "${vz_pattern}" >/dev/null 2>&1; then
   echo "Retiring an orphaned dev VM helper." >&2
-  pkill -f "lemma-vz .*${dev_locald_root}" >/dev/null 2>&1 || true
-  sleep 1
+  pkill -f "${vz_pattern}" >/dev/null 2>&1 || true
+  # pkill only asks, and a VM shutting down takes its time over the disk. One
+  # still going would hold it against the next start, or write into the root
+  # `--fresh` is about to remove. Waited for, then refused rather than raced,
+  # as for the Agent Host below.
+  for _ in $(seq 1 20); do
+    pgrep -f "${vz_pattern}" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+  if pgrep -f "${vz_pattern}" >/dev/null 2>&1; then
+    echo "A dev VM helper for ${dev_locald_root} is still stopping; run this again in a moment." >&2
+    exit 1
+  fi
+fi
+
+# --fresh: a first run again, from nothing. Done here rather than as an
+# `rm -rf` before `make desktop-dev`, because the order is the whole point: the
+# daemon above is asked to leave with the control token inside this root, and
+# its VM helper is found by a path inside it. Deleting the root first left both
+# running with nothing to find them by -- Ctrl-C stops the app, not the daemon,
+# which is durable on purpose -- and the daemon wrote half the tree back while
+# `rm` was still taking it apart: "Directory not empty".
+if (( fresh )); then
+  # Only ever one throwaway folder directly under /tmp, named plainly:
+  # LEMMA_DESKTOP_APP_SUPPORT_DIR can point anywhere, and this deletes it. A
+  # pattern on the whole path let `/private/tmp//` through -- all of /tmp --
+  # and a path through a symlinked folder would be followed; one plain name
+  # and nothing after it admits neither.
+  fresh_name="${dev_support_root#/private/tmp/}"
+  if [[ "${fresh_name}" == "${dev_support_root}" ]]; then
+    fresh_name="${dev_support_root#/tmp/}"
+  fi
+  plain_name='^[A-Za-z0-9_-][A-Za-z0-9._-]*$'
+  if [[ "${fresh_name}" == "${dev_support_root}" || ! "${fresh_name}" =~ ${plain_name} || -L "${dev_support_root}" ]]; then
+    echo "--fresh clears only a dev root named directly under /tmp, not ${dev_support_root}." >&2
+    exit 1
+  fi
+  # locald stops its Agent Host on the way out; one it was killed before
+  # stopping is matched by its data dir, which is in argv. pkill reads a
+  # regular expression, and the only character a plain name can carry that
+  # means something there is the dot.
+  agent_host_pattern="lemma-agent-host --data-dir ${dev_support_root//./\\.}/"
+  pkill -f "${agent_host_pattern}" >/dev/null 2>&1 || true
+  # pkill only asks. The host finishes its own shutdown -- up to five seconds
+  # for its agents -- and one still going would write into the root as it is
+  # removed, so `--fresh` would not start from an empty one. Waited for, then
+  # refused rather than raced.
+  for _ in $(seq 1 20); do
+    pgrep -f "${agent_host_pattern}" >/dev/null 2>&1 || break
+    sleep 0.5
+  done
+  if pgrep -f "${agent_host_pattern}" >/dev/null 2>&1; then
+    echo "An Agent Host from ${dev_support_root} is still stopping; run this again in a moment." >&2
+    exit 1
+  fi
+  rm -rf "${dev_support_root}"
+  echo "Starting from an empty dev root at ${dev_support_root}"
 fi
 
 declare -a source_env=()
@@ -121,9 +183,12 @@ if (( source_mode )); then
   installed_runtime="${LEMMA_DESKTOP_MANAGED_RUNTIME_ROOT:-}"
   if [[ -z "${installed_runtime}" ]]; then
     releases="${HOME}/Library/Application Support/Lemma/runtime/releases"
+    # `|| true`: with no install there is no releases folder, `find` fails,
+    # and under `set -euo pipefail` that failure ended the script right here
+    # -- silently, a line above the message that says what to do about it.
     installed_runtime="$(
       find "${releases}" -maxdepth 2 -type d -name managed-runtime 2>/dev/null |
-        grep -v '/\.' | sort | tail -1
+        grep -v '/\.' | sort | tail -1 || true
     )"
   fi
   if [[ -z "${installed_runtime}" || ! -d "${installed_runtime}" ]]; then
@@ -163,10 +228,24 @@ if (( open_control )); then
   control_env=("LEMMA_DESKTOP_OPEN_CONTROL=1" "LEMMA_DESKTOP_CONTROL_DEBUG=1")
 fi
 
+# Local mode is forced, so a dev run goes straight to starting the stack. With
+# --chooser it is not: a dev root that has never chosen opens at the first-run
+# chooser, and "Install local services" starts it the way a new install does --
+# including the questions asked while it sets up.
+#
+# Only a root that has never chosen: one that has keeps its choice, which is
+# what --fresh is for. And a mode inherited from the caller's environment would
+# skip the chooser as surely as the forced one, so it goes too.
+declare -a mode_env=("LEMMA_DESKTOP_CONNECTION_MODE=local")
+if (( show_chooser )); then
+  mode_env=()
+  unset LEMMA_DESKTOP_CONNECTION_MODE
+fi
+
 cd "${repo_root}/desktop"
 exec env \
   LEMMA_DESKTOP_APP_SUPPORT_DIR="${dev_support_root}" \
-  LEMMA_DESKTOP_CONNECTION_MODE="local" \
+  ${mode_env[@]+"${mode_env[@]}"} \
   LEMMA_DESKTOP_RUNTIME_ROOT="${repo_root}" \
   "${source_env[@]}" \
   ${control_env[@]+"${control_env[@]}"} \

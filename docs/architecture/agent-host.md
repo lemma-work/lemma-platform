@@ -245,8 +245,9 @@ Settings → This Mac, the commands that
 change this computer's own settings: `local_settings_snapshot`,
 `apply_local_settings`, `test_server_setup`, `local_sharing`, `set_start_at_login`,
 `set_host_execution`, `repair_runtime`, `open_logs`, `diagnostic_logs`, `prepare_sandbox_image`,
-`check_for_app_update`, `install_app_update`, `telemetry_status` and
-`set_telemetry_enabled`. Nothing destructive is granted: resetting data,
+`check_for_app_update`, `install_app_update`, `telemetry_status`,
+`set_telemetry_enabled`, `owner_sign_in` (signing this Mac's owner in) and
+`first_run_answers` (what the download page asked). Nothing destructive is granted: resetting data,
 reinstalling and restarting into recovery stay in Local settings.
 
 The Agent Host commands check `require_agent_host_caller`: the hosted site
@@ -262,9 +263,12 @@ before acting, so the page asking is never the person agreeing.
 [Desktop architecture](desktop.md#tauri-ipc-commands-and-who-may-call-them)
 has the full table.
 
-None of these checks asks who is signed in. There is no installation owner and
-no privileged account: the boundary is the app's own window on this
-installation's loopback origin, which only the person at this Mac can drive.
+None of these checks asks who is signed in, and no account is privileged:
+the boundary is the app's own window on this installation's loopback origin,
+which only the person at this Mac can drive. (The installation does have an
+owner account, which `owner_sign_in` opens without a password -- see
+[Desktop architecture](desktop.md) -- but that decides who the window signs
+in as, not what these commands allow.)
 Anything account-scoped beyond that -- which user's runs this Agent Host
 serves -- follows the pairing, not the order accounts were created in.
 
