@@ -45,11 +45,18 @@ fn the_workspace_origin_reaches_local_settings_and_nothing_else() {
                 | "allow-bind-conversation-folder"
                 | "allow-unbind-conversation-folder"
                 | "allow-adopt-conversation-folder"
+                // Shows a conversation's folder in Finder; refuses outside
+                // local mode and beneath anything but ~/lemma or a bound folder.
+                | "allow-reveal-conversation-folder"
                 | "allow-local-settings-snapshot"
                 | "allow-apply-local-settings"
                 | "allow-local-sharing"
                 | "allow-set-start-at-login"
                 | "allow-set-host-execution"
+                // The Linux sandbox switch and the restart that applies it;
+                // both refuse anywhere but the local workspace.
+                | "allow-set-linux-sandbox"
+                | "allow-restart-local-stack"
                 | "allow-test-server-setup"
                 // This Mac's owner, signed in by locald; refuses anywhere but
                 // the local workspace (`require_local_settings_caller`).
