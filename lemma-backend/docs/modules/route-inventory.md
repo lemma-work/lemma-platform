@@ -233,6 +233,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | POST | `/pods/{pod_id}/connector-accounts/{pod_account_id}/share-as` | `pod.connector_account.share_as` | Share Your Account As A Pod Connector |
 | POST | `/pods/{pod_id}/connectors` | `pod.connector.create` | Declare A Pod Connector |
 | POST | `/pods/{pod_id}/connectors/{slug}/ask-members` | `pod.connector.ask_members` | Ask Members To Connect |
+| POST | `/pods/{pod_id}/connectors/{slug}/git-credential` | `pod.connector.git_credential.create` | Get An App Git Token For One Repository |
 | POST | `/pods/{pod_id}/connectors/{slug}/operations/{operation_name}/execute` | `pod.connector.operation.execute` | Execute Pod Connector Operation |
 
 ## contacts

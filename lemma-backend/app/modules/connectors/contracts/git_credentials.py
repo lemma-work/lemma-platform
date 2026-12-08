@@ -22,9 +22,13 @@ Both ask here which credential that is, so the rule is one rule:
 - an APP connector (the organization's GitHub App) has no account. For a
   process it mints an installation token narrowed to the repositories named
   and to ``contents: read``, or ``contents`` and ``pull_requests: write``
-  (so `gh pr create` works); reading needs only ``connector.read``. The
-  agent bridge still refuses it (``APP_CONNECTOR_UNSUPPORTED``): a
-  conversation names no repositories.
+  (so `gh pr create` works); reading needs only ``connector.read``. For the
+  agent bridge it writes no token: a credential helper asks Lemma for the
+  App's token on each repository git reaches, one at a time
+  (``git_app_credentials``), with ``connector.use``, as every operation on
+  the App needs, and commits are signed as ``{slug}[bot]``. A caller that
+  must ask GitHub as a person -- the repository picker -- passes
+  ``as_app=False`` and is refused (``APP_CONNECTOR_UNSUPPORTED``).
 
 Where a credential may go is the caller's rule, not this one's: a process on
 a pod machine takes only an App token (``workspace``'s
@@ -42,7 +46,7 @@ import re
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol, cast
 from uuid import UUID
 
 from pydantic import SecretStr
@@ -68,12 +72,13 @@ from app.modules.connectors.contracts.pod_connectors import (
     acting_person,
     authorize_connector_access,
     get_pod_connector,
-    resolve_pod_connector,
 )
 
 # Re-exported: rendering is part of this contract, kept on a page of its own.
 from app.modules.connectors.contracts.git_credential_files import (
     GH_HOSTS_NAME,
+    app_git_helper_script,
+    app_gitconfig,
     gh_hosts,
     git_config_value,
     git_credential_store,
@@ -82,6 +87,11 @@ from app.modules.connectors.contracts.git_credential_files import (
 )
 
 if TYPE_CHECKING:
+    from app.modules.connectors.contracts.git_app_credentials import (
+        AppGitHelper,
+        MintAppGit,
+        NamedRepository,
+    )
     from app.modules.connectors.services.auth.github_app import InstallationToken
 
 #: The pod connector slug the sandbox's git and gh run through by default.
@@ -206,62 +216,58 @@ async def github_credential_as(
     slug: str = GITHUB_POD_CONNECTOR_SLUG,
     resolve_connector: ResolveConnector | None = None,
     refresh_credentials: RefreshCredentials | None = None,
-) -> GitCredential | GitCredentialRefusal | None:
-    """The account token a machine would hold for whoever ``auth_ctx`` is.
+    repository: NamedRepository | None = None,
+    mint_app_git: MintAppGit | None = None,
+    identify_app: Callable[[], Awaitable[object]] | None = None,
+    as_app: bool = True,
+) -> GitCredential | AppGitHelper | GitCredentialRefusal | None:
+    """The token a machine would hold for whoever ``auth_ctx`` is.
 
     The rule with the caller choosing the authority: a run's tools pass the
     run's delegated context, a conversation being opened in a repository
     passes the person opening it, a process passes its caller. Bound to
     ``auth_ctx`` by the caller, who owns the unit of work. ``connector.use``
     is asked by the resolver.
+
+    ``repository`` is the conversation's, when it has one: for an APP
+    connector it picks the installation and narrows the token to it.
+    ``as_app=False`` is for a caller that must ask GitHub as a person -- the
+    repository picker reads ``/user/installations`` -- and refuses an APP
+    connector before anything is minted.
     """
     if resolve_connector is None:
-        resolve_connector = resolve_pod_connector
+        resolve_connector = cast(ResolveConnector, resolve_pod_connector_or_app)
     if refresh_credentials is None:
         refresh_credentials = _refreshed_credentials
     try:
         resolved = await resolve_connector(uow, auth_ctx, pod_id=pod_id, slug=slug)
     except DomainError as refused:
         return refusal_of(refused)
-    borrowed = resolved.owner_user_id != acting_person(auth_ctx)
-    if borrowed and not resolved.allow_sandbox_use:
-        return GitCredentialRefusal(
-            code="SHARED_ACCOUNT_NOT_FOR_SANDBOX",
-            status_code=403,
-            message=(
-                f"this pod's '{slug}' connector runs as an account somebody "
-                "shared with the pod, and a shared account is not put "
-                "inside a workspace unless its owner allows use inside "
-                "sandboxes. Use the GitHub connector operations instead, "
-                "ask the account's owner to allow it, or ask a pod "
-                f"editor for a per-member '{slug}' connector."
-            ),
+    if isinstance(resolved, PodConnectorApp):
+        # The App's half is its own page; imported here because it renders
+        # into this module's types.
+        from app.modules.connectors.contracts.git_app_credentials import (
+            app_credential,
+            app_needs_a_person,
         )
-    account = resolved.account
-    # Refreshed if it is due, exactly like every connector operation: an
-    # expired token written onto a machine is a dead one.
-    try:
-        credentials = await refresh_credentials(uow, account, user_id)
-    except DomainError as refused:
-        return refusal_of(refused)
-    access_token = (credentials or {}).get("access_token")
-    reveal = getattr(access_token, "get_secret_value", None)
-    if callable(reveal):
-        access_token = reveal()
-    if not isinstance(access_token, str) or not access_token:
-        return None
-    installation = getattr(account, "external_ref", None)
-    connector_id = getattr(resolved, "connector_id", None)
-    return GitCredential(
-        access_token=SecretStr(access_token),
-        login=getattr(account, "display_name", None),
-        email=getattr(account, "email", None),
-        user_id=_github_user_id(credentials),
-        expires_at=_expires_at(credentials),
-        installation_id=str(installation) if installation else None,
-        borrowed_pod_account_id=resolved.pod_account_id if borrowed else None,
-        borrower_user_id=acting_person(auth_ctx) if borrowed else None,
-        connector_id=connector_id if isinstance(connector_id, str) else None,
+
+        if not as_app:
+            return app_needs_a_person(slug)
+        return await app_credential(
+            uow, resolved, repository, mint=mint_app_git, identify=identify_app
+        )
+    # The account's half is its own page too, for the same reason.
+    from app.modules.connectors.contracts.git_account_credentials import (
+        account_credential,
+    )
+
+    return await account_credential(
+        uow,
+        auth_ctx,
+        resolved,
+        slug=slug,
+        user_id=user_id,
+        refresh=refresh_credentials,
     )
 
 
@@ -359,6 +365,9 @@ async def git_credential_source(
         pod_id=pod_id,
         user_id=acting_person(ctx) or ctx.user_id,
         slug=slug,
+        # Re-declared as APP since the mode was read: refused, not minted
+        # unnarrowed. The next start sees the new mode and narrows it.
+        as_app=False,
     )
     if (
         isinstance(credential, GitCredential)
@@ -541,28 +550,6 @@ async def _refreshed_credentials(
     return await fresh_account_credentials(uow, account, user_id)
 
 
-def _expires_at(credentials: dict[str, object] | None) -> datetime | None:
-    from app.modules.connectors.contracts.credentials import credentials_expire_at
-
-    return credentials_expire_at(credentials)
-
-
-def _github_user_id(credentials: dict[str, object] | None) -> str | None:
-    """GitHub's numeric id for the account, out of the stored profile.
-
-    `provider_account_id` is the *login* for this connector, the wrong handle
-    here: the noreply address that survives a rename is keyed by the number.
-    """
-    user_data = (credentials or {}).get("user_data")
-    if not isinstance(user_data, dict):
-        return None
-    profile = user_data.get("profile")
-    if not isinstance(profile, dict):
-        return None
-    identifier = profile.get("id")
-    return str(identifier) if identifier is not None else None
-
-
 __all__ = [
     "GH_HOSTS_NAME",
     "GITHUB_POD_CONNECTOR_SLUG",
@@ -574,6 +561,8 @@ __all__ = [
     "ResolveConnector",
     "ResolvedConnector",
     "app_token_permissions",
+    "app_git_helper_script",
+    "app_gitconfig",
     "gh_hosts",
     "git_config_value",
     "git_credential_source",

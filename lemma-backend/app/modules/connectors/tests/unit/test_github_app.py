@@ -208,3 +208,204 @@ def test_the_cache_drops_a_token_before_it_expires():
         github_app._token_cache()._ttl_seconds
         == 3600 - github_app._TOKEN_EXPIRY_SKEW_SECONDS
     )
+
+
+async def test_a_scoped_mint_naming_no_repository_is_refused_before_github(
+    app_key,
+):
+    """GitHub reads no `repositories` as every repository the installation
+    reaches. A narrowed token is never that wide, so none is asked for."""
+    captured: list[httpx.Request] = []
+    async with _minting_client(captured) as client:
+        with pytest.raises(ValueError, match="names its repositories"):
+            await github_app.scoped_installation_token(
+                "158040062",
+                repositories=(),
+                permissions={"contents": "write", "pull_requests": "write"},
+                client=client,
+            )
+
+    assert captured == []
+
+
+async def test_a_scoped_token_is_minted_each_time_and_never_shared(app_key):
+    """The operations' cached token reaches every permission the App has; a
+    narrowed one is its holder's own, minted each time and never stored."""
+    captured: list[httpx.Request] = []
+    async with _minting_client(captured) as client:
+        for _ in range(2):
+            await github_app.scoped_installation_token(
+                "158040062",
+                repositories=("web",),
+                permissions={"contents": "read"},
+                client=client,
+            )
+
+    assert len(captured) == 2
+
+
+class _Kept:
+    """The identity cache, in memory."""
+
+    def __init__(self) -> None:
+        self.values: dict[str, object] = {}
+
+    async def get_json(self, suffix):
+        return self.values.get(suffix)
+
+    async def set_json(self, suffix, value, *, ttl_seconds=None):
+        self.values[suffix] = value
+
+
+@pytest.fixture
+def _kept_identity():
+    return _Kept()
+
+
+async def test_the_bot_signs_as_github_names_it(monkeypatch, _kept_identity):
+    """`{slug}[bot]`, with GitHub's numeric id for the noreply address that
+    shows commits as the App's. The id is public: asked with no token."""
+    from app.modules.connectors.config import connector_settings
+
+    monkeypatch.setattr(connector_settings, "connector_github_app_slug", "lemma-dev")
+    asked: list[httpx.Request] = []
+
+    def users(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        return httpx.Response(200, json={"login": "lemma-dev[bot]", "id": 4242})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(users)) as client:
+        identity = await github_app.app_bot_identity(
+            client=client, cache=_kept_identity
+        )
+
+    assert identity == github_app.BotIdentity(login="lemma-dev[bot]", user_id="4242")
+    assert asked[0].url.raw_path == b"/users/lemma-dev%5Bbot%5D"
+    assert "Authorization" not in asked[0].headers
+
+
+async def test_the_bots_identity_is_kept_and_not_asked_again(
+    monkeypatch, _kept_identity
+):
+    from app.modules.connectors.config import connector_settings
+
+    monkeypatch.setattr(connector_settings, "connector_github_app_slug", "lemma-dev")
+    asked: list[httpx.Request] = []
+
+    def users(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        return httpx.Response(200, json={"login": "lemma-dev[bot]", "id": 4242})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(users)) as client:
+        first = await github_app.app_bot_identity(client=client, cache=_kept_identity)
+        second = await github_app.app_bot_identity(client=client, cache=_kept_identity)
+
+    assert first == second
+    assert len(asked) == 1
+
+
+async def test_the_bot_still_signs_when_github_will_not_say_its_id(
+    monkeypatch, _kept_identity
+):
+    from app.modules.connectors.config import connector_settings
+
+    monkeypatch.setattr(connector_settings, "connector_github_app_slug", "lemma-dev")
+
+    def down(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(down)) as client:
+        identity = await github_app.app_bot_identity(
+            client=client, cache=_kept_identity
+        )
+
+    assert identity == github_app.BotIdentity(login="lemma-dev[bot]", user_id=None)
+
+
+async def test_without_the_slug_setting_the_bot_asks_github_its_name(
+    monkeypatch, app_key, _kept_identity
+):
+    """An App works with the slug unset, and a sandbox with no name to sign
+    with fails every `git commit`, so the slug is asked of GitHub as the App."""
+    from app.modules.connectors.config import connector_settings
+
+    monkeypatch.setattr(connector_settings, "connector_github_app_slug", None)
+    asked: list[httpx.Request] = []
+
+    def github(request: httpx.Request) -> httpx.Response:
+        asked.append(request)
+        if request.url.path == "/app":
+            return httpx.Response(200, json={"slug": "lemma-dev"})
+        return httpx.Response(200, json={"login": "lemma-dev[bot]", "id": 4242})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(github)) as client:
+        identity = await github_app.app_bot_identity(
+            client=client, cache=_kept_identity
+        )
+
+    assert identity == github_app.BotIdentity(login="lemma-dev[bot]", user_id="4242")
+    assert asked[0].url.path == "/app"
+    assert asked[0].headers["Authorization"].startswith("Bearer ey")
+    assert "Authorization" not in asked[1].headers
+
+
+async def test_with_no_slug_anywhere_the_bot_has_no_name_to_sign_with(
+    monkeypatch, app_key, _kept_identity
+):
+    from app.modules.connectors.config import connector_settings
+
+    monkeypatch.setattr(connector_settings, "connector_github_app_slug", None)
+
+    def down(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(502)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(down)) as client:
+        identity = await github_app.app_bot_identity(
+            client=client, cache=_kept_identity
+        )
+
+    assert identity == github_app.BotIdentity(login=None, user_id=None)
+
+
+async def test_a_refused_sandbox_mint_names_what_github_could_not_grant(app_key):
+    """Both refusals a narrowed mint meets are a 422: a repository outside the
+    installation, or write access the installation never granted. The agent is
+    told GitHub's own reason and both causes, not just the status."""
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            422,
+            json={"message": "There is at least one repository that does not exist"},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(refuse)) as client:
+        with pytest.raises(github_app.GitHubTokenRefused) as refused:
+            await github_app.scoped_installation_token(
+                "158040062",
+                repositories=("web",),
+                permissions={"contents": "write", "pull_requests": "write"},
+                client=client,
+            )
+
+    said = str(refused.value)
+    assert "422" in said
+    assert "at least one repository that does not exist" in said
+    assert "'web' is not among those the App's installation may reach" in said
+    assert "has not granted the App what was asked" in said
+    assert "contents: write, pull_requests: write" in said
+
+
+async def test_a_refused_mint_carries_githubs_reason(app_key):
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"message": "Not Found"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(refuse)) as client:
+        with pytest.raises(
+            github_app.GitHubTokenRefused, match="GitHub said: Not Found"
+        ):
+            await github_app.scoped_installation_token(
+                "158040062",
+                repositories=("web",),
+                permissions={"contents": "read"},
+                client=client,
+            )

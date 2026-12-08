@@ -373,6 +373,10 @@ _NAME_TO_MODULE = {
     'FunctionSummaryResponse': 'function_summary_response',
     'FunctionType': 'function_type',
     'GenerationSettings': 'generation_settings',
+    'GitCredentialCreateRequest': 'git_credential_create_request',
+    'GitCredentialCreateRequestAccess': 'git_credential_create_request_access',
+    'GitCredentialResponse': 'git_credential_response',
+    'GitCredentialResponseAccess': 'git_credential_response_access',
     'GitCredentialsRequest': 'git_credentials_request',
     'GitCredentialsRequestAccess': 'git_credentials_request_access',
     'GitCredentialsRequestPermissionsType0': 'git_credentials_request_permissions_type_0',
@@ -1309,6 +1313,10 @@ if TYPE_CHECKING:
     from .function_summary_response import FunctionSummaryResponse
     from .function_type import FunctionType
     from .generation_settings import GenerationSettings
+    from .git_credential_create_request import GitCredentialCreateRequest
+    from .git_credential_create_request_access import GitCredentialCreateRequestAccess
+    from .git_credential_response import GitCredentialResponse
+    from .git_credential_response_access import GitCredentialResponseAccess
     from .git_credentials_request import GitCredentialsRequest
     from .git_credentials_request_access import GitCredentialsRequestAccess
     from .git_credentials_request_permissions_type_0 import GitCredentialsRequestPermissionsType0
@@ -2258,6 +2266,10 @@ __all__ = [
     'FunctionSummaryResponse',
     'FunctionType',
     'GenerationSettings',
+    'GitCredentialCreateRequest',
+    'GitCredentialCreateRequestAccess',
+    'GitCredentialResponse',
+    'GitCredentialResponseAccess',
     'GitCredentialsRequest',
     'GitCredentialsRequestAccess',
     'GitCredentialsRequestPermissionsType0',

@@ -132,6 +132,13 @@ sandboxes; a connector acting as the organization's GitHub App mints a token
 narrowed to the named repositories, with `contents: read` (needing only
 `connector.read`) or `contents` and `pull_requests: write`.
 
+An agent's sandbox on an App connector is given no token up front. Its git
+runs a credential helper that asks the same rule, with the session's own
+`LEMMA_TOKEN`, for the App's token on the one repository git is reaching
+(`POST /pods/{pod_id}/connectors/{slug}/git-credential`), so no token reaches
+more than one repository and an organization whose hold on the installation
+ended gets nothing from its next fetch or push.
+
 A pod machine takes only the App's token. Everyone who may use it can read
 what is on it, and an account's token reaches every repository the account
 does and lives as long as the account is connected, so it is refused there

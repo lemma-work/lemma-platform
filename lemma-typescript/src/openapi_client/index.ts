@@ -279,6 +279,8 @@ export { FunctionStatus } from './models/FunctionStatus.js';
 export type { FunctionSummaryResponse } from './models/FunctionSummaryResponse.js';
 export { FunctionType } from './models/FunctionType.js';
 export type { GenerationSettings } from './models/GenerationSettings.js';
+export { GitCredentialCreateRequest } from './models/GitCredentialCreateRequest.js';
+export { GitCredentialResponse } from './models/GitCredentialResponse.js';
 export { GitCredentialsRequest } from './models/GitCredentialsRequest.js';
 export type { GithubBot } from './models/GithubBot.js';
 export type { GithubBotInstallation } from './models/GithubBotInstallation.js';

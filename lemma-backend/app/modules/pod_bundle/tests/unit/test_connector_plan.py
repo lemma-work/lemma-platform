@@ -514,3 +514,97 @@ async def test_apply_is_as_strict_as_the_plan_about_a_slug_the_pod_has(
     with pytest.raises(PodBundleDomainError) as raised:
         await run
     assert raised.value.code == "POD_BUNDLE_CONNECTOR_CONFLICT"
+
+
+def _github_bundle(tmp_path: Path, mode: str) -> Path:
+    root = tmp_path / f"github-{mode.lower()}"
+    _write(root / "pod.json", {"name": "review", "format_version": 3})
+    declared: dict[str, object] = {"connector": "github", "mode": mode}
+    if mode == "APP":
+        declared["visibility"] = "POD"
+    _write(root / "connectors" / "github" / "github.json", declared)
+    return root
+
+
+@pytest.mark.parametrize(
+    ("bundle_mode", "pod_mode"),
+    [
+        ("APP", "SHARED"),
+        ("APP", "PER_MEMBER"),
+        ("SHARED", "APP"),
+        ("PER_MEMBER", "APP"),
+    ],
+)
+async def test_the_github_app_stands_beside_an_accounts_github(
+    tmp_path, bundle_mode, pod_mode
+):
+    """A plugin on the organization's GitHub App and one on an account both run
+    on whichever `github` the Lemma has: the App acts where GitHub lets it and
+    an account where only a person may. So neither blocks the other's install,
+    and the Lemma's own declaration is kept, said as such."""
+    plan = await _plan(
+        _github_bundle(tmp_path, bundle_mode),
+        _Lookup(
+            declared={"github": DeclaredConnector(connector="github", mode=pod_mode)},
+            installations={"github": [_install("github")]},
+        ),
+    )
+
+    [github] = plan.connectors
+    assert github.status is ConnectorPlanStatus.EXISTS, github.message
+    assert "this plugin runs on it too" in (github.message or "")
+    _, blocking = resolve_connector_choices(plan.connectors, {})
+    assert blocking == []
+
+
+async def test_an_accounts_github_still_conflicts_with_the_other_account_mode(
+    tmp_path,
+):
+    """Only the App is let stand beside an account: one shared account where
+    each person's own was meant is still the conflict it was."""
+    plan = await _plan(
+        _github_bundle(tmp_path, "SHARED"),
+        _Lookup(
+            declared={
+                "github": DeclaredConnector(connector="github", mode="PER_MEMBER")
+            },
+            installations={"github": [_install("github")]},
+        ),
+    )
+
+    [github] = plan.connectors
+    assert github.status is ConnectorPlanStatus.CONFLICT
+
+
+@pytest.mark.parametrize("pod_mode", ["SHARED", "PER_MEMBER"])
+async def test_apply_keeps_an_accounts_github_for_an_app_plugin(
+    tmp_path, monkeypatch, pod_mode
+):
+    from app.modules.pod_bundle.domain.state import PlanStep, StepAction
+    from app.modules.pod_bundle.infrastructure.connector_apply import apply_connector
+
+    async def _declared(uow, *, pod_id):
+        del uow, pod_id
+        return {"github": DeclaredConnector(connector="github", mode=pod_mode)}
+
+    monkeypatch.setattr(
+        "app.modules.pod_bundle.infrastructure.connector_planning.declared_in_pod",
+        _declared,
+    )
+    step = PlanStep(
+        index=0, kind=StepKind.CONNECTOR, name="github", action=StepAction.CREATE
+    )
+
+    assert (
+        await apply_connector(
+            step,
+            uow=object(),
+            ctx=object(),
+            pod_id=uuid4(),
+            user_id=uuid4(),
+            bundle_root=_github_bundle(tmp_path, "APP"),
+            choices={},
+            warnings=[],
+        )
+        is None
+    )
