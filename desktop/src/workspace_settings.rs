@@ -139,6 +139,12 @@ pub(crate) fn workspace_settings_view(snapshot: &Value) -> Value {
         },
         "sharing": snapshot.get("sharing").cloned().unwrap_or(Value::Null),
         "sandbox_images": snapshot.get("sandbox_images").cloned().unwrap_or(Value::Null),
+        // Whether the VM boots: the switch, whether this install can do
+        // without it at all, and whether it is running now.
+        "linux_sandbox": snapshot
+            .get("linux_sandbox")
+            .filter(|sandbox| sandbox.is_object())
+            .map_or(Value::Null, |sandbox| pick(sandbox, &["enabled", "native", "vm_running"])),
         // Narrowed the same way the splash's copy is, so a field the daemon
         // adds to a warning does not reach the page by default.
         "warnings": daemon_warnings(snapshot.get("warnings").unwrap_or(&Value::Null)),
@@ -468,22 +474,64 @@ pub(crate) fn credential_consent(replaced: &[String]) -> Option<NativeConsent> {
 }
 
 /// What turning on host execution asks.
-pub(crate) fn host_execution_consent(enabled: bool) -> Option<NativeConsent> {
+///
+/// `vm_in_play` is whether Lemma's Linux VM is running to compare against.
+/// While it is off there is no "instead of", no teammates' runs left in it and
+/// no turning this off -- the commands have nowhere else to go -- so the
+/// question says that rather than describe a machine that is not there.
+pub(crate) fn host_execution_consent(enabled: bool, vm_in_play: bool) -> Option<NativeConsent> {
     enabled.then(|| {
-        NativeConsent::new(
-            &format!("Run agents' commands on {THIS_COMPUTER}?"),
+        let confinement = format!(
+            "They can read most files on {THIS_COMPUTER} (not your SSH keys, cloud and package \
+             credentials, shell history, browser and mail data, or Lemma's own data) and write \
+             only to the conversation's folder, the folders you connect and temporary files. \
+             They can use your gh and git sign-ins."
+        );
+        let body = if vm_in_play {
             format!(
                 "Your agents' commands will run directly on {THIS_COMPUTER} instead of in \
-                 Lemma's virtual machine, inside macOS's sandbox. They can read most files \
-                 on {THIS_COMPUTER} (not your SSH keys, cloud and package credentials, \
-                 shell history, browser and mail data, or Lemma's own data) and write only \
-                 to the conversation's folder, the folders you connect and temporary files. \
-                 They can use your gh and git sign-ins. Teammates' runs stay in the virtual \
-                 machine. Turn this off at any time in Settings."
-            ),
+                 Lemma's Linux sandbox, inside macOS's sandbox. {confinement} Teammates' runs \
+                 stay in the Linux sandbox. Turn this off at any time in Settings."
+            )
+        } else {
+            format!(
+                "Your agents' commands will run directly on {THIS_COMPUTER}, inside macOS's \
+                 sandbox. {confinement} To run them in a Linux VM instead, turn on the Linux \
+                 sandbox in Settings › This Mac."
+            )
+        };
+        NativeConsent::new(
+            &format!("Run agents' commands on {THIS_COMPUTER}?"),
+            body,
             &format!("Run on {THIS_COMPUTER}"),
         )
     })
+}
+
+/// The locald request that reads the Linux sandbox switch, or sets it.
+///
+/// Pure, so what reaches the daemon can be asserted. Only a boolean crosses:
+/// the page chooses on or off, never how the VM is built.
+pub(crate) fn linux_sandbox_request(enabled: Option<bool>) -> Value {
+    let mut request = json!({
+        "cmd": "runtime.linux-sandbox",
+        "id": operation_id("workspace-linux-sandbox"),
+    });
+    if let Some(enabled) = enabled {
+        request["enabled"] = json!(enabled);
+    }
+    request
+}
+
+/// Whether the Linux VM is running, so a question can say what is in play.
+///
+/// A daemon that predates the switch always ran the VM, so a refused or
+/// unanswered read is taken as running.
+fn linux_vm_running() -> bool {
+    locald_request(linux_sandbox_request(None), Duration::from_secs(15))
+        .ok()
+        .and_then(|answer| answer.get("vm_running").and_then(Value::as_bool))
+        .unwrap_or(true)
 }
 
 fn local_settings_snapshot_impl(app: AppHandle) -> Result<Value, String> {
@@ -760,7 +808,7 @@ fn set_host_execution_impl(app: AppHandle, enabled: bool) -> Result<Value, Strin
             "{THIS_COMPUTER} cannot run agents' commands in a sandbox, so they stay in the VM"
         ));
     }
-    if let Some(consent) = host_execution_consent(enabled) {
+    if let Some(consent) = host_execution_consent(enabled, enabled && linux_vm_running()) {
         if !consent.ask(&app)? {
             return agent_host_ui::agent_host_status_impl(app);
         }
@@ -782,6 +830,45 @@ pub(crate) async fn set_host_execution(
 ) -> Result<Value, String> {
     require_local_settings_caller(&window, &app)?;
     tauri::async_runtime::spawn_blocking(move || set_host_execution_impl(app, enabled))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn set_linux_sandbox_impl(app: AppHandle, enabled: bool) -> Result<Value, String> {
+    if current_mode(&app) != "local" {
+        return Err(format!("{THIS_COMPUTER} runs no local Lemma to configure"));
+    }
+    ensure_locald(&app)?;
+    // The daemon's answer, so the switch shows what it now holds. The change
+    // itself waits for the next start; the page offers that restart.
+    locald_request(
+        linux_sandbox_request(Some(enabled)),
+        Duration::from_secs(15),
+    )
+}
+
+#[tauri::command]
+/// "Linux sandbox": whether Lemma boots its Linux VM for agents, functions
+/// and the browser. Applies at the next start of the local stack. A daemon
+/// round trip, so off the UI thread.
+pub(crate) async fn set_linux_sandbox(
+    window: Webview,
+    app: AppHandle,
+    enabled: bool,
+) -> Result<Value, String> {
+    require_local_settings_caller(&window, &app)?;
+    tauri::async_runtime::spawn_blocking(move || set_linux_sandbox_impl(app, enabled))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+/// Restart the local stack from This Mac, so a change that applies at the
+/// next start -- the Linux sandbox -- can be applied now. The same restart the
+/// splash and Local settings use; the window shows the splash while it runs.
+pub(crate) async fn restart_local_stack(window: Webview, app: AppHandle) -> Result<(), String> {
+    require_local_settings_caller(&window, &app)?;
+    tauri::async_runtime::spawn_blocking(move || restart_impl(app))
         .await
         .map_err(|error| error.to_string())?
 }

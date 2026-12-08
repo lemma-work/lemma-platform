@@ -2,7 +2,7 @@
 
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { source } from "@/data";
-import { shortModel, type Choice } from "@/data/runtimes";
+import { defaultModelLabel, shortModel, type Choice } from "@/data/runtimes";
 import { useRunsOn } from "@/shell/runs-on";
 
 /* The save of a conversation's model, by a key the pane can watch: a first
@@ -83,7 +83,7 @@ export function ModelPicker({
        one row that explains the default. */
     const resolved = fallback?.model || runtime?.defaultModel || "";
     const resolvedLabel = models.find((model) => model.name === resolved)?.label || shortModel(resolved);
-    const defaultLabel = "Default (" + (resolvedLabel || "no model set") + ")";
+    const defaultLabel = defaultModelLabel(resolvedLabel, runtime);
 
     const chosen = conversationId ? pin.data ?? null : picked;
     const value = chosen?.model ?? "";

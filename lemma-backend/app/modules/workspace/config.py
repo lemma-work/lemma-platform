@@ -528,6 +528,15 @@ class WorkspaceSettings(BaseSettings):
             "macOS gates behind a Local Network permission."
         ),
     )
+    local_vm_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("WORKSPACE_LOCAL_VM_ENABLED"),
+        description=(
+            "False when Lemma Desktop runs without its VM (the Linux sandbox "
+            "off): lemma_local lists nothing and refuses to create sandboxes, "
+            "saying how to turn it on."
+        ),
+    )
     local_callback_required: bool = Field(
         default=False,
         validation_alias=AliasChoices("WORKSPACE_LOCAL_CALLBACK_REQUIRED"),

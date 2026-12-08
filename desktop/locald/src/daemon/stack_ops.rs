@@ -207,6 +207,11 @@ impl Daemon {
         let runtime_generation = manager.prepare_runtime_generation()?;
         self.prepare_private_infra(operation_id, &runtime_generation)?;
         self.lifecycle.checkpoint()?;
+        // Now that this start knows whether the VM booted. Not fatal: the
+        // stack is still worth having, and the pane says where commands run.
+        if let Err(error) = self.keep_agents_running_here() {
+            eprintln!("locald: could not keep agents' commands on this Mac: {error}");
+        }
         manager.mark_dependency_ready();
         manager.set_backend_environment(self.backend_environment()?);
         manager.set_frontend_environment(self.operator_config.frontend_environment()?);
@@ -250,7 +255,14 @@ impl Daemon {
                 "log_source": log_source,
             }));
         }, || self.lifecycle.checkpoint()).or_else(|error| {
-            if let Some(runtime) = self.managed_runtime.as_ref() {
+            // Only a start that booted the VM can have a guest kernel fault
+            // to report; otherwise its console log is an old run's, and its
+            // fault would stand in for this start's real error.
+            if let Some(runtime) = self
+                .managed_runtime
+                .as_ref()
+                .filter(|runtime| runtime.vm_active())
+            {
                 runtime.check_guest_kernel()?;
             }
             Err(error)

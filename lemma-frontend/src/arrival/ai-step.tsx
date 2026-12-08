@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { source } from "@/data";
 import { agentFix, agentLabel, agentLogo, onlineAgentsFound, type Computer } from "@/data/runtimes";
 import { agentHost } from "@/desktop/agent-host";
+import { desktopInfo } from "@/desktop/bridge";
 import { aiProfile, aiReady, aiSectionPayload, testFailure } from "@/desktop/server-setup";
 import { useThisComputer } from "@/desktop/this-computer";
 import { useCheckAgain, useThisHostId } from "@/desktop/this-computer-card";
@@ -322,6 +323,14 @@ export function AiStep({ name, orgId, podId, onDone }: {
                 <p className="ar__note">
                     Run models on this Mac with Ollama or LM Studio? Start one and{" "}
                     <button type="button" className="ar__quiet" onClick={() => void servers.refetch()}>check again</button>.
+                </p>
+            )}
+            {/* Where its commands run, said before it is chosen: with the
+                Linux sandbox off by default, that is this Mac. Only macOS can
+                confine commands this way; elsewhere they run in the VM. */}
+            {pick?.kind === "agent" && (desktopInfo()?.platform ?? "macos") === "macos" && (
+                <p className="ar__note">
+                    It runs on this Mac, in a sandbox: it can read most files and writes only to each conversation’s folder. Change this in Settings › This Mac.
                 </p>
             )}
             {pick?.kind === "agent" && !configured && (

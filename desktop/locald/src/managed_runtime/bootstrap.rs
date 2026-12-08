@@ -90,6 +90,7 @@ impl ManagedRuntimeBootstrap {
         &self,
         paths: &LocalPaths,
         spec: ManagedRuntimeSpec,
+        pack_root: Option<&Path>,
     ) -> io::Result<Arc<ManagedRuntimeController>> {
         if spec.credentials.postgres_password != self.secrets.postgres_password
             || spec.credentials.redis_password != self.secrets.redis_password
@@ -119,10 +120,13 @@ impl ManagedRuntimeBootstrap {
             last_clock_error: Mutex::new(None),
             sandbox_images: Mutex::new(SandboxImageStatus::default()),
             prepared_images: paths.root.join("sandbox-images.json"),
-            pending_auth: Mutex::new(None),
             pending_images: Mutex::new(None),
             cancellation: lemma_desktop_process::Cancellation::default(),
             host_loopback: HostLoopbackState::default(),
+            native: NativeInfra::locate(pack_root)
+                .map(|binaries| NativeInfra::new(binaries, &paths.root, &self.secrets)),
+            vm_active: AtomicBool::new(false),
+            linux_sandbox: paths.root.join(LINUX_SANDBOX_FILE),
         }))
     }
 }
@@ -227,18 +231,29 @@ pub(crate) fn validate_secret(name: &str, value: &str) -> io::Result<()> {
 
 impl ManagedRuntimeController {
     pub fn backend_environment(&self) -> io::Result<HashMap<String, String>> {
+        if let Some(native) = self.native.as_ref() {
+            // The guest's bridge paths are fixed files, named whether or not
+            // the VM is running: with it off, the backend's sandbox calls fail
+            // saying so rather than reaching for a bridge it was never told of.
+            let mut environment = native.backend_environment()?;
+            environment.extend(self.guest_bridge_environment()?);
+            environment.insert(
+                "WORKSPACE_LOCAL_VM_ENABLED".into(),
+                self.vm_active().to_string(),
+            );
+            return Ok(environment);
+        }
         let status = self.status().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::NotConnected,
                 "private runtime is not ready for host processes",
             )
         })?;
-        let (host, postgres, redis, supertokens) = if cfg!(target_os = "macos") {
+        let (host, postgres, redis) = if cfg!(target_os = "macos") {
             (
                 Ipv4Addr::LOCALHOST,
                 self.spec.ports.postgres,
                 self.spec.ports.redis,
-                self.spec.ports.supertokens,
             )
         } else {
             (
@@ -257,12 +272,9 @@ impl ManagedRuntimeController {
                 )?,
                 5432,
                 6379,
-                3567,
             )
         };
-        let capability_file = runtime_path_value(self.runtime.capability_file())?;
-        let control_socket = runtime_path_value(self.runtime.control_socket())?;
-        let environment = HashMap::from([
+        let mut environment = HashMap::from([
             (
                 "DATABASE_URL".into(),
                 format!(
@@ -284,10 +296,15 @@ impl ManagedRuntimeController {
                     self.spec.credentials.redis_password
                 ),
             ),
-            (
-                "SUPERTOKENS_CORE_URL".into(),
-                format!("http://{host}:{supertokens}"),
-            ),
+        ]);
+        environment.extend(self.guest_bridge_environment()?);
+        Ok(environment)
+    }
+
+    fn guest_bridge_environment(&self) -> io::Result<HashMap<String, String>> {
+        let capability_file = runtime_path_value(self.runtime.capability_file())?;
+        let control_socket = runtime_path_value(self.runtime.control_socket())?;
+        let environment = HashMap::from([
             // The backend invokes the narrow runtime bridge for the sandbox runtime
             // lifecycle operations. Pass explicit paths to the app-owned
             // capability and transport; the bridge must never guess from a

@@ -46,3 +46,16 @@ async def test_close_is_idempotent_and_rebuilds_on_next_use() -> None:
 
     second = get_redis(url="redis://rebuild-check")
     assert second is not first
+
+
+def test_a_unix_socket_url_builds_a_connection_it_can_open() -> None:
+    """Lemma Desktop's Valkey is a Unix socket. A TCP-only option in the pool's
+    kwargs made every connection raise TypeError on first use, so the backend
+    came up with a dead cache and a 503 health check."""
+    client = get_redis(url="unix://:secret@/tmp/lemma-test/valkey.sock")
+    pool = client.connection_pool
+    connection = pool.connection_class(**pool.connection_kwargs)
+    assert connection.path == "/tmp/lemma-test/valkey.sock"
+    assert "socket_keepalive" not in pool.connection_kwargs
+    tcp = get_redis(url="redis://keepalive-check").connection_pool
+    assert tcp.connection_kwargs["socket_keepalive"] is True
