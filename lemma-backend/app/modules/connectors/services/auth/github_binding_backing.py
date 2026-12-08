@@ -76,6 +76,8 @@ _ORGANIZATION = "Organization"
 #: with GitHub connected are a handful; the bound keeps one row from spending
 #: the installation's rate budget.
 _MAX_CANDIDATES = 20
+#: Connected GitHub accounts read to find them.
+_ACCOUNTS_READ = 500
 
 
 class Verdict(Enum):
@@ -143,6 +145,8 @@ async def candidates(session, organization_id: UUID) -> list[Candidate]:
             Account.provider_account_id.is_not(None),
         )
         .order_by(Account.created_at, Account.id)
+        # GitHub accounts connected in one organization: a few per person.
+        .limit(_ACCOUNTS_READ)
     )
     found: dict[UUID, Candidate] = {}
     for user_id, login in rows.all():
@@ -159,13 +163,13 @@ async def judge(
     installation_id: str,
     people: Sequence[Candidate],
     *,
-    fetch: Fetch = fetch_app_installation,
-    mint: Mint = installation_token,
+    fetch: Fetch | None = None,
+    mint: Mint | None = None,
     membership: Membership = _membership,
 ) -> Answer:
     """Who among ``people`` still controls the installation, asked of GitHub
     with no session held."""
-    installation = await fetch(installation_id)
+    installation = await (fetch or fetch_app_installation)(installation_id)
     if installation is None or not installation.account_login:
         return Answer(Verdict.UNKNOWN)
     owner = installation.account_login
@@ -177,7 +181,7 @@ async def judge(
     if not people:
         return Answer(Verdict.UNBACKED)
     try:
-        token = await mint(installation_id)
+        token = await (mint or installation_token)(installation_id)
     except GitHubAppUnavailable:
         return Answer(Verdict.UNKNOWN)
     unsure = False
@@ -197,8 +201,8 @@ async def check_backing(
     *,
     now: datetime | None = None,
     batch: int = BATCH,
-    fetch: Fetch = fetch_app_installation,
-    mint: Mint = installation_token,
+    fetch: Fetch | None = None,
+    mint: Mint | None = None,
     membership: Membership = _membership,
 ) -> dict[str, int]:
     """Check the rows due, one at a time. Returns how many of each verdict."""
@@ -235,8 +239,8 @@ async def check_row(
     installation_id: str,
     organization_id: UUID,
     *,
-    fetch: Fetch = fetch_app_installation,
-    mint: Mint = installation_token,
+    fetch: Fetch | None = None,
+    mint: Mint | None = None,
     membership: Membership = _membership,
 ) -> Answer:
     """One organization's hold: read who could back it, ask GitHub with no

@@ -43,18 +43,23 @@ async def _mint(_installation_id: str) -> str:
     return "ghs_installation"
 
 
-def _roles(**by_login):
-    asked: list[tuple[str, str]] = []
+class _Roles:
+    """GitHub's membership answers, recording who was asked about."""
 
-    async def membership(token: str, organization: str, login: str):
-        asked.append((organization, login))
-        role = by_login.get(login)
+    def __init__(self, by_login) -> None:
+        self.by_login = by_login
+        self.asked: list[tuple[str, str]] = []
+
+    async def __call__(self, token: str, organization: str, login: str):
+        self.asked.append((organization, login))
+        role = self.by_login.get(login)
         if isinstance(role, Exception):
             raise role
         return role
 
-    membership.asked = asked  # type: ignore[attr-defined]
-    return membership
+
+def _roles(**by_login):
+    return _Roles(by_login)
 
 
 async def test_an_admin_of_the_github_organization_backs_it():

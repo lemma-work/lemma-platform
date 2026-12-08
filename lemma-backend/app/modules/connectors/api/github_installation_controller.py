@@ -17,10 +17,10 @@ from fastapi import APIRouter, Query
 from app.core.api.dependencies import CurrentUser
 from app.core.api.schemas import ErrorResponse
 from app.modules.connectors.api.dependencies import ConnectorServiceDep
-from app.modules.connectors.api.schemas import (
+from app.modules.connectors.api.schemas import MessageResponseSchema
+from app.modules.connectors.api.schemas.github_installation_schemas import (
     GithubInstallationHolderSchema,
     GithubInstallationHoldersSchema,
-    MessageResponseSchema,
 )
 from app.modules.connectors.services.github_installation_holders import (
     list_holders,

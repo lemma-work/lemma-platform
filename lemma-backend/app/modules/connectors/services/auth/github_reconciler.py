@@ -28,6 +28,8 @@ import contextlib
 from collections.abc import Awaitable, Callable
 from typing import Any
 
+from redis.exceptions import RedisError
+
 from app.core.config import settings
 from app.core.infrastructure.cache.redis_json_cache import RedisJsonCache
 from app.core.infrastructure.db.transaction_locks import connection_released
@@ -362,7 +364,7 @@ async def forget_accounts(account_ids) -> None:
     for account_id in account_ids:
         try:
             await cache.delete(str(account_id))
-        except Exception:
+        except RedisError, OSError:
             # A stale answer lives one short TTL; failing the job over it
             # would retry work already committed.
             logger.warning(

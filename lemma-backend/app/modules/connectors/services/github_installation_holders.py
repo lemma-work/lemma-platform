@@ -35,7 +35,7 @@ from app.modules.connectors.services.auth.github_bindings import (
     REVOKED,
     Ended,
     end_for_organization,
-    holders,
+    installation_holders,
     is_github,
 )
 from app.modules.connectors.services.auth.github_installation import (
@@ -109,7 +109,7 @@ async def list_holders(
             backing_checked_at=one.backing_checked_at,
             is_this_organization=one.organization_id == organization_id,
         )
-        for one in await holders(uow.session, installation_id)
+        for one in await installation_holders(uow.session, installation_id)
     ]
 
 
@@ -160,7 +160,7 @@ async def release_for_organization(
     installation_id: str,
 ) -> None:
     """The organization lets go of an installation it holds."""
-    await connector_service.require_organization_permission(
+    await connector_service._require_org_member(
         user_id=user_id,
         organization_id=organization_id,
         permission=Permissions.ORG_INSTALLATION_MANAGE,

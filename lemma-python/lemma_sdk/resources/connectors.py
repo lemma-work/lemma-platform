@@ -12,7 +12,9 @@ from ..openapi_client.api.connectors import (
     connector_account_list,
     connector_account_bind_installation,
     connector_account_installations,
+    connector_github_installation_holders,
     connector_github_installation_release,
+    connector_github_installation_revoke_holder,
     connector_connect_request_create,
     connector_connect_request_install,
     connector_get,
@@ -85,6 +87,9 @@ from ..openapi_client.models.connector_detail_response_schema import (
 )
 from ..openapi_client.models.connector_list_response_schema import (
     ConnectorListResponseSchema,
+)
+from ..openapi_client.models.github_installation_holders_schema import (
+    GithubInstallationHoldersSchema,
 )
 from ..openapi_client.models.operation_detail import OperationDetail
 from ..openapi_client.models.operation_details_batch_request import (
@@ -763,6 +768,41 @@ class BoundConnectors(BoundResource):
             connector_github_installation_release,
             self._org_uuid(),
             str(installation_id),
+        )
+
+    def github_installation_holders(
+        self, installation_id: str, *, account_id: str
+    ) -> GithubInstallationHoldersSchema:
+        """Every Lemma organization holding a GitHub App installation.
+
+        For its GitHub admin only: ``account_id`` is a GitHub account of
+        yours, connected in this organization, and GitHub is asked on every
+        call whether it controls the installation
+        (``GITHUB_INSTALLATION_ADMIN_REQUIRED`` otherwise).
+        """
+        return self._call(
+            connector_github_installation_holders,
+            self._org_uuid(),
+            str(installation_id),
+            account_id=UUID(str(account_id)),
+        )
+
+    def revoke_github_installation_holder(
+        self, installation_id: str, holder_organization_id: str, *, account_id: str
+    ) -> None:
+        """End one Lemma organization's hold on a GitHub App installation.
+
+        For the installation's GitHub admin, proved as in
+        :meth:`github_installation_holders`. Other organizations keep theirs.
+        The organization's accounts forget the installation, its schedules on
+        it stand down, and its pod editors are told.
+        """
+        self._call(
+            connector_github_installation_revoke_holder,
+            self._org_uuid(),
+            str(installation_id),
+            UUID(str(holder_organization_id)),
+            account_id=UUID(str(account_id)),
         )
 
     def status(self) -> dict:

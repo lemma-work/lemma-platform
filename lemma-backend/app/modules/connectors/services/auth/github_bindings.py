@@ -1,12 +1,9 @@
 """A GitHub App installation, bound to each Lemma organization that proved it.
 
-Audit H4. GitHub names an installation by a bare number and one App serves
-every organization that installs it, so the number alone says nothing about
-who may act on it. Anyone who can *see* an installation -- a contractor with
-read on one repository can -- used to be able to name it, and the account
-that carried the number then got the App's token on every repository in the
-installation, and the installation's webhooks ran its organization's
-schedules.
+Audit H4. GitHub names an installation by a bare number, so the number says
+nothing about who may act on it: anyone who could *see* one used to be able
+to name it, and get the App's token on every repository in it and its
+webhooks.
 
 So an installation is bound to organizations (``connector_installations``,
 with ``connector_id = 'github'``, one row per organization), and everything
@@ -116,11 +113,22 @@ async def is_bound_to(
 _ORGANIZATIONS_PAGE = 100
 
 
-async def _holder_rows(session: AsyncSession, installation_id: str) -> list:
-    """Every row of one installation, paged rather than capped: a holder left
-    out would silently stop hearing deliveries it is entitled to."""
-    found: list = []
-    after: tuple[object, UUID] | None = None
+@dataclass(frozen=True, slots=True)
+class Holder:
+    organization_id: UUID
+    bound_at: datetime
+    proven: bool
+    backing_checked_at: datetime | None
+
+
+async def installation_holders(
+    session: AsyncSession, installation_id: str
+) -> list[Holder]:
+    """Every organization holding an installation, oldest first. Paged rather
+    than capped: a holder left out would silently stop hearing deliveries it
+    is entitled to."""
+    found: list[Holder] = []
+    after: tuple[datetime, UUID] | None = None
     while True:
         query = (
             select(
@@ -143,7 +151,15 @@ async def _holder_rows(session: AsyncSession, installation_id: str) -> list:
                 > tuple_(literal(after[0]), literal(after[1]))
             )
         rows = (await session.execute(query)).all()
-        found.extend(rows)
+        found.extend(
+            Holder(
+                organization_id=row.organization_id,
+                bound_at=row.created_at,
+                proven=row.proven_at is not None,
+                backing_checked_at=row.backing_checked_at,
+            )
+            for row in rows
+        )
         if len(rows) < _ORGANIZATIONS_PAGE:
             return found
         after = (rows[-1].created_at, rows[-1].id)
@@ -159,29 +175,9 @@ async def bound_organizations(
     own lookup (``bound_app_installations``) asks for proven rows.
     """
     return frozenset(
-        row.organization_id for row in await _holder_rows(session, installation_id)
+        one.organization_id
+        for one in await installation_holders(session, installation_id)
     )
-
-
-@dataclass(frozen=True, slots=True)
-class Holder:
-    organization_id: UUID
-    bound_at: datetime
-    proven: bool
-    backing_checked_at: datetime | None
-
-
-async def holders(session: AsyncSession, installation_id: str) -> list[Holder]:
-    """The organizations holding an installation, for a GitHub admin of it."""
-    return [
-        Holder(
-            organization_id=row.organization_id,
-            bound_at=row.created_at,
-            proven=row.proven_at is not None,
-            backing_checked_at=row.backing_checked_at,
-        )
-        for row in await _holder_rows(session, installation_id)
-    ]
 
 
 #: Installations one organization is read for. One per GitHub account its
@@ -587,7 +583,7 @@ __all__ = [
     "claim_installation",
     "end_for_organization",
     "held_proven_by",
-    "holders",
+    "installation_holders",
     "is_bound_to",
     "is_github",
     "mark_backed",
