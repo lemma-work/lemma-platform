@@ -120,6 +120,12 @@ def locked_command(argv: list[str], *, timeout_seconds: int | None) -> str:
     )
 
 
+_MAC_BROWSER_AWAY = (
+    "The browser on this Mac cannot be reached right now -- its Agent Host may "
+    "have disconnected. Try the command again once it is back."
+)
+
+
 async def _no_project(*_args: object, **_kwargs: object) -> None:
     """A browser command needs no repository cloned for it."""
 
@@ -151,6 +157,11 @@ async def browser_command_internal(
             runtime=runtime,
             prepare_project=_no_project,
         )
+    if getattr(ctx, "browser_on_the_mac", None):
+        # Settled on the Mac for this run, and the Mac's browser is not there
+        # now. Not the VM's instead: its screenshots would land in the VM, and
+        # the run reads the paths it was told about on the Mac.
+        return ExecCommandResult(success=False, error=_MAC_BROWSER_AWAY)
     if linux_sandbox_off():
         # Not the Mac's, and there is no VM's: say which switch would fix it.
         return ExecCommandResult(success=False, error=NO_BROWSER_WITHOUT_LINUX_SANDBOX)

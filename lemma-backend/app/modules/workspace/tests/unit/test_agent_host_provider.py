@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -873,16 +875,37 @@ async def test_without_a_host_pack_python_says_to_use_python3_through_exec_comma
 # --------------------------------------------------------------------- ports
 
 
-@pytest.fixture
-def this_mac(monkeypatch):
-    """Which Agent Hosts are this backend's own Mac's."""
-    from app.modules.workspace.services import host_loopback_policy
+class _ThisMac:
+    """This Mac's Agent Host config, as the Agent Host writes it when it
+    pairs: the real reader decides which hosts are local."""
 
-    local: set = set()
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._host_ids: list[str] = []
+        self._write()
+
+    def add(self, host_id) -> None:
+        self._host_ids.append(str(host_id))
+        self._write()
+
+    def _write(self) -> None:
+        self._path.write_text(
+            json.dumps({"targets": [{"host_id": h} for h in self._host_ids]}),
+            encoding="utf-8",
+        )
+
+
+@pytest.fixture
+def this_mac(monkeypatch, tmp_path):
+    """Which Agent Hosts are this backend's own Mac's."""
+    from app.modules.workspace.config import workspace_settings
+
+    config = tmp_path / "agent-host.json"
+    mac = _ThisMac(config)
     monkeypatch.setattr(
-        host_loopback_policy, "local_agent_host_ids", lambda _path: frozenset(local)
+        workspace_settings, "desktop_agent_host_config_path", str(config)
     )
-    return local
+    return mac
 
 
 async def test_a_port_is_reached_on_the_macs_own_loopback(

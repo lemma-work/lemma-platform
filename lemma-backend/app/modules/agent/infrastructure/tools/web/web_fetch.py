@@ -162,7 +162,7 @@ class _Workspace:
 
     def __init__(self, ctx: ToolContext, stack: AsyncExitStack) -> None:
         self.ctx = ctx
-        self._stack = stack
+        self.stack = stack
         self._session = None
         self._opening = asyncio.Lock()
 
@@ -175,7 +175,7 @@ class _Workspace:
                     session_id=runtime_context.default_shell_session_id,
                     close_on_exit=False,
                 )
-                self._session = await self._stack.enter_async_context(opened)
+                self._session = await self.stack.enter_async_context(opened)
         return self._session
 
 
@@ -376,9 +376,21 @@ async def _capture_batch(
         return
 
     loop = asyncio.get_running_loop()
-    renders, host_browser = await _where_to_render(workspace.ctx, to_render, pages)
+    renders, host_browser, render_ctx = await _where_to_render(
+        workspace.ctx, to_render, pages
+    )
     if not renders:
         return
+    if render_ctx is not workspace.ctx:
+        # The Mac's copy of the context, without the agent's `machine:`: its
+        # session is the one the Mac's browser saves into, which the run's own
+        # (routed to that machine) is not, and with the VM off cannot open.
+        workspace = _Workspace(render_ctx, workspace.stack)
+        if not batch.inline:
+            session = await workspace.session()
+            await session.exec_command(
+                cmd=f"mkdir -p {shlex.quote(batch.out_dir)}", timeout=20
+            )
     for index, url in enumerate(to_render):
         if index >= MAX_BROWSER_RENDERS:
             pages[url] = WebFetchPage(
@@ -428,8 +440,9 @@ async def _where_to_render(
     *,
     place=None,
 ):
-    """``(renders, host_browser)``: whether ``to_render`` can be rendered in
-    this run's session, and the Mac's browser to render them in, if any.
+    """``(renders, host_browser, ctx)``: whether ``to_render`` can be
+    rendered, the Mac's browser to render them in, if any, and the context
+    whose session the renders are saved in -- the Mac's when it is the Mac's.
 
     Only a run whose own workspace is on the Mac renders on the Mac: the files
     are written into the session the workspace opened, and a coding-agent
@@ -438,14 +451,15 @@ async def _where_to_render(
     script the Mac has never had -- so each page says why instead.
     """
     if not to_render or ctx.host_workspace is None:
-        return True, None
+        return True, None, ctx
     placed = await (place or host_browser_of_run)(ctx)
     if placed is not None:
-        return True, placed[0]
+        browser, placed_ctx = placed
+        return True, browser, (placed_ctx if ctx.machine else ctx)
     error = _NO_RENDER if linux_sandbox_off() else _NO_MAC_RENDER
     for url in to_render:
         pages[url] = WebFetchPage(url=url, success=False, error=error)
-    return False, None
+    return False, None, ctx
 
 
 async def _capture_cheap(

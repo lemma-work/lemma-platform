@@ -423,7 +423,7 @@ async def test_a_mac_run_with_no_mac_browser_does_not_render_in_its_mac_session(
     monkeypatch.setattr(workspace_settings, "local_vm_enabled", bool(vm_enabled))
     pages: dict = {}
 
-    renders, browser = await web_fetch._where_to_render(
+    renders, browser, _ = await web_fetch._where_to_render(
         _host_ctx(), ["https://example.com/app"], pages, place=_in_the_vm
     )
 
@@ -437,9 +437,75 @@ async def test_a_mac_run_with_the_macs_browser_renders_there(monkeypatch):
 
     pages: dict = {}
 
-    renders, browser = await web_fetch._where_to_render(
-        _host_ctx(), ["https://example.com/app"], pages, place=_on_this_mac
+    ctx = _host_ctx()
+    renders, browser, render_ctx = await web_fetch._where_to_render(
+        ctx, ["https://example.com/app"], pages, place=_on_this_mac
     )
 
     assert renders and browser is not None and browser.host_id == _MAC
+    assert render_ctx is ctx
     assert pages == {}
+
+
+async def test_a_mac_run_pinned_to_a_machine_renders_in_the_macs_session():
+    """`machine:` routes the run's own session to that machine -- with the VM
+    off, nowhere. The render is saved where the Mac's browser is: the
+    session of the placed copy, which drops the machine."""
+    from app.modules.agent.infrastructure.tools.web import web_fetch
+
+    async def placed(ctx):
+        browser, _ = await _on_this_mac(ctx)
+        return browser, ctx.model_copy(update={"machine": None})
+
+    ctx = _host_ctx().model_copy(update={"machine": "me"})
+    renders, _, render_ctx = await web_fetch._where_to_render(
+        ctx, ["https://example.com/app"], {}, place=placed
+    )
+
+    assert renders
+    assert render_ctx.machine is None
+    assert render_ctx.host_workspace == ctx.host_workspace
+    assert ctx.machine == "me"
+
+
+@pytest.mark.parametrize(("found", "on_mac"), [(True, True), (False, False)])
+async def test_a_coding_agent_run_settles_its_browser_placement(found, on_mac):
+    """A native run on a Mac whose Agent Host reports no browser sends the
+    browser to the VM, and its guidance must say so; the answer is settled
+    without opening the run's folder early."""
+    from app.modules.agent.services.run_session import _browser_on_the_mac
+
+    browser = HostBrowser(
+        host_id=_MAC, cdp_port=4242, profile=Path("/p"), installed=True
+    )
+
+    async def find(_user_id):
+        return browser if found else None
+
+    ctx = ToolContext(
+        user_id=uuid4(),
+        pod_id=uuid4(),
+        conversation_id=uuid4(),
+        host_runs_native_commands=True,
+    )
+
+    assert await _browser_on_the_mac(ctx, find=find) is on_mac
+    assert ctx.host_workspace is None
+
+
+async def test_a_run_settled_on_the_macs_browser_never_saves_into_the_vm(vm_on):
+    """The run was told its screenshots land on the Mac, and reads them
+    there. A Mac browser that went away mid-run is said so, not swapped for
+    the VM's, whose screenshot the run would then look for on the Mac."""
+    runtime = FakeRuntime()
+    ctx = _host_ctx().model_copy(update={"browser_on_the_mac": True})
+
+    result = await browser_command_internal(
+        ctx,
+        BrowserCommandRequest(args="screenshot /home/user/shots/a.png"),
+        runtime=runtime,
+        place=_in_the_vm,
+    )
+
+    assert not result.success and "cannot be reached" in result.error
+    assert runtime.vm_sessions == 0 and runtime.host_sessions == 0

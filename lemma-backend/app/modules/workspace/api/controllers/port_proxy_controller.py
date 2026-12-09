@@ -46,7 +46,7 @@ from app.modules.workspace.providers.base import (
     SandboxEndpoint,
     require_capability,
 )
-from sandbox_runtime.errors import SandboxCapabilityUnsupported
+from sandbox_runtime.errors import SandboxCapabilityUnsupported, SandboxRejected
 from app.modules.workspace.services.ws_bridge import bridge, connect_upstream
 from app.modules.workspace.services.port_access import (
     PortAccessInvalid,
@@ -217,7 +217,16 @@ async def _resolve_target(token: str) -> SandboxEndpoint | None:
 
     from app.modules.workspace.services.sandbox_composition import get_sandbox_service
 
-    service = get_sandbox_service()
+    reached = await reach_grant(grant, get_sandbox_service())
+    return reached if isinstance(reached, SandboxEndpoint) else None
+
+
+async def reach_grant(grant, service) -> SandboxEndpoint | int:
+    """The endpoint a valid grant points at, or the HTTP status that refuses it.
+
+    Both halves decide here; each reports a refusal its own way (a status on
+    one, a refused handshake on the other).
+    """
     deadline_at = datetime.now(timezone.utc) + timedelta(seconds=30)
     try:
         handle = await service.ensure(grant.sandbox_id)
@@ -237,11 +246,16 @@ async def _resolve_target(token: str) -> SandboxEndpoint | None:
     # that port. `PortAccessSigner` will sign a grant for any port, and Docker
     # and the desktop guest publish only the ports declared when the sandbox
     # was created -- so a grant naming any other one is a refusal to deliver,
-    # not an error to raise. Uncaught it left this handler as an unhandled
-    # exception, which the WebSocket half reports as neither a close code nor
-    # a refusal.
-    except ProviderGone, ProviderRejected, SandboxCapabilityUnsupported:
-        return None
+    # not an error to raise: nothing is at the other end of this grant.
+    # Uncaught, the WebSocket half reported neither a close code nor a refusal.
+    except ProviderGone, ProviderRejected:
+        return status.HTTP_404_NOT_FOUND
+    except SandboxCapabilityUnsupported:
+        return status.HTTP_409_CONFLICT
+    # A provider that will not reach this target from here -- a server on
+    # another Mac -- has nothing at this end of the grant either.
+    except SandboxRejected:
+        return status.HTTP_404_NOT_FOUND
 
 
 async def proxy_sandbox_websocket(
@@ -307,30 +321,10 @@ async def proxy_sandbox_port(token: str, request: Request, path: str = "") -> Re
 
     from app.modules.workspace.services.sandbox_composition import get_sandbox_service
 
-    service = get_sandbox_service()
-    deadline_at = datetime.now(timezone.utc) + timedelta(seconds=30)
-    try:
-        handle = await service.ensure(grant.sandbox_id)
-        require_capability(
-            service._provider,
-            ProviderCapability.PORT_REACH,
-            sandbox_id=grant.sandbox_id,
-        )
-        endpoint = await service._provider.reach_port(
-            ProviderInstance(
-                provider_id=handle.provider_id, name=handle.provider_id, running=True
-            ),
-            port=grant.port,
-            deadline_at=deadline_at,
-        )
-        base_url = endpoint.url
-    # A port this fabric does not publish is the same answer as a sandbox that
-    # is gone: there is nothing at the other end of this grant. See the note on
-    # `_resolve_target`, which is the WebSocket half of the same decision.
-    except ProviderGone, ProviderRejected:
-        return Response(status_code=status.HTTP_404_NOT_FOUND)
-    except SandboxCapabilityUnsupported:
-        return Response(status_code=status.HTTP_409_CONFLICT)
+    endpoint = await reach_grant(grant, get_sandbox_service())
+    if not isinstance(endpoint, SandboxEndpoint):
+        return Response(status_code=endpoint)
+    base_url = endpoint.url
 
     # `path` is caller-controlled, so the target is built from the trusted base
     # rather than handed to base_url merging. Merging would have been safe by
