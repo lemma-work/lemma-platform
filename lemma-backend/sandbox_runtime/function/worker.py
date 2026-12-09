@@ -318,8 +318,10 @@ class LoadedRevision:
             # the extension, not about where the function was built.
             raise RevisionBuiltForAnotherRuntime(
                 f"This revision was built for {self.manifest.runtime_abi}, and "
-                f"functions here run on {expected_abi}. Save the function "
-                "again to rebuild it for where functions now run."
+                f"functions here run on {expected_abi}. A function's current "
+                "revision is rebuilt for where functions run when it is "
+                "called; an earlier revision run by reference runs only where "
+                "it was built."
             )
         dependency_path = self.manifest.dependency_path
         if dependency_path is not None:

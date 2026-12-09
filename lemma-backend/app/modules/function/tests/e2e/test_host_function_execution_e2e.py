@@ -13,6 +13,8 @@ Through the shipping paths, end to end:
   runtime;
 * an API run, called through the HTTP API, writes a record through the Lemma
   API with the delegated token the runtime hands the function;
+* a revision built for the Linux sandbox -- a pod imported from the cloud --
+  is rebuilt for the host when it is called, and the call runs on it;
 * a workflow function node -- how a schedule reaches a function, since
   schedules start workflows -- queues the run through
   ``FunctionControlAdapter``, and the run's ``function.run`` item, claimed by
@@ -37,8 +39,16 @@ from sandbox_runtime.protocol import WorkloadKind
 from app.core.infrastructure.db.uow_factory import SessionUnitOfWorkFactory
 from app.core.infrastructure.work import WorkClass, WorkRegistry
 from app.core.infrastructure.work.testing import run_until_idle
+from app.modules.function.api.dependencies import get_function_storage_factory
+from app.modules.function.application.function_artifact_builder import (
+    FunctionArtifactBuilder,
+)
 from app.modules.function.config import function_settings
 from app.modules.function.events.run_work import register_function_run_work
+from app.modules.function.infrastructure.repositories import FunctionRepository
+from app.modules.function.infrastructure.revision_retarget_store import (
+    RevisionRetargetStore,
+)
 from app.modules.function.infrastructure.workflow_control import (
     FunctionControlAdapter,
 )
@@ -267,3 +277,55 @@ async def test_a_workflow_function_node_runs_on_this_machine(
     assert await _titles(authenticated_client, pod_id, table_name) == [
         "from a workflow"
     ]
+
+
+@pytest.mark.asyncio
+async def test_a_revision_built_for_the_linux_sandbox_is_rebuilt_and_runs_here(
+    functions_on_this_machine: Path,
+    authenticated_client,
+    test_pod,
+    db_manager,
+) -> None:
+    """A pod imported from the cloud: its live revision was built for Linux.
+
+    The call rebuilds it for this machine from its stored source and runs on
+    the rebuilt revision, with nothing saved by anyone.
+    """
+    del functions_on_this_machine
+    pod_id = test_pod["id"]
+    function_name, table_name = await _function_that_writes_a_record(
+        authenticated_client, pod_id, "API"
+    )
+    uow_factory = SessionUnitOfWorkFactory(db_manager.session_factory)
+    async with uow_factory() as uow:
+        function = await FunctionRepository(uow).get_by_name(
+            UUID(pod_id), function_name
+        )
+    assert function is not None and function.id is not None
+    store = RevisionRetargetStore(uow_factory)
+    saved = await store.current_revision(function.id)
+    assert saved is not None
+
+    # The artifact the cloud would have built: same source, Linux wheels.
+    code = _code(function_name, table_name)
+    storage_factory = get_function_storage_factory()
+    workspace_settings.function_runtime_target = "sandbox"
+    try:
+        linux = await FunctionArtifactBuilder(storage_factory).build(
+            function_id=function.id, code=code, python_packages=_PACKAGES
+        )
+    finally:
+        workspace_settings.function_runtime_target = "host"
+    await storage_factory(function.id).write_file(linux.code_path, code)
+    assert await store.replace_current_revision(
+        function.id, stale_hash=saved[0], artifact=linux
+    )
+
+    run = await run_function(
+        authenticated_client, pod_id, function_name, {"title": "rebuilt here"}
+    )
+
+    assert run["output_data"]["rendered"] == "rebuilt here"
+    live = await store.current_revision(function.id)
+    assert live is not None and live[0] != linux.revision_hash
+    assert run["revision_hash"] == live[0]

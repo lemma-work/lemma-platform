@@ -106,43 +106,7 @@ class FunctionRuntimeGateway:
     async def _artifact_bytes(
         self, function_id: UUID, artifact: FunctionArtifact
     ) -> bytes:
-        """The artifact's bytes, whichever generation staged them.
-
-        Every artifact is written under `artifact-uploads/<generation>/`, and a
-        reader learns that generation one of two ways: the runtime sends it as
-        `X-Lemma-Artifact-Generation`, or the `function_revisions` row records
-        it. During a build neither is available. The row is written only after
-        schema extraction succeeds, and a sandbox runtime older than the
-        generation contract does not send the header -- so create and update
-        resolved the pre-generation path, missed, and returned 503 with the
-        function left in DRAFT. It does not self-heal: every later attempt on
-        that pod builds a new generation and misses again.
-
-        So when the generation is unknown, find it. The filename is the content
-        digest, which is what makes this safe rather than a guess: a match is
-        the requested bytes by construction, and the caller verifies the sha256
-        of what comes back regardless.
-        """
-        storage = self._storage_factory(function_id)
-        try:
-            return await storage.read_bytes(artifact.artifact_path)
-        except FileNotFoundError:
-            if artifact.generation is not None:
-                raise
-        staged = [
-            path
-            for path in await storage.list_prefix(artifact.STAGED_PREFIX)
-            if artifact.matches_staged_path(path)
-        ]
-        if not staged:
-            raise FileNotFoundError(f"File {artifact.artifact_path} not found")
-        logger.info(
-            "function.function_runtime_gateway.artifact_generation_recovered",
-            function_id=str(function_id),
-            revision_hash=artifact.revision_hash,
-            candidate_count=len(staged),
-        )
-        return await storage.read_bytes(staged[0])
+        return await read_artifact_bytes(self._storage_factory, function_id, artifact)
 
     async def terminal(
         self,
@@ -180,6 +144,50 @@ class FunctionRuntimeGateway:
         return RuntimeEventResponse(accepted=True, duplicate=duplicate)
 
     _logs = staticmethod(terminal_logs)
+
+
+async def read_artifact_bytes(
+    storage_factory: FunctionStorageFactoryPort,
+    function_id: UUID,
+    artifact: FunctionArtifact,
+) -> bytes:
+    """The artifact's bytes, whichever generation staged them.
+
+    Every artifact is written under `artifact-uploads/<generation>/`, and a
+    reader learns that generation one of two ways: the runtime sends it as
+    `X-Lemma-Artifact-Generation`, or the `function_revisions` row records
+    it. During a build neither is available. The row is written only after
+    schema extraction succeeds, and a sandbox runtime older than the
+    generation contract does not send the header -- so create and update
+    resolved the pre-generation path, missed, and returned 503 with the
+    function left in DRAFT. It does not self-heal: every later attempt on
+    that pod builds a new generation and misses again.
+
+    So when the generation is unknown, find it. The filename is the content
+    digest, which is what makes this safe rather than a guess: a match is
+    the requested bytes by construction, and the caller verifies the sha256
+    of what comes back regardless.
+    """
+    storage = storage_factory(function_id)
+    try:
+        return await storage.read_bytes(artifact.artifact_path)
+    except FileNotFoundError:
+        if artifact.generation is not None:
+            raise
+    staged = [
+        path
+        for path in await storage.list_prefix(artifact.STAGED_PREFIX)
+        if artifact.matches_staged_path(path)
+    ]
+    if not staged:
+        raise FileNotFoundError(f"File {artifact.artifact_path} not found")
+    logger.info(
+        "function.function_runtime_gateway.artifact_generation_recovered",
+        function_id=str(function_id),
+        revision_hash=artifact.revision_hash,
+        candidate_count=len(staged),
+    )
+    return await storage.read_bytes(staged[0])
 
 
 def _runtime_failure_message(error: RuntimeFailure) -> str:

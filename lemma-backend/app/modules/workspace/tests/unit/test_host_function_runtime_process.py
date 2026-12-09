@@ -128,7 +128,7 @@ async def test_the_runtime_refuses_an_artifact_built_for_another_platform(
         )
     assert report["status"] == "failed", report
     assert LINUX_RUNTIME_ABI in report["error"]["message"]
-    assert "Save the function again" in report["error"]["message"]
+    assert "runs only where it was built" in report["error"]["message"]
 
 
 async def test_the_runtime_stops_when_its_stdin_closes(runtime_root: Path) -> None:

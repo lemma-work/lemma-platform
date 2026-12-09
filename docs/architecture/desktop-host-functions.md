@@ -53,11 +53,33 @@ the profile name, so an endpoint leased on one is never served for the other.
 **A revision is built for one of them.** The target is part of the build
 (platform) and of the manifest (ABI), so it is part of the revision hash: the
 same source saved for the Mac and for the VM is two revisions. A runtime
-refuses an artifact built for another ABI before importing anything, with
-"Save the function again to rebuild it for where functions now run"
-(`sandbox_runtime/function/worker.py`). Rebuilding existing revisions
-automatically when the target changes is not done yet: a fresh Desktop
-install, on the default target, builds every revision for the host.
+refuses an artifact built for another ABI before importing anything
+(`sandbox_runtime/function/worker.py`).
+
+**A revision built for the other target is rebuilt when it is called.** A pod
+imported from the cloud, or a revision saved while functions ran in the VM,
+needs no action from anyone. Before a run starts, the dispatcher compares the
+ABI its revision was built for with where functions run now
+(`function/application/revision_retarget.py`). On a mismatch it rebuilds the
+function's current revision from its stored source and dependency list -- the
+build a save of the unchanged code runs, keeping its schemas -- makes that the
+current revision, and moves the PENDING run onto it, so the run never starts
+on the old one. This is in the dispatcher rather than where a run is created
+because a workflow step creates its run inside the workflow's own
+transaction, where nothing can be built.
+
+- *Cheap when nothing changed.* A revision is immutable and named by its
+  content hash, so its ABI is read from the artifact's manifest once and
+  cached in Redis (`revision_hash -> runtime_abi`); every later run of it is
+  one Redis read.
+- *Once per function.* Concurrent calls take a Redis lock on (function,
+  target ABI); one builds and publishes the new revision hash, the others wait
+  for it and use it.
+- *A dependency with no macOS build* fails the run with the builder's own
+  message, which names the Linux sandbox as the way out.
+- *Only the current revision.* A save that lands during the rebuild wins, and
+  an earlier revision run by reference is not rebuilt; the runtime's refusal
+  is what those runs report.
 
 A dependency that publishes nothing for macOS arm64 fails the save with a
 message that says so and names the Linux sandbox as the way out, rather than
