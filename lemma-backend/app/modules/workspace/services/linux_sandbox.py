@@ -13,6 +13,7 @@ other `lemma_local` sandbox is.
 
 from __future__ import annotations
 
+from datetime import datetime
 from uuid import UUID
 
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
@@ -41,7 +42,11 @@ def refuse_without_linux_sandbox(sandbox_id: UUID) -> None:
 
 
 async def record_released(
-    uow_factory: UnitOfWorkFactory, sandbox_id: UUID, *, repository=None
+    uow_factory: UnitOfWorkFactory,
+    sandbox_id: UUID,
+    *,
+    repository=None,
+    idle_before: datetime | None = None,
 ) -> None:
     """Write down that a sandbox in the switched-off VM is not running.
 
@@ -52,6 +57,10 @@ async def record_released(
 
     The repository is imported here so the predicates above, which the agent
     module's tool assembly asks, stay free of the persistence layer.
+
+    ``idle_before``: the sweep's cutoff. Given, the row is released only if it
+    is still idle by it -- a sandbox renewed since the sweep looked is left
+    alone rather than written down as released under live use.
     """
     from app.modules.workspace.domain.sandbox import SandboxDesiredState
     from app.modules.workspace.infrastructure.sandbox_repository import (
@@ -60,10 +69,16 @@ async def record_released(
 
     async with uow_factory() as uow:
         rows = (repository or SandboxRepository)(uow)
+        if idle_before is not None:
+            if not await rows.release_if_still_idle(
+                sandbox_id, idle_before=idle_before
+            ):
+                return
+        else:
+            await rows.set_desired_state(sandbox_id, SandboxDesiredState.RELEASED)
         instance = await rows.current_instance(sandbox_id)
         if instance is not None:
             await rows.mark_instance_released(instance.id)
-        await rows.set_desired_state(sandbox_id, SandboxDesiredState.RELEASED)
         await uow.commit()
 
 

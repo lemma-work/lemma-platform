@@ -37,10 +37,16 @@ class MachineRoots:
 
     def absolute(self, raw: str | None) -> str:
         """``raw`` as an absolute, normalised path; not yet checked."""
-        candidate = (raw or "").strip() or self.workspace
-        if candidate == "~" or candidate.startswith("~/"):
-            candidate = self.home + candidate[1:]
-        target = posixpath.normpath(posixpath.join(self.workspace, candidate))
+        return self.resolve((raw or "").strip() or self.workspace, self.workspace)
+
+    def resolve(self, path: str, relative_to: str) -> str:
+        """``path`` taken as written -- no trimming, since a filename may end
+        in a space -- with `~` and `~/` meaning the home, any other relative
+        path read from ``relative_to``, and a sandbox `~/lemma` path naming
+        the same folder on this Mac."""
+        if path == "~" or path.startswith("~/"):
+            path = self.home + path[1:]
+        target = posixpath.normpath(posixpath.join(relative_to, path))
         if self.on_this_mac and (
             target == WORKSPACE_ROOT or target.startswith(f"{WORKSPACE_ROOT}/")
         ):
@@ -80,11 +86,7 @@ def sync_path(roots: MachineRoots, machine_path: str, *, cwd: str) -> str:
     not the sandbox's `/home/user`."""
     from app.modules.workspace.domain.machine_errors import MachineConflict
 
-    absolute = roots.absolute(
-        machine_path
-        if machine_path.startswith(("/", "~"))
-        else posixpath.join(cwd, machine_path)
-    )
+    absolute = roots.resolve(machine_path, cwd)
     if not roots.contains(absolute):
         raise MachineConflict(
             f"Sync files inside the machine's home ({roots.home}).",

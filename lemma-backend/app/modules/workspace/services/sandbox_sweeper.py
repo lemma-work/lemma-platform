@@ -64,6 +64,12 @@ _UNATTRIBUTED_SAMPLE = 10
 _UNREACHABLE_GIVE_UP_MULTIPLE = 6
 
 
+async def _owner_has_a_mac_online(owner_id) -> bool:
+    from app.modules.agent.contracts.host_execution import host_execution_host_id
+
+    return await host_execution_host_id(owner_id) is not None
+
+
 class SandboxSweeper:
     def __init__(
         self,
@@ -74,6 +80,7 @@ class SandboxSweeper:
         held=None,
         idle_service=None,
         repository=None,
+        mac_online=None,
     ) -> None:
         self._service = service
         self._uow_factory = uow_factory
@@ -90,6 +97,11 @@ class SandboxSweeper:
         # no longer keeps the machine awake: a dev server nobody has touched
         # in hours is not work, and it comes back when the machine does.
         self._idle_service = idle_service
+        # Whether the owner has a Mac online, by its heartbeat. Asked before a
+        # Mac sandbox is written down as released: "not connected" from an op
+        # also means nobody picked the op up in time, which a Mac that is
+        # there and busy can do.
+        self._mac_online = mac_online or _owner_has_a_mac_online
 
     @property
     def _provider(self):
@@ -135,7 +147,10 @@ class SandboxSweeper:
                 if in_absent_linux_sandbox(sandbox.id):
                     # Not running, and nothing to ask: the VM is off.
                     await record_released(
-                        self._uow_factory, sandbox.id, repository=self._repository
+                        self._uow_factory,
+                        sandbox.id,
+                        repository=self._repository,
+                        idle_before=cutoff,
                     )
                     continue
                 if await self._is_busy(sandbox):
@@ -157,10 +172,16 @@ class SandboxSweeper:
             except MacNotConnected:
                 # Nothing runs on a Mac whose Agent Host is gone. Asked again
                 # every tick instead, these filled the batch and starved the
-                # sandboxes behind them, as the VM's did with the VM off.
-                await record_released(
-                    self._uow_factory, sandbox.id, repository=self._repository
-                )
+                # sandboxes behind them, as the VM's did with the VM off. Only
+                # once its heartbeat says so, though: an op nobody picked up
+                # in time is not a Mac that is gone, and is left as busy.
+                if not await self._mac_online(sandbox.owner_id):
+                    await record_released(
+                        self._uow_factory,
+                        sandbox.id,
+                        repository=self._repository,
+                        idle_before=cutoff,
+                    )
                 continue
             except ProviderBusy:
                 # Took work after the busy check: answered, and running, so

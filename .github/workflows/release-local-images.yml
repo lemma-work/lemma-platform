@@ -1928,6 +1928,19 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+      # The installer a tester downloads, beside the DMG on this run's own
+      # prerelease. The shared feed is published from main only, so without
+      # this a branch's share run had no Windows installer to hand anyone.
+      - name: Attach the installer to the nightly prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ steps.tag.outputs.release_tag }}
+        run: |
+          $installer = (Get-ChildItem nightly-update/*-setup.exe).FullName
+          gh release upload $env:TAG $installer --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Could not attach the installer to $env:TAG" }
+
       - name: Report Windows signing status
         shell: pwsh
         run: |

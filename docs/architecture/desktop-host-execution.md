@@ -531,16 +531,7 @@ sandbox.
   `::ffff:0.0.0.0`, which the kernel delivers to a listener on `127.0.0.1`.
 - **Processes:** fork and exec are allowed. Children inherit the profile and
   cannot drop it. Setuid programs (`ps`, `sudo`) cannot run under any
-  sandbox profile. **Not closed by the profile:** a command can read another
-  of the user's processes' command line and initial environment with
-  `sysctl(KERN_PROCARGS2)` -- measured on macOS 27 against a non-platform
-  binary, with `sysctl-read` narrowed to a named list and every
-  `process-info` allowance removed, so no Seatbelt rule gates it (platform
-  binaries' environments are withheld by the kernel itself). Whatever runs as
-  the user with a secret in its environment at exec -- locald hands the
-  backend `DATABASE_URL` and the rest that way -- is readable from a host
-  command; keeping secrets out of the environment at exec is the fix, and is
-  locald's to make.
+  sandbox profile.
 - **Environment:** a snapshot of the user's login shell (`$SHELL -lic env`,
   taken once, cached, refreshed from Settings). `LEMMA_*`, `AGENT_HOST_*`,
   `AWS_*`, `OP_SESSION_*`, anything ending `_TOKEN`, `_SECRET`, `_KEY`,

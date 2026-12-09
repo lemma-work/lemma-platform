@@ -190,6 +190,7 @@ def test_the_browser_refusal_keeps_its_own_sentence():
 class _Row:
     id: UUID
     last_used_at: datetime | None = None
+    owner_id: UUID | None = None
 
 
 async def test_the_idle_sweep_writes_vm_sandboxes_down_as_released(vm_off, monkeypatch):
@@ -200,6 +201,7 @@ async def test_the_idle_sweep_writes_vm_sandboxes_down_as_released(vm_off, monke
 
     in_vm = _Row(id=uuid4())
     desired: dict[UUID, SandboxDesiredState] = {}
+    renewed: set[UUID] = set()
 
     class _Repository:
         """The rows the sweep reads, and what it writes back."""
@@ -215,6 +217,12 @@ async def test_the_idle_sweep_writes_vm_sandboxes_down_as_released(vm_off, monke
 
         async def set_desired_state(self, sandbox_id, state):
             desired[sandbox_id] = state
+
+        async def release_if_still_idle(self, sandbox_id, *, idle_before):
+            if sandbox_id in renewed:
+                return False
+            desired[sandbox_id] = SandboxDesiredState.RELEASED
+            return True
 
     class _Uow:
         async def __aenter__(self):
@@ -354,10 +362,9 @@ def test_the_vm_off_check_and_routing_agree_on_every_fabric(vm_off):
         assert not (on_mac and in_absent_linux_sandbox(sandbox_id))
 
 
-async def test_the_idle_sweep_releases_a_mac_sandbox_whose_agent_host_is_gone():
-    """Probed every tick and answered "not connected", these counted as busy
-    forever: fifty of them filled the batch and nothing behind them was
-    released. Nothing runs on a Mac whose Agent Host is gone."""
+def _mac_sweep(*, online: bool, renewed: bool = False):
+    """A sweep over one Mac sandbox whose op comes back "not connected", and
+    one ordinary sandbox behind it."""
     from app.modules.workspace.domain.host_execution import host_sandbox_id
     from app.modules.workspace.domain.sandbox import SandboxDesiredState
     from app.modules.workspace.providers.agent_host import (
@@ -367,10 +374,11 @@ async def test_the_idle_sweep_releases_a_mac_sandbox_whose_agent_host_is_gone():
     )
     from app.modules.workspace.services import sandbox_sweeper
 
-    on_mac = _Row(id=host_sandbox_id(uuid4()))
+    on_mac = _Row(id=host_sandbox_id(uuid4()), owner_id=uuid4())
     behind = _Row(id=uuid4())
     desired: dict[UUID, SandboxDesiredState] = {}
     released: list[UUID] = []
+    renewed_ids = {on_mac.id} if renewed else set()
 
     class _Repository:
         def __init__(self, uow) -> None:
@@ -382,8 +390,11 @@ async def test_the_idle_sweep_releases_a_mac_sandbox_whose_agent_host_is_gone():
         async def current_instance(self, sandbox_id):
             return None
 
-        async def set_desired_state(self, sandbox_id, state):
-            desired[sandbox_id] = state
+        async def release_if_still_idle(self, sandbox_id, *, idle_before):
+            if sandbox_id in renewed_ids:
+                return False
+            desired[sandbox_id] = SandboxDesiredState.RELEASED
+            return True
 
     class _Uow:
         async def __aenter__(self):
@@ -400,11 +411,52 @@ async def test_the_idle_sweep_releases_a_mac_sandbox_whose_agent_host_is_gone():
             raise sandbox_error(HostOpRefused(HOST_OFFLINE, "gone"), method="x")
         released.append(sandbox.id)
 
+    async def mac_online(owner_id) -> bool:
+        assert owner_id == on_mac.owner_id
+        return online
+
     sweeper = sandbox_sweeper.SandboxSweeper(
-        service=None, uow_factory=_Uow, release=release, repository=_Repository
+        service=None,
+        uow_factory=_Uow,
+        release=release,
+        repository=_Repository,
+        mac_online=mac_online,
     )
+    return sweeper, on_mac, behind, desired, released
+
+
+async def test_the_idle_sweep_releases_a_mac_sandbox_whose_agent_host_is_gone():
+    """Probed every tick and answered "not connected", these counted as busy
+    forever: fifty of them filled the batch and nothing behind them was
+    released. Nothing runs on a Mac whose Agent Host is gone."""
+    from app.modules.workspace.domain.sandbox import SandboxDesiredState
+
+    sweeper, on_mac, behind, desired, released = _mac_sweep(online=False)
 
     await sweeper.release_idle(idle_after_seconds=60)
 
     assert desired == {on_mac.id: SandboxDesiredState.RELEASED}
     assert released == [behind.id]
+
+
+async def test_an_op_nobody_picked_up_on_a_mac_that_is_online_is_not_a_release():
+    """ "Not connected" is also what an op nobody picked up within its window
+    says; the Mac may be there and busy, so its heartbeat decides."""
+    sweeper, _on_mac, behind, desired, released = _mac_sweep(online=True)
+
+    await sweeper.release_idle(idle_after_seconds=60)
+
+    assert desired == {}
+    assert released == [behind.id]
+
+
+async def test_a_mac_sandbox_renewed_after_the_sweep_looked_is_left_alone():
+    """The write is conditional on the row still being idle: a renewal that
+    lands between the probe and the write wins."""
+    sweeper, _on_mac, _behind, desired, _released = _mac_sweep(
+        online=False, renewed=True
+    )
+
+    await sweeper.release_idle(idle_after_seconds=60)
+
+    assert desired == {}
