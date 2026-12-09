@@ -320,11 +320,7 @@ def get_connector(
     state = state_from_ctx(ctx)
     result = run_with_client(
         ctx,
-        lambda client, _s: (
-            client.connectors.apps.get(connector)
-            if hasattr(client.connectors, "apps")
-            else client.connectors.get_connector(connector)
-        ),
+        lambda client, _s: client.connectors.apps.get(connector),
     )
     if result is not None:
         emit(state, result)
@@ -445,22 +441,9 @@ def create_account(
     state = state_from_ctx(ctx)
     result = run_with_client(
         ctx,
-        lambda client, s: (
-            client.connectors.accounts.create(
-                auth_config or auth_config_id or "",
-                build_request(AccountCreateSchema, request_data, context="account"),
-            )
-            if hasattr(client.connectors, "accounts")
-            else client.connectors.create_account(
-                organization_id=org_for(client, s),
-                auth_config_name=auth_config,
-                auth_config_id=auth_config_id,
-                credentials=credentials,
-                provider_account_id=provider_account_id,
-                email=email,
-                preferences=preferences,
-                allowed_scopes=allowed_scope or None,
-            )
+        lambda client, _s: client.connectors.accounts.create(
+            auth_config or auth_config_id or "",
+            build_request(AccountCreateSchema, request_data, context="account"),
         ),
     )
     if result is not None:
@@ -527,26 +510,15 @@ def create_auth_config(
     state = state_from_ctx(ctx)
     result = run_with_client(
         ctx,
-        lambda client, s: (
-            client.connectors.auth_configs.create(
-                AuthConfigCreateSchema.from_dict(
-                    {
-                        "connector_id": connector,
-                        "name": name,
-                        "kind": kind,
-                        "config_source": config_source,
-                        "config": credential_config,
-                    }
-                )
-            )
-            if hasattr(client.connectors, "auth_configs")
-            else client.connectors.create_auth_config(
-                organization_id=org_for(client, s),
-                connector_id=connector,
-                name=name,
-                kind=kind,
-                config_source=config_source,
-                config=credential_config,
+        lambda client, _s: client.connectors.auth_configs.create(
+            AuthConfigCreateSchema.from_dict(
+                {
+                    "connector_id": connector,
+                    "name": name,
+                    "kind": kind,
+                    "config_source": config_source,
+                    "config": credential_config,
+                }
             )
         ),
     )
@@ -676,22 +648,10 @@ def create_connect_request(
     connection_fields = _key_value_pairs(field, option="--field")
     result = run_with_client(
         ctx,
-        lambda client, s: (
-            client.connectors.connect_request(
-                connector,
-                auth_config_id=auth_config_id,
-                **(
-                    {"connection_fields": connection_fields}
-                    if connection_fields
-                    else {}
-                ),
-            )
-            if hasattr(client.connectors, "connect_request")
-            else client.connectors.create_connect_request(
-                connector,
-                organization_id=org_for(client, s),
-                auth_config_id=auth_config_id,
-            )
+        lambda client, _s: client.connectors.connect_request(
+            connector,
+            auth_config_id=auth_config_id,
+            **({"connection_fields": connection_fields} if connection_fields else {}),
         ),
     )
     if result is not None:

@@ -143,6 +143,10 @@ Rules:
 - A function is only runnable once it reaches **`READY`**, which happens when it is
   imported *with code*. A function row created without `code` stays `DRAFT` and
   every run fails with *"Function has no ready executable revision"*.
+- Every import that changes the code builds a new **revision**. `lemma functions revisions list <name>`
+  shows them (the live one marked), `revisions get <name> r5` its code, and
+  `revisions promote <name> r5` rolls back with no rebuild, restoring that
+  revision's schemas too.
 
 ## Python package dependencies
 

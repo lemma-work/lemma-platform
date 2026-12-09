@@ -75,9 +75,9 @@ lemma surfaces init slack              # surfaces/slack/slack.json
 
 lemma agents grant triage tickets:read,write /knowledge:read connector:gmail:use agent:helper:execute function:score_ticket:execute
 #   ^ merges into permissions.grants in place (keeps your JSONC comments): name:perms (table) | /path:perms (folder) | type:name:perms
-#     types: table folder document connector app function agent workflow schedule pod channel — see references/authorization-model.md §4b
-#     (a pod machine has no spec type: a JSON grant, or `lemma machines grants set pod:<name> --agent … --function …`,
-#      which REPLACES the list — read it with `lemma machines grants list pod:<name>` and pass every holder you keep)
+#     types: table folder document connector app function agent workflow schedule pod channel machine — see references/authorization-model.md §4b
+#     (a pod machine: `machine:builder:use` merges into this agent's grants; `lemma machines grants set pod:<name> --agent … --function …`
+#      instead REPLACES the machine's whole list — read it with `lemma machines grants list pod:<name>` and pass every holder you keep)
 lemma agents permissions add triage tickets:read     # the same grammar against a LIVE pod (read -> merge -> replace)
 lemma agents schema                    # or `lemma schema agent` — print the example/shape for a resource type
 

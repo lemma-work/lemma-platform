@@ -176,16 +176,27 @@ class PodTables(BoundResource):
         return self._call(table_public_rows_get, self._pod_uuid(), table)
 
     def open_public_rows(
-        self, table: str, *, columns: list[str], audience: str = "anyone"
+        self,
+        table: str,
+        *,
+        columns: list[str],
+        audience: str = "anyone",
+        answers_per_day: int | None = None,
     ) -> TableOpeningResponse:
         """Let people outside the pod add rows to ``table`` -- ``"anyone"`` or
         confirmed ``"contacts"`` -- writing only ``columns``. A form is then any
-        page that adds a row through a web widget's key."""
+        page that adds a row through a web widget's key.
+
+        ``answers_per_day`` caps the rows it takes a day; left out, the cap
+        already set stays."""
+        body: dict[str, object] = {"audience": audience, "columns": columns}
+        if answers_per_day is not None:
+            body["answers_per_day"] = answers_per_day
         return self._call(
             table_public_rows_open,
             self._pod_uuid(),
             table,
-            body={"audience": audience, "columns": columns},
+            body=body,
             body_model=OpenTableRequest,
         )
 

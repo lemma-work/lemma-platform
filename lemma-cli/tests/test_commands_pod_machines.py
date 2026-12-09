@@ -175,8 +175,10 @@ def test_a_template_the_pod_is_not_offered_is_an_issue(tmp_path) -> None:
     issues = machine_policy_issues(offered_sizes(_DOCKER_DEPLOYMENT), [ci], {})
 
     assert [issue.message for issue in issues] == [
-        "Machine 'ci': this pod's plan does not offer workspace-docker machines "
-        "here (it offers workspace)."
+        (
+            "Machine 'ci': this pod's plan does not offer workspace-docker machines "
+            "here (it offers workspace)."
+        )
     ]
 
 

@@ -46,6 +46,22 @@ COMPLETE_SET_LISTINGS = {
         "every send of one line -- the endpoint takes no limit or cursor and "
         "answers with all of them"
     ),
+    "table public-rows list": (
+        "the pod's tables open to outside rows -- the endpoint takes no limit "
+        "or cursor and answers with all of them"
+    ),
+    "tables public-rows list": (
+        "the pod's tables open to outside rows -- the endpoint takes no limit "
+        "or cursor and answers with all of them"
+    ),
+    "web-widget list": (
+        "the pod's web widgets -- the endpoint takes no limit or cursor and "
+        "answers with all of them"
+    ),
+    "web-widgets list": (
+        "the pod's web widgets -- the endpoint takes no limit or cursor and "
+        "answers with all of them"
+    ),
     "browser-logins list": (
         "the cookie domains one browser profile holds — read over CDP in a "
         "single round trip, so there is no cursor to hand back and nothing a "
@@ -57,6 +73,14 @@ COMPLETE_SET_LISTINGS = {
     ),
     "machine preview list": (
         "one machine's shared ports -- the endpoint takes no limit or cursor"
+    ),
+    "pod roles list": (
+        "a pod's roles -- the endpoint takes no limit or cursor and answers "
+        "with all of them"
+    ),
+    "pods roles list": (
+        "a pod's roles -- the endpoint takes no limit or cursor and answers "
+        "with all of them"
     ),
     "machine logins list": (
         "the cookie domains one machine's browser holds, read in one round trip"

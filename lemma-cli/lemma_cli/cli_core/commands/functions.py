@@ -32,6 +32,10 @@ permissions_app = typer.Typer(help="Function resource permission commands.")
 app.add_typer(permissions_app, name="permissions")
 runs_app = typer.Typer(help="Function run commands (inspect past runs).")
 app.add_typer(runs_app, name="runs")
+revisions_app = typer.Typer(
+    help="Function revision commands: the code each deploy built, and rolling back to one."
+)
+app.add_typer(revisions_app, name="revisions")
 
 # Function run statuses that mean "still going" while polling.
 _NON_TERMINAL_STATUSES = {"PENDING", "RUNNING", "STARTED", "IN_PROGRESS"}
@@ -459,6 +463,93 @@ def get_function_run(
     result = run_with_client(
         ctx,
         lambda client, s: pod_client(client, s, pod).functions.run_get(function, run),
+    )
+    if result is not None:
+        emit(state, result)
+
+
+@revisions_app.command(
+    "list",
+    epilog=(
+        "Examples:\n\n"
+        "  lemma functions revisions list summarize_ticket\n"
+        "  lemma functions revisions list summarize_ticket --all --json"
+    ),
+)
+def list_function_revisions(
+    ctx: typer.Context,
+    function: str = typer.Argument(...),
+    pod: str | None = typer.Option(None, "--pod"),
+    limit: int = typer.Option(50, "--limit", min=1),
+    page_token: str | None = typer.Option(
+        None, "--page-token", help="next_page_token from the previous page."
+    ),
+    all_pages: bool = typer.Option(
+        False, "--all", help="Every revision, paged to the end."
+    ),
+) -> None:
+    """List a function's revisions, newest first (the live one is marked)."""
+    state = state_from_ctx(ctx)
+
+    def run(client, s):  # type: ignore[no-untyped-def]
+        functions = pod_client(client, s, pod).functions
+        if all_pages:
+            return {"items": functions.all_revisions(function, page_size=limit)}
+        return functions.revisions(function, limit=limit, page_token=page_token)
+
+    result = run_with_client(ctx, run)
+    if result is not None:
+        emit(state, result)
+
+
+@revisions_app.command("get")
+def get_function_revision(
+    ctx: typer.Context,
+    function: str = typer.Argument(...),
+    revision: str = typer.Argument(
+        ..., help="Revision number (12 or r12) or a prefix of its hash."
+    ),
+    pod: str | None = typer.Option(None, "--pod"),
+) -> None:
+    """Show one revision: its code and the schemas it implements."""
+    state = state_from_ctx(ctx)
+    result = run_with_client(
+        ctx,
+        lambda client, s: pod_client(client, s, pod).functions.revision(
+            function, revision
+        ),
+    )
+    if result is not None:
+        emit(state, result)
+
+
+@revisions_app.command(
+    "promote",
+    epilog=(
+        "Examples:\n\n"
+        "  lemma functions revisions promote summarize_ticket r6   # roll back"
+    ),
+)
+def promote_function_revision(
+    ctx: typer.Context,
+    function: str = typer.Argument(...),
+    revision: str = typer.Argument(
+        ..., help="Revision number (12 or r12) or a prefix of its hash."
+    ),
+    pod: str | None = typer.Option(None, "--pod"),
+) -> None:
+    """Make an existing revision live again -- a rollback, with no rebuild.
+
+    Its input/output/config schemas come back with it; the response says
+    whether they differ from the ones that were live. Promote the newer
+    revision to undo it.
+    """
+    state = state_from_ctx(ctx)
+    result = run_with_client(
+        ctx,
+        lambda client, s: pod_client(client, s, pod).functions.promote_revision(
+            function, revision
+        ),
     )
     if result is not None:
         emit(state, result)

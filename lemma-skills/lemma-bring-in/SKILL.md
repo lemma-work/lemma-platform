@@ -17,7 +17,9 @@ or delete anything there, and never pass `--yes`.
 ## 1. Connect
 
 Run one real read on each (`notion`, `google_drive`, `airtable`,
-`google_sheets`, `slack`) in the same turn, found with `--dry-run`:
+`google_sheets`, `slack`) in the same turn, found with `--dry-run`. The operation names below are Composio's; if one is
+refused as unknown, find its current name with `lemma connectors operations
+search "<intent>" -c <connector>` and read its schema before calling:
 
 ```bash
 lemma connectors run notion "search pages" --dry-run      # the operation and its input, nothing run
@@ -37,7 +39,8 @@ List the top of each, newest first:
   "direction": "descending"}`. Pages whose parent is the workspace are the top
   (the API names no teamspaces). It sees only pages picked when connecting.
 - Google Drive: `GOOGLEDRIVE_LIST_SHARED_DRIVES`, and `GOOGLEDRIVE_FIND_FILE`
-  with `{"folder_id": "root"}`.
+  with its folder parameter set to `root` (`folderId` in Composio's catalog;
+  `--dry-run` shows the exact name).
 - Airtable: `AIRTABLE_LIST_BASES`, then `AIRTABLE_GET_BASE_SCHEMA`.
 - Google Sheets: `GOOGLESHEETS_SEARCH_SPREADSHEETS` with `{"order_by":
   "modifiedTime desc"}`, then `GOOGLESHEETS_GET_SHEET_NAMES`.
@@ -122,7 +125,7 @@ not brought in: pick another name.
 ## 6. Files: Google Drive
 
 Drive keeps its folders under `/Google Drive/`, from the folder or shared drive
-chosen. Walk them with `GOOGLEDRIVE_FIND_FILE` (`folder_id`, `"orderBy":
+chosen. Walk them with `GOOGLEDRIVE_FIND_FILE` (the folder parameter, `"orderBy":
 "modifiedTime desc"`, and `fields` naming `shared` and `nextPageToken`), and
 let `output_path` put each download straight into place:
 

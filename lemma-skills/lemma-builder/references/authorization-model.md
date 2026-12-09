@@ -190,6 +190,7 @@ friendly verbs, or raw permission ids when you need one the presets don't cover.
 | `workflow:intake:execute` | `workflow` → `workflow.execute` | start a workflow |
 | `schedule:nightly:read` / `:write` | `schedule` → `schedule.read` / `.update` | inspect or retarget a schedule |
 | `app:dashboard:read` / `:write` / `:publish` | `app` → `app.*` | a Lemma **app** in this pod |
+| `machine:builder:use` | `machine` → `machine.use` | run commands on the pod machine `pod:builder` (below) |
 | `pod:/:notify-self` | `pod` `/` → `channel.notify_self` | tell **the person it runs as** something, in their own channel (below) |
 | `pod:/:notify-member` | `pod` `/` → `channel.notify_member` | tell **any one member** something, in their own channel |
 | `channel:<group channel id>:post` | `channel` → `channel.post` | post in that one group channel |
@@ -198,12 +199,14 @@ friendly verbs, or raw permission ids when you need one the presets don't cover.
 > `app:<name>:use` is the pre-rename spelling of a **connector** grant and still
 > works, with a note. Write `connector:<name>:use`. Bare `app:` now means a Lemma app.
 
-A **pod machine** has no spec type. Grant `machine.use` in the bundle JSON
-(`{"resource_type": "machine", "resource_name": "builder", "permission_ids": ["machine.use"]}`),
-by naming it as the agent's `machine` (which grants it), or on a live pod with
-`lemma machines grants set pod:builder --agent <name> --function <name>` (it
-replaces the whole list: read it with `lemma machines grants list pod:builder`
-and pass every agent and function that keeps it).
+A **pod machine** is named on its own, without `pod:`: `machine:builder:use`
+(`machine` → `machine.use`, the only grantable permission; managing a machine
+stays with members). `lemma agents grant` / `functions grant` write it into the
+bundle and `permissions add` onto a live agent or function, merging with the
+grants it holds. Naming it as the agent's `machine` also grants it. From the
+machine's side, `lemma machines grants set pod:builder --agent <name> --function <name>`
+replaces the machine's whole list: read it with `lemma machines grants list pod:builder`
+and pass every agent and function that keeps it.
 
 The pod (`/`) takes only three grants: `channel.notify_self`,
 `channel.notify_member` and `agent.execute` (its assistant). Anything else a person does

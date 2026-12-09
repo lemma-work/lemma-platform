@@ -702,6 +702,11 @@ PERMISSION_PRESETS: dict[str, dict[str, list[str]]] = {
     "channel": {
         "post": ["channel.post"],
     },
+    # One of the pod's machines, by name (`builder` for `pod:builder`): run
+    # commands on it. Managing it stays with members; it is not grantable.
+    "machine": {
+        "use": ["machine.use"],
+    },
 }
 _GRANT_TYPE_ALIASES = {
     "table": "datastore_table",
@@ -718,6 +723,7 @@ _GRANT_TYPE_ALIASES = {
     "schedule": "schedule",
     "pod": "pod",
     "channel": "channel",
+    "machine": "machine",
 }
 GRANT_TYPE_TOKENS = tuple(sorted(_GRANT_TYPE_ALIASES))
 _ACCOUNT_TOKENS = frozenset({"account", "connector_account"})
@@ -1165,9 +1171,10 @@ def substitute_placeholders(node: object, replacements: dict[str, str]) -> objec
 
 def templatize_bundle(output_dir: Path) -> tuple[Path, int]:
     """Strip the remaining instance-specific data from an exported bundle so it
-    can seed new pods: the pinned agent runtimes. (Non-portable member/account
-    ids are already turned into ``${name}`` variables on every export, so only
-    the runtime pin is template-specific.) Returns (bundle_root, files_changed)."""
+    can seed new pods: the pinned agent runtimes. (Member ids already become
+    ``${name}`` variables on every export, and account ids never travel, so
+    only the runtime pin is template-specific.) Returns (bundle_root,
+    files_changed)."""
     root = output_dir
     if not (root / "pod.json").is_file():
         for child in sorted(output_dir.iterdir()) if output_dir.is_dir() else []:

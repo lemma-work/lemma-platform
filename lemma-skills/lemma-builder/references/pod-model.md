@@ -218,7 +218,9 @@ dependency-ordered: **pod connectors → tables (+ rows) → machines → functi
 agents → apps → workflows → schedules → surfaces → files → grants**. Workload
 **grants**, surfaces, pod **machines** and **pod connectors** (`connectors/<slug>/`:
 catalog id + mode) *do* travel in bundles. The org's installations and each member's connected accounts
-never do — record in the README who has to connect what. **File bytes and table rows** travel
+never do — record in the README who has to connect what. Neither do table hooks, tables
+opened to outside rows, web widgets, custom roles or channels: recreate them after import.
+A function's opening to contacts is exported but never applied. **File bytes and table rows** travel
 only when you ask for them by name on the way out (`pods export --folder /knowledge
 --data-table tickets`) and switch them on at the way in (`pods import --with-files
 --with-data`); a re-runnable `seed/` script is still the better demo path.

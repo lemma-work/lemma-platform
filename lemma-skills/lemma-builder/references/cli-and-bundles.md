@@ -11,6 +11,13 @@ lemma servers list          # multiple backends (cloud/local) supported
 lemma orgs list             # select default org
 lemma pods list             # marks the currently active pod
 
+lemma orgs members                              # org members; update --role / remove
+lemma orgs invitations create sam@example.com --pod <pod> --pod-role POD_USER
+lemma pods members add dana@example.com --role POD_EDITOR   # update --role / remove
+lemma pods roles list                           # system + custom; create/update/delete,
+                                                # permissions / set-permissions
+lemma pods join-requests list                   # approve / reject <id-or-email>
+
 lemma doctor                # client/server version skew + duplicate installs
 lemma update                # upgrade this CLI in place (--version to pin one)
 ```
@@ -136,8 +143,8 @@ Rules:
 // org, and it outlives whoever created it. Only `name` is required (`template`
 // defaults to `workspace`); the import checks template and size against the plan first.
 // Who may use it: editors by role, an agent by naming it as its `machine` (which
-// grants it), a `{"resource_type": "machine", "resource_name": "builder",
-// "permission_ids": ["machine.use"]}` grant in an agent's or function's permissions,
+// grants it), a `machine:builder:use` grant (`lemma agents grant <agent> machine:builder:use`,
+// or `permissions add` live; both merge) in an agent's or function's permissions,
 // or live: `lemma machines grants set pod:builder --agent <name> --function <name>`,
 // which replaces the whole list: `lemma machines grants list pod:builder` first, and
 // pass every agent and function that should keep it.
@@ -367,7 +374,10 @@ POST /pods/{pod}/bundle/imports  {"kind": "GITHUB", "owner": "<owner>", "repo": 
 - **File bytes and table rows travel only on request, and export and import ask differently.** On the way out you **name them**: `pods export --data-table tickets --folder /knowledge` (both repeatable). There is no flag for every table or the whole file tree — rows and bytes leave the pod only where you asked for them. On the way in it is a single switch each: `pods import --with-data --with-files`. `--with-data` seeds **new tables only**. Without any of this you get structure only, and you upload bytes with `lemma files upload` after import.
 - **Pod connectors are bundle resources; installations and accounts are not.** `connectors/` carries what the pod uses and how (catalog connector, mode); the org's installations, each member's accounts and connect state stay in the org they belong to. Note in the README which accounts a member has to connect.
 - **Grants are name-based and portable.** `resource_name` is the table name (`tickets`), the stored folder path (a shared `/knowledge` or personal `/me/...` — there is **no** `/pod` prefix), or the pod connector slug (`gmail`, `support-inbox`). Importing into a different pod resolves names against the target pod, so grants port cleanly as long as the named resources exist there. Grants on pod accounts are never exported: a shared account is used through a pod connector and only its owner shares it. See `authorization-model.md` §4b.
-- **Surface bundles carry config, not credentials or platform state.** `pod_connector` names the connector by slug, never an account (see *Portability variables*); webhook secrets, resolved identities, setup status, and an email surface's provisioned address are server-managed and re-derived. There is no `mode` or `event_mode` field any more: an older bundle that still sends them is refused with a 422, so delete them.
+- **Surface bundles carry config, not credentials or platform state.** `pod_connector` names the connector by slug, never an account (see *Portability variables*). `config` carries the channels, the identity allow-list, the Telegram/Slack app, the WhatsApp re-engage template, `send_policy`, `groups.answers_outsiders` and `contacts.answer` (each only when it is not the default); who looks after contacts becomes whoever imports. Webhook secrets, resolved identities, setup status, and an email surface's provisioned address are server-managed and re-derived. There is no `mode` or `event_mode` field any more — the surface API refuses both with a 422. Both importers send only `pod_connector`, `config`, `credential_mode`, `default_agent_name` and `is_enabled`, so in an older bundle they are ignored; delete them.
+- **Schedules carry their definition, not their life in the pod.** An export writes the create fields plus `is_active` and `include_outside_rows`; when it next fires, why it was paused and whether its server is still listening stay behind, and an older bundle that carries them imports with them stripped. The server's import creates a schedule active whatever `is_active` says; `lemma pods import` pauses it again.
+- **Opening a function to contacts does not travel as a setting.** A function open to contacts exports `"contacts_invoke": true`; neither importer opens it — both say so, and an editor opens it with `PUT /pods/{pod}/functions/{name}/contacts`.
+- **Not in bundles at all:** table hooks (`/datastore/hooks`, each with its own secret URL), tables opened to outside rows (`tables public-rows`), web widgets, custom pod roles and channels. Recreate them after import; note them in the README.
 - **No transactions.** Import fails fast on the first error and leaves prior resources applied. Always `--dry-run` first.
 - App `public_slug` conflicts are auto-resolved by suffixing a pod-id fragment. The slug is also a portability variable, so you can pin it at import with `--var`.
 - System columns `created_at`, `updated_at`, and (on an RLS table) `user_id` are never yours: declaring one is refused naming the column, and the system-marked copies an export writes are stripped on import. With `primary_key_column: "id"` and no `id` column, the table gets an auto UUID `id`.
@@ -384,11 +394,14 @@ lemma <resource> schema                     # JSONC shape/example (also `lemma s
 lemma pods list|get|create|update|delete|describe|members|export|import|init|doctor|installed|uninstall
 lemma pods create my-pod --with-starter     # create + scaffold + import in one shot
 lemma pods doctor [pod]                      # check grants/targets/surfaces wiring + tables function code uses ungranted
-lemma pods export ./bundles --force [--as-template]   # --as-template strips instance data
+lemma pods export ./bundles --force [--as-template]   # --as-template also drops pinned agent runtimes
 
 # data
-lemma tables list|get|create|init|add-column|drop-column <name> [...]
+lemma tables list|get|create|init|add-column|update-column|drop-column <name> [...]
 lemma tables add-column tickets priority --type INTEGER       # live column add (flags or --data)
+lemma tables update-column tickets status --add-option urgent # add ENUM options / --drop-foreign-key; nothing else changes
+lemma tables public-rows open|show|close|list                 # open a table to outside rows (forms: lemma-form skill)
+lemma web-widgets list|create|update|reissue|delete           # the page/script a form adds rows through
 lemma records list|get|create|update|import <table> [...]
 lemma records import tickets ./seed.csv      # bulk seed from CSV / JSONL / JSON
 lemma query run "select status, count(*) from tickets group by status"
@@ -405,7 +418,8 @@ lemma files url /knowledge/policy.pdf                         # in-app link (mem
 lemma files share /knowledge/policy.pdf --ttl 3h --max-hits 50   # public, expiring, hit-capped link
 
 # functions / agents
-lemma functions list|get|create|update|run|delete|init|grant
+lemma functions list|get|create|update|run|delete|init|grant|revisions
+lemma functions revisions list|get|promote score_ticket [r6]   # each built revision; promote = roll back, no rebuild
 lemma functions grant score_ticket tickets:read,write       # edit permissions.grants in the BUNDLE
 lemma functions run score_ticket --data '{"title":"x"}'
 lemma agents list|get|create|update|delete|chat|run|init|grant
@@ -455,7 +469,8 @@ lemma surfaces list|get|upsert|enable|disable|setup|channels|available-channels|
 lemma feedback --category cli|skill|platform|docs|other --subject … --issue-encountered … --expected-behavior … --actual-behavior …
 
 # apps
-lemma apps list|get|init|create|update|deploy|pull|open|delete
+lemma apps list|get|init|create|update|deploy|pull|open|delete|releases
+lemma apps releases list|promote <app> [v6]        # each deploy's release (preview_url); promote = roll back
 lemma apps pull <app> [./dir] [--dist] [--force]   # download the deployed source to edit
 
 # pod machines (bundle: machines/<name>/<name>.json)

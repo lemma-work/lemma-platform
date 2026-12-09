@@ -19,7 +19,7 @@ import re
 import shlex
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import typer
 
@@ -29,6 +29,7 @@ from ..state import err_console, fail, run_with_client, state_from_ctx
 
 if TYPE_CHECKING:
     from lemma_sdk import Lemma
+    from lemma_sdk.resources.machines import ResetScope
 
     from ..state import CliState
 
@@ -446,11 +447,14 @@ def _git_credentials(
             f"--git-credentials {connector}:write, or ask for NAME:read.",
             param_hint="--git-permission",
         )
+    levels: dict[str, Literal["read", "write"]] = {
+        name: "write" if level == "write" else "read" for name, level in extra.items()
+    }
     return GitCredentials(
         connector=connector,
         access=access,
         repositories=list(repos) if repos else None,
-        **({"permissions": extra} if extra else {}),
+        **({"permissions": levels} if levels else {}),
     )
 
 
@@ -864,7 +868,10 @@ def reset(
     result = run_with_client(
         ctx,
         lambda client, _s: client.machines.reset(
-            ref, scope, confirm=confirm, forget_logins=forget_logins
+            ref,
+            [cast("ResetScope", name) for name in scope],
+            confirm=confirm,
+            forget_logins=forget_logins,
         ),
     )
     if result is not None:

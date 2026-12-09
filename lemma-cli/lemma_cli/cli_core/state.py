@@ -187,6 +187,13 @@ def humanize_error(exc: Exception) -> str:
     return str(exc)
 
 
+def config_section(config: dict[str, Any], key: str) -> dict[str, Any]:
+    """``config[key]`` when it is a mapping, else an empty one: a hand-edited
+    config file may hold anything there."""
+    value = config.get(key)
+    return value if isinstance(value, dict) else {}
+
+
 #: Opens the client a command runs against, given the command's state.
 ClientFactory = Callable[["CliState"], AbstractContextManager["Lemma"]]
 
@@ -222,16 +229,8 @@ def client_session(state: CliState) -> Iterator[Lemma]:
     from lemma_sdk import Lemma
 
     use_env = state.server_source == "env"
-    defaults = (
-        state.config.get("defaults")
-        if isinstance(state.config.get("defaults"), dict)
-        else {}
-    )
-    runtime = (
-        state.config.get("_runtime")
-        if isinstance(state.config.get("_runtime"), dict)
-        else {}
-    )
+    defaults = config_section(state.config, "defaults")
+    runtime = config_section(state.config, "_runtime")
     base_url = resolve_base_url(state.base_url, state.config, use_env=use_env)
     # Remember what we dialed, so the error boundary in app.main() can name the
     # server in a connection failure. state.base_url is only the raw override.
