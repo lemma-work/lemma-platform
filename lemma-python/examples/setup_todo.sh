@@ -42,7 +42,7 @@ ORGS=$($LEMMA org list)
 ORG_ID=$(echo "$ORGS" | python3 -c "
 import json, sys
 orgs = json.load(sys.stdin)
-# A bare list, or an {"items": [...]} envelope.
+# A bare list, or an envelope with an items key.
 items = orgs if isinstance(orgs, list) else orgs.get('items', [])
 print(items[0]['id'] if items else 'NO_ORG')
 ")
