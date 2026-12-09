@@ -60,8 +60,9 @@ class HostFunctionLaunchConfig:
     root: Path
     confinement: Literal["seatbelt", "none"]
     gateway_hosts: tuple[str, ...] = ("127.0.0.1", "localhost")
-    #: The loopback ports the backend's gateway listens on. With any, a
-    #: function reaches no other loopback port on this Mac.
+    #: The loopback ports the backend's gateway listens on: under Seatbelt
+    #: the only loopback ports a function reaches on this Mac. None when the
+    #: gateway is not on loopback, and then no loopback port at all.
     gateway_ports: tuple[int, ...] = ()
     #: Loopback ports refused on every address, read at each launch: the
     #: agent's browser's, which change when the Agent Host restarts.
@@ -75,6 +76,10 @@ class HostFunctionLaunch:
     argv: tuple[str, ...]
     env: dict[str, str]
     pod_root: Path
+    #: The ports refused on every address this launch's profile was given
+    #: (``config.refused_ports()`` as read for it): fixed for the runtime's
+    #: life, so a runtime launched with others is out of date.
+    refused_ports: frozenset[int] = frozenset()
 
 
 def pod_root(config: HostFunctionLaunchConfig, sandbox_id: UUID) -> Path:
@@ -112,6 +117,7 @@ def plan_launch(
     env = _environment(config, root=root, token=token, code_paths=code_paths)
     if config.confinement == "none":
         return HostFunctionLaunch(argv=python_argv, env=env, pod_root=root)
+    refused = config.refused_ports()
     return HostFunctionLaunch(
         argv=(
             SANDBOX_EXEC,
@@ -126,11 +132,12 @@ def plan_launch(
                     _backend_source_root() if config.runtime_path is None else None
                 ),
             ),
-            *port_parameters(config.gateway_ports, config.refused_ports()),
+            *port_parameters(config.gateway_ports, refused),
             *python_argv,
         ),
         env=env,
         pod_root=root,
+        refused_ports=refused,
     )
 
 

@@ -26,12 +26,11 @@ import secrets
 import shutil
 import signal
 import socket
-import stat
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import IO, NoReturn
+from typing import NoReturn
 from uuid import UUID
 
 import httpx
@@ -66,6 +65,10 @@ from app.modules.workspace.providers.host_function_launch import (
     plan_launch,
     pod_root,
 )
+from app.modules.workspace.providers.host_function_pod_folder import (
+    _log_tail,
+    _prepare_pod_root,
+)
 from app.modules.workspace.providers.lemma_listeners import watch_function_runtimes
 
 logger = get_logger(__name__)
@@ -77,9 +80,6 @@ RUNTIME_TOKEN_HEADER = "X-Lemma-Runtime-Token"
 #: worker -- before its process group is signalled.
 _STOP_GRACE_SECONDS = 5.0
 _KILL_GRACE_SECONDS = 2.0
-#: Each runtime's own log, in its pod's folder; replaced when it passes this.
-_LOG_LIMIT_BYTES = 4 * 1024 * 1024
-_LOG_TAIL_BYTES = 2000
 
 
 @dataclass(slots=True)
@@ -92,6 +92,8 @@ class _Runtime:
     token: str = field(repr=False)
     log_path: Path
     profile_digest: str | None
+    #: The ports its profile refuses on every address, fixed at launch.
+    refused_ports: frozenset[int] = frozenset()
     #: Asked to drain, and no answer came back: it may refuse all new work.
     drain_unknown: bool = False
     drain_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
@@ -140,7 +142,11 @@ class HostFunctionProvider:
             raise ProviderRejected("this Mac runs only host function sandboxes")
         async with self._lock(spec.sandbox_id):
             current = self._runtimes.get(spec.name)
-            if current is not None and current.running:
+            if (
+                current is not None
+                and current.running
+                and not await self._stop_if_ports_moved(current)
+            ):
                 return self._instance(current)
             # An older epoch of the same sandbox is superseded by this one.
             for stale in [
@@ -195,6 +201,9 @@ class HostFunctionProvider:
             # Gone by itself -- a crash, or the stdin watch. Reported gone, so
             # the next ensure starts a new one.
             self._runtimes.pop(name, None)
+            return None
+        if await self._stop_if_ports_moved(runtime):
+            # Reported gone, so the next ensure starts one with today's ports.
             return None
         if runtime.drain_unknown and await self._drain(runtime, deadline_at):
             # A release whose drain went unanswered: the runtime may be turning
@@ -393,6 +402,32 @@ class HostFunctionProvider:
     def _lock(self, sandbox_id: UUID) -> asyncio.Lock:
         return self._locks.setdefault(sandbox_id, asyncio.Lock())
 
+    async def _stop_if_ports_moved(self, runtime: _Runtime) -> bool:
+        """Stop ``runtime`` if the agent's browser's ports moved since it
+        launched, and say whether it did.
+
+        Its profile refuses the ports it was launched with, and only those, for
+        its whole life: after an Agent Host restart puts Chrome's debugging
+        port somewhere else, a runtime from before could reach Chrome -- the
+        Mac's unfiltered CDP -- on the new one. So it is not handed out again.
+        Stopped whatever it is running, not drained: what it runs is exactly
+        what must not reach the new port. Rare -- the Agent Host reuses its
+        recorded ports while they are free (``host_browser::reserve_ports``).
+        """
+        if self._config.confinement != "seatbelt":
+            return False
+        current = await run_blocking(self._config.refused_ports)
+        if current == runtime.refused_ports:
+            return False
+        logger.info(
+            "workspace.host_function.runtime_ports_moved",
+            sandbox_id=str(runtime.sandbox_id),
+            epoch=runtime.epoch,
+        )
+        self._runtimes.pop(runtime.name, None)
+        await self._stop(runtime)
+        return True
+
     async def _start(self, spec: ProviderCreateSpec) -> _Runtime:
         if self._config.confinement == "seatbelt" and not os.path.exists(SANDBOX_EXEC):
             raise ProviderFailed(
@@ -447,6 +482,7 @@ class HostFunctionProvider:
             token=token,
             log_path=log_path,
             profile_digest=spec.profile_digest,
+            refused_ports=launch.refused_ports,
         )
 
     async def _stop(self, runtime: _Runtime) -> None:
@@ -491,103 +527,6 @@ class HostFunctionProvider:
             running=runtime.running,
             profile_digest=runtime.profile_digest,
         )
-
-
-def _prepare_pod_root(root: Path, log_path: Path) -> IO[bytes]:
-    """The pod's folder and the four inside it, as real folders.
-
-    Everything here is the function's to write except the pod's folder entry
-    itself (the profile denies that), so anything in its place that is not a
-    plain folder -- a link to somewhere else above all -- is removed, never
-    followed, before this unconfined backend makes or opens anything in it.
-    """
-    # The configured folder above is the backend's own, not the function's:
-    # made on first use (a fresh install has none), with its parents.
-    root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    _ensure_real_folder(root)
-    for name in ("home", "tmp", "cache"):
-        _ensure_real_folder(root / name)
-    # Run scratch belongs to the runs of the runtime that made it.
-    _remove_entry(root / "runs")
-    (root / "runs").mkdir(mode=0o700)
-    return _open_runtime_log(log_path)
-
-
-def _ensure_real_folder(path: Path) -> None:
-    try:
-        existing = os.lstat(path)
-    except FileNotFoundError:
-        existing = None
-    if existing is not None and not stat.S_ISDIR(existing.st_mode):
-        path.unlink()
-        existing = None
-    if existing is None:
-        path.mkdir(mode=0o700)
-
-
-def _remove_entry(path: Path) -> None:
-    try:
-        existing = os.lstat(path)
-    except FileNotFoundError:
-        return
-    if stat.S_ISDIR(existing.st_mode):
-        shutil.rmtree(path)
-    else:
-        path.unlink()
-
-
-def _open_runtime_log(log_path: Path) -> IO[bytes]:
-    """The runtime's log, opened by this unconfined backend without trusting
-    what the confined function may have left at its path.
-
-    The folder is the function's to write, so ``runtime.log`` may be a symlink
-    or a hard link to any file this user can write -- a shell profile, a
-    LaunchAgent -- and appending the runtime's output, which the function
-    controls, through it would write outside the sandbox. Anything but a
-    plain file with one link is removed, never followed, and the open refuses
-    a link that appears in between (``O_NOFOLLOW``) and checks what it got.
-    """
-    try:
-        existing = os.lstat(log_path)
-    except FileNotFoundError:
-        existing = None
-    if existing is not None and (
-        not stat.S_ISREG(existing.st_mode)
-        or existing.st_nlink != 1
-        or existing.st_size > _LOG_LIMIT_BYTES
-    ):
-        _remove_entry(log_path)
-    # Non-blocking: a FIFO planted in between would otherwise hold the open.
-    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
-    descriptor = os.open(log_path, flags, 0o600)
-    opened = os.fstat(descriptor)
-    if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
-        os.close(descriptor)
-        raise ProviderFailed(
-            "The function runtime's log on this Mac is not a plain file"
-        )
-    os.set_blocking(descriptor, True)
-    return os.fdopen(descriptor, "ab")
-
-
-def _log_tail(path: Path) -> str:
-    """The end of the runtime's log, or "no output".
-
-    The function may have put anything at this path by now. Opened without
-    following a link and without blocking -- a FIFO would otherwise hold the
-    open until a writer came -- and read only if it is a plain file.
-    """
-    try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            os.close(descriptor)
-            return "no output"
-        with os.fdopen(descriptor, "rb") as handle:
-            handle.seek(0, os.SEEK_END)
-            handle.seek(max(0, handle.tell() - _LOG_TAIL_BYTES))
-            return handle.read().decode(errors="replace").strip() or "no output"
-    except OSError:
-        return "no output"
 
 
 async def _exited_within(process: asyncio.subprocess.Process, seconds: float) -> bool:

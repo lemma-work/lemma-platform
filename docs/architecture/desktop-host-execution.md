@@ -372,7 +372,8 @@ Commands are not path-checked, only sandboxed.
 `desktop/agent-host/resources/host-sandbox.sb`, compiled into the binary and
 passed as `sandbox-exec -p`, parameterised with `-D ROOT=… -D HOME=… -D TMP=…
 -D USER_TMP=… -D CACHE=… -D GRANT_0=… … -D GRANT_7=…`, plus
-`RESOLVED_0…RESOLVED_15`, `KEEP_REPOSITORIES` and, on the root base,
+`RESOLVED_0`, `RESOLVED_1`, … (as many as needed), `KEEP_REPOSITORIES`,
+`KEEP_REPOSITORY_ENTRIES` and, on the root base,
 `REGISTRY`, `KEEP_ANY_DEPTH` and `HOST_CLONES` (below), all canonical paths (Seatbelt matches
 `/private/var`, not `/var`). It is modelled on Claude Code's and Codex's:
 **deny by default**, then broad reads, narrow writes, open network. Deny by
@@ -406,9 +407,10 @@ sandbox.
   (the app's web storage, its signed-in session included, for release,
   candidate and QA bundle ids alike). The denials come after every allow, so a
   root or grant that contains one still cannot reach it. A credential path
-  that is a **symbolic link** is denied where it really points too
-  (`RESOLVED_n`, resolved by the host when the exec-server starts), because
-  the kernel matches the resolved path.
+  that is a **symbolic link** -- or a `work.lemma.*` entry that is one -- is
+  denied where it really points too (`RESOLVED_n`, every one, resolved by the
+  host when the exec-server starts), because the kernel matches the resolved
+  path.
 - **Lemma's own CLI.** A host pack ships the `lemma` CLI of its release,
   `backend/bin/lemma` beside the pack's own Python, under Lemma's data folder
   (`~/Library/Application Support/Lemma/runtime/releases/…`), which is denied
@@ -489,8 +491,13 @@ sandbox.
   or `core.hooksPath` names a program the user's shell prompt runs on every
   `cd`), its hooks, and the config and hooks of its submodules under
   `.git/modules` (`KEEP_REPOSITORIES`, one regular expression; at most 128
-  repositories and 20,000 folders looked at, past which the rest are not
-  kept and a warning says so; links are not followed, nor are
+  repositories and 20,000 folders looked at, the root's and each grant's own
+  repository first, past which the rest are not kept and a warning says so;
+  every folder from the root or grant down to each, the repository's own
+  included, cannot be renamed or removed (`KEEP_REPOSITORY_ENTRIES`), which
+  would carry its `.git` out from under the rule; a repository whose path is
+  not UTF-8 cannot be named in a regular expression, so the exec-server
+  refuses to start; links are not followed, nor are
   `node_modules`, `.venv`, `venv`, `target`, `__pycache__` and `.cache`).
   Commits, branches and pushes still work; `git push -u` pushes but cannot
   record the upstream. A repository a command creates or clones is its own:

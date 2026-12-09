@@ -19,10 +19,6 @@ pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 /// given fewer.
 pub const MAX_GRANTS: usize = 8;
 
-/// The most symbolic-link targets of credential paths the profile has
-/// parameters for (`RESOLVED_0` .. `RESOLVED_15`).
-pub const MAX_RESOLVED: usize = 16;
-
 /// Every credential path the profile denies under `HOME`, relative to it, as
 /// a `subpath` or a `literal`.
 ///
@@ -171,8 +167,13 @@ impl Confinement {
     ///
     /// `-p` rather than `-f`: the profile is in this binary, and writing it to
     /// a file first would only add a file for something to tamper with.
-    #[must_use]
-    pub fn sandbox_arguments(&self) -> Vec<OsString> {
+    ///
+    /// # Errors
+    /// When something the profile must keep as it is cannot be spelt in it --
+    /// a repository whose path is not UTF-8, which a regular expression cannot
+    /// name -- the exec-server is not started at all rather than started with
+    /// that repository's config and hooks writable.
+    pub fn sandbox_arguments(&self) -> std::io::Result<Vec<OsString>> {
         let mut arguments: Vec<OsString> = vec!["-p".into(), PROFILE.into()];
         let mut define = |name: &str, value: &Path| {
             arguments.push("-D".into());
@@ -208,12 +209,37 @@ impl Confinement {
                 define("BROWSER_COMMANDS", commands);
             }
         }
-        let mut texts = vec![(
-            "KEEP_REPOSITORIES",
-            repositories_pattern(&existing_repositories(&self.root, &grants)),
-        )];
+        let unrepresentable = |what: &Path| {
+            std::io::Error::other(format!(
+                "cannot confine commands here: {} is not a UTF-8 path, which the sandbox profile cannot keep as it is",
+                what.display()
+            ))
+        };
+        let repositories = existing_repositories(&self.root, &grants);
+        if let Some(git) = repositories.iter().find(|git| git.to_str().is_none()) {
+            return Err(unrepresentable(git));
+        }
+        // On the root base `KEEP_ANY_DEPTH` keeps every `.git` under the root
+        // wherever it is moved to, and its folders are conversations' to
+        // tidy away: only the grants' repositories need their folders kept.
+        let moveable: Vec<PathBuf> = repositories
+            .iter()
+            .filter(|git| registry.is_none() || !git.starts_with(&self.root))
+            .cloned()
+            .collect();
+        let mut texts = vec![
+            ("KEEP_REPOSITORIES", repositories_pattern(&repositories)),
+            (
+                "KEEP_REPOSITORY_ENTRIES",
+                repository_entries_pattern(&moveable, &self.root, &grants),
+            ),
+        ];
         if registry.is_some() {
-            texts.push(("KEEP_ANY_DEPTH", any_depth_pattern(&self.root)));
+            let any_depth = any_depth_pattern(&self.root);
+            if any_depth.is_none() {
+                return Err(unrepresentable(&self.root));
+            }
+            texts.push(("KEEP_ANY_DEPTH", any_depth));
         }
         if let Some(browser) = &self.browser {
             texts.push(("BROWSER_CHROME_PORT", Some(browser.chrome_port.to_string())));
@@ -224,7 +250,7 @@ impl Confinement {
                 arguments.push(format!("{name}={value}").into());
             }
         }
-        arguments
+        Ok(arguments)
     }
 
     /// `PATH` for this workspace's commands: Lemma's CLI first, then the
@@ -372,10 +398,24 @@ fn registry_inside(root: &Path) -> Option<PathBuf> {
 /// repository a command made becomes the owner's to keep from the next start
 /// on -- and a folder gaining one does not count as a different workspace.
 /// Symbolic links are not followed: what a link reaches is not in the folder.
+///
+/// The root's and each grant's own repository are looked for first and kept
+/// whatever the search below finds: a root full of repositories must not use
+/// up `MAX_KEPT_REPOSITORIES` before a grant's own `.git` is reached.
 fn existing_repositories(root: &Path, grants: &[&PathBuf]) -> Vec<PathBuf> {
+    let folders = || std::iter::once(root).chain(grants.iter().map(|grant| grant.as_path()));
     let mut found: Vec<PathBuf> = Vec::new();
+    for folder in folders() {
+        let git = folder.join(".git");
+        if found.len() < MAX_KEPT_REPOSITORIES
+            && std::fs::symlink_metadata(&git).is_ok()
+            && !found.contains(&git)
+        {
+            found.push(git);
+        }
+    }
     let mut budget = REPOSITORY_SEARCH_BUDGET;
-    for folder in std::iter::once(root).chain(grants.iter().map(|grant| grant.as_path())) {
+    for folder in folders() {
         let mut pending = vec![(folder.to_path_buf(), 0)];
         while let Some((directory, depth)) = pending.pop() {
             if budget == 0 || found.len() >= MAX_KEPT_REPOSITORIES {
@@ -427,6 +467,40 @@ fn repositories_pattern(gits: &[PathBuf]) -> Option<String> {
     })
 }
 
+/// One regular expression for the profile's `KEEP_REPOSITORY_ENTRIES`: every
+/// folder from the root or a grant (not included: the profile keeps those
+/// itself) down to each repository in `gits`, the repository's own folder
+/// included, matched exactly. Renaming any of them would move the `.git`
+/// away from the path `KEEP_REPOSITORIES` keeps.
+fn repository_entries_pattern(
+    gits: &[PathBuf],
+    root: &Path,
+    grants: &[&PathBuf],
+) -> Option<String> {
+    let bases: Vec<&Path> = std::iter::once(root)
+        .chain(grants.iter().map(|grant| grant.as_path()))
+        .collect();
+    let mut entries: Vec<&Path> = Vec::new();
+    for git in gits {
+        let mut folder = git.parent();
+        while let Some(current) = folder {
+            if bases.contains(&current) || !bases.iter().any(|base| current.starts_with(base)) {
+                break;
+            }
+            if !entries.contains(&current) {
+                entries.push(current);
+            }
+            folder = current.parent();
+        }
+    }
+    let alternatives: Vec<String> = entries
+        .iter()
+        .filter_map(|entry| entry.to_str())
+        .map(regex_quote)
+        .collect();
+    (!alternatives.is_empty()).then(|| format!("^({})$", alternatives.join("|")))
+}
+
 /// One regular expression for the profile's `KEEP_ANY_DEPTH`: under `root`,
 /// at any depth, every kept settings folder and file, and every repository's
 /// `.git` with its config and hooks.
@@ -462,24 +536,40 @@ fn regex_quote(text: &str) -> String {
 /// links somewhere else. The kernel matches the resolved path, so a denial of
 /// `~/.ssh` alone does nothing for a `~/.ssh` that links into a dotfiles
 /// repository.
+///
+/// Every one of them, however many: the profile denies each `RESOLVED_n` it
+/// is given. And every entry a `CREDENTIAL_PREFIXES` name matches as it is
+/// now, since a `prefix` rule is matched against the resolved path too: a
+/// linked `~/Library/WebKit/work.lemma.desktop` is denied where it points.
 #[must_use]
 pub fn resolved_credentials(home: &Path) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = CREDENTIAL_PATHS
+        .iter()
+        .map(|relative| home.join(relative))
+        .collect();
+    for prefix in CREDENTIAL_PREFIXES {
+        let prefix = home.join(prefix);
+        let (Some(folder), Some(start)) = (prefix.parent(), prefix.file_name()) else {
+            continue;
+        };
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            continue;
+        };
+        paths.extend(entries.flatten().filter_map(|entry| {
+            let name = entry.file_name();
+            name.as_encoded_bytes()
+                .starts_with(start.as_encoded_bytes())
+                .then(|| folder.join(name))
+        }));
+    }
     let mut resolved = Vec::new();
-    for relative in CREDENTIAL_PATHS {
-        let path = home.join(relative);
+    for path in paths {
         let Ok(real) = std::fs::canonicalize(&path) else {
             continue;
         };
         if real != path && !resolved.contains(&real) {
             resolved.push(real);
         }
-    }
-    if resolved.len() > MAX_RESOLVED {
-        tracing::warn!(
-            count = resolved.len(),
-            "more linked credential folders than the sandbox profile can deny; the rest stay readable"
-        );
-        resolved.truncate(MAX_RESOLVED);
     }
     resolved
 }
@@ -538,6 +628,7 @@ mod tests {
         let defines = |confinement: Confinement| -> Vec<String> {
             confinement
                 .sandbox_arguments()
+                .unwrap()
                 .iter()
                 .filter_map(|argument| argument.to_str().map(str::to_owned))
                 .filter(|argument| argument.starts_with("REGISTRY="))
@@ -569,7 +660,7 @@ mod tests {
             lemma_cli: Some("/cli".into()),
             browser: None,
         };
-        let arguments = confinement.sandbox_arguments();
+        let arguments = confinement.sandbox_arguments().unwrap();
         let defines: Vec<_> = arguments
             .iter()
             .filter_map(|argument| argument.to_str())
@@ -592,12 +683,10 @@ mod tests {
                 "the profile has no rule for {name}"
             );
         }
-        for index in 0..MAX_RESOLVED {
-            assert!(
-                PROFILE.contains(&format!("\"RESOLVED_{index}\"")),
-                "the profile has no rule for RESOLVED_{index}"
-            );
-        }
+        assert!(PROFILE.contains("(param \"KEEP_REPOSITORY_ENTRIES\")"));
+        // RESOLVED_n are walked from 0 until one is missing, not listed.
+        assert!(PROFILE.contains("(string-append \"RESOLVED_\" (number->string index))"));
+        assert!(PROFILE.contains("(deny-resolved-from 0)"));
     }
 
     /// Every `(home-path "/…")` the profile's credential denial names, with
@@ -693,6 +782,79 @@ mod tests {
         assert!(pattern.starts_with(&format!("^({}", regex_quote(root.to_str().unwrap()))));
         assert_eq!(regex_quote("/a.b/c+d"), r"/a\.b/c\+d");
         assert!(repositories_pattern(&[]).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn every_folder_between_a_base_and_a_kept_repository_keeps_its_entry() {
+        let root = Path::new("/r");
+        let grant = PathBuf::from("/g");
+        let gits = [
+            PathBuf::from("/r/.git"),
+            PathBuf::from("/g/projects/app/.git"),
+            PathBuf::from("/g/projects/lib/.git"),
+        ];
+        assert_eq!(
+            repository_entries_pattern(&gits, root, &[&grant]).unwrap(),
+            "^(/g/projects/app|/g/projects|/g/projects/lib)$"
+        );
+        // A base's own repository moves only with the base, which the
+        // profile keeps itself.
+        assert!(repository_entries_pattern(&gits[..1], root, &[&grant]).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn every_linked_credential_is_resolved_however_many_and_prefixed_ones_too() {
+        let directory = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(directory.path()).unwrap();
+        let home = base.join("home");
+        let mut expected = Vec::new();
+        let mut link = |relative: &str| {
+            let target = base.join("elsewhere").join(expected.len().to_string());
+            std::fs::create_dir_all(&target).unwrap();
+            let path = home.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(&target, &path).unwrap();
+            expected.push(target);
+        };
+        for relative in CREDENTIAL_PATHS {
+            link(relative);
+        }
+        link("Library/WebKit/work.lemma.desktop");
+        link("Library/Caches/work.lemma.desktop.rc");
+        // Not a prefix match: left alone.
+        std::fs::create_dir_all(base.join("elsewhere/other")).unwrap();
+        std::os::unix::fs::symlink(
+            base.join("elsewhere/other"),
+            home.join("Library/WebKit/com.other"),
+        )
+        .unwrap();
+        let mut resolved = resolved_credentials(&home);
+        resolved.sort();
+        expected.sort();
+        assert_eq!(resolved, expected);
+        assert!(resolved.len() > 16);
+    }
+
+    #[test]
+    fn a_grants_own_repository_is_kept_when_the_root_holds_more_than_the_limit() {
+        let directory = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(directory.path()).unwrap();
+        let root = base.join("root");
+        for index in 0..MAX_KEPT_REPOSITORIES + 4 {
+            std::fs::create_dir_all(root.join(format!("projects/p{index}/.git"))).unwrap();
+        }
+        let grant = base.join("grant");
+        std::fs::create_dir_all(grant.join(".git")).unwrap();
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let found = existing_repositories(&root, &[&grant]);
+        assert_eq!(found.len(), MAX_KEPT_REPOSITORIES);
+        assert!(found.contains(&root.join(".git")));
+        assert!(
+            found.contains(&grant.join(".git")),
+            "the grant's own .git is kept"
+        );
     }
 
     #[cfg(unix)]

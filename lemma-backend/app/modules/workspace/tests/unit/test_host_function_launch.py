@@ -258,13 +258,18 @@ def test_a_function_reaches_only_the_gateway_on_loopback(tmp_path: Path) -> None
         config, sandbox_id=host_function_sandbox_id(uuid4()), token="t", listen_fd=7
     )
     parameters = _parameters(launch.argv)
+    # Kept with the launch, so the provider can tell when they have moved.
+    assert launch.refused_ports == {9333, 9334}
     assert parameters["GATEWAY_PORT_0"] == "8711"
     assert {parameters["REFUSED_PORT_0"], parameters["REFUSED_PORT_1"]} == {
         "9333",
         "9334",
     }
     profile = launch.argv[2]
-    assert '(deny network-outbound (remote ip "localhost:*"))' in profile
+    # At the top level, not inside the gateway's `(if ...)`: a backend whose
+    # gateway is not on loopback names no gateway port, and its functions
+    # must still reach nothing on loopback.
+    assert '\n(deny network-outbound (remote ip "localhost:*"))\n' in profile
     assert '(string-append "*:" (param name))' in profile
     for name in ("GATEWAY_PORT_1", *(f"REFUSED_PORT_{index}" for index in range(4))):
         assert f'"{name}"' in profile

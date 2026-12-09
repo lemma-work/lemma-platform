@@ -169,7 +169,7 @@ async def started_runtime(
     transport: httpx.AsyncBaseTransport | None = None,
     observe: Callable[[str, UUID], Awaitable[None]] | None = None,
     gateway_ports: tuple[int, ...] = (),
-    refused_ports: frozenset[int] = frozenset(),
+    refused_ports: frozenset[int] | Callable[[], frozenset[int]] = frozenset(),
 ) -> AsyncIterator[StartedRuntime]:
     provider = HostFunctionProvider(
         HostFunctionLaunchConfig(
@@ -178,7 +178,9 @@ async def started_runtime(
             root=root,
             confinement=confinement,
             gateway_ports=gateway_ports,
-            refused_ports=lambda: refused_ports,
+            refused_ports=(
+                refused_ports if callable(refused_ports) else (lambda: refused_ports)
+            ),
         ),
         transport=transport,
         observe=observe,

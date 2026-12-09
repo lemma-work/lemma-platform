@@ -16,6 +16,7 @@ import shutil
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import UUID
 
 import httpx
@@ -47,6 +48,14 @@ _SEATBELT = pytest.mark.skipif(
     sys.platform != "darwin" or not os.path.exists(SANDBOX_EXEC),
     reason="Seatbelt is macOS's",
 )
+
+
+def _gateway_port(gateway: str) -> tuple[int, ...]:
+    """The stand-in gateway's loopback port: under Seatbelt the only loopback
+    port the runtime reaches, and how its artifact arrives."""
+    port = urlsplit(gateway).port
+    assert port is not None
+    return (port,)
 
 
 def _short_root() -> Path:
@@ -157,7 +166,9 @@ async def test_seatbelt_confines_a_function_to_its_pods_folder(
     artifact = build_artifact(PROBE_CODE, tmp_path / "build")
     async with (
         artifact_gateway({artifact.revision_hash: artifact.content}) as gateway,
-        started_runtime(runtime_root, confinement="seatbelt") as runtime,
+        started_runtime(
+            runtime_root, confinement="seatbelt", gateway_ports=_gateway_port(gateway)
+        ) as runtime,
     ):
         report = await runtime.invoke(
             gateway=gateway,
@@ -373,12 +384,52 @@ async def test_a_confined_function_cannot_move_its_pods_folder(
     artifact = build_artifact(REDIRECT_CODE, tmp_path / "build")
     async with (
         artifact_gateway({artifact.revision_hash: artifact.content}) as gateway,
-        started_runtime(runtime_root, confinement="seatbelt") as runtime,
+        started_runtime(
+            runtime_root, confinement="seatbelt", gateway_ports=_gateway_port(gateway)
+        ) as runtime,
     ):
         report = await runtime.invoke(gateway=gateway, artifact=artifact, input_data={})
         assert runtime.root.is_dir() and not runtime.root.is_symlink()
     assert report["status"] == "completed", report
     assert report["output_data"] == {"moved_root": "denied", "wrote_in_root": "allowed"}
+
+
+@_SEATBELT
+@pytest.mark.local_host
+async def test_a_runtime_launched_before_the_browsers_ports_moved_is_not_reused(
+    runtime_root: Path,
+) -> None:
+    """Its profile refuses the agent's browser's ports as they were at launch.
+    Once an Agent Host restart moves them, it could reach Chrome on the new
+    port, so neither the warm path (``inspect``) nor ``create`` hands it out:
+    it is stopped, and the next one is launched refusing the new ports."""
+    browser = {"ports": frozenset({9333, 9334})}
+    async with started_runtime(
+        runtime_root, confinement="seatbelt", refused_ports=lambda: browser["ports"]
+    ) as runtime:
+        provider = runtime.provider
+        name = runtime.instance.name
+        first = provider._runtimes[name]
+        assert first.refused_ports == {9333, 9334}
+        assert await provider.inspect(name, deadline_at=_soon()) is not None
+
+        browser["ports"] = frozenset({9333, 9444})
+        assert await provider.inspect(name, deadline_at=_soon()) is None
+        assert not first.running
+
+        replacement = await provider.create(spec_for(runtime.sandbox_id, epoch=1))
+        await provider.wait_ready(
+            replacement, kind=SandboxKind.FUNCTION, deadline_at=_soon()
+        )
+        second = provider._runtimes[name]
+        assert second is not first
+        assert second.refused_ports == {9333, 9444}
+
+        # `create` checks too, for a caller that goes straight to it.
+        browser["ports"] = frozenset({9555})
+        await provider.create(spec_for(runtime.sandbox_id, epoch=1))
+        assert not second.running
+        assert provider._runtimes[name].refused_ports == {9555}
 
 
 async def test_a_link_in_place_of_the_pods_folder_is_replaced_not_followed(

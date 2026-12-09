@@ -168,12 +168,12 @@ fn requests(folder: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn bind_any() -> std::net::TcpListener {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap()
+}
+
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    bind_any().local_addr().unwrap().port()
 }
 
 fn browser_with(folder: &Path, executable: PathBuf, idle: Duration) -> Arc<HostBrowser> {
@@ -218,15 +218,28 @@ async fn the_ports_are_recorded_for_the_backend_and_kept_across_restarts() {
     );
 
     // A restart, with the old gate gone: the recorded ports are taken again.
-    let (gate, chrome) = (free_port(), free_port());
-    std::fs::write(
-        folder.path().join(super::PORTS_FILE),
-        serde_json::json!({ "gate": gate, "chrome": chrome }).to_string(),
-    )
-    .unwrap();
-    let second = browser_with(folder.path(), executable.clone(), Duration::from_secs(600));
-    assert_eq!(second.serve_gate().unwrap(), gate);
-    assert_eq!(second.chrome_port(), Some(chrome));
+    // Both are picked while held, so they differ, and let go only just
+    // before the restart; another process can still take one in that gap,
+    // which is the fallback below working, so it is tried again.
+    let mut reused = None;
+    for _ in 0..5 {
+        let held = [bind_any(), bind_any()];
+        let [gate, chrome] = held
+            .each_ref()
+            .map(|listener| listener.local_addr().unwrap().port());
+        std::fs::write(
+            folder.path().join(super::PORTS_FILE),
+            serde_json::json!({ "gate": gate, "chrome": chrome }).to_string(),
+        )
+        .unwrap();
+        drop(held);
+        let second = browser_with(folder.path(), executable.clone(), Duration::from_secs(600));
+        if second.serve_gate().unwrap() == gate && second.chrome_port() == Some(chrome) {
+            reused = Some((second, gate));
+            break;
+        }
+    }
+    let (_second, gate) = reused.expect("the recorded ports are taken again while free");
 
     // Taken by something else: new ports, recorded in their place.
     let third = browser_with(folder.path(), executable, Duration::from_secs(600));
@@ -236,6 +249,56 @@ async fn the_ports_are_recorded_for_the_backend_and_kept_across_restarts() {
         serde_json::from_slice(&std::fs::read(folder.path().join(super::PORTS_FILE)).unwrap())
             .unwrap();
     assert_eq!(recorded["gate"], moved);
+}
+
+/// The backend learns which port to refuse from the record, so a gate whose
+/// ports could not be recorded does not serve at all, and lets its port go.
+#[tokio::test]
+async fn a_gate_whose_ports_cannot_be_recorded_does_not_serve() {
+    let folder = tempfile::tempdir().unwrap();
+    // A non-empty folder where the record goes: nothing can be renamed over it.
+    std::fs::create_dir_all(folder.path().join(super::PORTS_FILE).join("taken")).unwrap();
+    let browser = browser_with(
+        folder.path(),
+        folder.path().join("no-chrome"),
+        Duration::from_secs(600),
+    );
+    assert!(browser.serve_gate().is_err());
+    assert_eq!(browser.gate_port(), None);
+    assert_eq!(browser.chrome_port(), None);
+    assert!(browser.status().is_none());
+    assert!(!folder.path().join("ports.json.partial").exists());
+
+    // Once the record can be written, the same browser serves.
+    std::fs::remove_dir_all(folder.path().join(super::PORTS_FILE)).unwrap();
+    let gate = browser.serve_gate().unwrap();
+    let recorded: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(folder.path().join(super::PORTS_FILE)).unwrap())
+            .unwrap();
+    assert_eq!(recorded["gate"], gate);
+}
+
+/// Shutting the host down stops the browser for good: a connection that
+/// arrives while the workers wind down does not start a Chrome nothing is
+/// left to stop. An idle stop, by contrast, stays restartable (see
+/// `an_idle_browser_is_stopped_and_a_watched_one_is_not`).
+#[tokio::test]
+async fn a_browser_shut_down_with_the_host_is_not_started_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let Some(fake) = fake_chrome(folder.path()) else {
+        return;
+    };
+    let browser = browser_with(folder.path(), fake, Duration::from_secs(600));
+    browser.serve_gate().unwrap();
+    browser.ensure_running().await.unwrap();
+    assert_eq!(starts(folder.path()), 1);
+
+    browser.shut_down().await;
+    assert!(!browser.is_running().await);
+    let refused = browser.ensure_running().await.unwrap_err();
+    assert!(refused.to_string().contains("shutting down"), "{refused:#}");
+    assert!(!browser.is_running().await);
+    assert_eq!(starts(folder.path()), 1, "no Chrome after shutdown");
 }
 
 #[tokio::test]
