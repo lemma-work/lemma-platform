@@ -166,8 +166,11 @@ export const STATUS_WORD: Record<MachineStatus, string> = {
 };
 
 /** The scopes Clean up offers for this machine. Docker only where the
- *  machine has it; home never — that is its own, separately confirmed act. */
-export function cleanupScopes(capabilities: MachineCapabilities | undefined): ResetScope[] {
+ *  machine has it; home never — that is its own, separately confirmed act.
+ *  On this Mac only stopping processes does anything: its runs, caches and
+ *  browser are the Mac's own, and the server leaves them alone. */
+export function cleanupScopes(capabilities: MachineCapabilities | undefined, fabric?: string): ResetScope[] {
+    if (fabric === "agent_host") return ["processes"];
     const scopes: ResetScope[] = ["processes", "runs", "caches"];
     if (capabilities?.docker) scopes.push("docker");
     scopes.push("browser-session");

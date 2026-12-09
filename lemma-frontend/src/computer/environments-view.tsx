@@ -300,7 +300,7 @@ export function CleanUp({ machine, podId }: { machine: Machine; podId: string })
             </button>
             {open === "menu" && (
                 <div className="envmenu envmenu--right" role="menu" onKeyDown={(event) => { if (event.key === "Escape") setOpen(null); }}>
-                    <button role="menuitem" onClick={() => setOpen("clean")}>Free up space…</button>
+                    <button role="menuitem" onClick={() => setOpen("clean")}>{canResetHome(machine) ? "Free up space…" : "Stop processes…"}</button>
                     {canResetHome(machine) && <button role="menuitem" className="envmenu__danger" onClick={() => setOpen("home")}>Reset home…</button>}
                 </div>
             )}
@@ -311,8 +311,12 @@ export function CleanUp({ machine, podId }: { machine: Machine; podId: string })
 }
 
 function CleanDialog({ machine, podId, onClose }: { machine: Machine; podId: string; onClose: () => void }) {
-    const offered = cleanupScopes(machine.capabilities);
-    const [picked, setPicked] = useState<Set<ResetScope>>(() => new Set(offered.filter((scope) => scope !== "processes")));
+    const offered = cleanupScopes(machine.capabilities, machine.fabric);
+    /* Processes are opt-in where there is anything else to clear; where they
+       are all there is, they are the point of opening this. */
+    const [picked, setPicked] = useState<Set<ResetScope>>(() => new Set(
+        offered.length === 1 ? offered : offered.filter((scope) => scope !== "processes"),
+    ));
     const reset = useResetMachine(machine.ref, podId);
     const results: ResetResult[] | null = reset.data?.results ?? null;
     const toggle = (scope: ResetScope) => setPicked((was) => {

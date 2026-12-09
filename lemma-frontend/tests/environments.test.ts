@@ -78,6 +78,11 @@ test("clean up offers docker only where the machine has it, and never home", () 
     assert.ok(!cleanupScopes({ ...CAPS, docker: true }).includes("home"));
 });
 
+test("clean up on this Mac offers only stopping processes, the one thing it does there", () => {
+    assert.deepEqual(cleanupScopes({ ...CAPS, docker: true }, "agent_host"), ["processes"]);
+    assert.deepEqual(cleanupScopes(CAPS, "lemma_local"), ["processes", "runs", "caches", "browser-session"]);
+});
+
 test("reset results say what each scope gave back", () => {
     const results = [
         { scope: "caches" as const, freed_bytes: 3 * 1024 * 1024 },

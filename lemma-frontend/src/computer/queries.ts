@@ -13,11 +13,10 @@ export function useWorkspaceStatus(enabled: boolean) {
         queryKey: ["computer", "status"],
         queryFn: () => lemma().machines.startup("me"),
         enabled: live() && enabled,
-        /* Quickly while it is coming up, slowly while it is up or asleep,
-           and not at all once it has said it cannot be asked: that answer
-           does not change by itself, and the pane offers to check again. */
-        refetchInterval: (query) => startupProgress(query.state.data) ? 3_000
-            : query.state.data?.state === "unavailable" ? false : 15_000,
+        /* Quickly while it is coming up, slowly otherwise -- unavailable
+           included: on Desktop that is this Mac's Agent Host not connected
+           yet, which a relaunch or a wake from sleep fixes by itself. */
+        refetchInterval: (query) => startupProgress(query.state.data) ? 3_000 : 15_000,
         refetchOnWindowFocus: true,
         retry: false,
     });
