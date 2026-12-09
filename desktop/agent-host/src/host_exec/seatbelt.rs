@@ -603,10 +603,12 @@ mod tests {
     /// Every `(home-path "/…")` the profile's credential denial names, with
     /// whether it is a `prefix`.
     fn profile_credentials() -> Vec<(String, bool)> {
-        let start = PROFILE
+        // A Windows checkout has the profile with CRLF line endings.
+        let profile = PROFILE.replace("\r\n", "\n");
+        let start = profile
             .find("(deny file-read* file-write*\n  (subpath (home-path")
             .expect("the profile's credential denial");
-        let block = &PROFILE[start..];
+        let block = &profile[start..];
         let block = &block[..block.find("\n\n").expect("the denial ends")];
         block
             .lines()
