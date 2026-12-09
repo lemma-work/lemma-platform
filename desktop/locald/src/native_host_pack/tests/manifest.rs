@@ -516,7 +516,10 @@ fn a_pack_without_the_function_runtime_names_none_of_its_paths() {
 }
 
 /// A macOS pack ships one Node, under `backend/tools`, where sandboxed host
-/// commands can read it; the frontend is started on that same binary.
+/// commands can read it; the frontend is started on that same binary. Not on
+/// Windows, whose pack keeps `frontend/node/node.exe` and spells paths with
+/// backslashes.
+#[cfg(not(windows))]
 #[test]
 fn starts_the_frontend_on_the_tools_node_when_the_pack_ships_only_that() {
     let root = tempdir().unwrap();
