@@ -2,7 +2,7 @@
 //!
 //! ACP's `session/prompt` is one request that returns when the turn ends, and
 //! v1 has no method for adding input to it. The pinned adapters that Lemma
-//! ships -- `claude-agent-acp` 0.62 and `codex-acp` 1.1 -- both implement the
+//! ships -- `claude-agent-acp` 0.115 and `codex-acp` 1.1 -- both implement the
 //! same extension for it: a `_session/steering` request carrying `sessionId`
 //! and `prompt`, advertised as `InitializeResponse._meta.steering.supported`.
 //! It answers `{"outcome": "injected"}` when the message joined the running
