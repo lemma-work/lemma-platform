@@ -706,6 +706,7 @@ mod tests {
         assert_eq!(resolved_credentials(&home), [dotfiles]);
     }
 
+    #[cfg(unix)]
     fn cli_root(at: &Path) -> PathBuf {
         std::fs::create_dir_all(at.join("bin")).unwrap();
         std::fs::write(at.join("bin/lemma"), "#!/bin/sh\n").unwrap();
