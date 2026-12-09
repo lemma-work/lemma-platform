@@ -661,7 +661,7 @@ tells the agent to use Lemma's:
   | Harness | Starts on | Then | Why |
   |---|---|---|---|
   | Claude Code | `auto` | `default` (Manual), `plan` | `auto` has a classifier model approve routine actions and stop risky ones. `claude-agent-acp` offers it only for a model that supports it (not Haiku); without it the session starts on Manual. |
-  | Codex | `agent` ("Auto review") | `plan`, `read-only` | Codex asks only about actions its reviewer judges unsafe, inside the workspace-write sandbox. |
+  | Codex | `agent` | `plan`, `read-only` | Workspace-write sandbox, asking on request. From `codex-acp` 2.x this mode is "Auto review" -- asking only about actions its reviewer judges unsafe; Lemma pins 1.1.7 until 2.x is recorded. |
   | OpenCode | `build` | `plan` | No auto mode over ACP; `opencode.json`'s `permission` decides what asks. |
   | Cursor | `default` / `agent` | `plan`, `ask` | No auto mode over ACP; Cursor's own CLI settings decide what asks. |
 

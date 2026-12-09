@@ -160,8 +160,8 @@ fn words(value: &str) -> impl Iterator<Item = String> + '_ {
 ///
 /// Claude Code's `auto` is not one of them. It approves routine actions only
 /// after a classifier model has looked at each one, and still stops for the
-/// risky ones -- the same footing as Codex's `agent` ("Auto review"), which
-/// was never refused. It was listed here before Claude Code had such a mode,
+/// risky ones -- the same footing as Codex's `agent`, which was never
+/// refused (and which `codex-acp` 2.x turns into "Auto review"). It was listed here before Claude Code had such a mode,
 /// when `auto` in a permission option could only have meant "approve
 /// everything". `autoapprove` still does, and stays.
 pub(crate) fn is_disallowed_policy_value(value: &Value) -> bool {
@@ -195,8 +195,8 @@ pub(crate) fn option_value(option: &JsonMap) -> Option<&Value> {
 ///
 /// The first is the mode that asks least while still checking each action:
 /// Claude Code's `auto` (a classifier approves routine actions and stops
-/// risky ones) and Codex's `agent` ("Auto review": only actions it judges
-/// unsafe are asked about). OpenCode (`build`, `plan`) and Cursor (`agent`,
+/// risky ones) and Codex's `agent` (workspace writes; in `codex-acp` 2.x,
+/// "Auto review", asking only about actions its reviewer judges unsafe). OpenCode (`build`, `plan`) and Cursor (`agent`,
 /// `plan`, `ask`) have no such mode over ACP; their own permission settings
 /// decide what asks. Claude Code offers `auto` only for a model that
 /// supports it, so `default` stays next in line.
