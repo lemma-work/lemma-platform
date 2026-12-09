@@ -121,6 +121,51 @@ def per_model_options(model):
     ]
 
 
+# "auto-mode-fallback": Claude Code's permission modes as `claude-agent-acp`
+# 0.115 handles them. The modes are fixed when the session opens, so `auto`
+# stays on the list after a switch to a model that cannot run it. Switching to
+# such a model moves the session from `auto` to `acceptEdits`, and selecting
+# `auto` on it lands on `acceptEdits` too -- reported as a success.
+AUTO_MODE_MODELS = {"capable": True, "incapable": False}
+auto_mode_state = {"model": "capable", "mode": "auto"}
+
+
+def auto_mode_options():
+    return [
+        {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": auto_mode_state["model"],
+            "options": [{"value": name, "name": name} for name in AUTO_MODE_MODELS],
+        },
+        {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": auto_mode_state["mode"],
+            "options": [
+                {"value": mode, "name": mode}
+                for mode in ["auto", "default", "acceptEdits", "plan", "dontAsk"]
+            ],
+        },
+    ]
+
+
+def set_auto_mode_option(config_id, value):
+    if config_id == "model":
+        auto_mode_state["model"] = value
+        mode = auto_mode_state["mode"]
+    else:
+        mode = value
+    if mode == "auto" and not AUTO_MODE_MODELS[auto_mode_state["model"]]:
+        mode = "acceptEdits"
+    auto_mode_state["mode"] = mode
+    return auto_mode_options()
+
+
 def emit(message):
     sys.stdout.write(json.dumps(message, separators=(",", ":")) + "\n")
     sys.stdout.flush()
@@ -213,6 +258,39 @@ for raw_line in sys.stdin:
         result(
             request_id,
             {"configOptions": slow_model_options(message["params"]["value"])},
+        )
+    elif method == "session/new" and MODE == "refused-mode-only":
+        # A mode left unrestricted outside Lemma, with nothing Lemma allows
+        # to move it to.
+        result(
+            request_id,
+            {
+                "sessionId": "fake-session",
+                "configOptions": [
+                    {
+                        "id": "mode",
+                        "name": "Mode",
+                        "category": "mode",
+                        "type": "select",
+                        "currentValue": "danger-full-access",
+                        "options": [
+                            {"value": "danger-full-access", "name": "Full access"},
+                            {"value": "yolo", "name": "YOLO"},
+                        ],
+                    }
+                ],
+            },
+        )
+    elif method == "session/new" and MODE == "auto-mode-fallback":
+        result(
+            request_id,
+            {"sessionId": "fake-session", "configOptions": auto_mode_options()},
+        )
+    elif method == "session/set_config_option" and MODE == "auto-mode-fallback":
+        params = message["params"]
+        result(
+            request_id,
+            {"configOptions": set_auto_mode_option(params["configId"], params["value"])},
         )
     elif method == "session/new" and MODE == "per-model-options":
         result(

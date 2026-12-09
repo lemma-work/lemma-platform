@@ -1,7 +1,7 @@
 //! The configuration a run sends before its prompt, decided as a whole.
 
 use super::*;
-use agent_client_protocol::schema::v1::PermissionOption;
+use agent_client_protocol::v1::schema::PermissionOption;
 use serde_json::json;
 
 fn option(id: &str, category: &str, values: &[&str]) -> ConfigOption {

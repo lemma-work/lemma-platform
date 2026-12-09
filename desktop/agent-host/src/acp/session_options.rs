@@ -28,7 +28,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use agent_client_protocol::schema::v1::McpServer;
+use agent_client_protocol::v1::schema::McpServer;
 use serde_json::{Map, Value, json};
 
 use super::{claude_config_dir, claude_permission_rules, claude_sign_in, published_mcp_tool_names};
@@ -1016,9 +1016,9 @@ mod tests {
 
     fn bridge(name: &str) -> McpServer {
         McpServer::Stdio(
-            agent_client_protocol::schema::v1::McpServerStdio::new(name, "/Lemma/lemma-agent-host")
+            agent_client_protocol::v1::schema::McpServerStdio::new(name, "/Lemma/lemma-agent-host")
                 .args(vec!["mcp-bridge".to_owned()])
-                .env(vec![agent_client_protocol::schema::v1::EnvVariable::new(
+                .env(vec![agent_client_protocol::v1::schema::EnvVariable::new(
                     "LEMMA_AGENT_HOST_BRIDGE",
                     "1",
                 )]),

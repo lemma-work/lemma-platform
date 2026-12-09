@@ -162,6 +162,16 @@ lto = true
 codegen-units = 1
 [profile.release.package.lemma-agent-host]
 codegen-units = 1
+# Built for size, with the protocol crates it is mostly made of. The Agent
+# Host relays protocol messages and waits on the agent, so speed buys
+# nothing here, and size counts against the 40 MiB online payload
+# (`scripts/check_online_payload.py`). agent-client-protocol 5.x added
+# ~1 MB at `opt-level = 3`; `s` takes the binary to ~1.65 MB below that.
+opt-level = "s"
+[profile.release.package.agent-client-protocol]
+opt-level = "s"
+[profile.release.package.agent-client-protocol-schema]
+opt-level = "s"
 [profile.release.package.lemma-runtime-manager]
 codegen-units = 1
 [profile.release.package.lemma-runtime]

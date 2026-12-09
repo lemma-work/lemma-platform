@@ -2,7 +2,7 @@
 //!
 //! ACP's `session/prompt` is one request that returns when the turn ends, and
 //! v1 has no method for adding input to it. The pinned adapters that Lemma
-//! ships -- `claude-agent-acp` 0.62 and `codex-acp` 1.1 -- both implement the
+//! ships -- `claude-agent-acp` 0.115 and `codex-acp` 1.1 -- both implement the
 //! same extension for it: a `_session/steering` request carrying `sessionId`
 //! and `prompt`, advertised as `InitializeResponse._meta.steering.supported`.
 //! It answers `{"outcome": "injected"}` when the message joined the running
@@ -24,8 +24,9 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use agent_client_protocol::schema::v1::{ContentBlock, Meta, SessionId};
-use agent_client_protocol::{Agent, ConnectionTo, UntypedMessage};
+use agent_client_protocol::v1::ConnectionTo;
+use agent_client_protocol::v1::schema::{ContentBlock, Meta, SessionId};
+use agent_client_protocol::{Agent, UntypedMessage};
 
 use super::{AcpCallbacks, EventType, JsonMap, structured_block};
 use crate::protocol::SteerResultPayload;
@@ -59,7 +60,7 @@ impl Steer {
             .iter()
             .filter_map(|value| match value.get("type").and_then(Value::as_str) {
                 Some("text") => value.get("text").and_then(Value::as_str).map(|text| {
-                    ContentBlock::Text(agent_client_protocol::schema::v1::TextContent::new(text))
+                    ContentBlock::Text(agent_client_protocol::v1::schema::TextContent::new(text))
                 }),
                 _ => structured_block(value),
             })

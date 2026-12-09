@@ -1,6 +1,6 @@
 //! Deciding whether a permission request is one Lemma published.
 
-use agent_client_protocol::schema::v1::PermissionOption;
+use agent_client_protocol::v1::schema::PermissionOption;
 
 use super::{
     AlwaysAllowOffer, AlwaysAllowScope, HashSet, JsonMap, Map, PermissionDecision,
