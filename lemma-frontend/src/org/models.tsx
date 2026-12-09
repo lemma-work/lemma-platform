@@ -449,11 +449,28 @@ function AddAgent({
                 selections: agentSettingsChanges({ model: "", selections: {} }, settings).config_selections ?? {},
                 shared,
             });
-            if (nothingElse) await pointUnsetLemmasAt(orgId, agent);
+            /* Added from here on, whatever follows: a failure below must not
+               turn Add back on, or pressing it again adds the agent twice. */
+            if (!nothingElse) return 0;
+            try {
+                return await pointUnsetLemmasAt(orgId, agent);
+            } catch {
+                return "all" as const;
+            }
         },
-        onSuccess: () => { onAdded(); onClose(); },
+        onSuccess: (missed) => {
+            onAdded();
+            if (!missed) {
+                onClose();
+                return;
+            }
+            setAddedButMissed(missed === "all"
+                ? `${name.trim()} was added, but Lemma couldn’t set it as your Lemmas’ AI. Pick it in each Lemma’s settings, or press “Use ${agent.name}” where a chat says it has no model.`
+                : `${name.trim()} was added, but ${missed === 1 ? "one Lemma" : `${missed} Lemmas`} couldn’t be set to use it. Pick it in that Lemma’s settings.`);
+        },
         onError: (problem) => setError(problem instanceof Error ? problem.message : "That could not be added."),
     });
+    const [addedButMissed, setAddedButMissed] = useState("");
 
     return (
         <Modal
@@ -466,9 +483,13 @@ function AddAgent({
                     type="button"
                     className="b b--l b--primary"
                     disabled={add.isPending || !name.trim()}
-                    onClick={() => { setError(""); add.mutate(); }}
+                    onClick={() => {
+                        if (add.isSuccess) { onClose(); return; }
+                        setError("");
+                        add.mutate();
+                    }}
                 >
-                    {add.isPending ? "Adding…" : "Add"}
+                    {add.isPending ? "Adding…" : add.isSuccess ? "Done" : "Add"}
                 </button>
             </>}
         >
@@ -489,6 +510,7 @@ function AddAgent({
                     </span>
                 </label>
                 {error && <Problem>{error}</Problem>}
+                {addedButMissed && <Problem>{addedButMissed}</Problem>}
             </div>
         </Modal>
     );

@@ -443,14 +443,6 @@ pub(crate) fn install_guest(
             host_pack_root: runtime.host_pack_root.clone(),
             managed_runtime_root: tree.clone(),
         })?;
-        // One step: POSIX `rename` replaces an empty directory atomically and
-        // refuses a populated one, so there is no moment with no
-        // `managed-runtime/` (which locald and validation both require), and
-        // a guest another install already published is never overwritten.
-        // Only reached on macOS: every other platform installs the guest up
-        // front.
-        fs::rename(&tree, &runtime.managed_runtime_root)?;
-        sync_directory(release_root)?;
         // `new`, not `Default`: it carries the schema version.
         let mut contents = match read_installed_contents(release_root) {
             Some(contents) => contents,
@@ -465,11 +457,25 @@ pub(crate) fn install_guest(
         );
         // The record is written create-only, so the new one is written beside
         // the guest's staging and renamed over the old: replaced whole or not.
+        // Before the guest is published, so a crash between the two never
+        // leaves a guest the record leaves out -- which nothing repairs, and
+        // which makes the next update download it again. The other order is
+        // harmless: a record naming a guest that is not there is re-hashed
+        // before any reuse, fails, and is downloaded; `has_guest` is still
+        // false, so this runs again and publishes it.
         write_installed_contents(&staging, &contents)?;
         fs::rename(
             staging.join(INSTALLED_CONTENTS_FILE),
             release_root.join(INSTALLED_CONTENTS_FILE),
         )?;
+        sync_directory(release_root)?;
+        // One step: POSIX `rename` replaces an empty directory atomically and
+        // refuses a populated one, so there is no moment with no
+        // `managed-runtime/` (which locald and validation both require), and
+        // a guest another install already published is never overwritten.
+        // Only reached on macOS: every other platform installs the guest up
+        // front.
+        fs::rename(&tree, &runtime.managed_runtime_root)?;
         sync_directory(release_root)
     })();
     let _ = fs::remove_dir_all(&staging);
