@@ -224,6 +224,23 @@ class RevisionRetargeter:
         outcome_key = (
             f"rebuilt:{dispatch.function_id}:{target}:{dispatch.revision_hash}"
         )
+        try:
+            return await self._rebuilt_once_across_callers(
+                dispatch, target, outcome_key
+            )
+        except RedisError:
+            # Without Redis there is no lock to share: rebuild here. Two
+            # callers doing so at once cannot both land -- the swap is made
+            # only while the function still points at the stale revision.
+            logger.warning(
+                "function.revision_retarget.cache_unavailable.degraded", exc_info=True
+            )
+            outcome, _ttl = await self._attempt(dispatch, target)
+            return outcome
+
+    async def _rebuilt_once_across_callers(
+        self, dispatch: FunctionExecutionDispatch, target: str, outcome_key: str
+    ) -> _Outcome:
         lock_key = f"lock:{dispatch.function_id}:{target}"
         owner = str(uuid4())
         give_up_at = time.monotonic() + LOCK_TTL_SECONDS
@@ -250,18 +267,24 @@ class RevisionRetargeter:
         published = await self._coordination.get_raw(outcome_key)
         if published is not None:
             return _Outcome.loads(published)
+        outcome, ttl = await self._attempt(dispatch, target)
+        await self._set(outcome_key, outcome.dumps(), ttl_seconds=ttl)
+        return outcome
+
+    async def _attempt(
+        self, dispatch: FunctionExecutionDispatch, target: str
+    ) -> tuple[_Outcome, int]:
+        """One rebuild, and how long its outcome may be believed."""
         try:
-            outcome = _Outcome(revision_hash=await self._rebuild(dispatch, target))
-            ttl = REBUILT_TTL_SECONDS
+            revision_hash = await self._rebuild(dispatch, target)
         except FunctionValidationError as exc:
             logger.info(
                 "function.revision_retarget.rebuild_refused",
                 function_id=str(dispatch.function_id),
                 target_abi=target,
             )
-            outcome, ttl = _Outcome(error=str(exc)), FAILED_TTL_SECONDS
-        await self._coordination.set_raw(outcome_key, outcome.dumps(), ttl_seconds=ttl)
-        return outcome
+            return _Outcome(error=str(exc)), FAILED_TTL_SECONDS
+        return _Outcome(revision_hash=revision_hash), REBUILT_TTL_SECONDS
 
     async def _rebuild(
         self, dispatch: FunctionExecutionDispatch, target: str

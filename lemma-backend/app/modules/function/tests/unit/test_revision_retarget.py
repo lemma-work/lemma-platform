@@ -15,6 +15,7 @@ from uuid import UUID, uuid4, uuid7
 import zipfile
 
 import pytest
+from redis.exceptions import ConnectionError as RedisConnectionError
 
 from app.modules.function.application.revision_retarget import (
     ArtifactBuilderPort,
@@ -330,3 +331,32 @@ async def test_an_unreadable_artifact_is_not_a_reason_to_refuse(built_for) -> No
 
     assert await pod.retarget(dispatch) == dispatch
     assert pod.builder.builds == 0
+
+
+class _NoRedis(_Redis):
+    """Redis down: every coordination call fails, as on a lane without it."""
+
+    async def get_raw(self, suffix: str) -> str | None:
+        raise RedisConnectionError("Connect call failed")
+
+    async def set_raw(
+        self, suffix: str, payload: str, *, ttl_seconds: int | None = None
+    ) -> None:
+        raise RedisConnectionError("Connect call failed")
+
+    async def set_raw_if_absent(
+        self, suffix: str, payload: str, *, ttl_seconds: int | None = None
+    ) -> bool:
+        raise RedisConnectionError("Connect call failed")
+
+
+async def test_without_redis_the_revision_is_still_rebuilt_and_run() -> None:
+    pod = _Pod(built_for=LINUX)
+    pod.retarget._coordination = _NoRedis()
+    stale = pod.store.live[0]
+
+    moved = await pod.retarget(pod.run())
+
+    assert isinstance(moved, FunctionExecutionDispatch)
+    assert moved.revision_hash == pod.store.live[0] != stale
+    assert pod.builder.builds == 1
