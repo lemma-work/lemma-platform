@@ -20,9 +20,14 @@
 ;;                         existed when the exec-server started; kept as they are
 ;;   RESOLVED_0..RESOLVED_15  where a credential path below really is, when it
 ;;                         is a symbolic link; denied like the path itself
+;; And, for the agent's browser (optional; see the network section):
+;;   BROWSER_SOCKETS       the folder agent-browser's daemon socket is in
+;;   BROWSER_COMMANDS      the downloaded agent-browser; readable
+;;   BROWSER_CHROME_PORT   Chrome's own debugging port, a number; denied
 ;;
-;; This file is data and is tested as data: tests/seatbelt.rs runs real
-;; processes under it and checks each denial and allowance below.
+;; This file is data and is tested as data: tests/seatbelt.rs and
+;; tests/seatbelt_browser.rs run real processes under it and check each denial
+;; and allowance below.
 
 (version 1)
 (deny default)
@@ -117,6 +122,18 @@
 (if (param "BROWSER_SOCKETS")
   (allow network-outbound
     (remote unix-socket (subpath (param "BROWSER_SOCKETS")))))
+;; The agent's browser runs outside this sandbox, and a command drives it only
+;; through the host's gate, which refuses what would reach the Mac's files
+;; (`file://` pages, downloads, file inputs). Chrome's own debugging port, one
+;; fixed port for the life of the Agent Host, is not reachable from here, so
+;; the gate cannot be stepped around: no connecting to it, and no binding it
+;; first to stand in for Chrome. Every other loopback port stays open.
+(if (param "BROWSER_CHROME_PORT")
+  (begin
+    (deny network-outbound
+      (remote ip (string-append "localhost:" (param "BROWSER_CHROME_PORT"))))
+    (deny network-bind
+      (local ip (string-append "*:" (param "BROWSER_CHROME_PORT"))))))
 
 ;; ---------------------------------------------------------------- reads
 

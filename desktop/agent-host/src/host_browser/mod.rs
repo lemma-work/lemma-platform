@@ -8,11 +8,10 @@
 //! - **`chrome`** starts it outside the exec-server's Seatbelt (Chrome keeps
 //!   its own sandbox, which cannot nest inside `sandbox-exec`), on
 //!   `<data>/browser/profile`, and stops it gracefully so sign-ins persist.
-//! - **The gate** (here) is a loopback port that stands in front of Chrome's
-//!   own debugging port, which changes every time Chrome starts. Everything
-//!   that drives or watches the browser -- `agent-browser` inside the
-//!   exec-server, the backend's live view and sign-in checks -- connects to
-//!   the gate, so:
+//! - **The gate** (here and `gate`) is a loopback port that stands in front
+//!   of Chrome's own debugging port. Everything that drives or watches the
+//!   browser -- `agent-browser` inside the exec-server, the backend's live
+//!   view and sign-in checks -- connects to the gate, so:
 //!   - the address never changes for the life of this host process, and can
 //!     be put in an exec-server's environment and told to Lemma once;
 //!   - Chrome is started by the first connection, not kept running for
@@ -20,13 +19,26 @@
 //!   - Chrome is stopped after `IDLE_STOP` with no connection at all, which
 //!     is also what keeps it up while somebody is only watching.
 //!
-//! The gate splices bytes; it does not read CDP. Chrome's own checks on the
-//! `Host` header still apply, and the debugger URLs Chrome hands out name
-//! the gate's port, because Chrome builds them from the request's `Host`.
+//! **The gate is the only way in, and it reads CDP.** Chrome is outside the
+//! Seatbelt, so what a confined command can make it do to the Mac's files it
+//! does unconfined: open `file://` pages, save downloads anywhere, hand local
+//! files to a page. The gate judges every message a client sends Chrome
+//! (`cdp_filter`) and answers the ones that would reach local files with a
+//! CDP error, never forwarding them; it serves only the `/json` endpoints a
+//! driver uses. And it cannot be stepped around: Chrome debugs on a port
+//! reserved once per host process (`Ports::chrome`), which every
+//! exec-server's profile denies connections to (`Wiring::chrome_port`,
+//! `BROWSER_CHROME_PORT`). Chrome's own checks on the `Host` header still
+//! apply, and the debugger URLs Chrome hands out name the gate's port,
+//! because Chrome builds them from the request's `Host`.
 
+pub mod cdp_filter;
 pub mod chrome;
+pub mod gate;
 pub mod install;
 
+#[cfg(all(test, unix))]
+mod gate_tests;
 #[cfg(all(test, unix))]
 mod tests;
 
@@ -36,6 +48,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use anyhow::Context as _;
 use serde::{Deserialize, Serialize};
 
 /// How long Chrome may sit with no connection before it is stopped.
@@ -71,7 +84,11 @@ pub struct BrowserStatus {
 /// How an exec-server's commands reach the browser.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wiring {
+    /// The gate's port, which commands drive the browser through.
     pub cdp_port: u16,
+    /// Chrome's own debugging port, which the profile denies commands
+    /// (`BROWSER_CHROME_PORT`): the gate's filter cannot be stepped around.
+    pub chrome_port: u16,
     /// Where `agent-browser` keeps its daemon's Unix socket for this
     /// workspace: the one folder the Seatbelt profile lets a command connect
     /// a Unix socket in (`BROWSER_SOCKETS`).
@@ -129,8 +146,20 @@ pub struct HostBrowser {
     running: tokio::sync::Mutex<Option<chrome::Running>>,
     connections: AtomicUsize,
     last_used: StdMutex<Instant>,
-    gate_port: OnceLock<u16>,
+    ports: OnceLock<Ports>,
     idle_stop: Duration,
+}
+
+/// The two loopback ports of one host process's browser, chosen once when
+/// the gate starts and kept for the life of the process.
+#[derive(Clone, Copy, Debug)]
+struct Ports {
+    /// Where clients connect.
+    gate: u16,
+    /// Where Chrome debugs, every time it starts. Reserved by binding it and
+    /// letting it go; Chrome refusing to start on it later (`chrome::start`)
+    /// is an error, never a move to another port the sandbox would not deny.
+    chrome: u16,
 }
 
 /// Names a browser executable to use instead of downloading one.
@@ -168,7 +197,7 @@ impl HostBrowser {
             running: tokio::sync::Mutex::new(None),
             connections: AtomicUsize::new(0),
             last_used: StdMutex::new(Instant::now()),
-            gate_port: OnceLock::new(),
+            ports: OnceLock::new(),
             idle_stop,
         }
     }
@@ -213,7 +242,13 @@ impl HostBrowser {
     /// The gate's port, once it listens.
     #[must_use]
     pub fn gate_port(&self) -> Option<u16> {
-        self.gate_port.get().copied()
+        self.ports.get().map(|ports| ports.gate)
+    }
+
+    /// Chrome's own debugging port, once the gate listens.
+    #[must_use]
+    pub fn chrome_port(&self) -> Option<u16> {
+        self.ports.get().map(|ports| ports.chrome)
     }
 
     #[must_use]
@@ -236,6 +271,7 @@ impl HostBrowser {
     pub fn wiring(&self, sockets: PathBuf) -> Option<Wiring> {
         Some(Wiring {
             cdp_port: self.gate_port()?,
+            chrome_port: self.chrome_port()?,
             sockets,
             commands: self
                 .commands
@@ -295,7 +331,8 @@ impl HostBrowser {
         }
     }
 
-    /// Binds the gate on loopback and serves it. Idempotent.
+    /// Binds the gate on loopback and serves it, and reserves Chrome's own
+    /// debugging port beside it. Idempotent.
     ///
     /// # Errors
     /// When no loopback port can be bound, or there is no Tokio runtime.
@@ -308,9 +345,12 @@ impl HostBrowser {
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
+        let chrome = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?
+            .local_addr()?
+            .port();
         let _entered = runtime.enter();
         let listener = tokio::net::TcpListener::from_std(listener)?;
-        if self.gate_port.set(port).is_err() {
+        if self.ports.set(Ports { gate: port, chrome }).is_err() {
             // Another caller won the race; its gate serves.
             return Ok(self.gate_port().unwrap_or(port));
         }
@@ -326,7 +366,11 @@ impl HostBrowser {
                 browser.stop_if_idle().await;
             }
         });
-        tracing::info!(port, "the agent's browser gate is listening on loopback");
+        tracing::info!(
+            port,
+            chrome,
+            "the agent's browser gate is listening on loopback"
+        );
         Ok(port)
     }
 
@@ -346,6 +390,8 @@ impl HostBrowser {
     }
 
     async fn splice(self: Arc<Self>, mut client: tokio::net::TcpStream) {
+        // No Nagle delay: CDP is small messages, each waited on.
+        let _ = client.set_nodelay(true);
         let _held = Held::new(&self);
         let port = match self.ensure_running().await {
             Ok(port) => port,
@@ -354,13 +400,16 @@ impl HostBrowser {
                     error = format!("{error:#}"),
                     "the agent's browser could not start"
                 );
-                let _ = refuse(&mut client, &format!("{error:#}")).await;
+                let _ = gate::unavailable(&mut client, &format!("{error:#}")).await;
                 return;
             }
         };
         match tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await {
-            Ok(mut upstream) => {
-                let _ = tokio::io::copy_bidirectional(&mut client, &mut upstream).await;
+            Ok(upstream) => {
+                let _ = upstream.set_nodelay(true);
+                if let Err(error) = gate::relay(client, upstream).await {
+                    tracing::debug!(%error, "a browser gate connection ended in error");
+                }
             }
             Err(error) => {
                 tracing::warn!(%error, port, "the agent's browser did not take a connection");
@@ -388,8 +437,16 @@ impl HostBrowser {
             Some(path) => path.clone(),
             None => self.installer.ensure().await?,
         };
-        let started =
-            chrome::start(&executable, &self.profile, self.installer.pin().major()).await?;
+        let wanted = self
+            .chrome_port()
+            .context("the browser gate is not serving")?;
+        let started = chrome::start(
+            &executable,
+            &self.profile,
+            self.installer.pin().major(),
+            wanted,
+        )
+        .await?;
         let port = started.port;
         *running = Some(started);
         tracing::info!(port, "the agent's browser is running");
@@ -460,30 +517,4 @@ impl Drop for Held<'_> {
         }
         self.browser.connections.fetch_sub(1, Ordering::SeqCst);
     }
-}
-
-/// Tells an HTTP client why there is no browser, rather than a bare close.
-/// A WebSocket client reads the same status line as a failed handshake.
-async fn refuse(client: &mut tokio::net::TcpStream, reason: &str) -> std::io::Result<()> {
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    // Read the request's head first: closing a socket with unread bytes in it
-    // resets the connection, and the client sees a reset instead of the reason.
-    let mut head = Vec::new();
-    let mut buffer = [0_u8; 1024];
-    let _ = tokio::time::timeout(Duration::from_secs(2), async {
-        while head.len() < 16 * 1024 && !head.windows(4).any(|w| w == b"\r\n\r\n") {
-            match client.read(&mut buffer).await {
-                Ok(0) | Err(_) => break,
-                Ok(read) => head.extend_from_slice(&buffer[..read]),
-            }
-        }
-    })
-    .await;
-    let body = format!("the agent's browser is not available: {reason}\n");
-    let response = format!(
-        "HTTP/1.1 503 Service Unavailable\r\ncontent-type: text/plain\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    client.write_all(response.as_bytes()).await?;
-    client.shutdown().await
 }

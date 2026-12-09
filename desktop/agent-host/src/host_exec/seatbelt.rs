@@ -85,9 +85,10 @@ pub struct Confinement {
     /// (`lemma_cli_root`).
     pub lemma_cli: Option<PathBuf>,
     /// How this workspace's commands reach the agent's browser, which runs
-    /// outside this confinement (`host_browser`): its loopback CDP port, and
-    /// the one folder a command may connect a Unix socket in, for
-    /// `agent-browser`'s own daemon (`BROWSER_SOCKETS`).
+    /// outside this confinement (`host_browser`): the gate's loopback port,
+    /// Chrome's own debugging port, which commands may not connect to or bind
+    /// (`BROWSER_CHROME_PORT`), and the one folder a command may connect a
+    /// Unix socket in, for `agent-browser`'s own daemon (`BROWSER_SOCKETS`).
     pub browser: Option<crate::host_browser::Wiring>,
 }
 
@@ -131,6 +132,10 @@ impl Confinement {
             if let Some(commands) = &browser.commands {
                 define("BROWSER_COMMANDS", commands);
             }
+        }
+        if let Some(browser) = &self.browser {
+            arguments.push("-D".into());
+            arguments.push(format!("BROWSER_CHROME_PORT={}", browser.chrome_port).into());
         }
         arguments
     }
@@ -445,6 +450,7 @@ mod tests {
         );
         let browser = crate::host_browser::Wiring {
             cdp_port: 4242,
+            chrome_port: 4243,
             sockets: "/u/lemma-ab/abc".into(),
             commands: Some("/data/browser/agent-browser/0.37.1".into()),
         };

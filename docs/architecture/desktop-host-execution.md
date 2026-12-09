@@ -481,6 +481,9 @@ sandbox.
   `/private/var/run/mDNSResponder`, through which every `getaddrinfo` goes.
   Listening is not limited to loopback: a dev server bound to `0.0.0.0` is
   reachable from the local network, as it would be from the user's terminal.
+  One loopback port is closed: the agent's browser's own debugging port
+  (`BROWSER_CHROME_PORT`), which a command may neither connect to nor bind,
+  so it drives the browser only through the gate ([§10](#10-the-agents-browser-on-the-mac)).
 - **Processes:** fork and exec are allowed. Children inherit the profile and
   cannot drop it. Setuid programs (`ps`, `sudo`) cannot run under any
   sandbox profile.
@@ -538,7 +541,8 @@ processes (§8).
 
 | Lane | What it proves |
 |---|---|
-| Rust unit (`make desktop-test`) | exec-server op handling, output ring and sequences, chunked write and digest, path policy including symlink escape, env scrubbing; Python sessions keeping their namespace, a retried operation answered once, a timeout killing the worker and starting fresh, a session's `cwd` held to the workspace; the toolchain on `PATH` and `NODE_PATH` (`src/host_exec/`) |
+| Rust unit (`make desktop-test`) | exec-server op handling, output ring and sequences, chunked write and digest, path policy including symlink escape, env scrubbing; Python sessions keeping their namespace, a retried operation answered once, a timeout killing the worker and starting fresh, a session's `cwd` held to the workspace; the toolchain on `PATH` and `NODE_PATH` (`src/host_exec/`); the browser gate's CDP rules, and the gate against a stand-in Chrome -- a refused command answered by the gate and never received, an allowed one received as sent, no compression offered, `/json/new?file:` and pipelined requests refused, a binary or oversized message closing the connection (`src/host_browser/`) |
+| Rust, macOS only (`tests/seatbelt_browser.rs`) | under the real profile: Chrome's debugging port (`BROWSER_CHROME_PORT`) refused to `127.0.0.1` and `localhost` and not bindable on `127.0.0.1` or `0.0.0.0`, while another loopback port is reachable and bindable; no port denied without a browser |
 | Rust, macOS only (`tests/seatbelt.rs`) | under the real profile, with a test-made `HOME`: a host pack's `bin/lemma` runs with `LEMMA_CLI` set and not without it, stays unwritable, and the pairing secrets beside the pack stay unreadable; through the relay, the `lemma` a command finds is the one `workspace.open` named; `cat ~/.ssh/x` denied, including through a symbolic link, `touch ~/x` denied; the app's WebKit and HTTPStorages data, `~/.git-credentials`, `~/.codex/auth.json`, shell history and `~/.lemma` unreadable, `~/.config/gh` readable; writes in the root, `CACHE` (through the package managers' environment variables) and both temporary folders allowed; `~/.npm/_npx`, `~/Library/pnpm`, `~/Library/Caches`, `~/.cache`, `~/.cargo/registry` and `/private/tmp` denied; in an existing repository `.git/hooks`, `.git/config` and `.git` itself kept, `.claude`, `.mcp.json`, `.envrc` and `.vscode` kept, while commit and branch work; `git init` of a fresh root works; a Unix-domain socket connect refused while names still resolve; grants; `curl` to loopback; and the real exec-server binary under `sandbox-exec`, driven through the relay |
 | Link tests (`src/link/tests.rs`) | `op` → relay → exec-server → `op_ok` across a real WebSocket, disabled host, no handler, unopened workspace, exec-server restart, a crashed exec-server's commands killed by the relay, root-hint admissibility, a folder under `~/lemma` given only to the workspace that owns it, a conversation re-opening in the folder it remembers (and a folder the owner binds later winning), a waiting read not blocking other ops |
 | Backend unit | provider maps every op and every failure kind, the Python ops (the pack's interpreter named, output and timeout bounded, no pack → the `exec_command` sentence) and port reach at `127.0.0.1`; selection truth table (paired user, user with no host, another user's own host, steered, inbound, host offline, toggle off, cloud); tool filtering for Agent Host runs |
@@ -672,7 +676,8 @@ answer, and the live view and the browser tool agree on the Mac.
 - **The gate.** A loopback port in front of Chrome's debugging port, stable
   for the life of the Agent Host. The first connection starts Chrome; ten
   minutes with no connection stops it. The port is reported in `hello` as
-  `capacity.host_execution.browser` (`HostBrowserCapability`).
+  `capacity.host_execution.browser` (`HostBrowserCapability`). Every client
+  goes through it -- the backend too -- and it reads what passes (below).
 - **Commands.** Each exec-server's environment points `agent-browser` at the
   gate (`AGENT_BROWSER_CDP`) and at a per-workspace socket folder under the
   owner's temporary folder (`AGENT_BROWSER_SOCKET_DIR`, short enough for a
@@ -708,8 +713,49 @@ answer, and the live view and the browser tool agree on the Mac.
   (cookies, sign-in marks, toolbar commands, window size) over CDP; the
   sign-in marks are kept beside the profile.
 
-**What this does not confine.** Chrome is outside the Seatbelt, and a command
-inside it can drive Chrome over CDP. CDP can read `file://` pages, set a
-download folder anywhere, and hand a local file to a page's file input, so a
-confined command can reach files the profile denies it through the browser.
-The planned fix is a CDP method filter in the gate.
+**Chrome is outside the Seatbelt, so the gate filters CDP.** A command
+inside the sandbox drives an unconfined Chrome, and CDP can open `file://`
+pages, save downloads anywhere and hand local files to a page -- each a way
+to reach files the profile denies. Two pieces close that:
+
+- **The gate is the only way in.** When the gate starts, the Agent Host
+  reserves a second loopback port and starts Chrome with
+  `--remote-debugging-port=<it>` every time, for the life of the process
+  (`host_browser/chrome.rs`, which records it in the profile as
+  `LemmaDebuggingPort` so the next process finds a Chrome left running and
+  closes it if it is on another port). Each exec-server's profile denies
+  `network-outbound` to `localhost:<port>` and `network-bind` on `*:<port>`
+  (`BROWSER_CHROME_PORT`), so a command can neither reach Chrome directly nor
+  take the port first and stand in for it; every other loopback port stays
+  open. If the port is taken when Chrome starts, the start fails with that
+  reason rather than moving Chrome to a port the sandbox does not deny.
+- **The gate reads CDP** (`host_browser/gate.rs`, `host_browser/cdp_filter.rs`).
+  Over HTTP it serves only `/json`, `/json/list`, `/json/version`,
+  `/json/protocol`, `/json/activate/*`, `/json/close/*` and `/json/new` for an
+  `http(s)` URL or `about:blank` (Chrome percent-decodes the query; so does the
+  check), one request at a time so a pipelined request is judged too;
+  anything else is `403`. A WebSocket upgrade on `/devtools/browser/*` or
+  `/devtools/page/*` is forwarded without `Sec-WebSocket-Extensions`, and from
+  then on the gate is a WebSocket endpoint on both sides: each client message
+  is reassembled (up to 16 MiB), parsed, judged and re-serialised before it
+  goes to Chrome, so Chrome reads exactly what was judged; Chrome's messages
+  pass back unread. A refused command is answered by the gate with
+  `{"id", "sessionId", "error": {"code": -32000, "message": "Refused by
+  Lemma: …"}}` and never reaches Chrome; a binary or unparseable message
+  closes the connection (`1008`). Refused, by exact method name:
+  `Page.navigate` and `Target.createTarget` to anything but `http(s)` or
+  `about:blank`; `Fetch.continueRequest` and
+  `Network.continueInterceptedRequest` rewriting a request to anything but
+  `http(s)`; `Browser.setDownloadBehavior` and `Page.setDownloadBehavior`
+  other than `deny`/`default`, or with a `downloadPath`;
+  `DOM.setFileInputFiles`; `Page.handleFileChooser`; `Input.dispatchDragEvent`
+  carrying `data.files`; `Network.loadNetworkResource`;
+  `Target.exposeDevToolsProtocol` (a CDP binding inside a page, past the
+  gate); `Extensions.loadUnpacked`; `PWA.install`; `PWA.launchFilesInApp`. A
+  message inside `Target.sendMessageToTarget` is judged by the same rules.
+  What the backend sends -- `Target.*` on `about:blank` and `http(s)` origins,
+  `Runtime.evaluate`, `Page.*` navigation, history, screencast, PDF and
+  screenshots, `Input.*`, `Fetch.enable`/`continueRequest`/`failRequest`,
+  `Browser.*WindowBounds` -- passes. `agent-browser`'s `upload` and
+  `download` do not: they are the file handoffs refused above.
+

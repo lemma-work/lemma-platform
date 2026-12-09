@@ -1,13 +1,13 @@
 //! The agent's browser without a real Chrome: a stand-in that speaks just
-//! enough of Chrome's start-up contract (`DevToolsActivePort`, `/json/version`)
-//! for the gate and the launcher, and a local server standing in for Google's
+//! enough of Chrome's start-up contract (`--remote-debugging-port`,
+//! `/json/version`) for the gate and the launcher, and a local server standing in for Google's
 //! download bucket.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::chrome::{self, ACTIVE_PORT_FILE, arguments, parse_active_port};
+use super::chrome::{self, arguments, parse_active_port};
 use super::install::{Archive, Installer, Pin};
 use super::{HostBrowser, socket_folder};
 
@@ -42,12 +42,12 @@ fn the_agent_browser_pin_is_the_version_the_vm_image_installs() {
 
 #[test]
 fn chrome_is_headless_on_its_own_profile_and_says_it_is_chrome() {
-    let arguments: Vec<String> = arguments(Path::new("/data/browser/profile"), "158")
+    let arguments: Vec<String> = arguments(Path::new("/data/browser/profile"), "158", 9333)
         .into_iter()
         .map(|argument| argument.into_string().unwrap())
         .collect();
     assert!(arguments.contains(&"--headless".to_owned()));
-    assert!(arguments.contains(&"--remote-debugging-port=0".to_owned()));
+    assert!(arguments.contains(&"--remote-debugging-port=9333".to_owned()));
     assert!(arguments.contains(&"--remote-debugging-address=127.0.0.1".to_owned()));
     assert!(arguments.contains(&"--user-data-dir=/data/browser/profile".to_owned()));
     assert!(arguments.contains(&"--use-mock-keychain".to_owned()));
@@ -91,6 +91,7 @@ fn a_socket_folder_leaves_room_for_the_socket_name() {
 fn the_wiring_points_agent_browser_at_the_gate() {
     let wiring = super::Wiring {
         cdp_port: 4242,
+        chrome_port: 4243,
         sockets: PathBuf::from("/t/lemma-ab/abc"),
         commands: None,
     };
@@ -101,9 +102,9 @@ fn the_wiring_points_agent_browser_at_the_gate() {
     assert_eq!(environment["LEMMA_BROWSER"], "host");
 }
 
-/// A stand-in Chrome: serves `/json/version` on a free port, writes the port
-/// to `DevToolsActivePort` in `--user-data-dir`, counts its starts in
-/// `starts`, and exits on `SIGTERM`. Python, because it is on every Mac that
+/// A stand-in Chrome: serves `/json/*` on `--remote-debugging-port`, counts
+/// its starts in `starts`, logs each request in `requests`, and on `SIGTERM`
+/// says so in `stops` and exits. Python, because it is on every Mac that
 /// builds this crate and a shell has no HTTP server.
 fn fake_chrome(folder: &Path) -> Option<PathBuf> {
     let python = ["/usr/bin/python3", "/opt/homebrew/bin/python3"]
@@ -112,27 +113,33 @@ fn fake_chrome(folder: &Path) -> Option<PathBuf> {
         .find(|path| path.is_file())?;
     let script = folder.join("fake-chrome");
     let starts = folder.join("starts");
+    let requests = folder.join("requests");
+    let stops = folder.join("stops");
     std::fs::write(
         &script,
         format!(
             r#"#!{python}
 import http.server, json, os, signal, sys
-profile = next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--user-data-dir="))
+port = int(next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--remote-debugging-port=")))
 with open("{starts}", "a") as f: f.write("start\n")
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
+        with open("{requests}", "a") as f: f.write(self.command + " " + self.path + "\n")
         host = self.headers.get("Host")
         body = json.dumps({{"Browser": "Fake/1", "webSocketDebuggerUrl": "ws://%s/devtools/browser/x" % host, "path": self.path}}).encode()
         self.send_response(200); self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
+    do_PUT = do_GET
     def log_message(self, *a): pass
-server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
-signal.signal(signal.SIGTERM, lambda *a: (os.remove(os.path.join(profile, "{ACTIVE_PORT_FILE}")), os._exit(0)))
-with open(os.path.join(profile, "{ACTIVE_PORT_FILE}"), "w") as f: f.write("%d\n/devtools/browser/x\n" % server.server_port)
+http.server.ThreadingHTTPServer.allow_reuse_address = True
+server = http.server.ThreadingHTTPServer(("127.0.0.1", port), H)
+signal.signal(signal.SIGTERM, lambda *a: (open("{stops}", "a").write("stop\n"), os._exit(0)))
 server.serve_forever()
 "#,
             python = python.display(),
             starts = starts.display(),
+            requests = requests.display(),
+            stops = stops.display(),
         ),
     )
     .unwrap();
@@ -146,6 +153,20 @@ server.serve_forever()
 
 fn starts(folder: &Path) -> usize {
     std::fs::read_to_string(folder.join("starts")).map_or(0, |text| text.lines().count())
+}
+
+fn requests(folder: &Path) -> Vec<String> {
+    std::fs::read_to_string(folder.join("requests"))
+        .map(|text| text.lines().map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
 }
 
 fn browser_with(folder: &Path, executable: PathBuf, idle: Duration) -> Arc<HostBrowser> {
@@ -199,7 +220,81 @@ async fn the_first_connection_starts_the_browser_and_later_ones_share_it() {
     let _ = get_version(gate).await;
     assert_eq!(starts(folder.path()), 1);
     assert_eq!(browser.status().unwrap().cdp_port, gate);
+    // Chrome debugs on the port reserved beside the gate, which is what the
+    // sandbox is told to deny.
+    let wiring = browser.wiring(folder.path().join("sockets")).unwrap();
+    assert_eq!(Some(wiring.chrome_port), browser.chrome_port());
+    assert_ne!(wiring.chrome_port, gate);
+    assert_eq!(browser.ensure_running().await.unwrap(), wiring.chrome_port);
     browser.stop().await;
+}
+
+#[tokio::test]
+async fn the_gate_will_not_open_a_local_file_in_a_new_tab() {
+    let folder = tempfile::tempdir().unwrap();
+    let Some(fake) = fake_chrome(folder.path()) else {
+        return;
+    };
+    let browser = browser_with(folder.path(), fake, Duration::from_secs(600));
+    let gate = browser.serve_gate().unwrap();
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    for query in ["file:///etc/passwd", "file%3A%2F%2F%2Fetc%2Fpasswd"] {
+        let response = client
+            .put(format!("http://127.0.0.1:{gate}/json/new?{query}"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 403, "{query}");
+        assert!(
+            response
+                .text()
+                .await
+                .unwrap()
+                .starts_with("Refused by Lemma")
+        );
+    }
+    let opened = client
+        .put(format!(
+            "http://127.0.0.1:{gate}/json/new?https://example.com/"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(opened.status(), 200);
+    // Less the launcher's own `/json/version`, asking whether it is up.
+    let reached: Vec<String> = requests(folder.path())
+        .into_iter()
+        .filter(|request| request != "GET /json/version")
+        .collect();
+    assert_eq!(
+        reached,
+        ["PUT /json/new?https://example.com/"],
+        "a refused request never reaches Chrome"
+    );
+    browser.stop().await;
+}
+
+#[tokio::test]
+async fn a_debugging_port_somebody_else_holds_fails_the_start() {
+    let folder = tempfile::tempdir().unwrap();
+    let Some(fake) = fake_chrome(folder.path()) else {
+        return;
+    };
+    let squatter = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = squatter.local_addr().unwrap().port();
+    let error = chrome::start(&fake, &folder.path().join("profile"), "1", port)
+        .await
+        .err()
+        .expect("a taken port is refused");
+    assert!(
+        format!("{error:#}").contains(&format!("debugging port {port}")),
+        "{error:#}"
+    );
+    assert_eq!(
+        starts(folder.path()),
+        0,
+        "Chrome is not started on another port"
+    );
 }
 
 #[tokio::test]
@@ -237,11 +332,7 @@ async fn an_idle_browser_is_stopped_and_a_watched_one_is_not() {
     browser.reap().await;
     assert!(!browser.is_running().await, "idle, so stopped");
     assert!(
-        !folder
-            .path()
-            .join("profile")
-            .join(ACTIVE_PORT_FILE)
-            .exists(),
+        folder.path().join("stops").exists(),
         "stopped with SIGTERM, which the browser shuts down on"
     );
 
@@ -258,12 +349,13 @@ async fn a_browser_left_running_on_the_profile_is_adopted() {
         return;
     };
     let profile = folder.path().join("profile");
-    let left = chrome::start(&fake, &profile, "1").await.unwrap();
-    let port = left.port;
+    let port = free_port();
+    let left = chrome::start(&fake, &profile, "1", port).await.unwrap();
+    assert_eq!(left.port, port);
 
     // As if the host that started it were gone: its handle is not consulted,
     // only the profile and the port it left behind.
-    let adopted = chrome::start(&fake, &profile, "1").await.unwrap();
+    let adopted = chrome::start(&fake, &profile, "1", port).await.unwrap();
     assert_eq!(adopted.port, port);
     assert_eq!(starts(folder.path()), 1, "no second browser on the profile");
     drop(adopted);

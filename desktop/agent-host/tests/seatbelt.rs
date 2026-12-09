@@ -274,6 +274,7 @@ fn the_browser_daemon_socket_folder_is_the_one_unix_socket_a_command_may_reach()
     std::fs::create_dir_all(&sockets).unwrap();
     sandbox.confinement.browser = Some(lemma_agent_host::host_browser::Wiring {
         cdp_port: 9,
+        chrome_port: 10,
         sockets: sockets.clone(),
         commands: None,
     });
@@ -317,6 +318,7 @@ fn the_downloaded_agent_browser_runs_and_cannot_be_rewritten() {
     std::fs::write(&pairing, "{}").unwrap();
     sandbox.confinement.browser = Some(lemma_agent_host::host_browser::Wiring {
         cdp_port: 9,
+        chrome_port: 10,
         sockets: sandbox.confinement.user_tmp.join("lemma-ab/w"),
         commands: Some(commands.clone()),
     });

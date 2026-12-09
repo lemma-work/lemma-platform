@@ -7,7 +7,10 @@
 //! unconfined as the profile around it. A browser that keeps its own sandbox
 //! against the pages it visits is the better trade; the commands that drive it
 //! (`agent-browser`, inside the exec-server) stay confined and reach it over
-//! loopback CDP through the gate (`gate.rs`).
+//! loopback CDP through the gate (`gate.rs`), which filters what they send
+//! (`cdp_filter.rs`). Chrome's own debugging port is a fixed one the
+//! exec-server's profile denies connections to, so the gate is the only way
+//! in (`mod.rs`).
 //!
 //! **Headless.** There is no display to put a window on that is not the
 //! person's own desktop. What they see of it is the CDP screencast the
@@ -20,7 +23,7 @@
 //! command can drive the browser but cannot copy its cookie store.
 
 use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{Context as _, bail};
@@ -29,7 +32,14 @@ use anyhow::{Context as _, bail};
 /// and the size the VM's display has, so a page lays out the same either way.
 pub const WINDOW_SIZE: (u32, u32) = (1440, 960);
 
-/// The file Chrome writes its debugging port into, inside the profile.
+/// The file the host writes the port it starts Chrome debugging on into,
+/// inside the profile, for the next host process to find a Chrome left
+/// running. Chrome's own `DevToolsActivePort` is written only for
+/// `--remote-debugging-port=0`.
+pub const PORT_FILE: &str = "LemmaDebuggingPort";
+
+/// Chrome's own record of its port, left by an Agent Host that started it on
+/// `--remote-debugging-port=0` -- before the port was fixed.
 pub const ACTIVE_PORT_FILE: &str = "DevToolsActivePort";
 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
@@ -37,9 +47,10 @@ const STOP_GRACE: Duration = Duration::from_secs(10);
 
 /// Chrome's command line for `profile`.
 ///
-/// - `--remote-debugging-port=0`: Chrome picks a free port and writes it to
-///   `DevToolsActivePort`; nothing else could take a fixed one first. It
-///   listens on 127.0.0.1 only.
+/// - `--remote-debugging-port=<port>`: the one the host reserved for this
+///   process's Chrome and told every exec-server's Seatbelt profile to deny
+///   (`BROWSER_CHROME_PORT`), so a confined command cannot reach Chrome
+///   except through the gate. On 127.0.0.1 only.
 /// - `--user-agent`: headless Chrome names itself `HeadlessChrome`, which many
 ///   sign-in pages refuse outright. This is the same Chrome; it says so.
 /// - `--use-mock-keychain`: Chrome would otherwise ask the login keychain for
@@ -48,13 +59,13 @@ const STOP_GRACE: Duration = Duration::from_secs(10);
 ///   with a fixed key, as the VM's Linux Chrome's are; the profile is in a
 ///   folder no confined command can read.
 #[must_use]
-pub fn arguments(profile: &Path, major: &str) -> Vec<OsString> {
+pub fn arguments(profile: &Path, major: &str, port: u16) -> Vec<OsString> {
     let mut user_data_dir = OsString::from("--user-data-dir=");
     user_data_dir.push(profile.as_os_str());
     let (width, height) = WINDOW_SIZE;
     vec![
         "--headless".into(),
-        "--remote-debugging-port=0".into(),
+        format!("--remote-debugging-port={port}").into(),
         "--remote-debugging-address=127.0.0.1".into(),
         user_data_dir,
         "--no-first-run".into(),
@@ -74,7 +85,7 @@ pub fn arguments(profile: &Path, major: &str) -> Vec<OsString> {
     ]
 }
 
-/// The port in a `DevToolsActivePort` file: its first line.
+/// The port in a `PORT_FILE` or `DevToolsActivePort` file: its first line.
 #[must_use]
 pub fn parse_active_port(contents: &str) -> Option<u16> {
     contents
@@ -134,28 +145,58 @@ impl Running {
     }
 }
 
-/// Starts Chrome on `profile`, or adopts the one already running on it.
+/// Starts Chrome on `profile`, debugging on `port`, or adopts the one already
+/// running on it there.
 ///
 /// Adopting matters after the host itself crashed or was killed: the old
 /// Chrome holds the profile's lock, and a new one started on the same profile
-/// hands its command line to the old one and exits.
-pub async fn start(executable: &Path, profile: &Path, major: &str) -> anyhow::Result<Running> {
+/// hands its command line to the old one and exits. One left on another port
+/// -- every host process reserves its own -- is closed first, gracefully, so
+/// its sign-ins are on disk: the port the sandbox denies has to be the one
+/// Chrome is on.
+///
+/// # Errors
+/// When `port` is taken by anything else: Chrome would start without its
+/// debugging endpoint, or a squatter would stand in for it. Never moved to
+/// another port, which the sandbox would not deny.
+pub async fn start(
+    executable: &Path,
+    profile: &Path,
+    major: &str,
+    port: u16,
+) -> anyhow::Result<Running> {
     create_private_dir(profile)
         .with_context(|| format!("could not create {}", profile.display()))?;
-    let port_file = profile.join(ACTIVE_PORT_FILE);
-    if let Some(port) = read_port(&port_file)
-        && answers(port).await
+    let port_file = profile.join(PORT_FILE);
+    let left = read_port(&port_file).or_else(|| read_port(&profile.join(ACTIVE_PORT_FILE)));
+    if let Some(left) = left
+        && answers(left).await
     {
+        if left == port {
+            tracing::info!(
+                port,
+                "adopted the agent's browser left running on its profile"
+            );
+            return Ok(Running { port, child: None });
+        }
         tracing::info!(
+            left,
             port,
-            "adopted the agent's browser left running on its profile"
+            "closing the agent's browser left running on another port"
         );
-        return Ok(Running { port, child: None });
+        close_over_cdp(left).await?;
     }
-    let _ = std::fs::remove_file(&port_file);
+    let _ = std::fs::remove_file(profile.join(ACTIVE_PORT_FILE));
+    if let Err(error) = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)) {
+        bail!(
+            "the agent's browser cannot take its debugging port {port}, which something else holds ({error}); restarting Lemma picks another"
+        );
+    }
+    std::fs::write(&port_file, format!("{port}\n"))
+        .with_context(|| format!("could not write {}", port_file.display()))?;
     let mut command = tokio::process::Command::new(executable);
     command
-        .args(arguments(profile, major))
+        .args(arguments(profile, major, port))
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped());
@@ -179,16 +220,14 @@ pub async fn start(executable: &Path, profile: &Path, major: &str) -> anyhow::Re
         if let Ok(Some(status)) = child.try_wait() {
             // Handed off to a Chrome that holds the profile but did not
             // answer a moment ago (still starting): one more look.
-            if let Some(port) = read_port(&port_file)
-                && answers(port).await
-            {
+            if answers(port).await {
                 return Ok(Running { port, child: None });
             }
             bail!("the agent's browser exited as it started ({status})");
         }
-        if let Some(port) = read_port(&port_file)
-            && answers(port).await
-        {
+        // Nothing else can be answering: the port was free a moment ago, and
+        // no confined command may bind it.
+        if answers(port).await {
             return Ok(Running {
                 port,
                 child: Some(child),
@@ -197,7 +236,7 @@ pub async fn start(executable: &Path, profile: &Path, major: &str) -> anyhow::Re
         if tokio::time::Instant::now() >= deadline {
             let _ = child.kill().await;
             bail!(
-                "the agent's browser did not start within {}s",
+                "the agent's browser did not start debugging on port {port} within {}s",
                 START_TIMEOUT.as_secs()
             );
         }
@@ -213,7 +252,7 @@ fn create_private_dir(path: &Path) -> std::io::Result<()> {
     builder.create(path)
 }
 
-fn read_port(file: &PathBuf) -> Option<u16> {
+fn read_port(file: &Path) -> Option<u16> {
     std::fs::read_to_string(file)
         .ok()
         .as_deref()
