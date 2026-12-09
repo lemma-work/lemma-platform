@@ -1,6 +1,7 @@
 # Authorization model
 
-How a pod decides what a workload (agent / function / workflow) may do. Read this
+How a pod decides what a workload (an agent or a function — a workflow's nodes run
+agents and functions under their own grants) may do. Read this
 when a call hits a 403 or you're wiring grants. The one-line version: **named
 workloads start with zero access and act on the intersection of what they're granted
 and what the person who invoked them could do; deletes and other destructive actions
@@ -13,7 +14,7 @@ Authorization reads two ledgers, and a delegated call has to satisfy **both**:
 1. **Human roles** — pod members are `VIEWER` < `USER` < `EDITOR` < `ADMIN`. Roles gate
    member-facing actions in the app/CLI, **and they are the ceiling on anything a
    workload does for that member** (§2).
-2. **Workload grants** — a named agent/function/workflow starts with **zero** access
+2. **Workload grants** — a named agent or function starts with **zero** access
    and holds a list of explicit resource grants. Grants are **name-based** (a table
    name, a folder path, a pod connector slug, another agent/function name), so they export
    and re-import into any pod.
@@ -147,8 +148,8 @@ Deny codes come back verbatim in the error `code`. Map each to the fix:
 | `DESTRUCTIVE_ACTION_REQUIRES_APPROVAL` | A delete/manage action with no destructive grant and no session approval. | Grant the destructive permission (headless) **or** have the user approve for session. Clearing this gate still leaves the two halves above to satisfy. |
 | `OUTSIDE_TEXT_REQUIRES_APPROVAL` | The agent's run is reading what people outside the pod wrote (a group's lines from guests, a contact's words read from a channel), and the action goes beyond reading and writing the pod's own records and files. | Have the person approve it (`request_approval`). No grant changes it: it lasts while the run reads those lines. |
 | `WORKLOAD_NOT_ALLOWED` | A route no agent or function may call at all — minting sessions, MCP consent, org membership and settings, deleting accounts or installs. | Nothing a grant or approval changes. The person does it themselves. |
-| `APP_ROUTE_NOT_ALLOWED` | A pod app's page called a route outside its own pod that apps are not opened to — org settings, members, billing, another pod. An app acts as its viewer only in its own pod, plus `/users/me`, the connector catalogue and connector setup in its pod's organization. | Nothing a grant changes. Do it in the pod, or send the person to the workspace. |
-| `APP_PERSON_ONLY` | A pod app's page, in its own pod, called a route that is the person's own act — sharing their account into the pod or into sandboxes, answering an agent's approval, approving a join request. | Nothing changes it. Send the person to Lemma to do it themselves. |
+| `APP_ROUTE_NOT_ALLOWED` | A pod app's page called a route outside its own pod that apps are not opened to — org settings, changing anyone's role or membership, billing, another pod. An app acts as its viewer only in its own pod, plus `/users/me`, its organization's member list and invitations (as a plain member), the connector catalogue and connector setup in its pod's organization, and the org's runtime profiles. | Nothing a grant changes. Do it in the pod, or send the person to the workspace. |
+| `APP_PERSON_ONLY` | A pod app's page, in its own pod, called a route that is the person's own act — sharing or adding their connected account, asking members to connect, creating, changing or granting the pod's machines, answering an agent's approval, approving a join request, opening a function to contacts. | Nothing changes it. Send the person to Lemma to do it themselves. |
 | `INSUFFICIENT_PERMISSION` | An **org-scoped** resource (no pod) the invoking user's role can't reach — workload grants are pod rows and have nothing to say here. | Fix the member's role — not a workload-grant problem. |
 | `DELEGATION_SCOPE_VIOLATION` | A minimal-scope token (e.g. a function tool scoped to `function.execute`) was used for an unrelated action. | Usually a bug in how the tool is wired, not a grant to add. |
 | `PERSONAL_RESOURCE_DENIED` | Another user's PERSONAL resource — privacy trumps grants; no grant unlocks it. | Don't target other users' private resources from a workload. |
@@ -189,13 +190,19 @@ friendly verbs, or raw permission ids when you need one the presets don't cover.
 | `workflow:intake:execute` | `workflow` → `workflow.execute` | start a workflow |
 | `schedule:nightly:read` / `:write` | `schedule` → `schedule.read` / `.update` | inspect or retarget a schedule |
 | `app:dashboard:read` / `:write` / `:publish` | `app` → `app.*` | a Lemma **app** in this pod |
-| `pod:/:channel.notify_self` | `pod` `/` → `channel.notify_self` | tell **the person it runs as** something, in their own channel (below) |
+| `pod:/:notify-self` | `pod` `/` → `channel.notify_self` | tell **the person it runs as** something, in their own channel (below) |
 | `pod:/:notify-member` | `pod` `/` → `channel.notify_member` | tell **any one member** something, in their own channel |
 | `channel:<group channel id>:post` | `channel` → `channel.post` | post in that one group channel |
-| `pod:/:agent.execute` (or `agent:pod_default:execute`) | `pod` `/` → `agent.execute` | start the Lemma's **own assistant** for the person it runs as |
+| `pod:/:assistant` (or `agent:pod_default:execute`) | `pod` `/` → `agent.execute` | start the Lemma's **own assistant** for the person it runs as |
 
 > `app:<name>:use` is the pre-rename spelling of a **connector** grant and still
 > works, with a note. Write `connector:<name>:use`. Bare `app:` now means a Lemma app.
+
+A **pod machine** has no spec type. Grant `machine.use` in the bundle JSON
+(`{"resource_type": "machine", "resource_name": "builder", "permission_ids": ["machine.use"]}`),
+by naming it as the agent's `machine` (which grants it), or on a live pod with
+`lemma machines grants set pod:builder --agent <name> --function <name>` (it
+replaces the whole list).
 
 The pod (`/`) takes only three grants: `channel.notify_self`,
 `channel.notify_member` and `agent.execute` (its assistant). Anything else a person does
@@ -343,9 +350,11 @@ called by a run with no member behind it). See `connectors.md`.
 - The **deferred permissions pass** applies all grants *after* every resource exists,
   so agent/function/table/folder/app cross-references resolve. Both importers (the CLI
   and the backend's async job) defer both agents and functions.
-- A grant referencing a table/function/agent/workflow/schedule/app/folder the bundle
+- A grant referencing a table/function/agent/workflow/app/machine the bundle
   neither creates nor finds in the pod is a **hard failure** (import aborts before
-  writing).
+  writing). A schedule, folder or document you cannot see is only an advisory —
+  it may exist hidden from you — and fails when permissions are set if it really
+  is missing (`cli-and-bundles.md` → "Validation on import").
 - **`connector` grants name a pod connector slug** — the target pod must declare
   it, and its members (or a SHARED account's owner) connect the accounts there.
 - **Destructive grants** import fine but are advised (standing authority, no prompt).

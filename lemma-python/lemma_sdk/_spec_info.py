@@ -13,4 +13,4 @@ SDK and the server it is talking to.
 from __future__ import annotations
 
 API_VERSION = "0.10.1"
-SPEC_SHA256 = "cd1717b02bf12796946b613ac40e925cabb101959a25b0cdd86d7444b4b8437c"
+SPEC_SHA256 = "c50b3e6bf6c7ce4f031ba727e657732f729ad96bc0933feb31763a590f7f61d5"

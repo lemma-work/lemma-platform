@@ -133,3 +133,43 @@ def test_pod_update_with_nothing_to_change_says_so(patch_run):
 
     assert result.exit_code != 0
     assert "update" not in captured
+
+
+def _remove_client(captured: dict) -> SimpleNamespace:
+    class PodConnectors:
+        def remove_pod_connector(self, slug):
+            captured["removed"] = slug
+
+    return SimpleNamespace(
+        pod=lambda pod_id: SimpleNamespace(connectors=PodConnectors(), pod_id=pod_id)
+    )
+
+
+def test_pod_remove_drops_the_connector_from_the_pod(patch_run):
+    captured: dict = {}
+    patch_run(
+        connectors,
+        client=_remove_client(captured),
+        state=SimpleNamespace(config={"_runtime": {"pod": _POD}}, output="json"),
+    )
+
+    result = runner.invoke(
+        app, ["connectors", "pod-remove", "--pod", _POD, "github", "--yes"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert captured["removed"] == "github"
+
+
+def test_pod_remove_refuses_without_yes_when_nobody_can_answer(patch_run):
+    captured: dict = {}
+    patch_run(
+        connectors,
+        client=_remove_client(captured),
+        state=SimpleNamespace(config={"_runtime": {"pod": _POD}}, output="json"),
+    )
+
+    result = runner.invoke(app, ["connectors", "pod-remove", "--pod", _POD, "github"])
+
+    assert result.exit_code == 1
+    assert "removed" not in captured

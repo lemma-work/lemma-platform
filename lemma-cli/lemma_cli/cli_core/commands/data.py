@@ -131,11 +131,12 @@ def create_table(
 
     The payload carries typed `columns`, a `primary_key_column`, optional
     `config`, and `enable_rls` (row-level security). `enable_rls` defaults to
-    true: each row is owned by its creator and non-admin members see only their
-    own rows (other users' rows return 404), while pod admins see all rows — use
-    this for per-user/personal data. Set `"enable_rls": false` for shared/
-    reference/team tables that all members read and mutate. RLS only scopes which
-    rows a non-admin can touch; writing any table still needs the POD_USER role.
+    true: each row is owned by its creator and every caller — pod admins
+    included — reads and changes only their own rows through the CLI (other
+    users' rows return 404) — use this for per-user/personal data. Set
+    `"enable_rls": false` for shared/reference/team tables that all members read
+    and mutate. RLS only scopes which rows a caller can touch; writing any table
+    still needs the POD_USER role.
 
     Column types: TEXT, INTEGER, FLOAT, BOOLEAN, DATE, DATETIME, JSON, UUID,
     ENUM (with "options"), FILE_PATH, USER, VECTOR, SERIAL. TIMESTAMP is read
@@ -517,7 +518,7 @@ def run_query(
     counts the rows that came back, not the rows that matched — the result is
     capped, and `truncated` says whether more exist. Joins, aggregates, and
     subqueries across tables are allowed, including RLS tables — rows of an RLS
-    table are scoped to you unless you administer it.
+    table are scoped to you, even if you administer the pod or the table.
     """
     state = state_from_ctx(ctx)
     result = run_with_client(

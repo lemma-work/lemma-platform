@@ -67,8 +67,8 @@ handle.close(); // stop the stream and prevent further reconnects
 ```
 
 - **Auth.** The browser WebSocket API can't set request headers, so the access token is carried as an `?access_token=` query parameter (resolved from the session). For same-site cookie sessions, pass `useCookie: true` and omit the token.
-- **Resilient.** Reconnects with full-jitter backoff (500ms → 30s) and resumes from the last seen `stream_id`, so a brief drop replays missed changes rather than losing them. A rejected session is refreshed once before reconnecting. Cap attempts with `maxRetries` (unlimited by default).
-- **Resume.** Each frame carries a `stream_id`; pass it back as `since` to resume after a known point. `onReady` reports the current cursor when the stream goes live.
+- **Resilient.** Reconnects with full-jitter backoff (500ms → 30s) and resumes from the last seen `cursor`, so a brief drop replays missed changes rather than losing them. When the gap is too old or too large to replay, `onResync({ cursor, reason })` fires instead: refetch your view, and changes continue from `cursor`. A rejected session is refreshed once before reconnecting. Cap attempts with `maxRetries` (unlimited by default).
+- **Resume.** Each frame carries a `cursor` (`stream_id` is its deprecated alias); pass it back as `since` to resume after a known point. `onReady` reports the current cursor when the stream goes live.
 - **React.** In a component, prefer the hooks (`lemma-sdk/react`): `useLiveRecords({ client, tableName })` for a live record list that merges deltas **in place** (no flicker, no polling), or `useWatchChanges({ client, table, onChange })` to drive your own state/cache/`queryClient.invalidateQueries`. Both wrap this stream and close it on unmount.
 - **Standalone.** Outside a `LemmaClient` instance, import `watchDatastoreChanges(apiUrl, auth, podId, options)` and pass any `ChangeStreamTokenProvider`.
 

@@ -383,8 +383,9 @@ class PodQueries(BoundResource):
         rows returned, not the rows matched: the query is capped, and
         ``truncated`` says whether that cap was reached.
         A single SELECT only — no writes. Joins, aggregates, and subqueries across
-        tables are allowed, including RLS tables, whose rows are scoped to the
-        caller unless they administer the table.
+        tables are allowed, including RLS tables, whose rows are always scoped
+        to the caller -- pod admins included. The API's ``mode=ADMIN`` opt-in
+        for every member's rows is not exposed here.
         """
         return self._call(
             query_execute,

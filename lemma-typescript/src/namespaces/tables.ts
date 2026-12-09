@@ -2,6 +2,7 @@ import type { GeneratedClientAdapter } from "../generated.js";
 import type { AddColumnRequest } from "../openapi_client/models/AddColumnRequest.js";
 import type { CreateTableRequest } from "../openapi_client/models/CreateTableRequest.js";
 import type { OpenTableRequest } from "../openapi_client/models/OpenTableRequest.js";
+import type { UpdateColumnRequest } from "../openapi_client/models/UpdateColumnRequest.js";
 import type { UpdateTableRequest } from "../openapi_client/models/UpdateTableRequest.js";
 import { TablesService } from "../openapi_client/services/TablesService.js";
 
@@ -52,6 +53,10 @@ export class TablesNamespace {
       const payload: AddColumnRequest = "column" in request ? request : { column: request };
       return this.client.request(() => TablesService.tableColumnAdd(this.podId(), tableName, payload));
     },
+
+    /** Add ENUM options or drop a foreign key; nothing else about a column changes in place. */
+    update: (tableName: string, columnName: string, payload: UpdateColumnRequest) =>
+      this.client.request(() => TablesService.tableColumnUpdate(this.podId(), tableName, columnName, payload)),
 
     remove: (tableName: string, columnName: string) =>
       this.client.request(() => TablesService.tableColumnRemove(this.podId(), tableName, columnName)),

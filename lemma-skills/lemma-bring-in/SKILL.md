@@ -59,7 +59,7 @@ pages that read as one person's (a journal, their own notes) as private.
 
 - Per run, at most about 200 pages, 5,000 rows per table and 500 files, newest
   first. Count first and say it ("312 pages; the newest 200 now").
-- Loop in a workspace script, raw responses in files, not your context. Keep
+- Loop in a script on your machine, raw responses in files, not your context. Keep
   progress in `bring-in.json` (what was chosen, what landed, where each listing
   stopped), written as you go and read first, so a stopped run resumes.
 - Notion's and Airtable's file links expire within hours: download each file
@@ -152,7 +152,7 @@ If not, it joins Slack first: load `lemma-builder`, follow its
 ## Something else
 
 A file or export (CSV, spreadsheet, a Notion or Airtable export, a zip):
-unpack it in the workspace and follow the same rules; what fits none goes to
+unpack it on your machine and follow the same rules; what fits none goes to
 `/Imports/<its name>/`. Another service in `lemma connectors list`: connect it
 as in step 1 and sort what it has by the same rules. A link into a service:
 read it through its connector. Any other link: read it and keep it as a page,

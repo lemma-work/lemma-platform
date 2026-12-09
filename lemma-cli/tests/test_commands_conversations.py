@@ -157,6 +157,26 @@ def test_conversations_stop_dispatches_api(monkeypatch):
     assert captured.get("id") == "conv-1"
 
 
+def test_conversations_retry_starts_a_new_run(monkeypatch):
+    captured = {}
+
+    class CapturingConversations(FakeConversations):
+        def retry(self, conversation_id):
+            captured["id"] = conversation_id
+            return {"conversation_id": conversation_id, "agent_run_id": "run-2"}
+
+    fake_convs = CapturingConversations()
+    monkeypatch.setattr(conversations, "run_with_client", _make_fake_run(fake_convs))
+
+    result = runner.invoke(
+        app, ["--json", "conversations", "retry", "conv-1", "--pod", "pod-1"]
+    )
+
+    assert result.exit_code == 0, result.stdout
+    assert captured.get("id") == "conv-1"
+    assert "run-2" in result.stdout
+
+
 # ---------------------------------------------------------------------------
 # 6. conversations approve
 # ---------------------------------------------------------------------------

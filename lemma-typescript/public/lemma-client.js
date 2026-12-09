@@ -12217,6 +12217,13 @@ var LemmaClient = (() => {
       const podId = this.requirePodId(options.pod_id);
       return this.http.request("GET", `/pods/${podId}/conversations/${conversationId}/usage`);
     }
+    /** One run of a conversation: its status, output, error and token usage. The
+     *  latest run is `last_run_id` on the conversation; a send's is
+     *  `agent_run_id` on its answer. */
+    run(conversationId, runId, options = {}) {
+      const podId = this.requirePodId(options.pod_id);
+      return this.http.request("GET", `/pods/${podId}/conversations/${conversationId}/runs/${runId}`);
+    }
     async update(conversationId, payload, options = {}) {
       const podId = this.requirePodId(options.pod_id);
       const { harness_kind, model, model_name, profile_id, ...requestBody } = payload;
@@ -22014,6 +22021,13 @@ var LemmaClient = (() => {
     create(payload) {
       return this.client.request(() => SchedulesService.scheduleCreate(this.podId(), payload));
     }
+    /**
+     * What a schedule here can start on: the platform's own events, then every
+     * event on an MCP server behind one of the pod's connectors the caller may use.
+     */
+    events() {
+      return this.client.request(() => SchedulesService.scheduleEventList(this.podId()));
+    }
     get(scheduleId) {
       return this.client.request(() => SchedulesService.scheduleGet(this.podId(), scheduleId));
     }
@@ -22374,6 +22388,8 @@ var LemmaClient = (() => {
           const payload = "column" in request2 ? request2 : { column: request2 };
           return this.client.request(() => TablesService.tableColumnAdd(this.podId(), tableName, payload));
         },
+        /** Add ENUM options or drop a foreign key; nothing else about a column changes in place. */
+        update: (tableName, columnName, payload) => this.client.request(() => TablesService.tableColumnUpdate(this.podId(), tableName, columnName, payload)),
         remove: (tableName, columnName) => this.client.request(() => TablesService.tableColumnRemove(this.podId(), tableName, columnName))
       });
       /**

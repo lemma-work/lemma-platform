@@ -1909,6 +1909,29 @@ def update_pod_connector(
         emit(state, result)
 
 
+@app.command("pod-remove")
+def remove_pod_connector(
+    ctx: typer.Context,
+    pod: str | None = _POD_OPTION,
+    slug: str = typer.Argument(..., help="The pod connector to remove."),
+    yes: bool = typer.Option(
+        False, "--yes", "-y", help="Skip the confirmation prompt."
+    ),
+) -> None:
+    """Stop the selected pod using a connector; the org installation stays.
+
+    Agents, functions and schedules that call SLUG stop working until it is
+    declared again with `lemma connector pod-add`.
+    """
+    state = state_from_ctx(ctx)
+    confirm_destructive(f"Remove connector {slug} from the pod?", yes)
+    result = run_with_client(
+        ctx,
+        lambda client, s: _pod_connectors(client, s, pod).remove_pod_connector(slug),
+    )
+    emit(state, result if result is not None else {"removed": slug})
+
+
 @app.command("pod-share")
 def share_account_in_pod(
     ctx: typer.Context,

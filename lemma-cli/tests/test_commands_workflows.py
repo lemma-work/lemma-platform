@@ -181,6 +181,25 @@ def test_workflows_runs_list_dispatches_api(monkeypatch):
     assert fake_wf._calls.get("runs_list", {}).get("workflow") == "my-wf"
 
 
+def test_workflows_runs_retry_resumes_the_failed_run(monkeypatch):
+    fake_wf = FakeWorkflows()
+
+    def retry_run(run_id):
+        fake_wf._calls["retry_run"] = run_id
+        return {"id": run_id, "status": "RUNNING"}
+
+    fake_wf.retry_run = retry_run
+    monkeypatch.setattr(workflows, "run_with_client", _make_fake_run(fake_wf))
+
+    result = runner.invoke(
+        app, ["--json", "workflows", "runs", "retry", "run-9", "--pod", "pod-1"]
+    )
+
+    assert result.exit_code == 0, result.stdout
+    assert fake_wf._calls["retry_run"] == "run-9"
+    assert json.loads(result.stdout)["status"] == "RUNNING"
+
+
 def test_runs_waiting_says_what_its_queue_covers(monkeypatch):
     """ "Nothing is waiting on you." was read as "nothing is waiting".
 

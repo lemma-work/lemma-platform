@@ -52,7 +52,8 @@ was granted and what the person it is acting for could do, never the union.
    the intersection in (2) still applies, so nobody can approve for a workload what
    they could not do themselves.
 
-**Pod member roles** (humans): `VIEWER` < `USER` < `EDITOR` < `ADMIN`. Roles gate
+**Pod member roles** (humans): `VIEWER` < `USER` < `EDITOR` < `ADMIN` (`POD_VIEWER` … `POD_ADMIN`
+in the API). Roles gate
 member-facing actions **and** cap every workload acting for that member.
 
 **Common deny codes**: `MISSING_WORKLOAD_RESOURCE_GRANT` (the workload half — grant it
@@ -213,10 +214,10 @@ Corollaries that prevent common mistakes:
 
 A pod is a **local folder bundle**, imported progressively (upsert by resource
 name). Folder name **must equal** the resource's `name`. Import is
-dependency-ordered: **pod connectors → tables → functions → agents → workflows →
-schedules → surfaces → apps → files → grants → rows**. Workload **grants**,
-surfaces and **pod connectors** (`connectors/<slug>/`: catalog id + mode) *do*
-travel in bundles. The org's installations and each member's connected accounts
+dependency-ordered: **pod connectors → tables (+ rows) → machines → functions →
+agents → apps → workflows → schedules → surfaces → files → grants**. Workload
+**grants**, surfaces, pod **machines** and **pod connectors** (`connectors/<slug>/`:
+catalog id + mode) *do* travel in bundles. The org's installations and each member's connected accounts
 never do — record in the README who has to connect what. **File bytes and table rows** travel
 only when you ask for them by name on the way out (`pods export --folder /knowledge
 --data-table tickets`) and switch them on at the way in (`pods import --with-files

@@ -504,6 +504,32 @@ def stop(
         emit(state, result)
 
 
+@app.command("retry")
+def retry(
+    ctx: typer.Context,
+    conversation: str | None = typer.Argument(
+        None, help="Conversation id (default: $LEMMA_CONVERSATION_ID)."
+    ),
+    pod: str | None = typer.Option(None, "--pod"),
+) -> None:
+    """Run a conversation's failed turn again, without resending the message.
+
+    Refused when the failed run already did something (answered, called a
+    tool). Follow the new run with
+    `lemma conversation stream CONVERSATION --agent-run-id RUN`.
+    """
+    state = state_from_ctx(ctx)
+    conversation_id = _resolve_conversation_arg(state, conversation)
+    result = run_with_client(
+        ctx,
+        lambda client, s: pod_client(client, s, pod).conversations.retry(
+            conversation_id
+        ),
+    )
+    if result is not None:
+        emit(state, result)
+
+
 @app.command("approvals")
 def list_approvals(
     ctx: typer.Context,

@@ -208,8 +208,9 @@ See `people-outside.md`.
 
 - **A value is capped at 256KB, and a whole record at 1MB.** Writes over either are refused, naming the column. Tables are for tabular data: the row is copied into every change event, so a megabyte column is a megabyte on every write, not once. Put documents in files and keep the path in a `FILE_PATH` column (`files.md`).
 - Change events carry the whole new row (and, on an update, the prior values) so a subscriber can read a column the writer never mentioned.
-- **No in-place column mutation** via import or update — columns can be added/removed only. Type changes = add new column, backfill, remove old.
-- ENUM `options` changes are a column change; plan them like migrations if records exist.
+- **No in-place column mutation** via import or update — columns can be added/removed (`lemma tables add-column` / `drop-column`). Type changes = add new column, backfill, remove old.
+- An existing ENUM column can only **gain** options: import adds the bundle's new ones and keeps any it dropped (rows may hold them). An existing column's foreign key can be dropped, never added. Plan anything else like a migration.
+- **RLS is chosen at creation.** Flipping it later (`lemma tables update tickets --disable-rls` / `--enable-rls`, or a changed `enable_rls` on import) works only on an **empty** table.
 - System columns are stripped from bundles on import; exporting then re-importing is safe.
 - Functions/agents need explicit grants (`datastore.table.read`, `datastore.record.read`, `datastore.record.write`) per table — see `functions.md`. Deleting rows is a separate, destructive `datastore.record.delete`: without it a workload's delete is refused (an agent asks for approval).
 
