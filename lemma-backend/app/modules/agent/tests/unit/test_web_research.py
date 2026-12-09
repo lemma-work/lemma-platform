@@ -1470,7 +1470,7 @@ class TestAnAgentThatCannotReadTheWorkspace:
         )
 
         content = result.pages[0].content or ""
-        assert len(content) < 50_000
+        assert len(content) < 110_000
         assert "not shown" in content
 
     @pytest.mark.asyncio

@@ -104,8 +104,8 @@ _MAX_CONCURRENT_FETCHES = 5
 # file, shared across the pages of one call -- and never less than a useful
 # share per page. Bounded because every inline character is replayed with the
 # rest of the conversation on every later step.
-_INLINE_BUDGET_CHARS = 40_000
-_INLINE_PAGE_FLOOR_CHARS = 8_000
+_INLINE_BUDGET_CHARS = 100_000
+_INLINE_PAGE_FLOOR_CHARS = 20_000
 
 
 _ALLOWED_SCHEMES = {"http", "https"}
