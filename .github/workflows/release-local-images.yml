@@ -806,8 +806,10 @@ jobs:
       # Lemma Desktop's PostgreSQL and Valkey run on the Mac itself, from the
       # pack's `infra/` (docs/architecture/desktop.md). Built here, from pinned
       # and checksummed sources, so they ship with the pack they belong to.
+      # This job's targets are Rust triples; `macos-aarch64` is the guest
+      # runtime job's name for the Mac, and under it this step never ran.
       - name: Build native PostgreSQL and Valkey
-        if: matrix.target == 'macos-aarch64'
+        if: matrix.target == 'aarch64-apple-darwin'
         shell: bash
         run: python scripts/build_native_infra.py --output host-pack-out/local-runtime/infra
 
