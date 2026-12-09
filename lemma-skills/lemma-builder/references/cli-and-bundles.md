@@ -11,6 +11,13 @@ lemma servers list          # multiple backends (cloud/local) supported
 lemma orgs list             # select default org
 lemma pods list             # marks the currently active pod
 
+lemma orgs members                              # org members; update --role / remove
+lemma orgs invitations create sam@example.com --pod <pod> --pod-role POD_USER
+lemma pods members add dana@example.com --role POD_EDITOR   # update --role / remove
+lemma pods roles list                           # system + custom; create/update/delete,
+                                                # permissions / set-permissions
+lemma pods join-requests list                   # approve / reject <id-or-email>
+
 lemma doctor                # client/server version skew + duplicate installs
 lemma update                # upgrade this CLI in place (--version to pin one)
 ```
@@ -128,14 +135,19 @@ Rules:
 // slug, which schedules, surfaces and grants name it by. `connector` is the CATALOG id
 // (gmail, slack, github), never an installation; a SHARED one carries no account.
 // Only these keys are accepted; an id from the source org fails the import.
-{ "connector": "gmail", "mode": "SHARED",          // PER_MEMBER | SHARED
+{ "connector": "gmail", "mode": "SHARED",          // PER_MEMBER | SHARED | APP (github only)
   "required": false,                                // PER_MEMBER: members are asked to connect
   "purpose": "The team mailbox the triage agent answers from." }
 // optional: "visibility": "RESTRICTED" (default POD)
 // machines/builder/builder.json — a machine the pod's agents share. Billed to the
-// org, and it outlives whoever created it. Only `name` and `template` are required.
+// org, and it outlives whoever created it. Only `name` is required (`template`
+// defaults to `workspace`); the import checks template and size against the plan first.
 // Who may use it: editors by role, an agent by naming it as its `machine` (which
-// grants it), or by a `machine.use` grant in an agent's or function's permissions.
+// grants it), a `machine:builder:use` grant (`lemma agents grant <agent> machine:builder:use`,
+// or `permissions add` live; both merge) in an agent's or function's permissions,
+// or live: `lemma machines grants set pod:builder --agent <name> --function <name>`,
+// which replaces the whole list: `lemma machines grants list pod:builder` first, and
+// pass every agent and function that should keep it.
 { "name": "builder", "display_name": "Builder",
   "template": "workspace-docker",   // workspace | workspace-docker (has Docker)
   "size": "4x8",                    // vCPU x GB; omit for the plan's default
@@ -221,11 +233,11 @@ lemma pods export ./bundles --pod <pod> --resource functions --name score_ticket
 lemma pods export ./bundles --exclude apps
 ```
 
-- **Matching is by `name`** (schedules also match by id; surfaces by their own pod-unique name, which defaults to the lowercased platform — and the CLI importer keys them on the *platform*; files by path). Renaming a resource in the bundle creates a new one — it does not rename.
-- **Upsert behavior per resource:** tables → add/remove columns + update config; functions → update description/type/code/config, sending only the fields that differ from the live function, **+ permissions replaced** (the summary says `updated:<fn> (rN)` when the code built a new revision, `unchanged:<fn>` when nothing differed); agents → full update except name **+ permissions replaced**; workflows → graph fully replaced; schedules → config/target update; surfaces → upserted by platform (one per platform); apps → metadata update + rebuild/redeploy if `source/` present; files → folders, then file bytes when `--with-files` was passed to *import*; table rows last, when `--with-data` was (and only into new tables).
+- **Matching is by `name`** (schedules also match by id; surfaces by their own pod-unique name, which defaults to the lowercased platform — both importers key on that name; files by path). Renaming a resource in the bundle creates a new one — it does not rename.
+- **Upsert behavior per resource:** tables → add/remove columns, add ENUM options (options the bundle dropped are kept — rows may hold them), drop a foreign key the bundle no longer declares, update config/visibility (an `enable_rls` change is sent only when it differs, and the server allows it only on an empty table); machines → size/run slots/display name (the template never changes); functions → update description/type/code/config, sending only the fields that differ from the live function, **+ permissions replaced** (the summary says `updated:<fn> (rN)` when the code built a new revision, `unchanged:<fn>` when nothing differed); agents → full update except name **+ permissions replaced**; workflows → graph fully replaced; schedules → config/target update; surfaces → upserted by name; apps → metadata update + rebuild/redeploy if `source/` present; files → folders, then file bytes when `--with-files` was passed to *import*; table rows right after their table is created, when `--with-data` was (so only into new tables).
 - **Permissions travel with the bundle.** Export always embeds each function's and agent's `permissions.grants`; import applies them with replace semantics on every upsert — the bundle is the source of truth for what a workload may access. **Present vs absent matters:** a `permissions` block (even `{"grants": []}`) replaces the grants with exactly that list, while omitting the key leaves the workload's existing grants alone. Grants apply in a deferred pass after every resource exists, so cross-references resolve.
-- **Import order is dependency order:** pod connectors → tables → functions → agents → workflows → schedules → surfaces → apps → file folders → file bytes → agent grants → table rows. Agent AND function grants are deliberately deferred to the end, after every resource a grant could name exists.
-- **Validation on import:** folder/JSON name match; Python syntax parse; required function headers (`#input_type_name`, `#output_type_name`, `#function_name`, plus `#config_type_name` when a config schema exists); surface `platform` must be present and one of SLACK/TEAMS/TELEGRAM/WHATSAPP/RESEND (Gmail and Outlook are connectors, not surfaces); a function may not have both an inline `"code"` string and a `code.py` beside it (use `"code": {"$file": "code.py"}`); a Vite app `source/` must build (`npm install && npm run build` → `dist/index.html`), while an HTML app (`source/index.html` with no `package.json`, or a single `html.html`) is uploaded as-is with no build. A grant that references an **app or machine** the bundle neither creates nor finds in the pod is a **hard failure** (the import aborts before any writes); one naming a **table, function, agent, workflow, schedule, folder or document** you cannot see is an **advisory**, since those have visibility of their own and may exist hidden from you (a document grant is checked against files, a folder grant against folders) — if the name really is missing, setting permissions fails at the end of the import; as is a `connector` grant naming a pod connector slug that neither the bundle's `connectors/` nor the target pod declares, and any `connector_account` grant (accounts are never part of a bundle). Grants are conferral: you may only import grants you could use yourself. The server's import plan refuses any you can't (`detail.refused` on its `AGENT_GRANTS`/`FUNCTION_GRANTS` step, and a plan warning), and applying that plan fails `403 CONFERRAL_EXCEEDS_HOLDER` before anything is written; the CLI's direct import sets them through the permissions routes, which refuse the same way.
+- **Import order is dependency order** (`lemma pods import`): pod connectors → tables (+ their rows with `--with-data`) → machines → functions → agents → apps → workflows → schedules → surfaces → file folders → file bytes → function and agent grants. Grants are deliberately deferred to the end, after every resource a grant could name exists.
+- **Validation on import:** folder/JSON name match; Python syntax parse; required function headers (`#input_type_name`, `#output_type_name`, `#function_name`, plus `#config_type_name` when a config schema exists); surface `platform` must be present and one of SLACK/TEAMS/TELEGRAM/WHATSAPP/RESEND (Gmail and Outlook are connectors, not surfaces); a function may not have both an inline `"code"` string and a `code.py` beside it (use `"code": {"$file": "code.py"}`); a Vite app `source/` must build (`npm install && npm run build` → `dist/index.html`), while an HTML app (`source/index.html` with no `package.json`, or a single `html.html`) is uploaded as-is with no build. A grant that references a **table, function, agent, workflow, app or machine** the bundle neither creates nor finds in the pod is a **hard failure** (the import aborts before any writes; a table/function/agent/workflow hidden from you is not yours to grant) — and so is a `connector` grant naming a pod connector slug that neither the bundle's `connectors/` nor the target pod declares, and any `connector_account` grant (accounts are never part of a bundle). One naming a **schedule, folder or document** you cannot see is only an **advisory**, since it may exist hidden from you (a document grant is checked against files, a folder grant against folders); if the name really is missing, setting permissions fails at the end of the import. Grants are conferral: you may only import grants you could use yourself. The server's import plan refuses any you can't (`detail.refused` on its `AGENT_GRANTS`/`FUNCTION_GRANTS` step, and a plan warning), and applying that plan fails `403 CONFERRAL_EXCEEDS_HOLDER` before anything is written; the CLI's direct import sets them through the permissions routes, which refuse the same way.
 - **Advisories (`[yellow]advisory[/yellow]`, non-fatal):** import and `--dry-run` warn — without blocking — about grants that commonly bite: an agent/function **created with NO grants** (it has zero access and will 403 at runtime — the most common way a fresh pod arrives broken), **connector grants** (a per-member pod connector needs each member to connect their own account; a shared one needs its account shared in the target pod), **destructive grants** (e.g. `datastore.table.delete`) giving standing authority with no runtime approval prompt, a `SUBAGENTS` agent with no `agent` grants being able to spawn only copies of itself, and a **function whose code names a table it holds no grant on** (`pod.table("x")`, `records.*("x", …)`, `tables.get("x")`, or literal SQL in `pod.query("…")`), with the `lemma functions grant` command that adds it; a table name the code computes is listed as unverifiable. `lemma pods doctor` re-checks all of these against the live pod, reading each function's code.
 - After import, verify grants landed with `lemma functions permissions get <name>` / `lemma agents permissions get <name>`, or `lemma pods doctor` for the whole pod at once.
 - **Unrecognized fields fail the import.** A key the API has no slot for (a typo, or a field that resource type doesn't accept) aborts with the offending name instead of being dropped silently. Outside a bundle the same check warns — `lemma <resource> schema` prints the accepted shape.
@@ -353,7 +365,7 @@ POST /pods/{pod}/bundle/imports  {"kind": "GITHUB", "owner": "<owner>", "repo": 
 ## Limits And Gotchas
 
 - Import **does not create the pod** — create/select it first.
-- **No in-place column mutation.** Changing a column's type fails; imports only add/remove columns. Treat type changes as a migration (new column, backfill, drop old).
+- **No in-place column mutation.** Changing a column's type fails; besides adding/removing columns, an import only adds ENUM options and drops a removed foreign key. Treat type changes as a migration (new column, backfill, drop old).
 - **Function schemas follow the code** — `input_schema`/`output_schema`/`config_schema` are re-extracted from the Pydantic models on every code-bearing create *or* update, import included. Edit the models and re-import.
 - **Export round-trips.** Every deploy stores the app's source, so `pods export`
   writes back the form you authored: a Vite project comes back as `source/`, and a
@@ -362,10 +374,14 @@ POST /pods/{pod}/bundle/imports  {"kind": "GITHUB", "owner": "<owner>", "repo": 
 - **File bytes and table rows travel only on request, and export and import ask differently.** On the way out you **name them**: `pods export --data-table tickets --folder /knowledge` (both repeatable). There is no flag for every table or the whole file tree — rows and bytes leave the pod only where you asked for them. On the way in it is a single switch each: `pods import --with-data --with-files`. `--with-data` seeds **new tables only**. Without any of this you get structure only, and you upload bytes with `lemma files upload` after import.
 - **Pod connectors are bundle resources; installations and accounts are not.** `connectors/` carries what the pod uses and how (catalog connector, mode); the org's installations, each member's accounts and connect state stay in the org they belong to. Note in the README which accounts a member has to connect.
 - **Grants are name-based and portable.** `resource_name` is the table name (`tickets`), the stored folder path (a shared `/knowledge` or personal `/me/...` — there is **no** `/pod` prefix), or the pod connector slug (`gmail`, `support-inbox`). Importing into a different pod resolves names against the target pod, so grants port cleanly as long as the named resources exist there. Grants on pod accounts are never exported: a shared account is used through a pod connector and only its owner shares it. See `authorization-model.md` §4b.
-- **Surface bundles carry config, not credentials or platform state.** `pod_connector` names the connector by slug, never an account (see *Portability variables*); webhook secrets, resolved identities, setup status, and an email surface's provisioned address are server-managed and re-derived. Leave `mode`/`event_mode` out — they are derived per platform, and `event_mode` has only one value.
+- **Surface bundles carry config, not credentials or platform state.** `pod_connector` names the connector by slug, never an account (see *Portability variables*). `config` carries the channels, the identity allow-list, the Telegram/Slack app, the WhatsApp re-engage template, and `send_policy`, `groups.answers_outsiders` and `contacts.answer` (always, defaults included). Webhook secrets, resolved identities, setup status, and an email surface's provisioned address are server-managed and re-derived. There is no `mode` or `event_mode` field any more — the surface API refuses both with a 422. Both importers send only `pod_connector`, `config`, `credential_mode`, `default_agent_name` and `is_enabled`, so in an older bundle they are ignored; delete them.
+- **Schedules carry their definition, not their life in the pod.** An export writes the create fields plus `is_active` and `include_outside_rows`; when it next fires, why it was paused and whether its server is still listening stay behind, and an older bundle that carries them imports with them stripped. The server's import creates a schedule active whatever `is_active` says; `lemma pods import` pauses it again.
+- **An import never opens a surface to outsiders.** A surface that answered contacts, wrote to people first or answered outsiders in groups is imported without those settings, and both importers say which, with the `lemma surfaces upsert` that turns each on: who talks to strangers, and who looks after those chats, is the importing pod's decision. Settings that close a surface do apply, so re-importing onto an existing surface can narrow it but never widens it.
+- **Opening a function to contacts does not travel as a setting.** A function open to contacts exports `"contacts_invoke": true`; neither importer opens it — both say so, and an editor opens it with `PUT /pods/{pod}/functions/{name}/contacts`.
+- **Not in bundles at all:** table hooks (`/datastore/hooks`, each with its own secret URL), tables opened to outside rows (`tables public-rows`), web widgets, custom pod roles and channels. Recreate them after import; note them in the README.
 - **No transactions.** Import fails fast on the first error and leaves prior resources applied. Always `--dry-run` first.
 - App `public_slug` conflicts are auto-resolved by suffixing a pod-id fragment. The slug is also a portability variable, so you can pin it at import with `--var`.
-- System columns `created_at`, `updated_at`, and `user_id` are stripped on import — never declare them. Your primary key (`id`) is yours to declare via `primary_key_column`.
+- System columns `created_at`, `updated_at`, and (on an RLS table) `user_id` are never yours: declaring one is refused naming the column, and the system-marked copies an export writes are stripped on import. With `primary_key_column: "id"` and no `id` column, the table gets an auto UUID `id`.
 
 ## Command Cheatsheet
 
@@ -376,14 +392,17 @@ lemma table|function|agent|workflow|schedule|surface init <name>   # one resourc
 lemma <resource> schema                     # JSONC shape/example (also `lemma schema <resource>`)
 
 # pods
-lemma pods list|get|create|delete|describe|members|export|import|init|doctor
+lemma pods list|get|create|update|delete|describe|members|export|import|init|doctor|installed|uninstall
 lemma pods create my-pod --with-starter     # create + scaffold + import in one shot
 lemma pods doctor [pod]                      # check grants/targets/surfaces wiring + tables function code uses ungranted
-lemma pods export ./bundles --force [--as-template]   # --as-template strips instance data
+lemma pods export ./bundles --force [--as-template]   # --as-template also drops pinned agent runtimes
 
 # data
-lemma tables list|get|create|init|add-column|drop-column <name> [...]
+lemma tables list|get|create|init|add-column|update-column|drop-column <name> [...]
 lemma tables add-column tickets priority --type INTEGER       # live column add (flags or --data)
+lemma tables update-column tickets status --add-option urgent # add ENUM options / --drop-foreign-key; nothing else changes
+lemma tables public-rows open|show|close|list                 # open a table to outside rows (forms: lemma-form skill)
+lemma web-widgets list|create|update|reissue|delete           # the page/script a form adds rows through
 lemma records list|get|create|update|import <table> [...]
 lemma records import tickets ./seed.csv      # bulk seed from CSV / JSONL / JSON
 lemma query run "select status, count(*) from tickets group by status"
@@ -400,7 +419,8 @@ lemma files url /knowledge/policy.pdf                         # in-app link (mem
 lemma files share /knowledge/policy.pdf --ttl 3h --max-hits 50   # public, expiring, hit-capped link
 
 # functions / agents
-lemma functions list|get|create|update|run|delete|init|grant
+lemma functions list|get|create|update|run|delete|init|grant|revisions
+lemma functions revisions list|get|promote score_ticket [r6]   # each built revision; promote = roll back, no rebuild
 lemma functions grant score_ticket tickets:read,write       # edit permissions.grants in the BUNDLE
 lemma functions run score_ticket --data '{"title":"x"}'
 lemma agents list|get|create|update|delete|chat|run|init|grant
@@ -432,7 +452,8 @@ lemma workflows list|get|create|update|update-graph|delete|run|init|validate
 lemma workflows validate ./my-pod/workflows/intake    # static graph check before import
 lemma workflows run intake --data '{"id":"1"}'        # --data submits to the entry form; waits by default
 lemma workflows runs submit-form <run-id> --data '{...}'   # submit the form the run waits on
-lemma schedules list|get|create|update|pause|resume|delete|init
+lemma schedules list|get|create|update|pause|resume|run|delete|init
+lemma schedules run nightly                            # fire a TIME schedule once now (test it)
 lemma schedules create --datastore tickets --on all --workflow intake   # --on all = insert+update+delete
 
 # connectors / surfaces / tools
@@ -445,12 +466,20 @@ lemma connectors connect-requests create gmail                # → authorizatio
 lemma connectors list|get|describe|overview|status            # catalog, kind skill doc, org installs + accounts
 lemma connectors auth-configs list|get|create|update|delete|refresh-operations   # org installations
 lemma connectors triggers list|get [<install>] [...]          # events for a WEBHOOK schedule
-lemma surfaces list|get|upsert|enable|disable|setup|channels|available-channels|delete   # keyed by PLATFORM (slack, telegram, resend, …)
+lemma surfaces list|get|upsert|enable|disable|setup|channels|available-channels|delete   # by PLATFORM (slack, telegram, resend, …) or surface name
 lemma feedback --category cli|skill|platform|docs|other --subject … --issue-encountered … --expected-behavior … --actual-behavior …
 
 # apps
-lemma apps list|get|init|create|update|deploy|pull|delete
+lemma apps list|get|init|create|update|deploy|pull|open|delete|releases
+lemma apps releases list|promote <app> [v6]        # each deploy's release (preview_url); promote = roll back
 lemma apps pull <app> [./dir] [--dist] [--force]   # download the deployed source to edit
+
+# pod machines (bundle: machines/<name>/<name>.json)
+lemma machines list|create|update|delete|exec|shell|ps|kill|cp|reset|preview|logins|grants
+lemma machines create pod:builder --template workspace-docker --size 4x8
+lemma machines grants list pod:builder                                        # who may use it now
+lemma machines grants set pod:builder --agent triage --function score_ticket   # REPLACES that list: name everyone who keeps it
+lemma machines exec pod:builder 'make test'
 ```
 
 ## Verify

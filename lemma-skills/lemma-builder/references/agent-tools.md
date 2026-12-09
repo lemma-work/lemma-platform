@@ -11,8 +11,11 @@ Three toolsets carry them, and only one of them is a decision:
 | Toolset | Tools | On by default? |
 | --- | --- | --- |
 | `USER_INTERACTION` | `ask_user`, `display_resource`, `request_approval` | **always on** — withholding `request_approval` doesn't make an agent safer, it removes the seam where a human gets to say no |
-| `WAIT` | `wait_for` | **always on**, but *deferred* — found via `search_tools`, not in the prompt prefix |
-| `SPEECH` | `say`, `listen`, `list_voices` | **declared** — put `"SPEECH"` in the agent's `toolsets`; *deferred*, found via `search_tools` |
+| `WAIT` | `wait_for` | **always on**, sub-agents included |
+| `SPEECH` | `say`, `listen`, `list_voices` | **declared** — put `"SPEECH"` in the agent's `toolsets` |
+
+(Only the pod's default assistant hides some of these behind `search_tools`; an agent
+you build has every tool it holds in view.)
 
 Every tool returns at least `{ success, message?, error? }` (errors are non-fatal — a
 failed tool returns `success:false` with `error`, it does not crash the run); the
@@ -20,7 +23,8 @@ tool-specific fields are listed per tool below.
 
 > Grant-checked actions are still scoped to the resources the agent holds grants for,
 > and to what the invoking person could do themselves (`agents.md` → Workload grants).
-> A **sub-agent** keeps `USER_INTERACTION` but loses `WAIT`.
+> A **sub-agent** keeps `USER_INTERACTION` and `WAIT`; it is refused `MESSAGING` and
+> `SUBAGENTS`.
 
 ---
 
@@ -110,9 +114,8 @@ chat app or email they chose — is the channel's to decide, not the agent's.
 `list_pod_members` reports each member's `reachable_on` for information. `wants_answer`
 asks one person, so it is refused together with `channel_id`.
 
-`MESSAGING` is on for every top-level agent (and withheld from sub-agents); holding it is
-the whole grant. It is **deferred**, though — the tools are not in the prompt prefix, so
-the agent finds them with `search_tools`, which in practice means an agent that should
+`MESSAGING` is on for every top-level agent (and refused to sub-agents); holding it is
+the whole grant. Being always on is not the same as being used: an agent that should
 chase people needs its instruction to say so. Every
 delivered message names both the agent and the human whose authority the run carries — the
 recipient sees the pod's bot and extends it the trust they extend to Lemma, so an
@@ -170,17 +173,19 @@ Show a user-facing resource or a rich interaction instead of prose. One tool, ma
 | --- | --- | --- | --- |
 | `type` | enum | all | `BROWSER`, `FILE`, `TABLE`, `AGENT`, `FUNCTION`, `WORKFLOW`, `APP`, `SCHEDULE`, `WIDGET` |
 | `name` | string? | resource types | unique pod resource name; omit to show all of that type |
-| `path` | string? | FILE | full pod-visible path (e.g. `/me/reports/q3.pdf`); never a path on the machine (`/tmp`, `/home/user`, `/Users`) |
-| `public_url` | string? | WIDGET | URL to embed/open — exactly one of `public_url`/`content` |
-| `content` | string? | WIDGET | inline HTML fragment: raw markup, body-level tags only; a standalone SVG is a pod file shown with `type=FILE` |
+| `path` | string? | FILE, WIDGET | full pod-visible path (e.g. `/me/reports/q3.pdf`); never a path on the machine (`/tmp`, `/home/user`, `/Users`). For a WIDGET, the pod file holding its HTML — the preferred form, since correcting the widget is then an edit to that file |
+| `public_url` | string? | WIDGET | absolute http(s) URL to embed/open |
+| `content` | string? | WIDGET | inline HTML fragment: raw markup, body-level tags only, frozen in this call; a standalone SVG is a pod file shown with `type=FILE` |
+| `data` | any? | WIDGET | JSON the widget reads as `lemma.data` (with `path`/`content`, not `public_url`; ≤64 KB — one record's worth, not a table) |
 | `loading_messages` | string[]? | WIDGET | ≤4, shown while the widget renders |
+| `fallback` | string? | WIDGET | 1–2 plain-text lines (≤600 chars) for chat apps that cannot draw it — write one for every widget |
 | `filters` | RecordFilter[]? | TABLE | `[{ field, op, value }]` — record-API shape |
 | `query` | string? | TABLE | read-only SQL, RLS-disabled tables only; mutually exclusive with `filters` |
 
 Validity (enforced in the tool body, returned as `success:false`/`error`, not a hard
-failure): BROWSER takes only `type`; `path` is FILE-only; `public_url`/`content`/
-`loading_messages` are WIDGET-only; a WIDGET needs **exactly one** of
-`content`/`public_url`; `filters`/`query` are TABLE-only and not both; `filters` needs
+failure): BROWSER takes only `type`; `path` is FILE/WIDGET-only; `public_url`/`content`/
+`data`/`loading_messages` are WIDGET-only; a WIDGET needs **exactly one** of
+`path`/`content`/`public_url`; `filters`/`query` are TABLE-only and not both; `filters` needs
 `name`.
 
 **Per-type, in one line each:**
@@ -195,7 +200,10 @@ failure): BROWSER takes only `type`; `path` is FILE-only; `public_url`/`content`
   type). Use this after creating/updating a resource instead of only saying you did.
 - `WIDGET` — the default for an answer with structure or visual hierarchy beyond
   short prose: several values/records, statuses, steps, comparisons, a timeline,
-  compact table, preview, or chart. Before the first widget, load `lemma-widget`.
+  compact table, preview, or chart. Write its HTML with `pod_write_file`
+  (`/me/c/<date>/<name>.html`) and display that `path`. The page already carries the
+  widget tokens and `window.lemma`; load `lemma-widget` for a design of its own.
+  A widget's buttons act as the person viewing it, after this run is over.
   Inline widgets are lightweight plain HTML/CSS/JS or SVG and are display-only; use
   a Vite app when the UI needs React, routing, or substantial application state.
 
@@ -219,7 +227,9 @@ sending email, a privileged command).
 | `args` | object | the **complete** arguments for that tool — state everything, don't rely on prior context |
 | `title` | string | concise card title |
 | `reason` | string? | why this needs approval |
+| `message` | string? | the whole reply shown above the card: what was done, what this does, why |
 | `payload` | object? | extra structured detail for rendering/audit |
+| `permission_ids` | string[]? | copied from the refused call's `approval.permission_ids`, for display only — what an approval allows comes from the refusal the server recorded |
 
 **Response** — `{ success, message?, error?, decision, executed, result, response }`:
 
@@ -246,7 +256,7 @@ Name exactly one target:
   "reason": "waiting for the nightly build",      // shown to the user while waiting
   "seconds": 900,                                 // a plain gap; under 30 is rejected, over 86400 clamped
   "process_id": "abc",                            // ...or an exec_command process
-  "subagent_run_id": "01f0...",                   // ...or a spawn_subagent run
+  "subagent_run_id": "01f0...",                   // ...or a delegate child run (subagent_run_ids: up to 16)
   "max_seconds": 3600,                            // ceiling for the latter two (default 15 min)
   "note_to_self": "post the result to #eng"       // handed back verbatim on wake
 }
@@ -281,8 +291,8 @@ Four constraints worth designing around:
   because `reply_window_hours` is real — an agent that sleeps past a platform's reply
   window (WhatsApp's 24h rule) cannot deliver its own result on the surface it was asked
   on.
-- **Not available to sub-agents.** A sleeping sub-agent would block its parent's tool call
-  while the parent is still mid-run. Same depth=1 rule as `SUBAGENTS`.
+- **Sub-agents have it too.** A child running a long build or test suite waits on it
+  durably; the parent's own wait on that child is a row, not a held tool call.
 
 Don't use it to wait on a person — ask them and end the turn; their reply starts a fresh
 run on its own.
@@ -296,16 +306,20 @@ modality** — only `say` when a spoken reply is genuinely wanted (e.g. the user
 voice note and expects one back).
 
 **`say`** — request `{ text, output_file_path?, language?, voice? }` → `{ success, message?, error?,
-audio_file_path }`. `voice` is a full voice name from `list_voices`; omit it and one is
-chosen for `language`. `output_file_path` defaults to `/me/speech/<id>.mp3`. Delivery is
+audio_file_path }`. `text` is at most 2000 characters. Pass `language` (BCP-47) whenever
+the text is not English. `voice` is a full voice name from `list_voices`
+(`aura-2-andromeda-en`); omit it and one is chosen for `language`. `output_file_path`
+defaults to `/me/speech/<id>.<ogg|mp3>`, the format chosen for where it is going. Delivery is
 automatic: a native voice note on chat surfaces (OGG voice bubble on Telegram/WhatsApp,
 MP3 audio on Slack/others) and an audio player on the web app; the audio is also saved to
 the pod datastore.
 
 **`listen`** — request `{ file_path, language? }` → `{ success, message?, error?,
-transcript, detected_language?, duration_seconds? }`. `file_path` is a pod path (e.g. an
-auto-ingested voice note at `/me/telegram/voice.ogg`) or a path on the machine. Common formats
-(OGG/Opus, MP3, M4A/AAC, WAV, FLAC, WebM) work directly.
+transcript, detected_language?, duration_seconds? }`. `file_path` is a pod path (e.g.
+`/me/telegram/voice.ogg`) or a path on the machine. Common formats (OGG/Opus, MP3,
+M4A/AAC, WAV, FLAC, WebM) work directly. A voice note the person sends on a chat surface
+is **already transcribed** before it reaches the agent — `listen` is for audio the agent
+went and found, not for that.
 
 **Behavior rules (the agent must follow these):**
 

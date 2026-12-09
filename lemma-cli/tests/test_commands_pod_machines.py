@@ -15,7 +15,6 @@ from lemma_cli.cli_app.pod_bundle_machines import (
     offered_sizes,
 )
 from lemma_cli.cli_core.app import app
-from lemma_cli.cli_core.commands import machine
 from lemma_cli.cli_core.commands.machine import split_pod_ref
 
 POD_ID = "11111111-1111-1111-1111-111111111111"
@@ -38,10 +37,10 @@ def _client(machines: FakeMachines) -> SimpleNamespace:
 
 
 @pytest.fixture
-def machines(patch_run, json_state) -> FakeMachines:
+def machines(use_client, json_state) -> FakeMachines:
     fake = FakeMachines()
     json_state.config["_runtime"]["pod"] = POD_ID
-    patch_run(machine, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
     return fake
 
 
@@ -176,8 +175,10 @@ def test_a_template_the_pod_is_not_offered_is_an_issue(tmp_path) -> None:
     issues = machine_policy_issues(offered_sizes(_DOCKER_DEPLOYMENT), [ci], {})
 
     assert [issue.message for issue in issues] == [
-        "Machine 'ci': this pod's plan does not offer workspace-docker machines "
-        "here (it offers workspace)."
+        (
+            "Machine 'ci': this pod's plan does not offer workspace-docker machines "
+            "here (it offers workspace)."
+        )
     ]
 
 

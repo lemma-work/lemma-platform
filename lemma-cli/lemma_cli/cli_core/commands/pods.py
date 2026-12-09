@@ -27,6 +27,7 @@ from ..io import emit, format_columns, list_items, to_plain
 from ..payload import build_request, read_json
 from ..sdk import pod_client
 from ..select import select_from_items
+from . import pod_members
 from .schedules import schedule_target
 from ..state import (
     CliState,
@@ -906,20 +907,12 @@ def delete_pod(
         emit(state, {"ok": True})
 
 
-@app.command("members")
-def members(
-    ctx: typer.Context,
-    pod: str | None = typer.Option(None, "--pod"),
-    limit: int = typer.Option(100, "--limit"),
-) -> None:
-    """List pod members."""
-    state = state_from_ctx(ctx)
-    result = run_with_client(
-        ctx,
-        lambda client, s: pod_client(client, s, pod).members.list(limit=limit),
-    )
-    if result is not None:
-        emit(state, result)
+# Members, roles and join requests live in pod_members.py; `pods members` with
+# no subcommand still lists, as it did when it was a single command.
+app.add_typer(pod_members.members_app, name="members")
+app.add_typer(pod_members.roles_app, name="roles")
+app.add_typer(pod_members.join_requests_app, name="join-requests")
+app.command("join")(pod_members.join_pod)
 
 
 # -- starting a Lemma, and what it owns ----------------------------------------------
@@ -1380,7 +1373,11 @@ def export_pod(
     as_template: bool = typer.Option(
         False,
         "--as-template",
-        help="Strip instance data (pinned agent runtimes, surface account ids) for a reusable starter.",
+        help="Also drop each agent's pinned runtime, so a pod made from the "
+        "bundle runs on its own default. Ids that mean something only in this "
+        "pod (workflow assignees, app slugs) become ${name} variables on every "
+        "export; surfaces and schedules name their pod connector by slug, and "
+        "no account ever leaves the pod.",
     ),
     data_table: list[str] = typer.Option(
         [],

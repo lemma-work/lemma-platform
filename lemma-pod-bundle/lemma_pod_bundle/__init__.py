@@ -11,9 +11,14 @@ from .apply_fields import (
     GRANT_HOLDER_DIRS,
     POD_CONNECTOR_FIELDS,
     SCHEDULE_APPLY_FIELDS,
+    SCHEDULE_BUNDLE_FIELDS,
     SURFACE_APPLY_FIELDS,
     BundleConnector,
+    names_an_account,
     read_bundle_connector,
+    surface_app_names,
+    surface_without_outsider_access,
+    surface_without_unready_apps,
     MACHINE_APPLY_FIELDS,
 )
 from .app_build import (
@@ -54,6 +59,9 @@ from .workflow_schedules import (
 )
 from .normalize import (
     BundleValidationIssue,
+    functions_open_to_contacts,
+    surfaces_open_to_outsiders,
+    outsider_access_notes,
     load_bundle_connectors,
     referenced_connector_slugs,
 )
@@ -77,6 +85,7 @@ __all__ = [
     "RESOURCE_DIR_ALIASES",
     "RESOURCE_DIRS",
     "SCHEDULE_APPLY_FIELDS",
+    "SCHEDULE_BUNDLE_FIELDS",
     "SURFACE_APPLY_FIELDS",
     "SYSTEM_TABLE_COLUMNS",
     "TABLE_DATA_FILE",
@@ -90,6 +99,8 @@ __all__ = [
     "schedules_sharing_a_global_workflow",
     "diff_table_columns",
     "extract_bundle",
+    "functions_open_to_contacts",
+    "outsider_access_notes",
     "global_workflows_scheduled_twice",
     "load_bundle_connectors",
     "load_resource_payload",
@@ -97,6 +108,11 @@ __all__ = [
     "read_dist_source_digest",
     "write_dist_source_digest",
     "loads_jsonc",
+    "names_an_account",
+    "surface_app_names",
+    "surface_without_outsider_access",
+    "surface_without_unready_apps",
+    "surfaces_open_to_outsiders",
     "normalize_resource_dir_name",
     "pack_bundle",
     "read_bundle_connector",

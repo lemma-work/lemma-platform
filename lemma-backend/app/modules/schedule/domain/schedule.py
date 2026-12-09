@@ -523,6 +523,10 @@ class ScheduleCreateEntity(BaseModel):
     visibility: str | None = None
     is_internal: bool = False
     created_by_workload_id: UUID | None = None
+    # Not on the HTTP create request: a person turns a schedule off after
+    # making it. A pod bundle carries a schedule its source had turned off,
+    # and creating it off means it is never live, not live until paused.
+    is_active: bool = True
 
     @model_validator(mode="after")
     def _require_explicit_datastore_operations(self) -> "ScheduleCreateEntity":

@@ -35,7 +35,9 @@ never requires leaving the surface.
 (`default_agent_name` on the wire) — there is no "which agent answers here?" routing
 inside a surface. Give an agent that needs its own bot its own app and its own surface.
 Naming no agent binds the surface to the **pod's own assistant**, which has a real
-agent row like every other agent.
+agent row like every other agent. The converse holds too: **an agent reaches a platform
+in exactly one place** (one Slack app, one Telegram bot, one mailbox — unique on agent +
+platform), so a second surface of a platform always belongs to a different agent.
 
 - **`name`** — the surface's **pod-unique identifier**, and how every command and route
   addresses it. It **defaults to the lowercased platform** (`slack`, `telegram`,
@@ -43,17 +45,19 @@ agent row like every other agent.
   hold **several surfaces of the same platform** — two Slack bots for two agents, an
   auto-provisioned mailbox per agent — each with its own name. Every `lemma surfaces`
   command takes that name where its help says "platform", so `lemma surfaces get
-  resend-inbox-agent` works; what the CLI cannot do is *create* a second one, since
-  `upsert` derives the platform from the name it is given. Use
-  `lemma surfaces telegram-setup --name`, or `POST /pods/{pod_id}/surfaces`, for that.
+  resend-inbox-agent` works. To create a second one, name it:
+  `lemma surfaces upsert slack --name billing-slack --agent billing-agent --connector
+  billing-slack` (the argument is then read as the platform). Without `--name`,
+  `upsert <platform>` means *this agent's* surface on that platform and updates it if
+  it exists — which is how `upsert resend --agent inbox-agent` reaches the mailbox the
+  agent was already given.
 - **`platform`** — `SLACK`, `TEAMS`, `TELEGRAM`, `WHATSAPP`, `RESEND`. Immutable;
   delete and recreate to change it.
-- **`mode`** — `DM` (a private one-to-one thread) or `EMAIL`. Derived from the platform
-  and worth leaving alone: `EMAIL` is **RESEND-only** and is its default; everything
-  else is `DM`. (Slack/Teams *channels* are an allow-list in `config.channels`, not a
-  mode.)
-- **`event_mode`** — `WEBHOOK`, and only `WEBHOOK`. Every surface now receives over a
-  native webhook; the polled-mailbox mode went with Gmail/Outlook. Never set it.
+- **No `mode` or `event_mode`.** Both are gone from the API (the request schema is
+  closed, so sending either is a 422). Whether a thread is a DM or a topic is decided
+  per conversation, and every surface receives over a native webhook — the polled
+  mailboxes went with Gmail/Outlook. Slack/Teams *channels* are an allow-list in
+  `config.channels`.
 - **`pod_connector`** — the slug of the **SHARED** pod connector the surface runs as.
   A surface answers with nobody at the keyboard, so a per-member connector is refused
   (422), and the connector must be the platform's own (a Slack surface needs a `slack`
@@ -91,6 +95,14 @@ agent row like every other agent.
     which reaches **the person in the current conversation** mid-task.
   - `telegram.app_name` / `slack.app_name` — the pod app pinned as this bot's Telegram
     Mini App / Slack app surface.
+  - `whatsapp.reengage_template` (+ `language`, default `en_US`) — a Meta-approved
+    template name. Set, a message to someone whose 24-hour window has closed sends the
+    template and holds the message until they reply; unset, such a message is refused
+    (Meta would accept and drop it).
+  - `groups.answers_outsiders` (default `true`) — whether the bot answers people in its
+    groups who are not pod members, from what the pod made Public.
+  - `contacts.answer` — `off` (default) / `known` / `anyone`: whom it answers privately
+    beyond members; see `people-outside.md`.
 - **`send_policy` does not gate reaching other pod members.** That capability is
   granted per *agent*, by giving it the `MESSAGING` toolset — see `agents.md`.
   A surface setting would be a second gate an editor had to find before a grant
@@ -276,10 +288,9 @@ account into it), **webhook secrets**, **platform setup state**, the **provision
 resolved identities. After importing into a fresh environment, run
 `lemma surfaces setup <platform>`.
 
-> One bundle caveat: the **CLI importer keys the upsert on the platform**, so a bundle
-> carrying two surfaces of the same platform collapses onto one through
-> `lemma pods import`. The backend's async import keys on `name` and round-trips both.
-> Keep bundles to one surface per platform unless you are importing server-side.
+Both importers (`lemma pods import` and the backend's async import) key the upsert on
+the surface's `name`, so a bundle may carry several surfaces of one platform — one per
+agent.
 
 ## Limits & gotchas
 
@@ -321,7 +332,6 @@ lemma conversations messages <id> # the exchange is recorded
 ## See also
 
 - `people-outside.md` — `config.contacts.answer`: answering people who are not members privately, as contacts.
-
 - The model → `pod-model.md` · credentials/accounts → `connectors.md`
 - The agent behind the surface → `agents.md` · the paired operator UI → `apps.md`
 - How its interaction tools render per platform → `agent-tools.md`

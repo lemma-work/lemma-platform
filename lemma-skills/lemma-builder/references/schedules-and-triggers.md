@@ -23,8 +23,12 @@ event** (`WEBHOOK`):
 - **`DATASTORE`** — a row created/updated/deleted on a named table. The changed row
   starts the run. *"When a ticket is inserted, triage it."*
 - **`WEBHOOK`** — a connector event (new email, message posted). Needs a pod
-  connector (by slug) and a kind-qualified trigger id. *"When mail arrives, intake
-  it."*
+  connector (by slug) and a kind-qualified trigger id — or, for an MCP server, the
+  server's own event (*MCP server events* below). *"When mail arrives, intake it."*
+
+A service with **no connector** — Typeform, Tally, Zapier, a site's form — posts to a
+**hook** instead, and a hook is not a schedule: each delivery becomes a row in a
+table, and a `DATASTORE` schedule on that table does the work (*Hooks* below).
 
 ## Whose identity does a fired run use?
 
@@ -60,6 +64,11 @@ only `datastore.record.read` on the table (plus `schedule.create` and execute on
 the target, as always); no table or target edit access. Other members' rows on
 an RLS table never reach it, not even as skip counts. Narrow it further with
 `when` (e.g. `{"page_id": "<theirs>"}` on a shared table).
+
+**`include_outside_rows`** (top level, `DATASTORE` only, default `false`) also fires on
+rows people *outside* the pod added — an open table's public form, or a hook's
+delivery. Off, those rows never start anything; on, the run is told the row came from
+outside and is untrusted, so write the target to treat its content as data.
 
 ```json
 { "schedule_type": "DATASTORE", "workflow_name": "booking-confirm",
@@ -169,8 +178,10 @@ Bundle JSON (`schedules/<name>/<name>.json`) — `name` is the stable upsert key
   id such as `gmail` resolves to the org's default install; see `connectors.md`).
 
   **`source` is not the connector.** It names the **inbound webhook endpoint**
-  (`POST /webhooks/{source}`), and this deployment answers on exactly two:
-  **`composio`** and **`github`**. On a schedule that is bound to a pod connector *and* a
+  (`POST /webhooks/{source}`), and a schedule can listen on exactly three:
+  **`composio`**, **`github`** and **`mcp`** (an MCP server's event, below). A fourth
+  endpoint, `hook`, turns deliveries into table rows and is refused as a schedule
+  source. On a schedule that is bound to a pod connector *and* a
   connector trigger — every schedule you create the normal way — `source` is
   **decorative**: provisioning writes the real routing key (a Composio
   `provider_trigger_id`, or GitHub's `{installation_id, event}` — which overwrites
@@ -183,7 +194,7 @@ Bundle JSON (`schedules/<name>/<name>.json`) — `name` is the stable upsert key
   registry does not know is **refused at create**: *"No webhook source named 'x'
   delivers to this deployment, so a schedule listening for it could never fire."*
   That refusal is the reason to stop thinking of `source` as "which app": the useful
-  values are the two endpoint names, and everything else is chosen by the trigger id.
+  values are the endpoint names, and everything else is chosen by the trigger id.
 
   **Where the trigger id goes depends on the target**, and getting it wrong is a
   hard error, not a warning:
@@ -224,6 +235,31 @@ Bundle JSON (`schedules/<name>/<name>.json`) — `name` is the stable upsert key
   (`lemma agents permissions add <agent> connector:<slug>:use`). Without it the run still
   starts and the repository is still bound — the machine simply has no
   credentials, and `git clone` fails with `could not read Username`.
+
+**MCP server events.** A connected MCP server that offers events can start work
+without a catalog trigger: a `WEBHOOK` schedule with `config.source: "mcp"`,
+`config.event` (the event's name) and optional `config.arguments` (its
+`input_schema`), listening through the pod connector in `pod_connector`, on the
+account that connector resolves to. No `connector_trigger_id` — this is the one agent
+WEBHOOK schedule that takes none. List what the pod can listen to with
+`pod.schedules.events()` (`GET /pods/{pod}/events`): each MCP item names its
+`pod_connector`, `event` and `payload_schema`.
+
+```json
+{ "name": "new-incident", "schedule_type": "WEBHOOK", "agent_name": "oncall",
+  "pod_connector": "acme-mcp",
+  "config": { "source": "mcp", "event": "incident_opened", "arguments": {"severity": "high"} } }
+```
+
+**Hooks — a service with no connector.** `lemma hooks create typeform --table
+form_submissions` prints an address **once** (its secret is in the query; the pod keeps
+only a hash — `lemma hooks rotate` issues a new one). Every JSON delivery adds one row to
+that table: with no `--field`, the whole body goes to the table's `payload` JSON column;
+`-F column=path` maps values (`-F email=data.fields.0.value`, `$` is the whole body).
+`received_at` and `hook` are stamped when the table has those columns. Rows are added
+as the member who made the hook but count as **outside rows**, so the `DATASTORE`
+schedule that reacts needs `"include_outside_rows": true`. Max 50 hooks per pod;
+`lemma hooks get <name>` shows the last delivery and last error.
 
 Scaffold with `lemma schedules init <name>` (writes a commented TIME schedule, set
 to `is_active: false` so it won't fire before its target exists).

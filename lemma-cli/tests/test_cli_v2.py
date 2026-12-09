@@ -1712,22 +1712,16 @@ def test_connectors_accounts_list_filters_by_connector(monkeypatch):
     }
 
 
-def test_connectors_connect_request_create(monkeypatch):
+def test_connectors_connect_request_create(use_client):
     captured: dict[str, object] = {}
 
     class FakeConnectors:
-        def create_connect_request(self, connector, *, organization_id, auth_config_id):
+        def connect_request(self, connector, *, auth_config_id):
             captured["connector"] = connector
-            captured["organization_id"] = organization_id
             captured["auth_config_id"] = auth_config_id
             return {"authorization_url": "https://example.test/oauth"}
 
-    fake_client = SimpleNamespace(connectors=FakeConnectors())
-
-    def fake_run_with_client(ctx, fn):
-        return fn(fake_client, SimpleNamespace(config={"_runtime": {"org": "org-1"}}))
-
-    monkeypatch.setattr(connectors, "run_with_client", fake_run_with_client)
+    use_client(client=SimpleNamespace(connectors=FakeConnectors()))
 
     result = runner.invoke(
         app,
@@ -1735,11 +1729,7 @@ def test_connectors_connect_request_create(monkeypatch):
     )
 
     assert result.exit_code == 0, result.stdout
-    assert captured == {
-        "connector": "gmail",
-        "organization_id": "org-1",
-        "auth_config_id": None,
-    }
+    assert captured == {"connector": "gmail", "auth_config_id": None}
     assert "Authorization Url" in result.stdout
 
     json_result = runner.invoke(
@@ -2001,20 +1991,19 @@ def test_connectors_operations_execute_unwraps_payload(monkeypatch):
     }
 
 
-def test_connectors_auth_config_create_uses_selected_org(monkeypatch):
+def test_connectors_auth_config_create_sends_the_config(use_client):
     captured: dict[str, object] = {}
 
-    class FakeConnectors:
-        def create_auth_config(self, **kwargs):
-            captured.update(kwargs)
-            return {"id": "auth-config-1", "name": kwargs["name"]}
+    class FakeAuthConfigs:
+        def create(self, request):
+            captured.update(request.to_dict())
+            return {"id": "auth-config-1", "name": request.name}
 
-    fake_client = SimpleNamespace(connectors=FakeConnectors())
-
-    def fake_run_with_client(ctx, fn):
-        return fn(fake_client, SimpleNamespace(config={"_runtime": {"org": "org-1"}}))
-
-    monkeypatch.setattr(connectors, "run_with_client", fake_run_with_client)
+    use_client(
+        client=SimpleNamespace(
+            connectors=SimpleNamespace(auth_configs=FakeAuthConfigs())
+        )
+    )
 
     result = runner.invoke(
         app,
@@ -2035,32 +2024,26 @@ def test_connectors_auth_config_create_uses_selected_org(monkeypatch):
     )
 
     assert result.exit_code == 0, result.stdout
-    assert captured == {
-        "organization_id": "org-1",
-        "connector_id": "slack",
-        "name": "workspace-slack",
-        "kind": None,
-        "config_source": "SYSTEM_DEFAULT",
-        "config": {
-            "oauth2_credentials": {"client_id": "id", "client_secret": "secret"}
-        },
+    assert captured["connector_id"] == "slack"
+    assert captured["name"] == "workspace-slack"
+    assert captured["config_source"] == "SYSTEM_DEFAULT"
+    assert captured["config"] == {
+        "oauth2_credentials": {"client_id": "id", "client_secret": "secret"}
     }
 
 
-def test_connectors_account_create_forwards_credentials(monkeypatch):
+def test_connectors_account_create_forwards_credentials(use_client):
     captured: dict[str, object] = {}
 
-    class FakeConnectors:
-        def create_account(self, **kwargs):
-            captured.update(kwargs)
+    class FakeAccounts:
+        def create(self, auth_config, request):
+            captured["auth_config"] = auth_config
+            captured.update(request.to_dict())
             return {"id": "account-1"}
 
-    fake_client = SimpleNamespace(connectors=FakeConnectors())
-
-    def fake_run_with_client(ctx, fn):
-        return fn(fake_client, SimpleNamespace(config={"_runtime": {"org": "org-1"}}))
-
-    monkeypatch.setattr(connectors, "run_with_client", fake_run_with_client)
+    use_client(
+        client=SimpleNamespace(connectors=SimpleNamespace(accounts=FakeAccounts()))
+    )
 
     result = runner.invoke(
         app,
@@ -2078,7 +2061,7 @@ def test_connectors_account_create_forwards_credentials(monkeypatch):
     )
 
     assert result.exit_code == 0, result.stdout
-    assert captured["organization_id"] == "org-1"
+    assert captured["auth_config"] == "telegram"
     assert captured["auth_config_name"] == "telegram"
     assert captured["credentials"] == {"bot_token": "token"}
 

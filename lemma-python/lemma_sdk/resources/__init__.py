@@ -34,6 +34,8 @@ _NAME_TO_MODULE = {
     "PodHooks": "hooks",
     "BoundConnectors": "connectors",
     "PodMembers": "members",
+    "PodJoinRequests": "members",
+    "PodRoles": "members",
     "PodLinks": "pod_links",
     "BoundOrg": "orgs",
     "Orgs": "orgs",
@@ -66,7 +68,7 @@ if TYPE_CHECKING:
     from .web_widgets import PodWebWidgets
     from .hooks import PodHooks
     from .connectors import BoundConnectors
-    from .members import PodMembers
+    from .members import PodJoinRequests, PodMembers, PodRoles
     from .pod_links import PodLinks
     from .orgs import BoundOrg, Orgs
     from .pods import BoundPods
@@ -114,6 +116,8 @@ __all__ = [
     "PodWebWidgets",
     "PodHooks",
     "PodMembers",
+    "PodJoinRequests",
+    "PodRoles",
     "PodLinks",
     "PodQueries",
     "PodRecords",

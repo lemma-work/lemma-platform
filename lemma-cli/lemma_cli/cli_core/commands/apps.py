@@ -45,6 +45,10 @@ from ...cli_app.app_bundle import (
 )
 
 app = typer.Typer(help="App commands.")
+releases_app = typer.Typer(
+    help="App release commands: what each deploy shipped, and rolling back to one."
+)
+app.add_typer(releases_app, name="releases")
 
 
 def deploy_asks_first(*, yes: bool, interactive: bool) -> bool:
@@ -683,3 +687,66 @@ def init_app(
     console.print()
     console.print(f"[bold]App scaffold ready:[/bold] {options.target_dir.resolve()}")
     console.print(f"Next: cd {options.target_dir.resolve()} && npm run dev")
+
+
+@releases_app.command(
+    "list",
+    epilog=(
+        "Examples:\n\n"
+        "  lemma apps releases list dashboard\n"
+        "  lemma apps releases list dashboard --all --json"
+    ),
+)
+def list_app_releases(
+    ctx: typer.Context,
+    app: str = typer.Argument(...),
+    pod: str | None = typer.Option(None, "--pod"),
+    limit: int = typer.Option(50, "--limit", min=1),
+    page_token: str | None = typer.Option(
+        None, "--page-token", help="next_page_token from the previous page."
+    ),
+    all_pages: bool = typer.Option(
+        False, "--all", help="Every release, paged to the end."
+    ),
+) -> None:
+    """List an app's releases, newest first (the live one is marked).
+
+    Each release has a preview_url that serves exactly that build.
+    """
+    state = state_from_ctx(ctx)
+
+    def run(client, s):  # type: ignore[no-untyped-def]
+        apps = pod_client(client, s, pod).apps
+        if all_pages:
+            return {"items": apps.list_all_releases(app, page_size=limit)}
+        return apps.list_releases(app, limit=limit, page_token=page_token)
+
+    result = run_with_client(ctx, run)
+    if result is not None:
+        emit(state, result)
+
+
+@releases_app.command(
+    "promote",
+    epilog=("Examples:\n\n  lemma apps releases promote dashboard v6   # roll back"),
+)
+def promote_app_release(
+    ctx: typer.Context,
+    app: str = typer.Argument(...),
+    release: str = typer.Argument(
+        ..., help="Release number (7 or v7) or a prefix of its dist digest."
+    ),
+    pod: str | None = typer.Option(None, "--pod"),
+) -> None:
+    """Serve an existing release again -- a rollback, with no rebuild or upload.
+
+    Only the app's current-release pointer moves; promote the newer release to
+    undo it.
+    """
+    state = state_from_ctx(ctx)
+    result = run_with_client(
+        ctx,
+        lambda client, s: pod_client(client, s, pod).apps.promote_release(app, release),
+    )
+    if result is not None:
+        emit(state, result)
