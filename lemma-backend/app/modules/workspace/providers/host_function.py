@@ -39,6 +39,7 @@ from sandbox_runtime.protocol import ProcessState
 
 from app.core.concurrency.offload import run_blocking
 from app.core.log.log import get_logger
+from app.core.request_context import create_background_task, create_inherited_task
 from app.modules.workspace.domain.host_functions import (
     HOST_FUNCTION_PROVIDER,
     is_host_function_sandbox_id,
@@ -450,28 +451,23 @@ class HostFunctionProvider:
             epoch=runtime.epoch,
         )
         self._runtimes.pop(runtime.name, None)
-        # Killed, not asked to wind down: the Agent Host holds a gate on new
-        # ports back for `PORTS_HANDOVER`, which this has to finish inside.
-        # Its own task, shielded: cancelling the watch (`close`) must not leave
-        # a runtime that is off the books half-stopped.
-        kill = asyncio.ensure_future(self._stop(runtime, graceful=False))
+        # Killed at once (inside the Agent Host's `PORTS_HANDOVER`), in a task
+        # `close` awaits too: cancelling the watch must not leave it half-done.
+        kill = create_inherited_task(
+            self._stop(runtime, graceful=False), name="host-function-kill"
+        )
         self._killing.add(kill)
         kill.add_done_callback(self._killing.discard)
         await asyncio.shield(kill)
         return True
 
     def _watch_ports(self) -> None:
-        """Keep stopping runtimes whose browser ports moved, while any run.
-
-        ``inspect`` and ``create`` check, but a dispatch can skip both: the
-        function module caches a runtime's endpoint, and the sandbox service
-        its handle. A stopped runtime refuses the connection, which drops the
-        cached endpoint and replays the dispatch onto a fresh one.
-        """
+        """Stop runtimes whose browser ports moved unasked: a cached endpoint or
+        handle reaches a runtime without ``inspect`` or ``create``."""
         if self._config.confinement != "seatbelt":
             return
         if self._ports_watch is None or self._ports_watch.done():
-            self._ports_watch = asyncio.create_task(
+            self._ports_watch = create_background_task(
                 self._stop_runtimes_whose_ports_moved(),
                 name="host-function-ports-watch",
             )
@@ -480,15 +476,15 @@ class HostFunctionProvider:
         while self._runtimes:
             await asyncio.sleep(self._ports_poll_seconds)
             try:
-                # Read once a round: every runtime is judged against the same
-                # ports, so none waits a round behind another's kill.
+                # Once a round, so no runtime waits a round behind another.
                 current = await run_blocking(self._config.refused_ports)
             except OSError, ValueError:
                 # A ports file mid-write: read again next round.
-                logger.exception("workspace.host_function.ports_check_failed")
+                logger.error(
+                    "workspace.host_function.ports_check_failed", exc_info=True
+                )
                 continue
-            # All at once: one after another, a few slow stops would add up
-            # past the Agent Host's handover.
+            # All at once: slow stops in turn would add up past the handover.
             await asyncio.gather(
                 *(
                     self._stop_this_one_if_ports_moved(runtime, current)
@@ -505,9 +501,10 @@ class HostFunctionProvider:
                     await self._stop_if_ports_moved(runtime, current)
         except OSError:
             # A stop the kernel refused: tried again next round.
-            logger.exception(
+            logger.error(
                 "workspace.host_function.ports_check_failed",
                 sandbox_id=str(runtime.sandbox_id),
+                exc_info=True,
             )
 
     async def _start(self, spec: ProviderCreateSpec) -> _Runtime:
