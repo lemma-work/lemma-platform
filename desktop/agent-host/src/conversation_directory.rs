@@ -172,11 +172,17 @@ fn make_chain<'a>(
             Mode::empty(),
         )
         .map_err(|error| {
-            anyhow::anyhow!(
-                "conversation directory cannot contain symbolic links or files: {}: {}",
-                Path::new(part).display(),
-                std::io::Error::from(error)
-            )
+            // The I/O error itself, under the sentence: a caller tells a link
+            // or a file in the way (`ELOOP`, `ENOTDIR`) from the filesystem
+            // failing (`EMFILE`, `EACCES`) by downcasting to it.
+            let obstructed = matches!(error, rustix::io::Errno::LOOP | rustix::io::Errno::NOTDIR);
+            let context = if obstructed {
+                "conversation directory cannot contain symbolic links or files"
+            } else {
+                "could not open a conversation directory folder"
+            };
+            anyhow::Error::new(std::io::Error::from(error))
+                .context(format!("{context}: {}", Path::new(part).display()))
         })?;
     }
     Ok(())
@@ -602,6 +608,44 @@ mod tests {
         assert!(make_beneath(&base, &base.join("c/2026-12-09/s")).is_err());
         assert!(!home.join("s").exists());
         assert!(make_beneath(&base, &base.join("c/../x")).is_err());
+    }
+
+    /// A link in the way and the filesystem failing are told apart by the
+    /// I/O error under the message, not by its text.
+    #[cfg(unix)]
+    #[test]
+    fn the_io_error_survives_a_failed_walk() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("lemma");
+        std::fs::create_dir_all(base.join("c")).unwrap();
+        // A folder nobody may open: the filesystem refusing, not a link.
+        let shut = base.join("c").join("shut");
+        std::fs::create_dir(&shut).unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let error = make_beneath(&base, &shut.join("s")).unwrap_err();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let io = error
+            .downcast_ref::<std::io::Error>()
+            .expect("the I/O error is kept");
+        assert_eq!(io.kind(), std::io::ErrorKind::PermissionDenied, "{error:#}");
+
+        // A link where a folder should be, under the link sentence.
+        std::fs::create_dir_all(root.path().join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(root.path().join("elsewhere"), base.join("c").join("link"))
+            .unwrap();
+        let error = make_beneath(&base, &base.join("c/link/s")).unwrap_err();
+        let io = error
+            .downcast_ref::<std::io::Error>()
+            .expect("the I/O error is kept");
+        // ELOOP, or ENOTDIR where `O_DIRECTORY` is checked first (macOS).
+        assert!(
+            [rustix::io::Errno::LOOP, rustix::io::Errno::NOTDIR]
+                .map(|errno| Some(errno.raw_os_error()))
+                .contains(&io.raw_os_error()),
+            "{error:#}"
+        );
+        assert!(format!("{error:#}").contains("symbolic links"), "{error:#}");
     }
 
     /// An ancestor swapped for a link after the walk has passed it does not

@@ -39,7 +39,7 @@ from sandbox_runtime.protocol import ProcessState
 
 from app.core.concurrency.offload import run_blocking
 from app.core.log.log import get_logger
-from app.core.request_context import create_background_task, create_inherited_task
+from app.core.request_context import create_background_task
 from app.modules.workspace.domain.host_functions import (
     HOST_FUNCTION_PROVIDER,
     is_host_function_sandbox_id,
@@ -69,7 +69,10 @@ from app.modules.workspace.providers.host_function_pod_folder import (
     _log_tail,
     _prepare_pod_root,
 )
-from app.modules.workspace.providers.host_function_stop import stop_process_group
+from app.modules.workspace.providers.host_function_stop import (
+    Retiring,
+    stop_process_group,
+)
 from app.modules.workspace.providers.lemma_listeners import watch_function_runtimes
 
 logger = get_logger(__name__)
@@ -129,8 +132,7 @@ class HostFunctionProvider:
         self._config = config
         self._ports_poll_seconds = ports_poll_seconds
         self._ports_watch: asyncio.Task[None] | None = None
-        # Kills already off the books: `close` waits for them too.
-        self._killing: set[asyncio.Task[None]] = set()
+        self._retiring = Retiring()
         # Seams: how a drain request travels, and a hook awaited
         # as a runtime is about to start or stop ("start" / "stop").
         self._transport = transport
@@ -165,6 +167,9 @@ class HostFunctionProvider:
             ]:
                 self._runtimes.pop(stale.name, None)
                 await self._stop(stale)
+            # A predecessor retired elsewhere -- a moved port, a drain --
+            # has exited before this one starts.
+            await self._retiring.finished(spec.sandbox_id)
             runtime = await self._start(spec)
             self._runtimes[spec.name] = runtime
             self._watch_ports()
@@ -228,8 +233,7 @@ class HostFunctionProvider:
             # every run away. Asked again -- draining is idempotent and safe --
             # it either took the drain and is stopped, so the next ensure
             # starts a new one, or it has work and never drained, and stays.
-            self._runtimes.pop(name, None)
-            await self._stop(runtime)
+            await asyncio.shield(self._retire(runtime))
             return None
         return self._instance(runtime)
 
@@ -320,7 +324,7 @@ class HostFunctionProvider:
         self._runtimes.clear()
         await asyncio.gather(
             *(self._stop(runtime) for runtime in runtimes),
-            *self._killing,
+            *self._retiring.pending(),
             return_exceptions=True,
         )
 
@@ -443,6 +447,12 @@ class HostFunctionProvider:
             return False
         if current is None:
             current = await run_blocking(self._config.refused_ports)
+        if not self._ports_moved(runtime, current):
+            return False
+        await asyncio.shield(self._retire(runtime, graceful=False))
+        return True
+
+    def _ports_moved(self, runtime: _Runtime, current: frozenset[int]) -> bool:
         if current == runtime.refused_ports:
             return False
         logger.info(
@@ -450,16 +460,19 @@ class HostFunctionProvider:
             sandbox_id=str(runtime.sandbox_id),
             epoch=runtime.epoch,
         )
-        self._runtimes.pop(runtime.name, None)
-        # Killed at once (inside the Agent Host's `PORTS_HANDOVER`), in a task
-        # `close` awaits too: cancelling the watch must not leave it half-done.
-        kill = create_inherited_task(
-            self._stop(runtime, graceful=False), name="host-function-kill"
-        )
-        self._killing.add(kill)
-        kill.add_done_callback(self._killing.discard)
-        await asyncio.shield(kill)
         return True
+
+    def _retire(
+        self, runtime: _Runtime, *, graceful: bool = True
+    ) -> asyncio.Task[None]:
+        """Take ``runtime`` off the books and stop it in a task of its own,
+        which ``create`` for its sandbox, and ``close``, wait for. A moved
+        port's runtime is killed at once: inside the Agent Host's handover."""
+        if self._runtimes.get(runtime.name) is runtime:
+            del self._runtimes[runtime.name]
+        return self._retiring.start(
+            runtime.sandbox_id, self._stop(runtime, graceful=graceful)
+        )
 
     def _watch_ports(self) -> None:
         """Stop runtimes whose browser ports moved unasked: a cached endpoint or
@@ -484,28 +497,11 @@ class HostFunctionProvider:
                     "workspace.host_function.ports_check_failed", exc_info=True
                 )
                 continue
-            # All at once: slow stops in turn would add up past the handover.
-            await asyncio.gather(
-                *(
-                    self._stop_this_one_if_ports_moved(runtime, current)
-                    for runtime in list(self._runtimes.values())
-                )
-            )
-
-    async def _stop_this_one_if_ports_moved(
-        self, runtime: _Runtime, current: frozenset[int]
-    ) -> None:
-        try:
-            async with self._lock(runtime.sandbox_id):
-                if self._runtimes.get(runtime.name) is runtime:
-                    await self._stop_if_ports_moved(runtime, current)
-        except OSError:
-            # A stop the kernel refused: tried again next round.
-            logger.error(
-                "workspace.host_function.ports_check_failed",
-                sandbox_id=str(runtime.sandbox_id),
-                exc_info=True,
-            )
+            # Every one at once, waiting on no lock and no kill: a sandbox
+            # held elsewhere, or a slow stop, delays no other runtime's.
+            for runtime in list(self._runtimes.values()):
+                if self._ports_moved(runtime, current):
+                    self._retire(runtime, graceful=False)
 
     async def _start(self, spec: ProviderCreateSpec) -> _Runtime:
         if self._config.confinement == "seatbelt" and not os.path.exists(SANDBOX_EXEC):
