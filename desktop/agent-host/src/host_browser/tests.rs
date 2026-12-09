@@ -260,12 +260,16 @@ async fn a_browser_left_running_on_the_profile_is_adopted() {
     let profile = folder.path().join("profile");
     let left = chrome::start(&fake, &profile, "1").await.unwrap();
     let port = left.port;
-    // The host that started it is gone; its handle is forgotten, not stopped.
-    std::mem::forget(left);
 
+    // As if the host that started it were gone: its handle is not consulted,
+    // only the profile and the port it left behind.
     let adopted = chrome::start(&fake, &profile, "1").await.unwrap();
     assert_eq!(adopted.port, port);
     assert_eq!(starts(folder.path()), 1, "no second browser on the profile");
+    drop(adopted);
+    // Stopped through the handle that owns the process, so the stand-in gets
+    // its SIGTERM and no server outlives the test.
+    left.stop().await;
 }
 
 #[tokio::test]

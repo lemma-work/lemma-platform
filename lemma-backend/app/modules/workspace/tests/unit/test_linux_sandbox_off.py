@@ -142,6 +142,20 @@ def test_a_machine_route_answers_409_with_the_sentence_not_a_file_error():
     assert failed.message == LINUX_SANDBOX_OFF
 
 
+async def test_a_guest_that_would_not_say_is_unreachable_not_a_file_refusal():
+    """Inspect's refusal is a `SandboxRejected` for the ensure loop, but on a
+    machine route it is an unreachable machine, not "that file was too large"."""
+    provider = _Provider(refuse_with=ProviderRejected("guest did not answer"))
+    with pytest.raises(SandboxRejected) as raised:
+        await inspect_or_refuse(provider, "w-x", _deadline())
+
+    failed = machine_call_failed(raised.value)
+    assert (failed.status_code, failed.code) == (503, "MACHINE_UNREACHABLE")
+    assert machine_call_failed(SandboxRejected("too big")).code == (
+        "MACHINE_FILE_REJECTED"
+    )
+
+
 def test_the_browser_refusal_keeps_its_own_sentence():
     failed = machine_call_failed(LinuxSandboxOff(NO_BROWSER_WITHOUT_LINUX_SANDBOX))
 

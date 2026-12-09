@@ -873,9 +873,22 @@ async def test_without_a_host_pack_python_says_to_use_python3_through_exec_comma
 # --------------------------------------------------------------------- ports
 
 
+@pytest.fixture
+def this_mac(monkeypatch):
+    """Which Agent Hosts are this backend's own Mac's."""
+    from app.modules.workspace.services import host_loopback_policy
+
+    local: set = set()
+    monkeypatch.setattr(
+        host_loopback_policy, "local_agent_host_ids", lambda _path: frozenset(local)
+    )
+    return local
+
+
 async def test_a_port_is_reached_on_the_macs_own_loopback(
-    provider, instance, transport
+    provider, instance, transport, this_mac, host_id
 ):
+    this_mac.add(host_id)
     endpoint = await provider.reach_port(instance, port=3000, deadline_at=_deadline())
     assert endpoint.url == "http://127.0.0.1:3000"
     assert endpoint.public is False and dict(endpoint.headers) == {}
@@ -885,12 +898,24 @@ async def test_a_port_is_reached_on_the_macs_own_loopback(
         await provider.reach_port(instance, port=0, deadline_at=_deadline())
 
 
+async def test_a_server_on_another_mac_is_refused_not_looked_for_here(
+    provider, instance, this_mac
+):
+    """This backend's loopback is its own Mac's. A server a paired Mac started
+    is not on it, and whatever answers on that port here is something else."""
+    this_mac.add(uuid4())
+    with pytest.raises(SandboxRejected, match="another Mac"):
+        await provider.reach_port(instance, port=3000, deadline_at=_deadline())
+
+
 async def test_lemmas_own_listeners_are_never_reached_through_a_sandbox(
-    provider, instance, transport, monkeypatch
+    provider, instance, transport, monkeypatch, this_mac, host_id
 ):
     """A signed port grant reaches here without a preview's check: the refusal
     has to hold here too."""
     from app.core.config import settings
+
+    this_mac.add(host_id)
 
     monkeypatch.setattr(settings, "api_url", "http://app.lemma.localhost:8711")
     with pytest.raises(SandboxRejected, match="Lemma"):

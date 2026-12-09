@@ -21,6 +21,15 @@ from app.modules.workspace.providers.base import (
 from sandbox_runtime.errors import SandboxRejected
 
 
+class SandboxInspectFailed(SandboxRejected):
+    """The provider could not say what state the sandbox is in.
+
+    Still a definitive `SandboxRejected` for the ensure loop and the tools,
+    but its own type: the machine routes answer it as an unreachable machine,
+    not as the file refusal every other bare `SandboxRejected` is.
+    """
+
+
 async def inspect_or_refuse(
     provider: SandboxProvider, name: str, deadline_at: datetime
 ) -> ProviderInstance | None:
@@ -34,7 +43,7 @@ async def inspect_or_refuse(
     try:
         return await provider.inspect(name, deadline_at=deadline_at)
     except ProviderRejected as exc:
-        raise SandboxRejected(str(exc)) from exc
+        raise SandboxInspectFailed(str(exc)) from exc
 
 
 async def describe_sandbox(

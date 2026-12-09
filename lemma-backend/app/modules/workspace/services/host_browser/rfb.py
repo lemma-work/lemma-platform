@@ -7,10 +7,9 @@ its own, fed by Chrome rather than by a framebuffer:
 - **Pictures** are CDP's `Page.startScreencast` frames, each a JPEG of the
   whole viewport, sent as one Tight-encoded JPEG rectangle the size of the
   frame. The framebuffer *is* the frame: noVNC scales it to the pane, so a
-  click lands where it was aimed without this side translating between a
-  picture size and a page size -- which is the bug that retired the JSON
-  frame pane this replaces (#736). A frame of another size (the window was
-  resized) is announced with the DesktopSize pseudo-encoding first.
+  click lands where aimed with no translation here (the bug that retired the
+  JSON frame pane, #736). A frame of another size (the window was resized)
+  is announced with the DesktopSize pseudo-encoding first.
 - **Input** is RFB's fixed vocabulary -- pointer, key, cut text -- turned into
   CDP `Input.*` calls here. The viewer never speaks CDP, so nothing it sends
   can become `Runtime.evaluate`; in `view` mode its input is dropped.
@@ -25,8 +24,8 @@ its own, fed by Chrome rather than by a framebuffer:
   the last one sent, not the newest received -- so a click made just before
   a resize still lands where it was aimed. A frame's own metadata says how
   many CSS pixels it covers, so a HiDPI frame maps 1:1 too.
-- **Which tab**: the one Chrome lists first, which is the one the agent last
-  brought forward. Checked every second, and the screencast moves with it.
+- **Which tab**: the one Chrome lists first, the one the agent last brought
+  forward; checked every second, and the screencast moves with it.
 
 RFB pulls: a frame is sent only once the viewer has asked for one. Chrome
 waits for each frame's acknowledgement before it sends the next, and a frame
@@ -421,8 +420,7 @@ class RfbBridge:
                 raise ViewerGone
 
     async def _extended_cut_text(self, body: bytes) -> None:
-        """The viewer's side of the Extended Clipboard: its capabilities
-        (nothing to do), a paste announced (ask for it), or the text."""
+        """Extended Clipboard: caps (ignored), a paste announced, or the text."""
         if len(body) < 4:
             return
         flags = struct.unpack(">I", body[:4])[0]
@@ -459,6 +457,8 @@ class RfbBridge:
                     self._fresh.set()
             return
         if not self._steerable():
+            if kind == _KEY_EVENT:  # not sent, but a released Shift must not stick
+                self._track(*struct.unpack(">BxxI", body))
             return
         if kind == _POINTER_EVENT:
             mask, x, y = struct.unpack(">BHH", body)
@@ -468,8 +468,7 @@ class RfbBridge:
             await self._key(keysym, down=bool(down))
 
     def _steerable(self) -> bool:
-        """Whether input may go to the page: a controlling viewer, looking at
-        a frame of the page it would land on."""
+        """Input goes only from a controller looking at that very page's frame."""
         shown = self._shown
         return (
             self._mode == CONTROL
@@ -542,14 +541,9 @@ class RfbBridge:
         self._cdp.send_nowait("Input.dispatchMouseEvent", params, session=self._session)
 
     async def _key(self, keysym: int, *, down: bool) -> None:
-        key = keys.key_for(keysym)
+        key = self._track(down, keysym)
         if key is None:
             return
-        if key.modifier:
-            if down:
-                self._modifiers |= key.modifier
-            else:
-                self._modifiers &= ~key.modifier
         if down and self._is_paste(key):
             if self._clipboard_asked:
                 # The text is on its way; type it when it lands, on this page.
@@ -563,6 +557,13 @@ class RfbBridge:
             self._cdp.send_nowait(
                 "Input.dispatchKeyEvent", event, session=self._session
             )
+
+    def _track(self, down: int, keysym: int) -> keys.Key | None:
+        key = keys.key_for(keysym)
+        if key is not None and key.modifier:
+            held = self._modifiers | key.modifier
+            self._modifiers = held if down else held & ~key.modifier
+        return key
 
     def _is_paste(self, key: keys.Key) -> bool:
         return keys.editing_command(key, self._modifiers) == "paste"

@@ -210,6 +210,11 @@ class ToolContext(BaseModel):
     # An Agent Host run whose owner has host execution on: the agent already
     # has its own shell and file tools on the Mac, so Lemma's are withheld.
     host_runs_native_commands: bool = False
+    # Where this run's browser work actually goes, resolved once with its host
+    # (``host_browser_of_run``): True the Mac's, False the VM's. None when not
+    # resolved, and the installation's setting answers -- but a Mac whose
+    # Agent Host reports no browser sends it to the VM whatever that says.
+    browser_on_the_mac: bool | None = None
     # Whether this run has a tool that reads a file saved in the workspace
     # (`exec_command`). `web_fetch` hands page text back inline when not.
     workspace_readable: bool = True
@@ -257,6 +262,8 @@ class ToolContext(BaseModel):
     @property
     def browser_in_linux_sandbox(self) -> bool:
         """On Desktop, whether the browser is the VM's rather than the Mac's."""
+        if self.browser_on_the_mac is not None:
+            return not self.browser_on_the_mac
         from app.modules.workspace.contracts.linux_sandbox import (
             browser_in_linux_sandbox,
         )

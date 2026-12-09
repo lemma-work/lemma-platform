@@ -48,6 +48,13 @@ def vm_off(monkeypatch):
     monkeypatch.setattr(workspace_settings, "local_vm_enabled", False)
 
 
+@pytest.fixture
+def vm_on(monkeypatch):
+    """Desktop with its Linux sandbox on, whatever the process's environment."""
+    monkeypatch.setattr(workspace_settings, "provider", "lemma_local")
+    monkeypatch.setattr(workspace_settings, "local_vm_enabled", True)
+
+
 def _ctx(conversation: Conversation, **fields: object) -> ToolContext:
     return ToolContext(
         user_id=conversation.user_id,
@@ -88,7 +95,7 @@ async def test_a_run_on_the_mac_keeps_its_shell_with_the_vm_off(vm_off):
     assert ToolGroup.VM_BROWSER in groups
 
 
-async def test_with_the_vm_on_nothing_changes():
+async def test_with_the_vm_on_nothing_changes(vm_on):
     groups = await _groups(ToolSurface.IN_PROCESS)
 
     assert ToolGroup.WORKSPACE_CLI in groups
@@ -110,7 +117,7 @@ def test_the_agent_host_prompt_matches_the_tools_it_was_given(vm_off):
     assert "lemma_browser" in native
 
 
-def test_with_the_vm_on_the_agent_host_prompt_keeps_lemmas_machine():
+def test_with_the_vm_on_the_agent_host_prompt_keeps_lemmas_machine(vm_on):
     conversation = Conversation(user_id=uuid4(), pod_id=uuid4())
 
     assert "lemma_exec_command" in _runtime_prompt(_ctx(conversation))
@@ -157,3 +164,30 @@ async def test_the_browser_with_no_mac_and_no_vm_says_which_switch(vm_off):
 
     assert result.success is False
     assert result.error == NO_BROWSER_WITHOUT_LINUX_SANDBOX
+
+
+@pytest.mark.parametrize(
+    ("browser_on_the_mac", "where"), [(False, "Lemma's VM"), (True, "on this Mac")]
+)
+def test_a_host_run_is_told_where_its_browser_actually_is(
+    vm_on, monkeypatch, browser_on_the_mac, where
+):
+    """The setting says the Mac, but a Mac whose Agent Host reports no
+    browser sends the browser tool to the VM: the guidance follows the run's
+    resolved placement, so screenshots are saved where they can be read."""
+    monkeypatch.setattr(workspace_settings, "browser_in_linux_sandbox", False)
+    conversation = Conversation(user_id=uuid4(), pod_id=uuid4())
+    ctx = _ctx(
+        conversation,
+        host_workspace=HostWorkspace(sandbox_id=uuid4(), root="/Users/o/p"),
+        browser_on_the_mac=browser_on_the_mac,
+    )
+
+    (section, *_rest) = _directory_sections(
+        ctx=ctx,
+        conversation=conversation,
+        enabled={AgentToolset.WORKSPACE_CLI},
+        runs_as_remote_process=False,
+    )
+
+    assert where in section

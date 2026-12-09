@@ -334,7 +334,7 @@ async def test_the_viewer_sees_the_agents_page_and_clicks_land_where_aimed():
         # A click at (400, 300) on an 800-wide picture of a 1600-wide page.
         viewer.says(struct.pack(">BBHH", 5, 1, 400, 300))
         viewer.says(struct.pack(">BBHH", 5, 0, 400, 300))
-        await asyncio.sleep(0.3)
+        await _until(lambda: len(chrome.params_of("Input.dispatchMouseEvent")) >= 2)
         pressed, released = chrome.params_of("Input.dispatchMouseEvent")[:2]
         assert pressed["type"] == "mousePressed" and pressed["button"] == "left"
         assert (pressed["x"], pressed["y"]) == (800.0, 600.0)
@@ -350,7 +350,10 @@ async def test_a_paste_types_the_viewers_text_into_the_page():
         viewer.says(struct.pack(">BxxxI", 6, len(text)) + text)
         viewer.says(struct.pack(">BBxxI", 4, 1, 0xFFE3))  # Control down
         viewer.says(struct.pack(">BBxxI", 4, 1, ord("v")))
-        await asyncio.sleep(0.3)
+        # Ordered after the keys above: once Chrome has its key-up, the bridge
+        # has handled everything sent before it.
+        viewer.says(struct.pack(">BBxxI", 4, 0, 0xFFE3))
+        await _until(lambda: _key_up(chrome, "Control"))
         assert chrome.params_of("Input.insertText") == [{"text": text.decode()}]
         assert not [
             event
@@ -365,7 +368,10 @@ async def test_a_watcher_cannot_steer():
         cdp, viewer, bridge, _size = await _connect_viewer(chrome, VIEW)
         viewer.says(struct.pack(">BBHH", 5, 1, 10, 10))
         viewer.says(struct.pack(">BBxxI", 4, 1, ord("a")))
-        await asyncio.sleep(0.3)
+        # Answered in order: once the frame comes, the input before it has
+        # been handled -- and dropped.
+        viewer.says(struct.pack(">BBHHHH", 3, 0, 0, 0, 800, 600))
+        await viewer.wait_for(4)
         assert not [m for m in chrome.methods() if m.startswith("Input.")]
         await _close(cdp, viewer, bridge)
 
@@ -522,8 +528,19 @@ async def _frame_header(viewer: Viewer) -> list[tuple[int, int, int, int, int]]:
     return rects
 
 
-async def _settled() -> None:
-    await asyncio.sleep(0.3)
+async def _until(condition, *, seconds: float = 5.0) -> None:
+    """Wait on ``condition``, never on the clock alone."""
+    deadline = asyncio.get_running_loop().time() + seconds
+    while not condition():
+        assert asyncio.get_running_loop().time() < deadline, "never happened"
+        await asyncio.sleep(0.01)
+
+
+def _key_up(chrome: FakeChrome, key: str) -> bool:
+    return any(
+        event["type"] == "keyUp" and event.get("key") == key
+        for event in chrome.params_of("Input.dispatchKeyEvent")
+    )
 
 
 def _mouse(chrome: FakeChrome, kind: str) -> list[tuple[float, float]]:
@@ -542,7 +559,7 @@ async def test_a_hidpi_frame_maps_clicks_back_to_css_pixels():
         assert size == (1600, 1200)
         viewer.says(_pointer(1600, 1200, 1))
         viewer.says(_pointer(1600, 1200, 0))
-        await _settled()
+        await _until(lambda: _mouse(chrome, "mouseReleased"))
         assert _mouse(chrome, "mousePressed") == [(800.0, 600.0)]
         await _close(cdp, viewer, bridge)
 
@@ -556,12 +573,13 @@ async def test_after_a_resize_a_click_maps_through_the_frame_the_viewer_sees():
         cdp, viewer, bridge, _size = await _connect_viewer(chrome, CONTROL)
         viewer.says(_update_request())
         assert await _frame_header(viewer) == [(0, 0, 800, 600, 7)]
-        await _settled()
+        # Acked, so Chrome sends the resized frame.
+        await _until(lambda: not chrome.frames)
         # The resized frame has arrived, but the viewer still shows the old
         # one: its click is in the old frame's pixels.
         viewer.says(_pointer(400, 300, 1))
         viewer.says(_pointer(400, 300, 0))
-        await _settled()
+        await _until(lambda: _mouse(chrome, "mouseReleased"))
         assert _mouse(chrome, "mousePressed") == [(400.0, 300.0)]
 
         viewer.says(_update_request())
@@ -571,7 +589,7 @@ async def test_after_a_resize_a_click_maps_through_the_frame_the_viewer_sees():
         ]
         viewer.says(_pointer(500, 250, 1))
         viewer.says(_pointer(500, 250, 0))
-        await _settled()
+        await _until(lambda: len(_mouse(chrome, "mouseReleased")) >= 2)
         assert _mouse(chrome, "mousePressed")[-1] == (1000.0, 500.0)
         await _close(cdp, viewer, bridge)
 
@@ -584,14 +602,14 @@ async def test_a_frame_is_acknowledged_only_once_the_viewer_has_it():
             (_jpeg(800, 600), {"deviceWidth": 800, "deviceHeight": 600}),
         ]
         cdp, viewer, bridge, _size = await _connect_viewer(chrome, CONTROL)
-        await _settled()
+        await _until(lambda: len(chrome.frames) == 2)
         # A viewer that has asked for nothing holds Chrome at one frame.
         assert chrome.methods().count("Page.screencastFrameAck") == 0
         assert len(chrome.frames) == 2
 
         viewer.says(_update_request())
         await _frame_header(viewer)
-        await _settled()
+        await _until(lambda: len(chrome.frames) == 1)
         assert chrome.methods().count("Page.screencastFrameAck") == 1
         assert len(chrome.frames) == 1, "the next frame came only after the ack"
         await _close(cdp, viewer, bridge)
@@ -609,7 +627,11 @@ async def test_keys_from_other_layouts_and_with_modifiers():
         viewer.says(_key(0xFFE1, down=False))
         viewer.says(_key(0xFFEB))  # Cmd, as noVNC sends it from a Mac
         viewer.says(_key(ord("a")))
-        await _settled()
+        await _until(
+            lambda: any(
+                e.get("key") == "a" for e in chrome.params_of("Input.dispatchKeyEvent")
+            )
+        )
         events = chrome.params_of("Input.dispatchKeyEvent")
         typed = [e["text"] for e in events if e["type"] == "keyDown"]
         assert typed == ["а", "ü", "€"]
@@ -646,7 +668,8 @@ async def test_a_utf8_paste_arrives_whole_even_after_its_ctrl_v():
         kind, length = struct.unpack(">Bxxxi", await viewer.wait_for(8))
         request = struct.unpack(">I", await viewer.wait_for(-length))[0]
         assert request == _CLIP_REQUEST | _CLIP_TEXT
-        await _settled()
+        viewer.says(_key(0xFFE3, down=False))
+        await _until(lambda: _key_up(chrome, "Control"))
         assert chrome.params_of("Input.insertText") == [], (
             "nothing typed before the text"
         )
@@ -656,7 +679,7 @@ async def test_a_utf8_paste_arrives_whole_even_after_its_ctrl_v():
             struct.pack(">I", len(data)) + data
         )
         viewer.says(struct.pack(">Bxxxi", 6, -len(provide)) + provide)
-        await _settled()
+        await _until(lambda: chrome.params_of("Input.insertText"))
         assert chrome.params_of("Input.insertText") == [{"text": text}]
         await _close(cdp, viewer, bridge)
 
@@ -726,6 +749,12 @@ async def test_no_input_lands_on_a_page_the_viewer_has_not_been_shown():
     await bridge._handle(5, struct.pack(">BHH", 1, 10, 10))
     await bridge._handle(4, struct.pack(">BxxI", 1, ord("a")))
     assert cdp.sent == []
+
+    # A modifier released meanwhile is not sent, but is no longer held.
+    bridge._modifiers = keys.SHIFT
+    await bridge._handle(4, struct.pack(">BxxI", 0, 0xFFE1))
+    assert cdp.sent == []
+    assert bridge._modifiers == 0, "Shift would ride on the next key of page B"
 
     # Once a frame of B has been sent, input goes to B.
     bridge._shown = _shown("S-B")

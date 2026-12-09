@@ -131,6 +131,15 @@ _NO_RENDER = (
     f"was asked for), and this run has none. {LINUX_SANDBOX_OFF}"
 )
 
+#: A page only a browser can read, on a run working on the Mac whose browser
+#: is not there: the VM's saves where this run's commands cannot read it.
+_NO_MAC_RENDER = (
+    "Not captured: this page needs a browser to render (or a PDF or screenshot "
+    "was asked for), and this run works on the Mac while the browser it can use "
+    "is in the Linux sandbox, where its commands could not read what it saved. "
+    "Open the page with the `browser` tool instead."
+)
+
 
 def _validate(url: str) -> str | None:
     """Reject anything that is not an ordinary web URL."""
@@ -367,14 +376,9 @@ async def _capture_batch(
         return
 
     loop = asyncio.get_running_loop()
-    # Only a run whose own workspace is on the Mac: the files are written
-    # into the session `workspace` opened, and a coding-agent run's is not.
-    placed = (
-        await host_browser_of_run(workspace.ctx)
-        if to_render and workspace.ctx.host_workspace is not None
-        else None
-    )
-    host_browser = placed[0] if placed is not None else None
+    renders, host_browser = await _where_to_render(workspace.ctx, to_render, pages)
+    if not renders:
+        return
     for index, url in enumerate(to_render):
         if index >= MAX_BROWSER_RENDERS:
             pages[url] = WebFetchPage(
@@ -415,6 +419,33 @@ async def _capture_batch(
             if batch.inline
             else page
         )
+
+
+async def _where_to_render(
+    ctx: ToolContext,
+    to_render: list[str],
+    pages: dict[str, WebFetchPage],
+    *,
+    place=None,
+):
+    """``(renders, host_browser)``: whether ``to_render`` can be rendered in
+    this run's session, and the Mac's browser to render them in, if any.
+
+    Only a run whose own workspace is on the Mac renders on the Mac: the files
+    are written into the session the workspace opened, and a coding-agent
+    run's is not. Such a run whose browser is not the Mac's cannot render at
+    all -- its session is the Mac's, and `save-webpage` is the VM image's, a
+    script the Mac has never had -- so each page says why instead.
+    """
+    if not to_render or ctx.host_workspace is None:
+        return True, None
+    placed = await (place or host_browser_of_run)(ctx)
+    if placed is not None:
+        return True, placed[0]
+    error = _NO_RENDER if linux_sandbox_off() else _NO_MAC_RENDER
+    for url in to_render:
+        pages[url] = WebFetchPage(url=url, success=False, error=error)
+    return False, None
 
 
 async def _capture_cheap(

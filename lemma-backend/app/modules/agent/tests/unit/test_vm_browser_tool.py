@@ -173,6 +173,15 @@ async def test_bad_arguments_are_refused_before_anything_runs(args):
     assert runtime.session.commands == []
 
 
+@pytest.fixture
+def vm_on(monkeypatch):
+    """Desktop with its Linux sandbox on, so a second filesystem exists."""
+    from app.modules.workspace.config import workspace_settings
+
+    monkeypatch.setattr(workspace_settings, "provider", "lemma_local")
+    monkeypatch.setattr(workspace_settings, "local_vm_enabled", True)
+
+
 @pytest.mark.parametrize(
     ("path", "on_the_mac"),
     [
@@ -183,34 +192,53 @@ async def test_bad_arguments_are_refused_before_anything_runs(args):
         ("/tmp/x.png", True),
     ],
 )
-def test_a_host_run_reads_images_from_the_mac_except_under_the_vm_home(
-    path, on_the_mac, monkeypatch
+async def test_a_host_run_reads_images_from_the_mac_except_under_the_vm_home(
+    path, on_the_mac, vm_on
 ):
     """With the browser in the Linux sandbox, its screenshots are the VM's."""
+    assert await _on_the_host(_host_ctx(), path, place=_in_the_vm) is on_the_mac
+
+
+async def test_a_mac_that_reports_no_browser_reads_screenshots_from_the_vm(
+    vm_on, monkeypatch
+):
+    """The setting says the Mac, but an Agent Host that reports no browser
+    sends the browser tool to the VM: a screenshot it took is the VM's, so it
+    is read where the browser tool put it, not by what the setting says."""
     from app.modules.workspace.config import workspace_settings
 
-    monkeypatch.setattr(workspace_settings, "browser_in_linux_sandbox", True)
-    assert _on_the_host(_host_ctx(), path) is on_the_mac
+    monkeypatch.setattr(workspace_settings, "browser_in_linux_sandbox", False)
+    assert (
+        await _on_the_host(_host_ctx(), "/home/user/shots/page.png", place=_in_the_vm)
+        is False
+    )
 
 
 @pytest.mark.parametrize(
     "path", ["/home/user/shots/page.png", "chart.png", "/tmp/x.png"]
 )
-def test_with_the_browser_on_the_mac_every_path_of_a_host_run_is_the_macs(
-    path, monkeypatch
+async def test_with_the_browser_on_the_mac_every_path_of_a_host_run_is_the_macs(
+    path, vm_on
 ):
-    """No VM holds anything for it -- with the Linux sandbox off there is none
-    -- so a `/home/user/` path is read from the Mac and fails as missing there
-    rather than reaching for a guest that is not running."""
+    """No VM holds anything the browser made, so a `/home/user/` path is read
+    from the Mac and fails as missing there."""
+    assert await _on_the_host(_host_ctx(), path, place=_on_this_mac) is True
+
+
+async def test_with_no_linux_sandbox_every_path_of_a_host_run_is_the_macs(
+    monkeypatch,
+):
+    """With the Linux sandbox off there is no guest to reach for at all."""
     from app.modules.workspace.config import workspace_settings
 
-    monkeypatch.setattr(workspace_settings, "browser_in_linux_sandbox", False)
-    assert _on_the_host(_host_ctx(), path) is True
+    monkeypatch.setattr(workspace_settings, "provider", "lemma_local")
+    monkeypatch.setattr(workspace_settings, "local_vm_enabled", False)
+    assert await _on_the_host(_host_ctx(), "/home/user/x.png", place=_in_the_vm) is True
 
 
-def test_a_vm_run_always_reads_from_the_vm():
+async def test_a_vm_run_always_reads_from_the_vm():
     ctx = _host_ctx().model_copy(update={"host_workspace": None})
-    assert _on_the_host(ctx, "chart.png") is False
+    assert await _on_the_host(ctx, "chart.png", place=_on_this_mac) is False
 
 
 async def test_it_waits_for_a_capture_in_progress_rather_than_switching_its_tab():
@@ -330,3 +358,88 @@ async def test_an_agents_own_machine_does_not_pull_the_macs_browser_elsewhere():
     assert browser_ctx.machine is None
     assert browser_ctx.host_workspace == ctx.host_workspace
     assert ctx.machine == "me", "the run's own context is not changed"
+
+
+async def test_a_coding_agent_pinned_to_a_machine_reads_its_mac_files_there(
+    monkeypatch,
+):
+    """`machine:` routes a session to that machine, and with the VM off there
+    is none: the copy that opens the Mac folder drops it, as the browser's
+    does, so `view_image` reads the screenshot from the Mac."""
+    from app.modules.agent.infrastructure.tools import file_access
+
+    host = HostWorkspace(sandbox_id=uuid4(), root="/Users/o/p", host_id=_MAC)
+
+    async def opened(ctx, **_):
+        return ctx.model_copy(update={"host_workspace": host})
+
+    ctx = ToolContext(
+        user_id=uuid4(),
+        pod_id=uuid4(),
+        conversation_id=uuid4(),
+        machine="me",
+        host_runs_native_commands=True,
+    )
+
+    moved = await file_access._where_its_files_are(ctx, open_mac=opened)
+
+    assert moved.host_workspace == host
+    assert moved.machine is None
+    assert ctx.machine == "me"
+
+
+async def test_a_run_with_no_mac_folder_keeps_its_machine(monkeypatch):
+    from app.modules.agent.infrastructure.tools import file_access
+
+    async def unchanged(ctx, **_):
+        return ctx
+
+    ctx = ToolContext(
+        user_id=uuid4(),
+        pod_id=uuid4(),
+        conversation_id=uuid4(),
+        machine="me",
+        host_runs_native_commands=True,
+    )
+
+    assert (
+        await file_access._where_its_files_are(ctx, open_mac=unchanged)
+    ).machine == "me"
+
+
+@pytest.mark.parametrize(
+    ("vm_enabled", "says"), [(True, "`browser` tool"), (False, "Linux sandbox")]
+)
+async def test_a_mac_run_with_no_mac_browser_does_not_render_in_its_mac_session(
+    monkeypatch, vm_enabled, says
+):
+    """`save-webpage` is the VM image's: a run whose session is the Mac's and
+    whose browser is not cannot render there, and each page says why rather
+    than failing as "no readable article"."""
+    from app.modules.agent.infrastructure.tools.web import web_fetch
+    from app.modules.workspace.config import workspace_settings
+
+    monkeypatch.setattr(workspace_settings, "provider", "lemma_local")
+    monkeypatch.setattr(workspace_settings, "local_vm_enabled", bool(vm_enabled))
+    pages: dict = {}
+
+    renders, browser = await web_fetch._where_to_render(
+        _host_ctx(), ["https://example.com/app"], pages, place=_in_the_vm
+    )
+
+    assert (renders, browser) == (False, None)
+    page = pages["https://example.com/app"]
+    assert not page.success and says in page.error
+
+
+async def test_a_mac_run_with_the_macs_browser_renders_there(monkeypatch):
+    from app.modules.agent.infrastructure.tools.web import web_fetch
+
+    pages: dict = {}
+
+    renders, browser = await web_fetch._where_to_render(
+        _host_ctx(), ["https://example.com/app"], pages, place=_on_this_mac
+    )
+
+    assert renders and browser is not None and browser.host_id == _MAC
+    assert pages == {}

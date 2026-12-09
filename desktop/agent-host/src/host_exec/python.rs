@@ -47,6 +47,11 @@ pub const MAX_OUTPUT_LIMIT: usize = {
         INLINE_DATA_BYTES
     }
 };
+/// The longest exception name an answer carries. Code chooses its
+/// exception's name -- `type('X' * 1_100_000, (Exception,), {})` is one line --
+/// and the worker's output budget does not cover it, so it is clipped here,
+/// inside `ANSWER_OVERHEAD_BYTES`, before the answer is kept or sent.
+const MAX_ERROR_NAME_BYTES: usize = 1024;
 /// How many answers a session keeps, so a retried `python.execute` whose
 /// answer was lost gets the same answer rather than running the code twice.
 const KEPT_RESULTS: usize = 16;
@@ -366,6 +371,7 @@ impl PythonSessions {
                 "the Python session answered for another operation",
             ));
         }
+        bound_error_name(&mut answer);
         // Remembered with its group: a retry of a call whose answer was lost
         // still tells the relay which group to kill when the workspace goes.
         if let (Some(group), Value::Object(fields)) = (group, &mut answer) {
@@ -404,6 +410,28 @@ impl PythonSessions {
             }
         }
     }
+}
+
+/// Clips `error_name` to `MAX_ERROR_NAME_BYTES`, on a character boundary,
+/// and says so in `output_truncated`. The state stays what the worker said: a
+/// failure keeps its name's start and its message rather than becoming an
+/// oversized answer the link would replace with a bare `OP_FAILED`.
+fn bound_error_name(answer: &mut Value) {
+    let Value::Object(fields) = answer else {
+        return;
+    };
+    let Some(Value::String(name)) = fields.get_mut("error_name") else {
+        return;
+    };
+    if name.len() <= MAX_ERROR_NAME_BYTES {
+        return;
+    }
+    let mut end = MAX_ERROR_NAME_BYTES;
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    name.truncate(end);
+    fields.insert("output_truncated".to_owned(), Value::Bool(true));
 }
 
 fn timed_out(operation: &str, after: Duration) -> Value {

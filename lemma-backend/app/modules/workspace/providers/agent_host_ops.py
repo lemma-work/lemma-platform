@@ -161,6 +161,12 @@ class AgentHostOpsMixin:
     ) -> dict[str, object]:
         raise NotImplementedError
 
+    async def _on_this_mac(
+        self, instance: ProviderInstance, *, deadline_at: datetime
+    ) -> bool:
+        """Whether ``instance`` runs on the Agent Host of this backend's Mac."""
+        raise NotImplementedError
+
     async def _instance_receive(
         self,
         instance: ProviderInstance,
@@ -496,11 +502,17 @@ class AgentHostOpsMixin:
         A host command's server listens on the Mac itself, and Desktop's
         backend is a process on that same Mac, so the port is reached where
         it is, with nothing in front of it. Not ``public``: loopback is not
-        on any network.
+        on any network. Only for this Mac's own Agent Host: a server another
+        paired Mac started is not on this loopback, and whatever answers here
+        on that port is something else entirely.
         """
-        del instance, deadline_at
         if not 1 <= port <= 65_535:
             raise SandboxRejected(f"{port} is not a port")
+        if not await self._on_this_mac(instance, deadline_at=deadline_at):
+            raise SandboxRejected(
+                "That server runs on another Mac; only one on this Mac can be "
+                "opened from here."
+            )
         # Every way in -- a preview, a signed port grant -- ends here, so
         # Lemma's own listeners on this loopback are refused here, not only
         # where a preview is made.

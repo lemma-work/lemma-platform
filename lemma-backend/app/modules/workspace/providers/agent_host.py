@@ -333,6 +333,20 @@ class AgentHostSandboxProvider(AgentHostOpsMixin, AgentHostPythonMixin):
                     raise sandbox_error(reopen, method="workspace.open") from reopen
         raise AssertionError("unreachable: the second attempt returns or raises")
 
+    async def _on_this_mac(
+        self, instance: ProviderInstance, *, deadline_at: datetime
+    ) -> bool:
+        del deadline_at
+        from app.modules.workspace.services.host_loopback_policy import (
+            local_agent_host_ids,
+        )
+        from app.modules.workspace.config import workspace_settings
+
+        target = await self._target(_sandbox_id(instance.name))
+        return target.host_id in local_agent_host_ids(
+            workspace_settings.desktop_agent_host_config_path
+        )
+
     async def _instance_op(
         self,
         instance: ProviderInstance,

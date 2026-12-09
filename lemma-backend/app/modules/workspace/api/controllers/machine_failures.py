@@ -25,6 +25,7 @@ from app.modules.workspace.domain.linux_sandbox import (
     LINUX_SANDBOX_OFF,
     LinuxSandboxOff,
 )
+from app.modules.workspace.services.sandbox_describe import SandboxInspectFailed
 from app.modules.workspace.providers.runtime_errors import (
     WorkspaceRuntimeError,
     WorkspaceRuntimeFileConflict,
@@ -132,6 +133,15 @@ _TABLE: tuple[_Row, ...] = (
         "MACHINE_LINUX_SANDBOX_OFF",
         LINUX_SANDBOX_OFF,
         says_why=True,
+    ),
+    _Row(
+        # Also ahead of the file row: the guest did not say what state the
+        # machine is in, which is not a file that was too large.
+        (SandboxInspectFailed,),
+        503,
+        "MACHINE_UNREACHABLE",
+        "The machine is not reachable right now.",
+        logged=True,
     ),
     _Row(
         # The fabric ops turn the runtime's 413/422/507 file refusals into a

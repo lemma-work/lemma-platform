@@ -34,6 +34,7 @@ from contextlib import suppress
 from dataclasses import dataclass, field
 
 from app.core.concurrency.offload import run_blocking
+from app.core.net.impersonating_client import web_page_policy
 from app.core.net.url_guard import UnsafeUrlError, assert_safe_url
 from app.core.request_context import create_inherited_task
 from app.modules.workspace.services.host_browser.cdp import (
@@ -77,7 +78,7 @@ async def may_open(url: str) -> bool:
     """Whether the browser may request ``url`` for a render: `web_fetch`'s own
     outbound policy, applied to every hop."""
     try:
-        await assert_safe_url(url)
+        await assert_safe_url(url, policy=web_page_policy())
     except UnsafeUrlError:
         return False
     return True

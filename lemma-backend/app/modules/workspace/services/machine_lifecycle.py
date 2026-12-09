@@ -172,13 +172,17 @@ class MachineLifecycle:
             )
 
     async def release(self, machine: Machine, *, acting_user: UUID) -> None:
-        from app.modules.workspace.services.compute_meter import close_sessions
+        from app.modules.workspace.services.compute_meter import (
+            close_sessions,
+            end_sessions_where_last_metered,
+        )
 
         if in_absent_linux_sandbox(machine.id):
             # Already stopped -- the VM is off -- so it is written down as such
-            # rather than asked of a guest that is not there.
+            # rather than asked of a guest that is not there, and its session
+            # ends where it was last seen running: the time since is not use.
             await record_released(self._uow_factory, machine.id)
-            await close_sessions(self._uow_factory, machine.id)
+            await end_sessions_where_last_metered(self._uow_factory, machine.id)
             return
         await self.close_browser_and_back_up(
             machine.id, acting_user=acting_user, reason="clean_close"

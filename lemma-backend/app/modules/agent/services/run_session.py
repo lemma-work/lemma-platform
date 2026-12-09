@@ -460,6 +460,8 @@ class RunSession:
             ctx.host_workspace = await choose_host_workspace(
                 conversation=self.conversation, agent_run=self.run, user_id=user_id
             )
+            if ctx.host_workspace is not None:
+                ctx.browser_on_the_mac = await _browser_on_the_mac(ctx)
             return
         ctx.host_runs_native_commands = await settle_native_commands(
             conversation=self.conversation,
@@ -557,6 +559,16 @@ def pod_tool_context(
         delegation_scope=delegation_scope,
         vision_mode=AgentVisionMode.DIRECT,
     )
+
+
+async def _browser_on_the_mac(ctx: ToolContext) -> bool:
+    """Whether this host run's browser work goes to the Mac -- the browser
+    tool's own answer, so the prompt says where its screenshots really land."""
+    from app.modules.agent.infrastructure.tools.browser.placement import (
+        host_browser_of_run,
+    )
+
+    return await host_browser_of_run(ctx) is not None
 
 
 def _harness_id(snapshot: JsonObject | None) -> UUID | None:

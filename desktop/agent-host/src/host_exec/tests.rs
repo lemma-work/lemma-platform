@@ -949,6 +949,39 @@ async fn a_python_answer_fits_a_frame_however_its_output_escapes() {
     );
 }
 
+/// Code names its own exception, and the worker's output budget does not
+/// cover the name: a huge one is clipped, and the failure is still answered
+/// as a failure rather than as an oversized frame.
+#[tokio::test]
+async fn a_python_failure_with_a_huge_exception_name_is_still_answered() {
+    let Some(interpreter) = python_interpreter() else {
+        eprintln!("no python3 here; skipped");
+        return;
+    };
+    let fixture = fixture().await;
+    let answer = execute(
+        &fixture,
+        &interpreter,
+        "op-1",
+        "raise type('X' * 1100000, (Exception,), {})()",
+    )
+    .await;
+    assert_eq!(answer["state"], "failed", "{}", answer["error_message"]);
+    let name = answer["error_name"].as_str().unwrap();
+    assert!(
+        name.starts_with("XXXX") && name.len() <= 1024,
+        "{} bytes",
+        name.len()
+    );
+    assert_eq!(answer["output_truncated"], true);
+    let encoded = serde_json::to_string(&answer).unwrap();
+    assert!(
+        encoded.len() < crate::link::protocol::MAX_MESSAGE_BYTES,
+        "{} bytes",
+        encoded.len()
+    );
+}
+
 /// A call cut off by its op deadline kills the code it started, rather than
 /// leave it running until the session is next used.
 #[tokio::test]
