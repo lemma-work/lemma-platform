@@ -15206,6 +15206,20 @@ var LemmaClient = (() => {
           });
           return (_a = response.items) != null ? _a : [];
         },
+        /**
+         * Search operations across every installation in the organization, in one
+         * request. Each hit carries the `auth_config` it belongs to, so a caller
+         * that knows what it wants to do -- but not which connector provides it --
+         * need not ask each installation in turn.
+         */
+        searchAll: (organizationId, options = {}) => this.client.request(() => {
+          var _a;
+          return ConnectorsService.connectorOperationSearch(
+            organizationId,
+            options.query,
+            (_a = options.limit) != null ? _a : 100
+          );
+        }),
         get: (scope, operationName) => this.client.request(() => ConnectorsService.connectorOperationDetail(
           scope.organizationId,
           scope.authConfigName,
@@ -15250,6 +15264,28 @@ var LemmaClient = (() => {
        */
       __publicField(this, "pod", {
         list: () => this.client.request(() => ConnectorsService.podConnectorList(this.podId())),
+        /**
+         * The pod's connections as they stand for the caller: one row per
+         * connector, whose account it runs as, and what the caller can do next
+         * (connect, use an account they have, reconnect, wait, or nothing). Also
+         * whether the organization's GitHub App can serve as the pod's bot.
+         */
+        connections: () => this.client.request(() => ConnectorsService.podConnectionList(this.podId())),
+        /**
+         * The organization's GitHub App's token on one `owner/repo`, for git:
+         * `read` reads code (`connector.read`), `write` can also push and open
+         * pull requests (`connector.use`). Lasts an hour at most. Only for a
+         * connector that acts as the App (`GIT_CREDENTIAL_APP_ONLY` otherwise).
+         * The token is a secret: hand it to git and nothing else.
+         */
+        gitCredential: (slug, repository, options = {}) => this.client.request(() => {
+          var _a;
+          return ConnectorsService.podConnectorGitCredentialCreate(
+            this.podId(),
+            slug,
+            { repository, access: (_a = options.access) != null ? _a : "read" }
+          );
+        }),
         /**
          * One of the pod's connectors, by slug: its mode and status, and what the
          * caller may do with it -- `can_use` (run every operation) and `can_read`
@@ -15547,6 +15583,43 @@ var LemmaClient = (() => {
         organizationId,
         accountId,
         { installation_id: installationId }
+      ));
+    }
+    /**
+     * Stop this organization using a GitHub App installation. Other
+     * organizations holding the same installation keep theirs. Taking it back
+     * is an explicit claim again. Needs `org.installation.manage`.
+     */
+    releaseGithubInstallation(organizationId, installationId) {
+      return this.client.request(() => ConnectorsService.connectorGithubInstallationRelease(
+        organizationId,
+        installationId
+      ));
+    }
+    /**
+     * Every Lemma organization holding a GitHub App installation. For its
+     * GitHub admin only: `accountId` is a GitHub account of yours, connected in
+     * this organization, and GitHub is asked on every call whether it controls
+     * the installation (`GITHUB_INSTALLATION_ADMIN_REQUIRED` otherwise).
+     */
+    githubInstallationHolders(organizationId, installationId, options) {
+      return this.client.request(() => ConnectorsService.connectorGithubInstallationHolders(
+        organizationId,
+        installationId,
+        options.accountId
+      ));
+    }
+    /**
+     * End one Lemma organization's hold on a GitHub App installation, as its
+     * GitHub admin (proved as in `githubInstallationHolders`). Other
+     * organizations keep theirs.
+     */
+    revokeGithubInstallationHolder(organizationId, installationId, holderOrganizationId, options) {
+      return this.client.request(() => ConnectorsService.connectorGithubInstallationRevokeHolder(
+        organizationId,
+        installationId,
+        holderOrganizationId,
+        options.accountId
       ));
     }
   };
@@ -20316,8 +20389,8 @@ var LemmaClient = (() => {
     /** A file a line shares (a `file` part's `file_id`), read as the line's
      *  writer reads it: the bytes, as a `Blob` of the file's content type. */
     file(podId, channelId, messageId, fileId) {
-      const path = [podId, "channels", channelId, "messages", messageId, "files", fileId].map(encodeURIComponent).join("/");
-      return this.http.requestBytes("GET", `/pods/${path}`);
+      const [pod, channel, message, file] = [podId, channelId, messageId, fileId].map(encodeURIComponent);
+      return this.http.requestBytes("GET", `/pods/${pod}/channels/${channel}/messages/${message}/files/${file}`);
     }
     /** Try a failed or given-up send again, now. */
     retryDelivery(podId, channelId, messageId, deliveryId) {
@@ -22997,6 +23070,70 @@ var LemmaClient = (() => {
     }
   };
 
+  // src/streams.ts
+  async function* readSSE(stream) {
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let eventName;
+    let dataLines = [];
+    const flush = () => {
+      if (dataLines.length === 0) {
+        eventName = void 0;
+        return null;
+      }
+      const data = dataLines.join("\n");
+      const raw = `${eventName ? `event: ${eventName}
+` : ""}${dataLines.map((line) => `data: ${line}`).join("\n")}`;
+      const next = {
+        event: eventName,
+        data,
+        raw
+      };
+      eventName = void 0;
+      dataLines = [];
+      return next;
+    };
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      for (const line of lines) {
+        const trimmed = line.endsWith("\r") ? line.slice(0, -1) : line;
+        if (trimmed === "") {
+          const event2 = flush();
+          if (event2) {
+            yield event2;
+          }
+          continue;
+        }
+        if (trimmed.startsWith("event:")) {
+          eventName = trimmed.slice("event:".length).trim();
+          continue;
+        }
+        if (trimmed.startsWith("data:")) {
+          dataLines.push(trimmed.slice("data:".length).trim());
+        }
+      }
+    }
+    const event = flush();
+    if (event) {
+      yield event;
+    }
+  }
+  function parseSSEJson(event) {
+    if (!event.data || event.data === "[DONE]") {
+      return null;
+    }
+    try {
+      return JSON.parse(event.data);
+    } catch {
+      return null;
+    }
+  }
+
   // src/namespaces/workflows.ts
   var WorkflowsNamespace = class {
     constructor(client, http, podId) {
@@ -23061,7 +23198,25 @@ var LemmaClient = (() => {
          * node's output. Refused (409) unless that node is a function, decision,
          * loop or wait-until node.
          */
-        retry: (runId, podId = this.podId()) => this.http.request("POST", `/pods/${podId}/workflow-runs/${runId}/retry`)
+        retry: (runId, podId = this.podId()) => this.http.request("POST", `/pods/${podId}/workflow-runs/${runId}/retry`),
+        /**
+         * Server-sent events carrying a run's state as it advances: the raw body,
+         * for a caller that reads the frames itself (see `readSSE`). The first
+         * frame is the whole run and so is every later one, so reconnecting is a
+         * matter of replacing state. `watch` reads the frames for you.
+         */
+        stream: (runId, options = {}) => {
+          var _a;
+          return this.http.stream(`/pods/${(_a = options.podId) != null ? _a : this.podId()}/workflow-runs/${runId}/stream`, {
+            signal: options.signal
+          });
+        },
+        /**
+         * The run, each time it changes, starting with how it stands now. Ends
+         * after the run reaches a terminal status (the `completed` frame) or when
+         * `signal` aborts.
+         */
+        watch: (runId, options = {}) => this.watchRun(runId, options)
       });
     }
     list(options = {}) {
@@ -23084,6 +23239,14 @@ var LemmaClient = (() => {
     }
     visualize(workflowName) {
       return this.client.request(() => WorkflowsService.workflowVisualize(this.podId(), workflowName));
+    }
+    async *watchRun(runId, options) {
+      for await (const event of readSSE(await this.runs.stream(runId, options))) {
+        const frame = parseSSEJson(event);
+        if (!(frame == null ? void 0 : frame.data)) continue;
+        yield frame.data;
+        if (frame.type === "completed") return;
+      }
     }
   };
 
@@ -23662,6 +23825,19 @@ var LemmaClient = (() => {
     }
     navigate(ref, url) {
       return this.machines.call("POST", `${machinePath(ref)}/browser:navigate`, { body: { url } });
+    }
+    /**
+     * One of the toolbar's browser commands, e.g. `{ command: "back" }` or
+     * `{ command: "navigate", url: "https://example.com" }`; the open tabs
+     * afterwards. The set is closed: back, forward, reload, navigate, tabs,
+     * activate, close. 409 when the browser cannot do it right now.
+     */
+    command(ref, action) {
+      return this.machines.call("POST", `${machinePath(ref)}/browser:command`, { body: { action } });
+    }
+    /** Report how a live screen session went (transport, fps, latency). */
+    beacon(ref, report) {
+      return this.machines.call("POST", `${machinePath(ref)}/browser:beacon`, { body: report });
     }
     /** What page the browser signing in to `origin` is actually showing. */
     currentPageUrl(ref, origin) {
@@ -24245,6 +24421,176 @@ var LemmaClient = (() => {
     }
   };
 
+  // src/openapi_client/services/HooksService.ts
+  var HooksService = class {
+    /**
+     * List Hooks
+     * The pod's hooks on tables the caller can read.
+     * @param podId
+     * @returns HooksResponse Successful Response
+     * @throws ApiError
+     */
+    static hookList(podId) {
+      return request(OpenAPI, {
+        method: "GET",
+        url: "/pods/{pod_id}/datastore/hooks",
+        path: {
+          "pod_id": podId
+        },
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * Make A Hook
+     * Make an address a service outside the pod -- a form tool, Zapier, Make -- can post JSON to. Each delivery adds a row to the table, as the member making the hook, who must be able to change the table. The response carries the secret and the address; neither is shown again.
+     * @param podId
+     * @param requestBody
+     * @returns IssuedHookResponse Successful Response
+     * @throws ApiError
+     */
+    static hookCreate(podId, requestBody) {
+      return request(OpenAPI, {
+        method: "POST",
+        url: "/pods/{pod_id}/datastore/hooks",
+        path: {
+          "pod_id": podId
+        },
+        body: requestBody,
+        mediaType: "application/json",
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * Delete A Hook
+     * @param podId
+     * @param name
+     * @returns void
+     * @throws ApiError
+     */
+    static hookDelete(podId, name) {
+      return request(OpenAPI, {
+        method: "DELETE",
+        url: "/pods/{pod_id}/datastore/hooks/{name}",
+        path: {
+          "pod_id": podId,
+          "name": name
+        },
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * Get A Hook
+     * @param podId
+     * @param name
+     * @returns HookResponse Successful Response
+     * @throws ApiError
+     */
+    static hookGet(podId, name) {
+      return request(OpenAPI, {
+        method: "GET",
+        url: "/pods/{pod_id}/datastore/hooks/{name}",
+        path: {
+          "pod_id": podId,
+          "name": name
+        },
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * Change A Hook
+     * Switch a hook on or off, or change what a delivery becomes.
+     * @param podId
+     * @param name
+     * @param requestBody
+     * @returns HookResponse Successful Response
+     * @throws ApiError
+     */
+    static hookUpdate(podId, name, requestBody) {
+      return request(OpenAPI, {
+        method: "PATCH",
+        url: "/pods/{pod_id}/datastore/hooks/{name}",
+        path: {
+          "pod_id": podId,
+          "name": name
+        },
+        body: requestBody,
+        mediaType: "application/json",
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * Give A Hook A New Secret
+     * The old address stops working at once. The response carries the new secret and address; neither is shown again.
+     * @param podId
+     * @param name
+     * @returns IssuedHookResponse Successful Response
+     * @throws ApiError
+     */
+    static hookRotate(podId, name) {
+      return request(OpenAPI, {
+        method: "POST",
+        url: "/pods/{pod_id}/datastore/hooks/{name}/rotate",
+        path: {
+          "pod_id": podId,
+          "name": name
+        },
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+  };
+
+  // src/namespaces/hooks.ts
+  var HooksNamespace = class {
+    constructor(client, podId) {
+      __publicField(this, "client", client);
+      __publicField(this, "podId", podId);
+    }
+    list() {
+      return this.client.request(() => HooksService.hookList(this.podId()));
+    }
+    get(name) {
+      return this.client.request(() => HooksService.hookGet(this.podId(), name));
+    }
+    create(name, table, options = {}) {
+      return this.client.request(
+        () => HooksService.hookCreate(this.podId(), {
+          name,
+          table,
+          ...options.fields !== void 0 ? { fields: options.fields } : {}
+        })
+      );
+    }
+    /**
+     * Switch a hook on or off, or change its mapping. `fields: null` goes back
+     * to keeping the whole body in `payload`; leaving `fields` out keeps it.
+     */
+    update(name, changes) {
+      const body = {};
+      if (changes.enabled !== void 0) body.enabled = changes.enabled;
+      if (changes.fields !== void 0) body.fields = changes.fields;
+      return this.client.request(() => HooksService.hookUpdate(this.podId(), name, body));
+    }
+    /** A new secret and address; the old address stops working at once. */
+    rotate(name) {
+      return this.client.request(() => HooksService.hookRotate(this.podId(), name));
+    }
+    delete(name) {
+      return this.client.request(() => HooksService.hookDelete(this.podId(), name));
+    }
+  };
+
   // src/client.ts
   var LemmaClient = class _LemmaClient {
     constructor(overrides = {}, internalOptions = {}) {
@@ -24276,6 +24622,8 @@ var LemmaClient = (() => {
       __publicField(this, "calls");
       __publicField(this, "decisions");
       __publicField(this, "datastore");
+      /** Addresses a service outside the pod posts JSON to, each delivery a row. */
+      __publicField(this, "hooks");
       /** Alias of {@link datastore}, matching the Python SDK's `pod.queries`. */
       __publicField(this, "queries");
       __publicField(this, "users");
@@ -24346,6 +24694,7 @@ var LemmaClient = (() => {
         this.auth
       );
       this.queries = this.datastore;
+      this.hooks = new HooksNamespace(this._generated, podIdFn);
       this.users = new UsersNamespace(this._generated);
       this.icons = new IconsNamespace(this._generated);
       this.pods = new PodsNamespace(this._generated, this._http);

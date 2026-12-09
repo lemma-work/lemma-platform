@@ -7,6 +7,13 @@ import type { WorkflowRunResponse } from "../openapi_client/models/WorkflowRunRe
 import type { WorkflowRunStatus } from "../openapi_client/models/WorkflowRunStatus.js";
 import type { WorkflowUpdateRequest } from "../openapi_client/models/WorkflowUpdateRequest.js";
 import { WorkflowsService } from "../openapi_client/services/WorkflowsService.js";
+import { parseSSEJson, readSSE } from "../streams.js";
+
+/** One frame of a run's stream: the whole run, and whether it has finished. */
+export type WorkflowRunStreamFrame = {
+  type: "run" | "completed";
+  data: WorkflowRunResponse;
+};
 
 export class WorkflowsNamespace {
   constructor(
@@ -115,5 +122,36 @@ export class WorkflowsNamespace {
      */
     retry: (runId: string, podId = this.podId()) =>
       this.http.request<WorkflowRunResponse>("POST", `/pods/${podId}/workflow-runs/${runId}/retry`),
+
+    /**
+     * Server-sent events carrying a run's state as it advances: the raw body,
+     * for a caller that reads the frames itself (see `readSSE`). The first
+     * frame is the whole run and so is every later one, so reconnecting is a
+     * matter of replacing state. `watch` reads the frames for you.
+     */
+    stream: (runId: string, options: { podId?: string; signal?: AbortSignal } = {}) =>
+      this.http.stream(`/pods/${options.podId ?? this.podId()}/workflow-runs/${runId}/stream`, {
+        signal: options.signal,
+      }),
+
+    /**
+     * The run, each time it changes, starting with how it stands now. Ends
+     * after the run reaches a terminal status (the `completed` frame) or when
+     * `signal` aborts.
+     */
+    watch: (runId: string, options: { podId?: string; signal?: AbortSignal } = {}) =>
+      this.watchRun(runId, options),
   };
+
+  private async *watchRun(
+    runId: string,
+    options: { podId?: string; signal?: AbortSignal },
+  ): AsyncGenerator<WorkflowRunResponse, void, unknown> {
+    for await (const event of readSSE(await this.runs.stream(runId, options))) {
+      const frame = parseSSEJson<WorkflowRunStreamFrame>(event);
+      if (!frame?.data) continue;
+      yield frame.data;
+      if (frame.type === "completed") return;
+    }
+  }
 }

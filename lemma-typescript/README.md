@@ -43,7 +43,7 @@ const tables = await client.tables.list();
 const records = await client.records.list("tickets");
 ```
 
-Pod-scoped namespaces include `tables`, `records`, `agents`, `conversations`, `workflows`, `schedules`, `decisions`, `functions`, `files`, `apps`, `connectors`, `resourceAccess`, and `datastore`. New runtime code should use agents plus conversations.
+Pod-scoped namespaces include `tables`, `records`, `agents`, `conversations`, `workflows`, `schedules`, `decisions`, `functions`, `files`, `apps`, `connectors`, `resourceAccess`, `datastore`, and `hooks`. New runtime code should use agents plus conversations.
 
 ### Live datastore changes (WebSocket)
 
@@ -71,6 +71,21 @@ handle.close(); // stop the stream and prevent further reconnects
 - **Resume.** Each frame carries a `cursor` (`stream_id` is its deprecated alias); pass it back as `since` to resume after a known point. `onReady` reports the current cursor when the stream goes live.
 - **React.** In a component, prefer the hooks (`lemma-sdk/react`): `useLiveRecords({ client, tableName })` for a live record list that merges deltas **in place** (no flicker, no polling), or `useWatchChanges({ client, table, onChange })` to drive your own state/cache/`queryClient.invalidateQueries`. Both wrap this stream and close it on unmount.
 - **Standalone.** Outside a `LemmaClient` instance, import `watchDatastoreChanges(apiUrl, auth, podId, options)` and pass any `ChangeStreamTokenProvider`.
+
+### Inbound hooks and workflow run streams
+
+`client.hooks` manages the addresses a service outside the pod posts JSON to; each delivery becomes a row in the hook's table. `create` and `rotate` return the secret and the address once.
+
+```ts
+const hook = await client.hooks.create("stripe", "payments", { fields: { amount: "data.amount" } });
+await client.hooks.update("stripe", { enabled: false });
+```
+
+`client.workflows.runs.watch(runId)` yields the whole run each time it changes, starting with how it stands now, and ends after the run finishes. `runs.stream(runId)` is the same server-sent-event body unparsed, for `readSSE`.
+
+```ts
+for await (const run of client.workflows.runs.watch(runId)) console.log(run.status);
+```
 
 ### Machines
 
