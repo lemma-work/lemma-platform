@@ -16,7 +16,9 @@ from app.modules.agent.domain.runtime_profiles import SYSTEM_LEMMA_PROFILE_ID
 from app.modules.agent.domain.entities import AgentRun, Conversation
 from app.modules.agent.agent_host.control.native_commands import (
     NativeCommandFacts,
+    recorded_browser_on_the_mac,
     recorded_native_commands,
+    settle_browser_on_the_mac,
     settle_native_commands,
 )
 
@@ -144,3 +146,31 @@ async def test_a_run_that_decided_nothing_reads_as_undecided():
     world = World(usable_host=RUN_HOST)
 
     assert await recorded_native_commands(uuid4(), facts=world.facts()) is None
+
+
+async def test_the_browser_placement_is_settled_once_and_read_back_by_relayed_calls():
+    """A relayed tool call builds a fresh context. It reads the run's settled
+    browser placement back; asked again, a Mac browser that went away mid-run
+    would send the run's screenshots to the VM while its prompt and its file
+    reads still pointed at the Mac."""
+    world = World(usable_host=RUN_HOST)
+    conversation = _conversation()
+    run = _run(conversation)
+    await settle_native_commands(
+        conversation=conversation,
+        agent_run=run,
+        harness_id=HARNESS,
+        facts=world.facts(),
+    )
+    answers = iter([True, False])
+
+    async def decide() -> bool:
+        return next(answers)
+
+    assert await recorded_browser_on_the_mac(run.id, facts=world.facts()) is None
+    assert await settle_browser_on_the_mac(run.id, decide, facts=world.facts())
+    # The Mac's browser is gone now; the run's answer is not asked again.
+    assert await settle_browser_on_the_mac(run.id, decide, facts=world.facts())
+    assert await recorded_browser_on_the_mac(run.id, facts=world.facts()) is True
+    # Kept beside the native-commands answer, which it does not disturb.
+    assert await recorded_native_commands(run.id, facts=world.facts()) is True

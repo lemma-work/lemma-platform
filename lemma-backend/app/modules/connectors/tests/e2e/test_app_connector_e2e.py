@@ -486,3 +486,243 @@ async def test_what_needs_an_account_refuses_the_bot_and_the_old_route_avoids_it
 
     assert served.pod_connector.mode.value == "PER_MEMBER"
     assert served.account.credentials is not None
+
+
+# --------------------------------------------------------------------------
+# git as the App. A sandbox gets no installation-wide token: its git asks
+# Lemma for the App's token on each repository it reaches
+# (`POST .../git-credential`), and `gh` gets the App's token on the
+# conversation's repository alone. GitHub's mint is stood in for, and reports
+# what it was asked to narrow to.
+
+
+class _Mint:
+    def __init__(self) -> None:
+        self.asked: list[tuple[str, tuple[str, ...], dict[str, str]]] = []
+
+    async def __call__(self, installation_id, *, repositories, permissions, **_):
+        from datetime import timedelta
+
+        from app.modules.connectors.services.auth.github_app import InstallationToken
+
+        self.asked.append((installation_id, tuple(repositories), dict(permissions)))
+        return InstallationToken(
+            token=f"ghs_{installation_id}_{'_'.join(repositories)}",
+            expires_at=datetime.now(UTC) + timedelta(hours=1),
+        )
+
+    async def grant(self, decided):
+        """Mints what the rule decided, through the rule's own minting, with
+        GitHub's half stood in."""
+        from app.modules.connectors.contracts.git_credentials import (
+            mint_app_git_credential,
+        )
+
+        return await mint_app_git_credential(decided, mint=self)
+
+
+async def _sandbox_helper(world: GitHubWorld, user: dict, *, repo=None):
+    """What the bridge would set up in ``user``'s sandbox in the world's pod,
+    resolved for real; only GitHub's mint and the bot's name stood in."""
+    from app.core.authorization.service import AuthorizationDataService
+    from app.core.infrastructure.db.session import async_session_maker
+    from app.core.infrastructure.db.uow_factory import SessionUnitOfWorkFactory
+    from app.modules.agent.domain.context import ToolContext
+    from app.modules.agent.infrastructure.tools.workspace_cli import (
+        github_credential_bridge as bridge,
+    )
+    from app.modules.connectors.services.auth.github_app import BotIdentity
+
+    mint = _Mint()
+
+    async def identify():
+        return BotIdentity(login="lemma-dev[bot]", user_id="4242")
+
+    async def as_person(uow, ctx: ToolContext):
+        return await AuthorizationDataService(uow.session).build_user_context(
+            user_id=ctx.user_id, pod_id=ctx.pod_id
+        )
+
+    helper = await bridge._resolve_github_credential(
+        ToolContext(
+            user_id=UUID(user["id"]),
+            pod_id=world.pod_id,
+            conversation_id=uuid4(),
+            workspace_repo=repo,
+        ),
+        uow_factory=SessionUnitOfWorkFactory(async_session_maker),
+        delegated_context=as_person,
+        mint_app_git=mint.grant,
+        identify_app=identify,
+    )
+    return helper, mint.asked
+
+
+async def test_a_members_sandbox_gets_a_helper_and_gh_a_token_on_its_repository_alone(
+    scenario, db_session
+):
+    from app.modules.agent.domain.project_repo import ProjectRepo
+    from app.modules.connectors.contracts.git_app_credentials import AppGitHelper
+
+    world = await _github_world(scenario, db_session)
+    login = f"octo-{uuid4().hex[:6]}"
+    octo = await _bound(db_session, world, login=login)
+    await _bound(db_session, world, login=f"acme-{uuid4().hex[:6]}")
+    assert (await world.declare_bot()).status_code == status.HTTP_201_CREATED
+
+    helper, asked = await _sandbox_helper(
+        world, world.alice, repo=ProjectRepo(owner=login, repo="widgets")
+    )
+
+    assert isinstance(helper, AppGitHelper), helper
+    assert asked == [
+        (octo, ("widgets",), {"contents": "write", "pull_requests": "write"})
+    ]
+    assert helper.gh is not None
+    assert helper.gh.access_token.get_secret_value() == f"ghs_{octo}_widgets"
+    assert helper.login == "lemma-dev[bot]"
+
+
+async def test_a_sandbox_naming_no_repository_mints_nothing_however_many_installations(
+    scenario, db_session
+):
+    """Two installations and no repository used to be refused; with git
+    asking per repository there is nothing to choose, and nothing minted."""
+    from app.modules.connectors.contracts.git_app_credentials import AppGitHelper
+
+    world = await _github_world(scenario, db_session)
+    await _bound(db_session, world, login=f"octo-{uuid4().hex[:6]}")
+    await _bound(db_session, world, login=f"acme-{uuid4().hex[:6]}")
+    assert (await world.declare_bot()).status_code == status.HTTP_201_CREATED
+
+    helper, asked = await _sandbox_helper(world, world.alice)
+
+    assert isinstance(helper, AppGitHelper), helper
+    assert asked == []
+    assert helper.gh is None
+
+
+async def test_someone_who_may_not_use_the_bot_gets_no_sandbox_helper(
+    scenario, db_session
+):
+    world = await _github_world(scenario, db_session)
+    await _bound(db_session, world, login=f"octo-{uuid4().hex[:6]}")
+    assert (await world.declare_bot()).status_code == status.HTTP_201_CREATED
+
+    refused, asked = await _sandbox_helper(world, world.viewer)
+
+    assert asked == []
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused
+
+
+async def _git_credential(world: GitHubWorld, user: dict, repository: str, **body):
+    """The endpoint, for a request it refuses before asking GitHub."""
+    return await world.scenario.async_client.post(
+        f"/pods/{world.pod_id}/connectors/github/git-credential",
+        headers=auth_headers(user),
+        json={"repository": repository, **body},
+    )
+
+
+async def _issued(world: GitHubWorld, user: dict, repository: str, access: str):
+    """What the endpoint hands back, decided as ``user`` against the real
+    database and authorizer; GitHub's mint stood in."""
+    from app.core.authorization.service import AuthorizationDataService
+    from app.core.infrastructure.db.session import async_session_maker
+    from app.core.infrastructure.db.uow_factory import SessionUnitOfWorkFactory
+    from app.modules.connectors.services.app_git_credential import (
+        issue_app_git_credential,
+    )
+
+    mint = _Mint()
+
+    async def as_user(uow):
+        return await AuthorizationDataService(uow.session).build_user_context(
+            user_id=UUID(user["id"]), pod_id=UUID(world.pod_id)
+        )
+
+    credential = await issue_app_git_credential(
+        SessionUnitOfWorkFactory(async_session_maker),
+        context_for=as_user,
+        pod_id=UUID(world.pod_id),
+        slug="github",
+        repository=repository,
+        access=access,
+        mint=mint.grant,
+    )
+    return credential, mint.asked
+
+
+async def test_git_gets_the_apps_token_on_the_one_repository_it_asks_for(
+    scenario, db_session
+):
+    world = await _github_world(scenario, db_session)
+    login = f"octo-{uuid4().hex[:6]}"
+    octo = await _bound(db_session, world, login=login)
+    assert (await world.declare_bot()).status_code == status.HTTP_201_CREATED
+
+    credential, asked = await _issued(world, world.alice, f"{login}/widgets", "write")
+
+    assert credential.access_token.get_secret_value() == f"ghs_{octo}_widgets"
+    assert asked == [
+        (octo, ("widgets",), {"contents": "write", "pull_requests": "write"})
+    ]
+
+
+async def test_read_access_gets_a_token_that_only_reads(scenario, db_session):
+    world = await _github_world(scenario, db_session)
+    login = f"octo-{uuid4().hex[:6]}"
+    octo = await _bound(db_session, world, login=login)
+    assert (await world.declare_bot()).status_code == status.HTTP_201_CREATED
+
+    _, asked = await _issued(world, world.alice, f"{login}/widgets", "read")
+
+    assert asked == [(octo, ("widgets",), {"contents": "read"})]
+
+
+async def test_someone_who_may_not_use_the_bot_gets_no_git_token(scenario, db_session):
+    world = await _github_world(scenario, db_session)
+    login = f"octo-{uuid4().hex[:6]}"
+    await _bound(db_session, world, login=login)
+    assert (await world.declare_bot()).status_code == status.HTTP_201_CREATED
+
+    response = await _git_credential(
+        world, world.viewer, f"{login}/widgets", access="write"
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
+
+
+async def test_a_repository_on_an_installation_this_organization_does_not_hold_gets_nothing(
+    scenario, db_session
+):
+    """Another organization's hold, or a hold that ended, is no installation
+    here: the very next git operation is refused."""
+    world = await _github_world(scenario, db_session)
+    await _bound(db_session, world, login=f"octo-{uuid4().hex[:6]}")
+    assert (await world.declare_bot()).status_code == status.HTTP_201_CREATED
+
+    response = await _git_credential(
+        world, world.alice, "someone-else/widgets", access="write"
+    )
+
+    assert response.json().get("code") == "APP_NOT_INSTALLED", response.text
+
+
+async def test_a_persons_account_token_is_never_handed_out_here(scenario, db_session):
+    world = await _github_world(scenario, db_session)
+    assert (
+        await world.scenario.owner_client.post(
+            f"/pods/{world.pod_id}/connectors",
+            json={
+                "auth_config_id": world.auth_config_id,
+                "mode": "PER_MEMBER",
+                "slug": "github",
+            },
+        )
+    ).status_code == status.HTTP_201_CREATED
+
+    response = await _git_credential(world, world.alice, "octo/widgets")
+
+    assert response.status_code == status.HTTP_409_CONFLICT, response.text
+    assert response.json().get("code") == "GIT_CREDENTIAL_APP_ONLY"

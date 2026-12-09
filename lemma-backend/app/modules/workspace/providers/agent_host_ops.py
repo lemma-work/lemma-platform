@@ -24,19 +24,15 @@ from collections.abc import AsyncIterable, AsyncIterator
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from sandbox_runtime.errors import SandboxCapabilityUnsupported, SandboxRejected
+from sandbox_runtime.errors import SandboxRejected
 from sandbox_runtime.protocol import (
     ByteRange,
-    CreatePythonSessionRequest,
-    ExecutePythonRequest,
     FileKind,
     FileStat,
     ProcessOutputChannel,
     ProcessOutputChunk,
     ProcessOutputSnapshot,
     ProcessState,
-    PythonResult,
-    PythonSessionRef,
     StartProcessRequest,
     TerminalSize,
 )
@@ -63,14 +59,6 @@ WRITE_CHUNK_BYTES = 512 * 1024
 
 #: The longest one ``process.read`` may wait on the host.
 _MAX_WAIT_MS = 30_000
-
-#: What an agent is told when it reaches for a persistent Python session.
-PYTHON_ON_HOST_SENTENCE = (
-    "Persistent Python sessions are not available when commands run on this "
-    "Mac: there is no Python runtime Lemma can rely on here. Run `python3` "
-    "through `exec_command` instead, writing the script to a file if it is "
-    "longer than a line."
-)
 
 
 def _b64(data: bytes) -> str:
@@ -146,9 +134,11 @@ async def rechunk(data: AsyncIterable[bytes], size: int) -> AsyncIterator[bytes]
 class AgentHostOpsMixin:
     """Mixed into ``AgentHostSandboxProvider``, which supplies ``_instance_op``."""
 
-    # Deliberately no PORT_REACH: a port on the Mac is the Mac's, and the VM
-    # reaches it through the loopback relay, not through the sandbox seam.
-    capabilities = frozenset({ProviderCapability.SECRET_DELIVERY})
+    # PORT_REACH: the backend shares the Mac's loopback, so a server a host
+    # command started is reached at 127.0.0.1 (``reach_port``).
+    capabilities = frozenset(
+        {ProviderCapability.SECRET_DELIVERY, ProviderCapability.PORT_REACH}
+    )
 
     async def _instance_op(
         self,
@@ -169,6 +159,12 @@ class AgentHostOpsMixin:
         *,
         deadline_at: datetime,
     ) -> dict[str, object]:
+        raise NotImplementedError
+
+    async def _on_this_mac(
+        self, instance: ProviderInstance, *, deadline_at: datetime
+    ) -> bool:
+        """Whether ``instance`` runs on the Agent Host of this backend's Mac."""
         raise NotImplementedError
 
     async def _instance_receive(
@@ -496,36 +492,40 @@ class AgentHostOpsMixin:
         )
         return bool(result.get("existed"))
 
-    # ------------------------------------------------------ not offered
-
-    async def ensure_python_session(
-        self, instance: ProviderInstance, request: CreatePythonSessionRequest
-    ) -> None:
-        del instance, request
-        raise _python_unsupported()
-
-    async def execute_python(
-        self,
-        instance: ProviderInstance,
-        session: PythonSessionRef,
-        request: ExecutePythonRequest,
-    ) -> PythonResult:
-        del instance, session, request
-        raise _python_unsupported()
-
-    async def delete_python_session(
-        self, instance: ProviderInstance, *, session_id: str, deadline_at: datetime
-    ) -> None:
-        """Nothing was ever created, so there is nothing to delete."""
-        del instance, session_id, deadline_at
+    # ------------------------------------------------------------- ports
 
     async def reach_port(
         self, instance: ProviderInstance, *, port: int, deadline_at: datetime
     ) -> SandboxEndpoint:
-        del instance, port, deadline_at
-        raise SandboxCapabilityUnsupported(
-            str(ProviderCapability.PORT_REACH), kind="Host"
+        """The Mac's own loopback: the backend runs on the same Mac.
+
+        A host command's server listens on the Mac itself, and Desktop's
+        backend is a process on that same Mac, so the port is reached where
+        it is, with nothing in front of it. Not ``public``: loopback is not
+        on any network. Only for this Mac's own Agent Host: a server another
+        paired Mac started is not on this loopback, and whatever answers here
+        on that port is something else entirely.
+        """
+        if not 1 <= port <= 65_535:
+            raise SandboxRejected(f"{port} is not a port")
+        if not await self._on_this_mac(instance, deadline_at=deadline_at):
+            raise SandboxRejected(
+                "That server runs on another Mac; only one on this Mac can be "
+                "opened from here."
+            )
+        # Every way in -- a preview, a signed port grant -- ends here, so
+        # Lemma's own listeners on this loopback are refused here, not only
+        # where a preview is made.
+        from app.modules.workspace.providers.lemma_listeners import (
+            lemma_ports_on_this_machine,
         )
+
+        if port in lemma_ports_on_this_machine():
+            raise SandboxRejected(
+                f"Port {port} is one Lemma itself uses on this Mac; it is not "
+                "the sandbox's to reach."
+            )
+        return SandboxEndpoint(url=f"http://127.0.0.1:{port}")
 
     async def deliver_secret(
         self,
@@ -552,9 +552,3 @@ def _inline(what: str, data: bytes | None) -> None:
             f"{what[:1].upper()}{what[1:]} is larger than the Mac takes in one "
             f"operation ({INLINE_DATA_BYTES} bytes). Write it to a file instead."
         )
-
-
-def _python_unsupported() -> SandboxCapabilityUnsupported:
-    error = SandboxCapabilityUnsupported("python_sessions", kind="Host")
-    error.args = (PYTHON_ON_HOST_SENTENCE,)
-    return error

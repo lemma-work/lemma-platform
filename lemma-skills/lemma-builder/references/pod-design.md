@@ -106,7 +106,8 @@ Keep the note short (half a page). Name every resource in it — those names bec
 
 A schedule is **time-based** (`TIME`) or **event-based** — a **table change**
 (`DATASTORE`) or a **connector event** (`WEBHOOK`). Whichever fires it, the target is
-exactly one agent or one workflow:
+exactly one agent or one workflow, never a function (wrap the function in a workflow
+`FUNCTION` node):
 
 - Schedule → **agent** when each firing needs judgment over current state ("review stale tickets and nudge owners").
 - Schedule → **workflow** when each firing should execute the same multi-step process ("nightly: load batch, loop, write report").
@@ -192,6 +193,8 @@ builder can import, connect, seed, and verify without rediscovering the plan.
 ## See also
 
 - The resource model this method assembles → `pod-model.md`
+- A specific need mapped to its primitive, with worked examples (escalation,
+  notifying, numbering, GitHub bots, bundle upgrades) → `modelling-patterns.md`
 - Bundle layout, import/export, cheatsheet → `cli-and-bundles.md`
 - Per-resource depth → `tables.md`, `files.md`, `functions.md`, `agents.md`,
   `workflows.md`, `connectors.md`, `schedules-and-triggers.md`, `surfaces.md`,

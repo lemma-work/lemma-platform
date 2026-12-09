@@ -9,8 +9,9 @@ one for a shared connector -- and anonymously when the connector refuses (no
 public repository needs. The connector's refusal is what the person sees when
 anonymous access did not reach the repository either (`github_fetcher`).
 
-When the import names a folder inside the repository, the archive is narrowed
-to it (`github_folder`) before anything is staged or planned.
+When the import names a folder inside the repository, only that folder is
+fetched (`github_tree`) and narrowed (`github_folder`) before anything is
+staged or planned.
 """
 
 from __future__ import annotations
@@ -42,10 +43,18 @@ async def fetch_bundle_archive(
     owner: str,
     repo: str,
 ) -> bytes:
-    """The repository's archive, or only its folder ``state.source.path``."""
-    archive = await fetcher.fetch_zipball(owner=owner, repo=repo, ref=state.source.ref)
+    """The repository's archive, or only its folder ``state.source.path``.
+
+    A folder is fetched on its own (`github_tree`), never by downloading the
+    whole repository: a repository of several bundles can be past the archive
+    ceiling while the one asked for is well inside it. The folder arrives
+    shaped like a zipball, so it is narrowed and checked exactly as one is.
+    """
     if not state.source.path:
-        return archive
+        return await fetcher.fetch_zipball(owner=owner, repo=repo, ref=state.source.ref)
+    archive = await fetcher.fetch_folder(
+        owner=owner, repo=repo, path=state.source.path, ref=state.source.ref
+    )
     return await run_blocking(
         github_folder.bundle_in_folder,
         archive,

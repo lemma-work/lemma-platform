@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import re
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -688,11 +689,18 @@ PERMISSION_PRESETS: dict[str, dict[str, list[str]]] = {
         "delete": ["app.delete"],
     },
     # The pod itself, named `/`: what a workload may do for the person it runs
-    # as -- tell them something, or start the pod's own assistant.
+    # as -- tell them something, tell one named member something, or start the
+    # pod's own assistant.
     "pod": {
         "notify-self": ["channel.notify_self"],
         "notify_self": ["channel.notify_self"],
+        "notify-member": ["channel.notify_member"],
+        "notify_member": ["channel.notify_member"],
         "assistant": ["agent.execute"],
+    },
+    # One group channel, named by its id: post there and nowhere else.
+    "channel": {
+        "post": ["channel.post"],
     },
 }
 _GRANT_TYPE_ALIASES = {
@@ -709,6 +717,7 @@ _GRANT_TYPE_ALIASES = {
     "workflow": "workflow",
     "schedule": "schedule",
     "pod": "pod",
+    "channel": "channel",
 }
 GRANT_TYPE_TOKENS = tuple(sorted(_GRANT_TYPE_ALIASES))
 _ACCOUNT_TOKENS = frozenset({"account", "connector_account"})
@@ -749,6 +758,14 @@ def _resolve_grant_type(type_token: str, perms: str) -> tuple[str, str | None]:
     return rtype, None
 
 
+def _is_uuid(value: str) -> bool:
+    try:
+        uuid.UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
 def parse_grant_spec(spec: str) -> dict:
     """Parse `name:perms` or `type:name:perms` into a grant dict.
 
@@ -781,7 +798,12 @@ def parse_grant_spec(spec: str) -> dict:
     if rtype == "pod" and name != "/":
         raise ScaffoldError(
             f"Bad grant {spec!r}: a pod grant names the pod as `/` "
-            "(e.g. pod:/:notify-self)."
+            "(e.g. pod:/:notify-self or pod:/:notify-member)."
+        )
+    if rtype == "channel" and not _is_uuid(name):
+        raise ScaffoldError(
+            f"Bad grant {spec!r}: a channel grant names the group channel by "
+            "its id (e.g. channel:<channel uuid>:post)."
         )
     presets = PERMISSION_PRESETS[rtype]
     perm_ids: list[str] = []

@@ -1708,16 +1708,37 @@ def _emit_upgrade(result: dict[str, Any]) -> None:
 def installed_bundles(
     ctx: typer.Context,
     bundle_key: str | None = typer.Argument(
-        None, help="Show the parts of this installed bundle."
+        None,
+        help="Show the parts of this installed bundle; or `claim` to claim "
+        "parts of the bundle named next.",
+    ),
+    claim_key: str | None = typer.Argument(
+        None, metavar="[KEY]", help="With `claim`: the bundle to claim parts for."
     ),
     pod: str | None = typer.Option(None, "--pod"),
+    all_adopted: bool = typer.Option(
+        False, "--all", help="With `claim`: every part recorded as adopted."
+    ),
+    part: list[str] = typer.Option(
+        [], "--part", help="With `claim`: a part as KIND:name. Repeatable."
+    ),
 ) -> None:
     """List the bundles installed in the pod, or one bundle's parts.
 
     A bundle is installed under its pod.json name as a slug. Each part says
     whether the bundle created it or found it already there (adopted).
+
+    `lemma pods installed claim KEY --all | --part KIND:name ...` records parts
+    as made by the bundle: the repair for a part an import kept as the pod's
+    own when the bundle had made it (a failed install, retried). Once claimed,
+    an upgrade rewrites it and sets its access, and uninstall removes it.
     """
     state = state_from_ctx(ctx)
+    if bundle_key == "claim":
+        _claim_parts(ctx, state, claim_key, pod, all_adopted=all_adopted, parts=part)
+        return
+    if claim_key or all_adopted or part:
+        raise typer.BadParameter("--all, --part and a second KEY go with `claim`.")
 
     def read(client, s):  # type: ignore[no-untyped-def]
         installs = pod_client(client, s, pod).bundle_installs
@@ -1747,6 +1768,46 @@ def installed_bundles(
             escape(str(item.get("updated_at") or "")),
         )
     console.print(view)
+
+
+def _claim_parts(
+    ctx: typer.Context,
+    state: CliState,
+    bundle_key: str | None,
+    pod: str | None,
+    *,
+    all_adopted: bool,
+    parts: list[str],
+) -> None:
+    if not bundle_key:
+        raise typer.BadParameter("name the bundle: `lemma pods installed claim KEY`.")
+    if all_adopted == bool(parts):
+        raise typer.BadParameter("give --all, or one or more --part KIND:name.")
+    from ...cli_app.pod_bundle_installs import parse_part_refs
+
+    try:
+        refs = parse_part_refs(parts)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+
+    def claim(client, s):  # type: ignore[no-untyped-def]
+        return to_plain(
+            pod_client(client, s, pod).bundle_installs.claim_parts(
+                bundle_key, refs, all_adopted=all_adopted
+            )
+        )
+
+    result = run_with_client(ctx, claim)
+    if result is None:
+        return
+    if state.output == "json":
+        emit(state, result)
+        return
+    _render_installed_bundle(result)
+    console.print(
+        f"[green]Claimed[/green] for {escape(bundle_key)}: import the bundle "
+        "again to set their access."
+    )
 
 
 def _render_installed_bundle(install: dict[str, Any]) -> None:

@@ -153,6 +153,14 @@ class FunctionSettings(BaseSettings):
         default=None,
         description="Backend URL reachable from function sandboxes",
     )
+    function_host_runtime_gateway_url: Optional[str] = Field(
+        default=None,
+        description=(
+            "Backend URL a function runtime on this Mac reaches it at: its "
+            "loopback address. Used instead of FUNCTION_RUNTIME_GATEWAY_URL "
+            "when functions run on the host (FUNCTION_RUNTIME_TARGET)."
+        ),
+    )
     function_contact_calls_per_day: int = Field(
         default=50,
         ge=0,

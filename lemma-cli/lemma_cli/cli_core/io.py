@@ -8,7 +8,7 @@ from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
-from .state import CliState, console
+from .state import CliState, console, err_console
 
 
 IMPORTANT_KEYS = (
@@ -146,6 +146,19 @@ def emit(state: CliState, data: Any) -> None:
     else:
         console.print(data, markup=False)
     _emit_fold_hint(ctx)
+
+
+def hint(message: str) -> None:
+    """A next step or a note beside a result: on stderr, so a command's stdout
+    stays its result alone and ``--output json`` stays one parseable document.
+    ``message`` is Rich markup."""
+    err_console.print(message)
+
+
+def warn(message: str) -> None:
+    """A warning beside a result, on stderr for the same reason as ``hint``.
+    ``message`` is Rich markup."""
+    err_console.print(f"[yellow]Warning:[/yellow] {message}")
 
 
 def list_items(payload: Any) -> list[dict[str, Any]]:

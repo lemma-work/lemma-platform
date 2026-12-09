@@ -28,3 +28,20 @@ async def renew_mcp_event_subscriptions() -> None:
     renewed = await mcp_event_subscriptions().renew_due()
     if renewed:
         logger.info("connectors.mcp_events.renewed", renewed_count=renewed)
+
+
+# Automation: it asks GitHub. Hourly so a row GitHub's organization event
+# marked due is looked at within the hour; each row is otherwise checked daily
+# (``github_binding_backing.RECHECK_AFTER``).
+@periodic_job(
+    "connectors.github_binding_backing",
+    every=timedelta(hours=1),
+    cls=WorkClass.AUTOMATION,
+)
+async def check_github_binding_backing() -> None:
+    from app.core.api.dependencies import get_uow_factory
+    from app.modules.connectors.services.auth.github_binding_backing import (
+        check_backing,
+    )
+
+    await check_backing(get_uow_factory())

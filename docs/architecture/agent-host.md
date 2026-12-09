@@ -245,8 +245,9 @@ Settings → This Mac, the commands that
 change this computer's own settings: `local_settings_snapshot`,
 `apply_local_settings`, `test_server_setup`, `local_sharing`, `set_start_at_login`,
 `set_host_execution`, `repair_runtime`, `open_logs`, `diagnostic_logs`, `prepare_sandbox_image`,
-`check_for_app_update`, `install_app_update`, `telemetry_status` and
-`set_telemetry_enabled`. Nothing destructive is granted: resetting data,
+`check_for_app_update`, `install_app_update`, `telemetry_status`,
+`set_telemetry_enabled`, `owner_sign_in` (signing this Mac's owner in) and
+`first_run_answers` (what the download page asked). Nothing destructive is granted: resetting data,
 reinstalling and restarting into recovery stay in Local settings.
 
 The Agent Host commands check `require_agent_host_caller`: the hosted site
@@ -262,9 +263,12 @@ before acting, so the page asking is never the person agreeing.
 [Desktop architecture](desktop.md#tauri-ipc-commands-and-who-may-call-them)
 has the full table.
 
-None of these checks asks who is signed in. There is no installation owner and
-no privileged account: the boundary is the app's own window on this
-installation's loopback origin, which only the person at this Mac can drive.
+None of these checks asks who is signed in, and no account is privileged:
+the boundary is the app's own window on this installation's loopback origin,
+which only the person at this Mac can drive. (The installation does have an
+owner account, which `owner_sign_in` opens without a password -- see
+[Desktop architecture](desktop.md) -- but that decides who the window signs
+in as, not what these commands allow.)
 Anything account-scoped beyond that -- which user's runs this Agent Host
 serves -- follows the pairing, not the order accounts were created in.
 
@@ -645,6 +649,37 @@ tells the agent to use Lemma's:
   would widen it. Nothing else of the block does: `defaultMode` could be
   `bypassPermissions`, and `additionalDirectories`, hooks and MCP servers
   change what the agent can reach rather than whether it asks.
+- **The permission mode a session starts in.** Any option whose id or
+  category names a mode, permission, approval or sandbox is policy-bearing
+  (`acp/options.rs`). Its values that approve with nothing checking each
+  action are removed before the option is published and refused again at
+  dispatch: `bypassPermissions`, `acceptEdits`, `fullAccess`,
+  `autoapprove`, `yolo`, `unrestricted`, and Codex's `agent-full-access` /
+  `danger-full-access`. What is left, the host starts on the mode that asks
+  least while still checking:
+
+  | Harness | Starts on | Then | Why |
+  |---|---|---|---|
+  | Claude Code | `auto` | `default` (Manual), `plan` | `auto` has a classifier model approve routine actions and stop risky ones. `claude-agent-acp` offers it only for a model that supports it (not Haiku); without it the session starts on Manual. |
+  | Codex | `agent` | `plan`, `read-only` | Workspace-write sandbox, asking on request. From `codex-acp` 2.x this mode is "Auto review" -- asking only about actions its reviewer judges unsafe; Lemma pins 1.1.7 until 2.x is recorded. |
+  | OpenCode | `build` | `plan` | No auto mode over ACP; `opencode.json`'s `permission` decides what asks. |
+  | Cursor | `default` / `agent` | `plan`, `ask` | No auto mode over ACP; Cursor's own CLI settings decide what asks. |
+
+  The host writes its choice only when the agent reports a refused value, or
+  -- Claude Code only -- Manual while `auto` is on offer: the person's own
+  `defaultMode`, an older adapter's start, and every conversation resumed from
+  before `auto` was allowed all report Manual. Any other mode the agent
+  reports (`plan`, `dontAsk`) was someone's choice and stays. A mode the
+  profile selects is written after the host's, so choosing Manual in Lemma
+  gets Manual. A model switch can move the mode (Claude Code leaves `auto` for
+  `acceptEdits` on a model that cannot run it), so the check runs again on
+  the options the agent reports after the model is set, before the profile's
+  selections. A write can also succeed and land elsewhere: Claude Code keeps
+  `auto` on its list for such a model and answers a write of `auto` by moving
+  to `acceptEdits`. So after the last write the host reads the mode the agent
+  reports. While that mode is refused, the host tries the next value it
+  prefers that it has not yet written. If none sticks, the turn is refused
+  rather than run in that mode.
 
 `desktop/agent-host/tests/acp_session_options_e2e.rs` holds the driver to
 delivering each of these, against a scripted agent that records what it is

@@ -92,6 +92,18 @@ lemma apps open <app-slug> --pod <pod>
 lemma apps open --url http://localhost:<port> --no-auth
 ```
 
+`lemma apps open <slug>` signs the browser in as **you, the agent**, not as the
+person you work for. A private app opens for an agent only when it is in the pod
+you are working in and you may read it; the cookie it sets lasts about fifteen
+minutes, so open the app again for a longer session rather than treating a
+later sign-in page as a bug.
+
+**After one refusal, stop and say so.** If the app's sign-in page says the agent
+can't open the app (or you land on a sign-in page twice), do not retry, wire a
+token by hand, or switch to a copy and keep going. Report what you could not
+reach, and ask the person to grant you `app.read` on the app, or to open it
+themselves. A refusal is information about access, not a flake.
+
 Use `--no-auth` only for the self-authenticating local dev flow—not to simulate a
 signed-out user. Test sign-out, access request, or another role in an isolated
 browser context with a real corresponding identity. Browser profiles and sessions
@@ -233,6 +245,12 @@ Issue one verdict:
 List untested areas and tooling failures beside the verdict. Never silently convert
 `NOT VERIFIED` into `PASS`.
 
+Say what you tested against, in the verdict line itself: the deployed app on the
+pod's own data, the deployed app on fixtures you created, a local dev server, or a
+copy (another pod, sample rows, a `cover_serve` build). Only the first may be called
+"verified against real data". A pass on a copy is a pass on the copy; name what
+would still differ on the real pod.
+
 ## Finish cleanly
 
 Re-read totals and ensure every issue maps to a ledger row or exploratory finding.
@@ -244,3 +262,9 @@ Return an answer-first summary, the verdict, critical journey results, defects b
 severity, verification ledger, coverage gaps, and evidence locations. Preserve the
 raw screenshots/HAR/traces only when they add diagnostic value; never include
 tokens, cookies, credentials, private row contents, or connector secrets.
+
+**A screenshot you cite must be one the person can see.** `view_image` shows a
+picture to you only; it sits in your collapsed steps, not in your reply. To show
+one, upload it (`lemma files upload shot.png /me/...`) and call
+`display_resource(type="FILE", path=<that pod path>)`. Never write "see the
+screenshot above" about an image you only viewed yourself.

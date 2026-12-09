@@ -45,12 +45,26 @@ fn the_workspace_origin_reaches_local_settings_and_nothing_else() {
                 | "allow-bind-conversation-folder"
                 | "allow-unbind-conversation-folder"
                 | "allow-adopt-conversation-folder"
+                // Shows a conversation's folder in Finder; refuses outside
+                // local mode and beneath anything but ~/lemma or a bound folder.
+                | "allow-reveal-conversation-folder"
                 | "allow-local-settings-snapshot"
                 | "allow-apply-local-settings"
                 | "allow-local-sharing"
                 | "allow-set-start-at-login"
                 | "allow-set-host-execution"
+                // The Linux sandbox switch and the restart that applies it;
+                // both refuse anywhere but the local workspace.
+                | "allow-set-linux-sandbox"
+                | "allow-restart-local-stack"
                 | "allow-test-server-setup"
+                // This Mac's owner, signed in by locald; refuses anywhere but
+                // the local workspace (`require_local_settings_caller`).
+                | "allow-owner-sign-in"
+                // What the download page asked, read by the way in and
+                // forgotten once used; refuses anywhere but the local
+                // workspace.
+                | "allow-first-run-answers"
                 | "allow-repair-runtime"
                 | "allow-open-logs"
                 | "allow-prepare-sandbox-image"
@@ -519,12 +533,21 @@ fn a_pod_app_opens_beside_lemma_rather_than_on_top_of_it() {
         NewWindowDisposition::OpenAppWindow
     );
 
-    // The workspace itself still belongs in the main window -- this is a
-    // rule about apps, not a general retreat from in-app navigation.
+    // Nor does a page of the workspace's own asked for in a new window: it
+    // opens beside the workspace too, never in place of it.
     let workspace = tauri::Url::parse("http://app.lemma.localhost:3000/pods").unwrap();
     assert_eq!(
         new_window_disposition(&workspace, "local", app_base, api_base),
-        NewWindowDisposition::NavigateInApp
+        NewWindowDisposition::OpenAppWindow
+    );
+
+    // A widget's "open in new tab" is a page the API serves; the same rule.
+    let widget =
+        tauri::Url::parse("http://app.lemma.localhost:8711/conversations/c/widgets/t?token=x")
+            .unwrap();
+    assert_eq!(
+        new_window_disposition(&widget, "local", app_base, api_base),
+        NewWindowDisposition::OpenAppWindow
     );
 
     // And an app on a port that is not the API's is not our app: it must
@@ -695,6 +718,39 @@ fn a_local_window_hands_other_sites_to_the_browser() {
     assert!(!leaves("http://192.168.1.1/", "local"));
     // Hosted sign-in and billing are top-level visits elsewhere by design.
     assert!(!leaves("https://accounts.google.com/o/oauth2", "hosted"));
+}
+
+/// An app or an API page that ends up as the main window's top page moves to
+/// a window of its own; the workspace stays where it was.
+#[test]
+fn apps_and_api_pages_never_settle_in_the_workspace_window() {
+    // A local install: the API under the workspace's own origin.
+    let app = "http://app.lemma.localhost:52413";
+    let api = "http://app.lemma.localhost:52413/_lemma/api";
+    let elsewhere =
+        |raw: &str| main_frame_belongs_elsewhere(&tauri::Url::parse(raw).unwrap(), app, api);
+    assert!(elsewhere(
+        "http://app.lemma.localhost:52413/_lemma/api/widgets/1?token=x"
+    ));
+    assert!(elsewhere("http://study-lab.apps.lemma.localhost:52413/"));
+    assert!(!elsewhere("http://app.lemma.localhost:52413/t?pod=1"));
+    assert!(!elsewhere("http://app.lemma.localhost:52413/_lemma/apix"));
+    assert!(!elsewhere("tauri://localhost/index.html"));
+    assert!(!elsewhere("https://example.com/"));
+
+    // Hosted: the API has an origin of its own.
+    let hosted = |raw: &str| {
+        main_frame_belongs_elsewhere(
+            &tauri::Url::parse(raw).unwrap(),
+            "https://lemma.work",
+            "https://api.lemma.work",
+        )
+    };
+    assert!(hosted("https://api.lemma.work/widgets/1?token=x"));
+    assert!(!hosted("https://lemma.work/pods"));
+
+    let source = include_str!("../windowing.rs").replace("\r\n", "\n");
+    assert!(source.contains("main_frame_belongs_elsewhere(payload.url()"));
 }
 
 #[test]

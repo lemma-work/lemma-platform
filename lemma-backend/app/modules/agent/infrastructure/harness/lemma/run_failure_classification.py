@@ -36,6 +36,7 @@ from app.modules.agent.infrastructure.providers.transport_errors import (
     response_budget_message,
 )
 from app.modules.usage.contracts import UsageLimitExceededError
+from app.modules.workspace.contracts.linux_sandbox import LinuxSandboxOff
 
 __all__ = [
     "PROVIDER_HTTP_ERROR",
@@ -75,6 +76,24 @@ _DATABASE_BUSY = (
 
 _UNCLASSIFIED = (
     f"The run failed. Check the model settings for this Lemma ({_SETTINGS})."
+)
+
+#: Exceptions only Lemma's own code or installation raises: a package missing
+#: from the install, a name or attribute that is not there. No setting the
+#: reader can change causes them, so sending them to the model settings sent
+#: people hunting for a fault that was never theirs.
+_LEMMA_FAULTS: tuple[type[BaseException], ...] = (
+    ImportError,
+    NameError,
+    AttributeError,
+    AssertionError,
+    NotImplementedError,
+)
+
+_LEMMA_FAULT = (
+    "The run failed because of an error inside Lemma itself, not because of "
+    "this Lemma's settings or model. Nothing you sent was lost — the server "
+    "log has the details."
 )
 
 
@@ -147,6 +166,10 @@ def classify_run_failure(exc: BaseException) -> RunFailure:
             "available usage allowance. Usage resets with the billing period, "
             "or the plan limit can be raised.",
         )
+    if isinstance(exc, LinuxSandboxOff):
+        # Its own sentence names the setting. Without a code it read as the
+        # model's fault, with a button to the model settings.
+        return RunFailure("MACHINE_LINUX_SANDBOX_OFF", str(exc))
     if isinstance(exc, DomainError):
         if exc.code == "MODEL_PROVIDER_ATTEMPTS_EXHAUSTED" and isinstance(
             exc.__cause__, ModelHTTPError
@@ -213,6 +236,8 @@ def _runtime_failure_message(exc: BaseException) -> str:
         )
     if not isinstance(exc, Exception):
         return "Agent run was interrupted (timeout or shutdown)"
+    if isinstance(exc, _LEMMA_FAULTS):
+        return _LEMMA_FAULT
     return _UNCLASSIFIED
 
 

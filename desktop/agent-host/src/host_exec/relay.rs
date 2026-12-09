@@ -42,6 +42,10 @@ const RESTART_MAX: Duration = Duration::from_secs(30);
 const RESTART_RESET: Duration = Duration::from_secs(60);
 /// How long an op waits for an exec-server that is starting.
 const START_WAIT: Duration = Duration::from_secs(15);
+/// How long opening a workspace waits for `agent-browser` on a Mac that has
+/// not downloaded it yet. With `START_WAIT`, inside Lemma's 30-second budget
+/// for `workspace.open`.
+const BROWSER_COMMANDS_WAIT: Duration = Duration::from_secs(10);
 /// How long a closing exec-server gets to stop its processes before it is
 /// killed. Closing its stdin is what asks it to.
 const STOP_GRACE: Duration = Duration::from_secs(3);
@@ -107,6 +111,7 @@ impl Launcher for ProcessLauncher {
             .env_clear()
             .envs(&snapshot.variables)
             .envs(super::seatbelt::cache_environment(&spec.confinement.cache))
+            .envs(spec.confinement.tools_environment())
             .env("HOME", &spec.confinement.home)
             .env("TMPDIR", &spec.confinement.tmp)
             // Its log lines land in the host's log, not on a terminal.
@@ -117,6 +122,9 @@ impl Launcher for ProcessLauncher {
             .kill_on_drop(true);
         if let Some(path) = spec.confinement.path_with_cli(owners_path.as_deref()) {
             command.env("PATH", path);
+        }
+        if let Some(browser) = &spec.confinement.browser {
+            command.envs(browser.environment());
         }
         let mut child = command.spawn()?;
         let stdin = child.stdin.take().ok_or_else(|| missing("stdin"))?;
@@ -487,6 +495,9 @@ pub struct ExecRelay {
     transfers: Option<TransferClient>,
     enabled: AtomicBool,
     workspaces: tokio::sync::Mutex<HashMap<String, HostedWorkspace>>,
+    /// The agent's browser this host runs, which every workspace's commands
+    /// are pointed at (`host_browser`). Unset: no browser on this computer.
+    browser: std::sync::OnceLock<Arc<crate::host_browser::HostBrowser>>,
 }
 
 impl Drop for ExecRelay {
@@ -521,7 +532,19 @@ impl ExecRelay {
             transfers,
             enabled: AtomicBool::new(false),
             workspaces: tokio::sync::Mutex::new(HashMap::new()),
+            browser: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Points every workspace opened from now on at `browser`.
+    pub fn set_browser(&self, browser: Arc<crate::host_browser::HostBrowser>) {
+        let _ = self.browser.set(browser);
+    }
+
+    /// The agent's browser, if this host runs one.
+    #[must_use]
+    pub fn browser(&self) -> Option<&Arc<crate::host_browser::HostBrowser>> {
+        self.browser.get()
     }
 
     #[must_use]
@@ -547,7 +570,18 @@ impl ExecRelay {
         let was = self.enabled.swap(enabled, Ordering::SeqCst);
         if was && !enabled {
             let relay = Arc::clone(self);
-            tokio::spawn(async move { relay.close_all().await });
+            tokio::spawn(async move {
+                relay.close_all().await;
+                // Nothing confined drives it any more; it starts again on
+                // the next connection to its gate.
+                if let Some(browser) = relay.browser.get() {
+                    browser.stop().await;
+                }
+            });
+        }
+        if enabled && let Some(browser) = self.browser.get() {
+            // So the first page an agent opens rarely waits for it.
+            browser.prefetch();
         }
     }
 
@@ -713,6 +747,18 @@ impl ExecRelay {
     async fn open(&self, op: OpBody) -> Result<Value, OpFailure> {
         let params: OpenParams = serde_json::from_value(op.params.clone())
             .map_err(|error| OpFailure::invalid(error.to_string()))?;
+        // The workspace's commands run `agent-browser` from PATH: wait for it
+        // here rather than let the agent's first browser command find nothing.
+        // A failed or slow download still opens the workspace -- its other
+        // commands need no browser -- and says why in the log.
+        if let Some(browser) = self.browser.get()
+            && let Err(error) = browser.prepare_commands(BROWSER_COMMANDS_WAIT).await
+        {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "agent-browser is not installed yet; this workspace's browser commands will not run until it is"
+            );
+        }
         let spec = self.launch_spec(&op.workspace, &params)?;
         let mut forwarded = op.params;
         if let Value::Object(fields) = &mut forwarded {
@@ -766,6 +812,32 @@ impl ExecRelay {
     }
 
     fn launch_spec(&self, workspace: &str, params: &OpenParams) -> Result<LaunchSpec, OpFailure> {
+        let (root, grants) = if params.machine {
+            (self.machine_root()?, Vec::new())
+        } else {
+            self.conversation_root(workspace, params)?
+        };
+        self.confined_to(workspace, params, root, grants)
+    }
+
+    /// The person's own machine: the root base itself. Nothing under it is
+    /// claimed for this workspace -- every conversation's folder stays the
+    /// workspace's that owns it -- and the directory registry inside it is
+    /// made now, so the profile keeps it read-only (`seatbelt::REGISTRY`)
+    /// rather than a command making one first.
+    fn machine_root(&self) -> Result<PathBuf, OpFailure> {
+        let base = &self.paths.root_base;
+        crate::conversation_directory::ensure_registry(base)
+            .map_err(|error| OpFailure::new(kind::PERMISSION_DENIED, format!("{error:#}")))?;
+        std::fs::canonicalize(base).map_err(|error| OpFailure::io(&error, base))
+    }
+
+    /// One conversation's folder (§5) and the folders granted beside it.
+    fn conversation_root(
+        &self,
+        workspace: &str,
+        params: &OpenParams,
+    ) -> Result<(PathBuf, Vec<PathBuf>), OpFailure> {
         let bound = self.bound_folders(params.conversation_id);
         let paths = &self.paths;
         let hinted = params.root_hint.as_deref().and_then(|hint| {
@@ -824,6 +896,18 @@ impl ExecRelay {
                 "a workspace may be granted at most {MAX_GRANTS} folders"
             )));
         }
+        Ok((root, grants))
+    }
+
+    /// The confinement one exec-server runs under, for `root` and `grants`.
+    fn confined_to(
+        &self,
+        workspace: &str,
+        params: &OpenParams,
+        root: PathBuf,
+        grants: Vec<PathBuf>,
+    ) -> Result<LaunchSpec, OpFailure> {
+        let paths = &self.paths;
         let canonical =
             |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let (cache, tmp) = prepare_cache(&paths.cache, workspace)
@@ -837,16 +921,33 @@ impl ExecRelay {
             &paths.bundled_cli,
             &home,
         );
+        let user_tmp = canonical(&paths.tmp);
+        let browser = self.browser.get().and_then(|browser| {
+            // A no-op once both downloads are there; otherwise this workspace's
+            // first `agent-browser` usually finds them done.
+            browser.prefetch();
+            let sockets = crate::host_browser::socket_folder(&user_tmp, workspace);
+            match super::server::create_private_dir(&sockets) {
+                Ok(()) => browser.wiring(sockets),
+                Err(error) => {
+                    // The workspace still opens; only its browser commands
+                    // cannot start their daemon.
+                    tracing::warn!(%error, "could not make the browser's socket folder");
+                    None
+                }
+            }
+        });
         Ok(LaunchSpec {
             root_base: paths.root_base.clone(),
             confinement: Confinement {
                 root,
                 home,
                 tmp,
-                user_tmp: canonical(&paths.tmp),
+                user_tmp,
                 cache,
                 grants,
                 lemma_cli,
+                browser,
             },
         })
     }

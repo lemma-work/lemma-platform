@@ -8,6 +8,7 @@ interpreter, so it runs anywhere.
 
 from __future__ import annotations
 
+import shutil
 import sys
 from pathlib import Path
 
@@ -16,13 +17,18 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
 
-from check_host_pack import CONTRACT, check_derived, resolve  # noqa: E402
+from check_host_pack import CONTRACT, check_derived, derived_for, resolve  # noqa: E402
 
 
-def pack_with(tmp_path: Path, *, empty: set[str] = frozenset()) -> Path:
-    """Every derived path the contract names, non-empty unless asked."""
+def pack_with(
+    tmp_path: Path,
+    *,
+    empty: set[str] = frozenset(),
+    platform: str = "darwin",
+) -> Path:
+    """Every derived path a ``platform`` pack carries, non-empty unless asked."""
     pack = tmp_path / "local-runtime"
-    for entry in CONTRACT["derived"]:
+    for entry in derived_for(platform):
         path = pack / entry["path"]
         if path.suffix:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -35,14 +41,46 @@ def pack_with(tmp_path: Path, *, empty: set[str] = frozenset()) -> Path:
 
 
 def test_a_complete_pack_passes(tmp_path: Path) -> None:
-    check_derived(pack_with(tmp_path))
+    check_derived(pack_with(tmp_path), platform="darwin")
+
+
+_FUNCTION_PATHS = (
+    "backend/function-runtime/app/sandbox_runtime/function",
+    "backend/function-runtime/site-packages",
+    "backend/bin/uv",
+)
+
+
+def test_a_windows_pack_without_the_function_runtime_passes(tmp_path: Path) -> None:
+    """The producer skips the function runtime and `uv` on Windows, where
+    functions keep running in the VM; the checker must not refuse the pack
+    for lacking what it was never meant to carry."""
+    pack = pack_with(tmp_path, platform="win32")
+    for path in _FUNCTION_PATHS:
+        assert not (pack / path).exists()
+    check_derived(pack, platform="win32")
+
+
+@pytest.mark.parametrize("path", _FUNCTION_PATHS)
+def test_a_mac_pack_without_the_function_runtime_is_refused(
+    tmp_path: Path, path: str
+) -> None:
+    pack = pack_with(tmp_path, platform="darwin")
+    target = pack / path
+    if target.is_dir():
+        shutil.rmtree(target)
+    else:
+        target.unlink()
+    with pytest.raises(SystemExit) as raised:
+        check_derived(pack, platform="darwin")
+    assert path in str(raised.value)
 
 
 def test_a_missing_path_is_named(tmp_path: Path) -> None:
     pack = pack_with(tmp_path)
     (pack / "release.json").unlink()
     with pytest.raises(SystemExit) as raised:
-        check_derived(pack)
+        check_derived(pack, platform="darwin")
     assert "release.json" in str(raised.value)
 
 
@@ -62,14 +100,16 @@ def test_a_zero_byte_file_is_refused(tmp_path: Path, path: str) -> None:
     worse than one that fails here.
     """
     with pytest.raises(SystemExit) as raised:
-        check_derived(pack_with(tmp_path, empty={path}))
+        check_derived(pack_with(tmp_path, empty={path}), platform="darwin")
     assert "is empty" in str(raised.value)
     assert path in str(raised.value)
 
 
 def test_an_empty_directory_is_refused(tmp_path: Path) -> None:
     with pytest.raises(SystemExit) as raised:
-        check_derived(pack_with(tmp_path, empty={"backend/migrations"}))
+        check_derived(
+            pack_with(tmp_path, empty={"backend/migrations"}), platform="darwin"
+        )
     assert "migrations" in str(raised.value)
 
 

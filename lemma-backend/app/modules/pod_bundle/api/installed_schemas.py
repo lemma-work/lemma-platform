@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.modules.pod_bundle.application.installed_use_cases import (
     PartToRecord,
@@ -160,6 +160,29 @@ class RecordInstallPartsRequest(BaseModel):
             "is ignored."
         ),
     )
+
+
+class ClaimInstallPartsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    parts: list[PartToForgetRequest] = Field(
+        default_factory=list,
+        max_length=MAX_PARTS_PER_RECORD,
+        description="The parts to claim, by kind and name.",
+    )
+    all_adopted: bool = Field(
+        default=False,
+        description=(
+            "Claim every part the install records as adopted, instead of "
+            "naming them in `parts`."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _one_way_of_naming(self) -> ClaimInstallPartsRequest:
+        if self.all_adopted == bool(self.parts):
+            raise ValueError("name the parts to claim, or set all_adopted; not both")
+        return self
 
 
 class UninstallBundleRequest(BaseModel):

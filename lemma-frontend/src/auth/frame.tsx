@@ -7,6 +7,7 @@ import { characterUrl } from "@/shell/character";
 import { markTint } from "@/shell/mark-tint";
 import type { CharacterName } from "@/shell/cast";
 import { Glyph, type GlyphName } from "./marks";
+import { shownEmail } from "./stand-in";
 
 /** Who is speaking, on the left.
  *
@@ -105,7 +106,7 @@ export function Chip({ email, action }: { email: string; action?: ReactNode }) {
     return (
         <div className="auth-chip">
             <Glyph name="mail" />
-            <b>{email}</b>
+            <b>{shownEmail(email)}</b>
             {action}
         </div>
     );

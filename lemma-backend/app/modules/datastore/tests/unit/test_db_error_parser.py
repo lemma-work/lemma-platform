@@ -172,7 +172,7 @@ class TestParseDbError:
         assert "asyncpg" not in msg
         assert "<class" not in msg
         assert "no_such_column" in msg
-        assert details == {"field": "no_such_column"}
+        assert details == {"field": "no_such_column", "reason": "unknown_column"}
 
     def test_undefined_table_is_a_clean_message(self):
         raw = (

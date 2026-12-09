@@ -4,7 +4,7 @@
 use super::*;
 use crate::normalize::{Dialect, Normalizer, RunContext};
 use crate::permissions::PermissionDecision;
-use agent_client_protocol::schema::v1::{PermissionOption, SessionConfigOption, SessionUpdate};
+use agent_client_protocol::v1::schema::{PermissionOption, SessionConfigOption, SessionUpdate};
 use serde_json::json;
 
 fn params(update: Value) -> Value {
@@ -239,7 +239,7 @@ fn an_unknown_stop_reason_ends_the_turn_named_not_in_a_parse_error() {
 
 #[test]
 fn a_configuration_option_of_a_new_type_is_not_offered() {
-    let response: agent_client_protocol::schema::v1::SetSessionConfigOptionResponse =
+    let response: agent_client_protocol::v1::schema::SetSessionConfigOptionResponse =
         serde_json::from_value(json!({
             "configOptions": [
                 { "id": "temperature", "name": "Temperature", "type": "number", "currentValue": 0.2 },

@@ -17,6 +17,7 @@ import json
 from html import escape
 
 from app.core.config import settings
+from app.core.runtime_config import app_api_url
 from app.modules.identity.contracts.app_sessions import app_sign_in_url
 
 _MARK = (
@@ -97,7 +98,11 @@ _ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6
 def render_app_access_page() -> str:
     config = json.dumps(
         {
-            "apiUrl": settings.api_url,
+            # Through the app's own origin where apps call the API that way
+            # (Desktop): there the API host is another site, so its session
+            # cookie would not ride along, and the ticket is named by the
+            # Origin the request arrives with.
+            "apiUrl": app_api_url() or settings.api_url,
             "authUrl": app_sign_in_url(),
             "homeUrl": settings.frontend_url,
         }

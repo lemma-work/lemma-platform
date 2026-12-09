@@ -227,6 +227,13 @@ class ConversationMCPService:
         ctx.host_runs_native_commands = await recorded_native_commands_for(
             session.conversation, session.run
         )
+        if ctx.host_runs_native_commands and session.run is not None:
+            from app.modules.agent.agent_host.control.native_commands import (
+                recorded_browser_on_the_mac,
+            )
+
+            # The run's settled answer, never asked again mid-run.
+            ctx.browser_on_the_mac = await recorded_browser_on_the_mac(session.run.id)
         return session.agent, session.conversation, ctx, session.grants
 
 

@@ -285,7 +285,7 @@ def test_apps_pull_falls_back_to_dist_and_says_so(monkeypatch, tmp_path):
 
     assert result.exit_code == 0, result.stdout
     assert (target / "index.html").read_text() == "<h1>hi</h1>"
-    assert "no stored source" in result.stdout
+    assert "no stored source" in result.stderr
 
 
 def test_apps_pull_refuses_to_clobber_a_non_empty_directory(monkeypatch, tmp_path):

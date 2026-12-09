@@ -28,7 +28,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use agent_client_protocol::schema::v1::McpServer;
+use agent_client_protocol::v1::schema::McpServer;
 use serde_json::{Map, Value, json};
 
 use super::{claude_config_dir, claude_permission_rules, claude_sign_in, published_mcp_tool_names};
@@ -401,12 +401,31 @@ fn is_plain_name(name: &str) -> bool {
 ///   the agent to run it: this session puts `bin` first on the agent's `PATH`
 ///   (`session_options`), so the name resolves to that binary and to no other
 ///   copy, wherever the person installed one.
+///
+/// With them, [`OUTPUT_FILTERS`]: Claude Code asks for a compound command
+/// unless every part is allowed, so `lemma tables list | tail -15` -- the way
+/// an agent reads a long answer -- asked every time, though the only thing it
+/// ran besides `lemma` was a read.
 fn lemma_cli_rules(bin: &Path) -> Vec<String> {
-    vec![
+    let mut rules = vec![
         format!("Bash({}:*)", bin.join("lemma").display()),
         "Bash(lemma:*)".to_owned(),
-    ]
+    ];
+    rules.extend(OUTPUT_FILTERS.iter().map(|tool| format!("Bash({tool}:*)")));
+    rules
 }
+
+/// Commands that only read and print, allowed beside the `lemma` CLI.
+///
+/// The coding agent runs unconfined, so each is a program that can neither
+/// write a file nor start another one, whatever its arguments: no `sed`
+/// (`-i`), `awk` (`system()`), `find` (`-exec`, `-delete`), `xargs`, `tee`,
+/// `sort` (`-o`), `uniq` (its second operand), or anything else that takes an
+/// output file. A redirect (`> file`) is a part of its
+/// own that Claude Code still asks about.
+const OUTPUT_FILTERS: &[&str] = &[
+    "cat", "cut", "echo", "grep", "head", "jq", "ls", "pwd", "tail", "tr", "wc",
+];
 
 /// Codex, through `CODEX_CONFIG`: `codex-acp` sends it as config overrides on
 /// every thread, layered over `~/.codex/config.toml`.
@@ -677,9 +696,10 @@ mod tests {
             let options = &options.meta.unwrap()["claudeCode"]["options"];
             // Joined the way the host joins it: Windows separates with `\`.
             let exact = format!("Bash({}:*)", bin.join("lemma").display());
+            assert_eq!(options["allowedTools"][0], json!(exact));
             assert_eq!(
                 options["allowedTools"],
-                json!([exact, "Bash(lemma:*)"]),
+                json!(lemma_cli_rules(bin)),
                 "own_settings={own}"
             );
         }
@@ -746,7 +766,9 @@ mod tests {
         );
         // Lemma's own rule stays its own, apart from the person's.
         let exact = format!("Bash({}:*)", Path::new("/pack/bin").join("lemma").display());
-        assert_eq!(options["allowedTools"], json!([exact, "Bash(lemma:*)"]));
+        let rules = lemma_cli_rules(Path::new("/pack/bin"));
+        assert_eq!(rules[..2], [exact, "Bash(lemma:*)".to_owned()]);
+        assert_eq!(options["allowedTools"], json!(rules));
     }
 
     fn publishing(names: &[&str]) -> RunSpec {
@@ -773,14 +795,15 @@ mod tests {
                 Some(&server),
                 CURRENT_CLAUDE_CODE,
             ));
+            let mut expected = vec![
+                "mcp__lemma_tools__lemma_pod_read_file".to_owned(),
+                "mcp__lemma_tools__lemma_exec_command".to_owned(),
+            ];
+            expected.extend(lemma_cli_rules(bin));
+            assert_eq!(expected[2], cli);
             assert_eq!(
                 options["allowedTools"],
-                json!([
-                    "mcp__lemma_tools__lemma_pod_read_file",
-                    "mcp__lemma_tools__lemma_exec_command",
-                    cli,
-                    "Bash(lemma:*)",
-                ]),
+                json!(expected),
                 "own_settings={own}"
             );
         }
@@ -993,9 +1016,9 @@ mod tests {
 
     fn bridge(name: &str) -> McpServer {
         McpServer::Stdio(
-            agent_client_protocol::schema::v1::McpServerStdio::new(name, "/Lemma/lemma-agent-host")
+            agent_client_protocol::v1::schema::McpServerStdio::new(name, "/Lemma/lemma-agent-host")
                 .args(vec!["mcp-bridge".to_owned()])
-                .env(vec![agent_client_protocol::schema::v1::EnvVariable::new(
+                .env(vec![agent_client_protocol::v1::schema::EnvVariable::new(
                     "LEMMA_AGENT_HOST_BRIDGE",
                     "1",
                 )]),
@@ -1086,5 +1109,21 @@ mod tests {
             session_options("cursor", &BTreeMap::new(), &spec, false, None, None, None),
             SessionOptions::default()
         );
+    }
+
+    /// Reading a long answer through a filter is not a reason to ask, and
+    /// nothing that can write a file or start a program rides along.
+    #[test]
+    fn the_lemma_cli_can_be_piped_through_a_read_only_filter() {
+        let rules = lemma_cli_rules(Path::new("/pack/bin"));
+        for allowed in ["Bash(tail:*)", "Bash(head:*)", "Bash(wc:*)", "Bash(grep:*)"] {
+            assert!(rules.iter().any(|rule| rule == allowed), "{allowed}");
+        }
+        for refused in [
+            "sed", "awk", "find", "xargs", "tee", "sort", "uniq", "sh", "bash",
+        ] {
+            let rule = format!("Bash({refused}:*)");
+            assert!(!rules.contains(&rule), "{rule}");
+        }
     }
 }

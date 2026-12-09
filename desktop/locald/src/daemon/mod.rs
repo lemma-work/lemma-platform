@@ -104,6 +104,7 @@ mod environment;
 mod handshake;
 mod loopback_ports;
 mod monitors;
+mod owner_ops;
 mod reset_ops;
 mod sharing_ops;
 mod shutdown;
@@ -193,7 +194,7 @@ impl Daemon {
                             "host manifest requires managed runtime artifacts",
                         )
                     })?
-                    .controller(&paths, spec)
+                    .controller(&paths, spec, host_pack_root.as_deref())
             })
             .transpose()?;
         // A daemon with no managed runtime -- cloud mode, or no artifacts yet --

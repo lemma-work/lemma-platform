@@ -161,7 +161,7 @@ async def test_create_table_rejects_explicit_system_timestamp_columns(
 
     with pytest.raises(
         DatastoreValidationError,
-        match="System-managed columns must not be declared explicitly",
+        match="Column 'created_at' on table 'events' is reserved",
     ):
         await _create_table_from_entity(
             table_service,

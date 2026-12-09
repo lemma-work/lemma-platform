@@ -36,7 +36,10 @@ from app.core.infrastructure.db.session import async_session_maker
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.db.uow_factory import SessionUnitOfWorkFactory
 from app.modules.agent.agent_host.domain.host import AgentHostStatus
-from app.modules.agent.agent_host.domain.link import HostExecutionCapability
+from app.modules.agent.agent_host.domain.link import (
+    HostBrowserCapability,
+    HostExecutionCapability,
+)
 from app.modules.agent.agent_host.control.repository import (
     HOST_EXECUTION_CAPACITY_KEY,
 )
@@ -75,10 +78,12 @@ async def host_execution_host(
     *,
     user_id: UUID,
     prefer: UUID | None = None,
+    among: Collection[UUID] | None = None,
     now: datetime | None = None,
 ) -> AgentHostModel | None:
     """The user's online host with host execution usable: ``prefer`` if it is
-    one, otherwise the most recently seen."""
+    one, otherwise the most recently seen. ``among``, when given, is the only
+    hosts considered."""
     timestamp = now or utcnow()
     rows = await uow.session.execute(
         select(AgentHostModel)
@@ -91,7 +96,11 @@ async def host_execution_host(
         )
         .order_by(AgentHostModel.last_seen_at.desc())
     )
-    usable = [host for host in rows.scalars() if host_execution_of(host).usable]
+    usable = [
+        host
+        for host in rows.scalars()
+        if host_execution_of(host).usable and (among is None or host.id in among)
+    ]
     preferred = [host for host in usable if host.id == prefer]
     return (preferred or usable or [None])[0]
 
@@ -112,6 +121,30 @@ async def host_execution_host_id(
         )
         host = await host_execution_host(uow, user_id=user_id, prefer=prefer)
         return host.id if host is not None else None
+
+
+async def host_browser_for(
+    user_id: UUID, *, among: Collection[UUID]
+) -> tuple[UUID, HostBrowserCapability] | None:
+    """The agent's browser on the Mac this user's runs execute on, if it has one.
+
+    Only hosts in ``among`` count: the Agent Hosts on the machine this backend
+    runs on, whose Chrome it reaches on its own loopback. Another of the
+    person's Macs, seen more recently, has a debugging port on *that* Mac, and
+    asking this one's loopback for it would find nothing -- or something else.
+    Among those, the same host a new run of theirs would be sent to
+    (``host_execution_host``), so the browser a person watches is the one their
+    agent's commands drive. A host that reports no browser -- one released
+    before it had one -- has none.
+    """
+    if not among:
+        return None
+    async with SessionUnitOfWorkFactory(async_session_maker)() as uow:
+        host = await host_execution_host(uow, user_id=user_id, among=among)
+    if host is None:
+        return None
+    browser = host_execution_of(host).browser
+    return (host.id, browser) if browser is not None else None
 
 
 async def host_for_host_sandbox(

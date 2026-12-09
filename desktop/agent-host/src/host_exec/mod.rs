@@ -12,6 +12,8 @@ pub mod paths;
 #[cfg(unix)]
 mod process;
 #[cfg(unix)]
+mod python;
+#[cfg(unix)]
 pub mod relay;
 pub mod ring;
 #[cfg(unix)]

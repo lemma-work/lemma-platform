@@ -66,13 +66,18 @@ RESOURCE_ACTIONS: dict[ResourceType, tuple[str, ...]] = {
     # workload's -- an agent that could resize or delete the machine it runs
     # on could also take it away from the pod.
     ResourceType.MACHINE: (Permissions.MACHINE_USE,),
-    # The pod itself (named "/" in a grant) is a grant target for two things:
-    # a run telling its own person something, and starting the pod's own
+    # The pod itself (named "/" in a grant) is a grant target for three things:
+    # a run telling its own person something, telling one named member
+    # something (a notice, one line at a time), and starting the pod's own
     # assistant -- which is authorized against the pod (its row's id is the
     # pod's), as a pod link's grant already is. Named agents keep their own
     # rows. `channel.write` stays ungrantable here: it reaches every member
     # and every group.
-    ResourceType.POD: (Permissions.CHANNEL_NOTIFY_SELF, Permissions.AGENT_EXECUTE),
+    ResourceType.POD: (
+        Permissions.CHANNEL_NOTIFY_SELF,
+        Permissions.CHANNEL_NOTIFY_MEMBER,
+        Permissions.AGENT_EXECUTE,
+    ),
     # One group channel, named by its id: `channel.post` lets an agent or
     # function write there and nowhere else (the channels module refuses any
     # other kind of channel).

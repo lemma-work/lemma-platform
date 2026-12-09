@@ -96,7 +96,12 @@ function ID and revision are known, the backend mints a normal delegated functio
 token for the acting user and asks the pod's resident function runtime to inspect
 that exact artifact.
 
-The runtime checks its artifact cache before downloading. On a miss it calls:
+The runtime checks its artifact cache before downloading. A cached revision
+counts only while every file it unpacked is still on disk: a long-lived sandbox
+can lose files it has not read in weeks, and an entry missing one is fetched
+again rather than failing every worker that loads it. On E2B the cache lives
+under the runtime user's home, out of reach of the template's ten-day `/tmp`
+cleanup; container providers set `LEMMA_FUNCTION_CACHE_ROOT`. On a miss it calls:
 
 ```http
 GET /internal/function-runtime/functions/{function_id}/artifacts/{revision_hash}
@@ -306,6 +311,11 @@ kills/discards its worker process group. (The route is matched ahead of the run
 route: with the run route first, `{run_id}` took `<uuid>:cancel` and every
 cancellation was answered 422 without reaching the runtime.)
 
+`GET /activity` answers which runs are still unsettled and how many schema
+inspections are under way, under the same runtime credential. The host
+function provider asks it before the idle sweep stops a runtime on Desktop
+([desktop-host-functions.md](../desktop-host-functions.md)).
+
 Cancellation uses the cached lease when available. Otherwise it asks the sandbox runtime to
 lease only an existing allocation without calling `ensure_sandbox`, so it never
 creates a sandbox. If the allocation is gone, its work is already gone. A late
@@ -361,6 +371,12 @@ protocol:
   `endpoint.headers()`. A runtime started without one (Docker and E2B today,
   whose provider headers already gate the port) behaves as before. See
   [Desktop security](../desktop-security.md#what-a-member-gets).
+- Desktop on macOS runs the runtime on the Mac itself by default, one
+  process per pod under its own Seatbelt profile, started by the backend's
+  `HostFunctionProvider` and reached on loopback; revisions are built for
+  macOS arm64 there and carry that ABI. `FUNCTION_RUNTIME_TARGET` chooses
+  between it and the sandbox fabric. See
+  [Functions on the host on Desktop](../desktop-host-functions.md).
 - Function sandboxes have no persistent volume or auto-resume contract.
 - Caches are opportunistic and disappear with the allocation.
 

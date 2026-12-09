@@ -1,11 +1,21 @@
 """App access tokens are bound to their purpose, their origin and their expiry."""
 
+import base64
+import json
 from dataclasses import replace
 from uuid import uuid4
 
 import pytest
 
+from app.core.authorization.delegation import (
+    DELEGATION_VERSION,
+    DelegationClaims,
+    WorkloadPrincipalType,
+)
+from app.core.crypto import get_secret_signer
 from app.modules.apps.services.app_access import (
+    AGENT_COOKIE_TTL_SECONDS,
+    COOKIE_TTL_SECONDS,
     AppAccessClaims,
     AppAccessPurpose,
     mint_app_access_token,
@@ -98,3 +108,48 @@ def test_a_token_without_a_connection_still_verifies():
         )
         == claims
     )
+
+
+def _delegation(**changes) -> DelegationClaims:
+    return DelegationClaims(
+        actor_type=WorkloadPrincipalType.AGENT,
+        actor_id=uuid4(),
+        actor_name="builder",
+        pod_id=uuid4(),
+        session_id="run-1",
+        invoked_by_user_id=uuid4(),
+        delegation_version=DELEGATION_VERSION,
+        **changes,
+    )
+
+
+def test_an_agents_delegation_is_signed_in_with_the_rest():
+    """An agent's cookie names the agent, so every check of it is the agent's."""
+    claims = _claims(delegation=_delegation(scope=["app.read"]))
+    token = mint_app_access_token(AppAccessPurpose.COOKIE, claims)
+
+    assert _verify(token, purpose=AppAccessPurpose.COOKIE) == claims
+
+
+def test_an_agents_cookie_is_short_lived_and_a_persons_is_not():
+    assert _claims(delegation=_delegation()).cookie_ttl_seconds == (
+        AGENT_COOKIE_TTL_SECONDS
+    )
+    assert _claims().cookie_ttl_seconds == COOKIE_TTL_SECONDS
+    assert AGENT_COOKIE_TTL_SECONDS < COOKIE_TTL_SECONDS
+
+
+def test_a_signed_but_malformed_delegation_is_refused():
+    """Validation failures are a bad token, not a server error."""
+    claims = _claims(delegation=_delegation())
+    token = mint_app_access_token(AppAccessPurpose.TICKET, claims)
+    payload = json.loads(base64.urlsafe_b64decode(token.split(".")[0] + "=="))
+    payload["d"]["actor_type"] = "ROBOT"
+    raw = json.dumps(payload, separators=(",", ":")).encode()
+    resigned = (
+        base64.urlsafe_b64encode(raw).decode().rstrip("=")
+        + "."
+        + get_secret_signer().sign(AppAccessPurpose.TICKET.value, raw)
+    )
+
+    assert _verify(resigned) is None

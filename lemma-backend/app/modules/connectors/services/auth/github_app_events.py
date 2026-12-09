@@ -26,6 +26,7 @@ import httpx
 
 from app.core.log.log import get_logger
 from app.modules.connectors.infrastructure.webhook_sources.github import (
+    APP_EVENTS,
     SUPPORTED_EVENTS,
 )
 from app.modules.connectors.services.auth.github_app import app_jwt
@@ -37,8 +38,10 @@ _TIMEOUT_SECONDS = 15.0
 
 
 def missing_events(subscribed: Iterable[str]) -> list[str]:
-    """The catalog's events ``subscribed`` leaves out, sorted."""
-    return sorted(SUPPORTED_EVENTS - {str(event) for event in subscribed})
+    """The catalog's events, and the App's own, ``subscribed`` leaves out."""
+    return sorted(
+        (SUPPORTED_EVENTS | APP_EVENTS) - {str(event) for event in subscribed}
+    )
 
 
 async def app_events(

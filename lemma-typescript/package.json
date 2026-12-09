@@ -41,6 +41,10 @@
       "types": "./dist/react/index.d.ts",
       "default": "./dist/react/index.js"
     },
+    "./vite": {
+      "types": "./dist/vite/index.d.ts",
+      "default": "./dist/vite/index.js"
+    },
     "./browser-bundle": "./dist/browser/lemma-client.js",
     "./elements": {
       "types": "./dist/ui/index.d.ts",
@@ -68,10 +72,14 @@
   },
   "peerDependencies": {
     "@tanstack/react-query": ">=5",
-    "react": ">=17"
+    "react": ">=17",
+    "vite": ">=5"
   },
   "peerDependenciesMeta": {
     "react": {
+      "optional": true
+    },
+    "vite": {
       "optional": true
     },
     "@tanstack/react-query": {

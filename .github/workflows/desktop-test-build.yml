@@ -62,6 +62,9 @@ jobs:
         with:
           workspaces: desktop
           prefix-key: guest-runtime-${{ inputs.platform }}
+          # Saved from main only, like every cache here: a dispatch from a
+          # branch restores main's copy and never writes its own.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -126,6 +129,9 @@ jobs:
           workspaces: desktop
           prefix-key: desktop-native
           shared-key: ${{ runner.os }}-${{ runner.arch }}
+          # Saved from main only, like every cache here: a dispatch from a
+          # branch restores main's copy and never writes its own.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Collect the runtime payloads
         shell: bash

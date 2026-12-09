@@ -18,11 +18,18 @@
 ;;   GRANT_0..GRANT_7      optional further folders the owner granted; writable
 ;;   GIT_0..GIT_8          the `.git` folders of ROOT and the grants that
 ;;                         existed when the exec-server started; kept as they are
+;;   REGISTRY              optional: the directory registry inside ROOT, when
+;;                         ROOT is the whole root base; kept as it is
 ;;   RESOLVED_0..RESOLVED_15  where a credential path below really is, when it
 ;;                         is a symbolic link; denied like the path itself
+;; And, for the agent's browser (optional; see the network section):
+;;   BROWSER_SOCKETS       the folder agent-browser's daemon socket is in
+;;   BROWSER_COMMANDS      the downloaded agent-browser; readable
+;;   BROWSER_CHROME_PORT   Chrome's own debugging port, a number; denied
 ;;
-;; This file is data and is tested as data: tests/seatbelt.rs runs real
-;; processes under it and checks each denial and allowance below.
+;; This file is data and is tested as data: tests/seatbelt.rs and
+;; tests/seatbelt_browser.rs run real processes under it and check each denial
+;; and allowance below.
 
 (version 1)
 (deny default)
@@ -111,6 +118,24 @@
 (deny network-outbound (remote unix-socket))
 (allow network-outbound
   (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
+;; And `agent-browser`, whose command line talks to its own daemon through a
+;; socket in a folder made for this workspace alone: whatever listens there was
+;; started by a command inside this same sandbox, so it is not a way out.
+(if (param "BROWSER_SOCKETS")
+  (allow network-outbound
+    (remote unix-socket (subpath (param "BROWSER_SOCKETS")))))
+;; The agent's browser runs outside this sandbox, and a command drives it only
+;; through the host's gate, which refuses what would reach the Mac's files
+;; (`file://` pages, downloads, file inputs). Chrome's own debugging port, one
+;; fixed port for the life of the Agent Host, is not reachable from here, so
+;; the gate cannot be stepped around: no connecting to it, and no binding it
+;; first to stand in for Chrome. Every other loopback port stays open.
+(if (param "BROWSER_CHROME_PORT")
+  (begin
+    (deny network-outbound
+      (remote ip (string-append "localhost:" (param "BROWSER_CHROME_PORT"))))
+    (deny network-bind
+      (local ip (string-append "*:" (param "BROWSER_CHROME_PORT"))))))
 
 ;; ---------------------------------------------------------------- reads
 
@@ -194,6 +219,11 @@
 (if (param "GIT_6") (keep-repository (param "GIT_6")))
 (if (param "GIT_7") (keep-repository (param "GIT_7")))
 (if (param "GIT_8") (keep-repository (param "GIT_8")))
+
+;; The host's record of which paired workspace owns which folder under
+;; ~/lemma, when the root is ~/lemma itself (a person's own machine rather
+;; than one conversation's folder). Readable; never rewritten from here.
+(if (param "REGISTRY") (deny file-write* (subpath (param "REGISTRY"))))
 
 ;; ---------------------------------------------------------------- credentials
 
@@ -305,6 +335,11 @@
 (allow file-read*
   (literal (home-path "/Library/Keychains"))
   (literal (home-path "/Library/Keychains/login.keychain-db")))
+
+;; The `agent-browser` the Agent Host downloaded, on `PATH` after Lemma's CLI:
+;; a pinned, checked executable in the host's otherwise denied data. Read
+;; only, for the same reason as the CLI below.
+(if (param "BROWSER_COMMANDS") (allow file-read* (subpath (param "BROWSER_COMMANDS"))))
 
 ;; Lemma's own `lemma` CLI, which the host puts first on `PATH`. It is code,
 ;; shipped in a host pack under Lemma's otherwise denied data, and nothing in

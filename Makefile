@@ -429,7 +429,7 @@ help:
 	@echo ""
 	@echo "  Desktop (one cargo workspace: app, locald, Agent Host, runtime helpers)"
 	@echo "    make desktop-check      every desktop gate that runs locally — before pushing"
-	@echo "    make desktop-dev        run Desktop from this checkout (macOS; CONTROL=1 opens Local settings)"
+	@echo "    make desktop-dev        run Desktop from this checkout (macOS; CONTROL=1 opens Local settings, FRESH=1 from an empty dev root; CHOOSER=1 FRESH=1 is a first run, at the chooser)"
 	@echo "    make desktop-test       Rust tests across the whole desktop workspace"
 	@echo "    make desktop-test-app   desktop crate tests only (fast loop)"
 	@echo "    make desktop-lint       clippy across the workspace, warnings are errors"
@@ -1070,7 +1070,7 @@ desktop-dev:
 	@test -d $(FRONTEND_DIR)/node_modules && test -d $(TS_DIR)/node_modules || ( \
 		echo "  ✗ run 'npm ci' in $(TS_DIR) and $(FRONTEND_DIR) first"; exit 1)
 	@test -f $(TS_DIR)/dist/index.js || (cd $(TS_DIR) && npm run build --silent)
-	@$(DESKTOP_DIR)/scripts/dev-local.sh --source $(if $(filter 1,$(CONTROL)),--control,)
+	@$(DESKTOP_DIR)/scripts/dev-local.sh --source $(if $(filter 1,$(CONTROL)),--control,) $(if $(filter 1,$(CHOOSER)),--chooser,) $(if $(filter 1,$(FRESH)),--fresh,)
 
 # Four binaries from one cargo invocation. Asking for them separately would
 # resolve features over three different package sets and rebuild reqwest, tokio
@@ -1728,12 +1728,28 @@ scenarios-all:
 # a suite meant to be run constantly. Rebuild when sandbox-images/ changes.
 SCENARIOS_PLATFORM ?= linux/$(shell uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')
 
+# SCENARIOS_CACHE_REPO: a registry to read warm layers from, the one the e2e
+# sandbox build writes from main (lemma-backend/Makefile, SANDBOX_CACHE_REPO).
+# Read-only here. Unset, it is a plain `docker build`; set, it needs a buildx
+# builder with the docker-container driver, and a cache it cannot read is a
+# cold build, not a failure.
+SCENARIOS_CACHE_REPO ?=
+ifeq ($(strip $(SCENARIOS_CACHE_REPO)),)
+SCENARIOS_BUILD = docker build
+scenarios_cache_args =
+else
+SCENARIOS_BUILD = docker buildx build --load
+scenarios_cache_args = --cache-from type=registry,ref=$(SCENARIOS_CACHE_REPO):$(1)
+endif
+
 scenarios-images:
 	@echo "→ Building sandbox images ($(SCENARIOS_PLATFORM))…"
-	@docker build --platform $(SCENARIOS_PLATFORM) \
+	@$(SCENARIOS_BUILD) --platform $(SCENARIOS_PLATFORM) \
+		$(call scenarios_cache_args,function) \
 		-f $(BACKEND_DIR)/sandbox-images/Dockerfile.function \
 		-t lemma-function:scenarios .
-	@docker build --platform $(SCENARIOS_PLATFORM) \
+	@$(SCENARIOS_BUILD) --platform $(SCENARIOS_PLATFORM) \
+		$(call scenarios_cache_args,workspace) \
 		-f $(BACKEND_DIR)/sandbox-images/Dockerfile.workspace \
 		-t lemma-workspace:scenarios .
 	@echo "✓ sandbox images ready; run 'make scenarios-sandbox'"

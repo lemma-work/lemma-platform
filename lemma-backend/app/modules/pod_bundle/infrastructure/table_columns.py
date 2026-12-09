@@ -10,14 +10,35 @@ narrow.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 from typing import TYPE_CHECKING
 from uuid import UUID
 
+from lemma_pod_bundle import load_resource_payload
+from lemma_pod_bundle.normalize import reserved_column_refusal
+
 from app.core.authorization.context import Context
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.modules.pod_bundle.domain.errors import BundleInvalidError
 
 if TYPE_CHECKING:
     from app.modules.datastore.contracts import ColumnSchema
+
+
+def planned_table_payload(table_dir: Path, name: str) -> dict[str, object]:
+    """A bundled table's manifest, refused when a column takes a reserved name.
+
+    Refused at plan time, before anything is applied. The applier used to drop
+    such a column instead -- ``user_id`` even on a table without row-level
+    security, where it is the author's own -- so the table was made without
+    it, the install said nothing, and every write naming it failed later."""
+    payload = load_resource_payload(table_dir, name, resource_type="tables")
+    refusal = reserved_column_refusal(name, payload)
+    if refusal is not None:
+        raise BundleInvalidError(
+            refusal, details={"table": name, "reason": "reserved_column"}
+        )
+    return payload
 
 
 def widened_options(
@@ -63,4 +84,4 @@ async def sync_existing_columns(
             )
 
 
-__all__ = ["sync_existing_columns", "widened_options"]
+__all__ = ["planned_table_payload", "sync_existing_columns", "widened_options"]
