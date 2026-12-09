@@ -884,6 +884,8 @@ async def test_the_pane_stays_on_the_agents_page_while_a_render_runs():
         # checks every second, and the settle alone outlasts that.
         await render_page(chrome.port, "https://late.test/", formats=[], timeout=20)
         assert _screencast_sessions(chrome) == ["S-T1"]
+        # Hidden behind the render's tab is not a reason to pull it forward.
+        assert "Page.bringToFront" not in chrome.methods()
 
         chrome.targets.insert(0, _page("T3"))
         chrome.shown = "T3"  # the agent brings its new tab forward

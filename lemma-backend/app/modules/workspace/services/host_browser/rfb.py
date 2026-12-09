@@ -340,7 +340,9 @@ class RfbBridge:
             front = await front_page(self._cdp, self._port, current=self._target)
         except CdpError:
             return
-        if front is None or (front.shown and front.page["id"] == self._target):
+        if front is None or front.page["id"] == self._target:
+            # Kept while hidden too: behind a render's tab for a moment, and
+            # pulled forward it lands over the page the agent moved to.
             return
         await self._stop_screencast()
         # The old page's picture is not this one's: no input lands until the
