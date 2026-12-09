@@ -13,6 +13,21 @@ fn managed_endpoints_must_stay_on_private_ipv4() {
     assert!(private_ipv4("::1", "guest").is_err());
 }
 
+/// The browser follows the VM: off, the backend uses the Mac's headless Chrome;
+/// on, it keeps the browser in the VM beside the sandbox.
+#[test]
+fn native_backend_keeps_the_browser_where_the_vm_is() {
+    for vm in [false, true] {
+        let mut environment = HashMap::new();
+        insert_vm_placement(&mut environment, vm);
+        assert_eq!(environment["WORKSPACE_LOCAL_VM_ENABLED"], vm.to_string());
+        assert_eq!(
+            environment["WORKSPACE_BROWSER_IN_LINUX_SANDBOX"],
+            vm.to_string()
+        );
+    }
+}
+
 #[test]
 fn private_service_gate_waits_for_every_endpoint() {
     let first = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();

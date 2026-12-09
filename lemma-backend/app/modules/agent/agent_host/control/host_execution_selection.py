@@ -18,6 +18,12 @@ A host is paired to exactly one user, and only that user's runs are ever
 routed to it: somebody else's run on the same installation goes to their own
 host if they have one, or to the VM.
 
+**With the Linux sandbox off** there is no VM to fall back on, and the rules
+above do not widen to make up for it: a run that does not qualify for the
+host gets no Lemma machine at all (``{"target": "none"}``), is not offered
+the command tools, and is told why. Sending a schedule's or a channel's run
+to the Mac instead would be exactly the move rule 3 exists to refuse.
+
 **Who triggered the run.** A conversation here belongs to one user, and every
 run in it runs as that user, so (2) already names the only human who can type
 into it. What remains is *how* the run started. Only a person in Lemma's own
@@ -87,6 +93,7 @@ from app.modules.workspace.contracts.host_execution import (
     HostWorkspace,
     open_host_workspace,
 )
+from app.modules.workspace.contracts.linux_sandbox import linux_sandbox_off
 
 logger = get_logger(__name__)
 
@@ -190,7 +197,10 @@ def _choice_value(
     workspace: HostWorkspace | None, host_id: UUID | None
 ) -> dict[str, object]:
     if workspace is None or host_id is None:
-        return {"target": "vm"}
+        # With Desktop's Linux sandbox off there is no VM to have chosen:
+        # the run has no Lemma machine, and its tools say so
+        # (``ToolContext.commands_withheld``).
+        return {"target": "none" if linux_sandbox_off() else "vm"}
     return {
         "target": "host",
         # This run's operations are routed by this (the run's HostWorkspace
@@ -368,7 +378,8 @@ async def _select(
             root_hint=await host_folder_hint(conversation.id, facts=facts),
         )
     except SandboxError:
-        # Nothing has run anywhere yet, so the VM is still a clean choice.
+        # Nothing has run anywhere yet, so the VM is still a clean choice --
+        # or, with the Linux sandbox off, no machine at all, said in words.
         logger.warning(
             "agent.host_execution.open_failed.degraded",
             conversation_id=str(conversation.id),

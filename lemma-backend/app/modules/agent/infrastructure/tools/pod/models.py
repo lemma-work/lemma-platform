@@ -222,7 +222,7 @@ class PodReadFileRequest(BaseModel):
     # Capped at the default: a read is carried in the conversation for the rest
     # of the run, and one of 400k characters was most of a model's window on
     # its own. A longer document is read in parts, by page.
-    max_chars: int = Field(default=50000, ge=1, le=50000)
+    max_chars: int = Field(default=100_000, ge=1, le=100_000)
 
 
 class ViewDocumentPagesRequest(BaseModel):

@@ -34,14 +34,37 @@ HOST_EXECUTION_PROVIDER = "agent_host"
 #: The first six bytes of every host sandbox id.
 _TAG = b"lmhost"
 
+#: What every host sandbox's slug starts with; the conversation's hex follows.
+HOST_SANDBOX_SLUG_PREFIX = "host-"
 
-def host_sandbox_id(conversation_id: UUID) -> UUID:
-    """The host sandbox a conversation executes in. Deterministic."""
-    digest = hashlib.sha256(b"lemma-host-execution:" + conversation_id.bytes)
+
+#: The slug of the host sandbox that is My machine itself while it is this
+#: Mac (``my_mac_sandbox_id``). It names no conversation.
+MY_MAC_SLUG = f"{HOST_SANDBOX_SLUG_PREFIX}machine"
+
+
+def _tagged(seed: bytes) -> UUID:
+    digest = hashlib.sha256(seed)
     raw = bytearray(_TAG + digest.digest()[: 16 - len(_TAG)])
     raw[6] = (raw[6] & 0x0F) | 0x80  # version 8
     raw[8] = (raw[8] & 0x3F) | 0x80  # RFC 9562 variant
     return UUID(bytes=bytes(raw))
+
+
+def host_sandbox_id(conversation_id: UUID) -> UUID:
+    """The host sandbox a conversation executes in. Deterministic."""
+    return _tagged(b"lemma-host-execution:" + conversation_id.bytes)
+
+
+def my_mac_sandbox_id(user_id: UUID) -> UUID:
+    """The host sandbox that implements ``user_id``'s My machine on this Mac.
+
+    Its root is the Mac's whole ``~/lemma`` -- every conversation's folder is
+    under it -- where a conversation's host sandbox has only its own folder.
+    Tagged like every host sandbox, so it routes to the Mac by its id alone
+    and can never reach the VM, whose disk keeps My machine's own id.
+    """
+    return _tagged(b"lemma-my-mac:" + user_id.bytes)
 
 
 def is_host_sandbox_id(sandbox_id: UUID) -> bool:
@@ -50,16 +73,15 @@ def is_host_sandbox_id(sandbox_id: UUID) -> bool:
 
 def host_sandbox_slug(conversation_id: UUID) -> str:
     """The row's slug, unique per owner, so the row is found as well as made."""
-    return f"host-{conversation_id.hex}"
+    return f"{HOST_SANDBOX_SLUG_PREFIX}{conversation_id.hex}"
 
 
 def conversation_of_host_sandbox_slug(slug: str) -> UUID | None:
     """The conversation a host sandbox row serves, read back from its slug."""
-    prefix = "host-"
-    if not slug.startswith(prefix):
+    if not slug.startswith(HOST_SANDBOX_SLUG_PREFIX):
         return None
     try:
-        return UUID(hex=slug[len(prefix) :])
+        return UUID(hex=slug[len(HOST_SANDBOX_SLUG_PREFIX) :])
     except ValueError:
         return None
 
@@ -74,7 +96,9 @@ class HostTarget:
     """
 
     host_id: UUID
-    conversation_id: UUID
+    #: None for My machine's own sandbox (``MY_MAC_SLUG``), which serves no
+    #: one conversation and opens the Mac's whole ``~/lemma``.
+    conversation_id: UUID | None
     root: str | None = None
 
 
@@ -112,6 +136,16 @@ def workspace_open_params(
     if folder is not None:
         params["date"] = folder.day
         params["slug"] = folder.slug
+    if lemma_cli:
+        params["lemma_cli"] = lemma_cli
+    return params
+
+
+def my_mac_open_params(*, lemma_cli: str | None = None) -> dict[str, object]:
+    """``workspace.open``'s params for My machine's own sandbox: the Mac's
+    root base itself (``machine``), with no conversation and no grants. The
+    host confines its commands there under the same profile as any other."""
+    params: dict[str, object] = {"machine": True, "grants": []}
     if lemma_cli:
         params["lemma_cli"] = lemma_cli
     return params

@@ -62,29 +62,31 @@ def test_the_fragment_says_the_pod_already_has_its_surfaces():
 
 
 def test_a_run_on_the_mac_is_told_about_the_mac_not_the_vm():
-    """Host execution: no persistent home, no preinstalled libraries, no `lit`.
+    """Host execution: no persistent home, and the toolchain is the pack's.
 
-    The VM's fragment promised all three, and each sends an agent on the
-    user's Mac somewhere it cannot go: installing into a home folder the
-    sandbox will not let it write, importing pandas the user never installed,
-    running a parser that is not there.
+    The VM's home promise sends an agent on the user's Mac somewhere it cannot
+    go: installing into a home folder the sandbox will not let it write. The
+    libraries, `execute_python` and `lit` are the host pack's toolchain
+    (docs/architecture/desktop-host-execution.md §6), so the Mac's fragment
+    names them too -- and says whose Python `pip install` reaches.
     """
     vm = load_workspace_cli_prompt()
     mac = load_workspace_cli_prompt(host_execution=True)
 
-    for promise in (
-        "whole home directory persists",
-        "NumPy",
-        "lit parse",
-        "import lemma_sdk",
-    ):
+    assert "whole home directory persists" in vm
+    assert "whole home directory persists" not in mac
+    for promise in ("NumPy", "lit parse", "import lemma_sdk", "execute_python"):
         assert promise in vm
-        assert promise not in mac
+        assert promise in mac
     assert "on the user's own Mac" in mac
-    assert "`execute_python` is not available" in mac
+    assert "never to the user's own\nPython" in mac
     # The sections the two share are one text, not two copies.
-    shared = vm[vm.index("## Lemma CLI") : vm.index("## Pod files")]
-    assert shared in mac
+    for heading, following in (
+        ("## Lemma CLI", "## Pod files"),
+        ("## Pod files", "## Long-running commands"),
+    ):
+        shared = vm[vm.index(heading) : vm.index(following)]
+        assert shared in mac
     assert [line for line in mac.splitlines() if line.startswith("## ")] == [
         line for line in vm.splitlines() if line.startswith("## ")
     ]

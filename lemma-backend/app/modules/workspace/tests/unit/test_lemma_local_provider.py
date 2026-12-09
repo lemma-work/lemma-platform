@@ -665,3 +665,43 @@ async def test_with_the_vm_off_nothing_reaches_the_bridge(
     with pytest.raises(ProviderRejected, match="Linux sandbox"):
         await provider.create(_spec(uuid4()))
     assert not state.exists()
+
+
+async def test_with_the_vm_off_every_bridge_call_refuses_in_words(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Not only create and list: the warm-path inspect, readiness, destroy and
+    purge all used to call the bridge, and inspect's `ProviderRejected` -- a
+    bare `RuntimeError` -- escaped the service as a 500 that named a transport
+    failure. Each now raises the `SandboxRejected` that says how to turn the
+    sandbox on, and release, with nothing running to stop, asks nothing."""
+    from app.modules.workspace.domain.linux_sandbox import LinuxSandboxOff
+    from app.modules.workspace.providers.base import ProviderInstance
+
+    state = tmp_path / "state.json"
+    monkeypatch.setenv("BRIDGE_STATE", str(state))
+    provider = LemmaLocalSandboxProvider(
+        LemmaLocalProviderConfig(
+            executable=str(_bridge(tmp_path, _RECORDING_BRIDGE)), vm_enabled=False
+        ),
+        RuntimeCredentialSigner(key=b"k" * 32),
+    )
+    sandbox_id = uuid4()
+    name = naming.container_name(sandbox_id, SandboxKind.WORKSPACE, 1)
+    instance = ProviderInstance(provider_id=f"w-{sandbox_id.hex}", name=name)
+
+    with pytest.raises(LinuxSandboxOff, match="Linux sandbox"):
+        await provider.inspect(name, deadline_at=_deadline())
+    for kind in (SandboxKind.WORKSPACE, SandboxKind.FUNCTION):
+        with pytest.raises(LinuxSandboxOff):
+            await provider.wait_ready(instance, kind=kind, deadline_at=_deadline())
+    with pytest.raises(LinuxSandboxOff):
+        await provider.destroy(name, deadline_at=_deadline())
+    with pytest.raises(LinuxSandboxOff):
+        await provider.purge_storage(instance.provider_id, deadline_at=_deadline())
+    with pytest.raises(LinuxSandboxOff):
+        await provider.reach_port(instance, port=8080, deadline_at=_deadline())
+    await provider.release(
+        instance, kind=SandboxKind.WORKSPACE, deadline_at=_deadline()
+    )
+    assert not state.exists()

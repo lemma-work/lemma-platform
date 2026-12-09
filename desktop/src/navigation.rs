@@ -213,6 +213,41 @@ pub(crate) fn main_frame_leaves_app(
         && !local_destination(url, api_base)
 }
 
+/// Whether a page the main window finished loading as its top page is one of
+/// ours that belongs in a window of its own: a pod app, or a page the API
+/// serves (a widget, a file). The main window has no back button, so either
+/// one left there replaced the workspace with no way back short of quitting.
+///
+/// Asked when the load finishes, not when it starts, so a round trip that
+/// only passes through the API on its way back to the workspace is left alone.
+/// A local install serves its API under the workspace's own origin
+/// (`/_lemma/api`), so the API is told apart by path, not origin.
+pub(crate) fn main_frame_belongs_elsewhere(
+    url: &tauri::Url,
+    app_base: &str,
+    api_base: &str,
+) -> bool {
+    if !matches!(url.scheme(), "http" | "https") || is_desktop_browser_auth_url(url) {
+        return false;
+    }
+    if owned_published_app(url, api_base) {
+        return true;
+    }
+    let Ok(api) = tauri::Url::parse(api_base) else {
+        return false;
+    };
+    if !same_origin(url, api_base) {
+        return false;
+    }
+    let prefix = api.path().trim_end_matches('/');
+    if prefix.is_empty() {
+        // The API has an origin of its own (hosted), unless it is the
+        // workspace's too, in which case nothing tells them apart.
+        return !same_origin(url, app_base);
+    }
+    url.path() == prefix || url.path().starts_with(&format!("{prefix}/"))
+}
+
 /// Whether the main window may open the inspector.
 pub(crate) fn main_window_devtools(debug_build: bool, requested: Option<&str>) -> bool {
     debug_build || requested == Some("1")
@@ -313,9 +348,18 @@ pub(crate) fn new_window_disposition(
         // there was, and the user's way back was to quit.
         NewWindowDisposition::OpenAppWindow
     } else if navigation_disposition(url, mode, app_base, api_base) == NavigationDisposition::Allow
-        && (url.scheme() == "tauri" || same_origin(url, app_base) || same_origin(url, api_base))
+        && url.scheme() == "tauri"
     {
         NewWindowDisposition::NavigateInApp
+    } else if navigation_disposition(url, mode, app_base, api_base) == NavigationDisposition::Allow
+        && (same_origin(url, app_base) || same_origin(url, api_base))
+    {
+        // A page of our own asked for in a new window -- a widget's "open in
+        // new tab", a workspace link with `target=_blank` -- gets a window of
+        // its own, signed in like the workspace. It used to replace the
+        // workspace in the main window, which has no back button: the user
+        // was left on a bare page with quitting as the only way out.
+        NewWindowDisposition::OpenAppWindow
     } else if navigation_disposition(url, mode, app_base, api_base) == NavigationDisposition::Allow
     {
         NewWindowDisposition::OpenExternal
