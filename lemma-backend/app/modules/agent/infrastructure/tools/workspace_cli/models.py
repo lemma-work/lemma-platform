@@ -17,7 +17,7 @@ class ExecCommandRequest(BaseModel):
         description=TOOL_COMMENT_DESC,
     )
     max_output_tokens: int = Field(
-        default=10000,
+        default=25_000,
         description="Truncate stdout/stderr past this many tokens.",
     )
     tty: bool = Field(
@@ -110,10 +110,10 @@ class WriteStdinRequest(BaseModel):
         ),
     )
     max_output_tokens: int = Field(
-        default=10000,
+        default=25_000,
         description=(
             "Maximum output tokens to return for this stdin write or poll call. "
-            "Defaults to 10000."
+            "Defaults to 25000."
         ),
     )
     yield_time_ms: Optional[int] = Field(
@@ -169,7 +169,7 @@ class ManageProcessRequest(BaseModel):
     cols: int = Field(default=120, ge=20, le=500, description="Width, for 'resize'.")
     rows: int = Field(default=40, ge=5, le=200, description="Height, for 'resize'.")
     max_output_tokens: int = Field(
-        default=10000,
+        default=25_000,
         description="Truncate returned output past this many tokens.",
     )
     yield_time_ms: Optional[int] = Field(

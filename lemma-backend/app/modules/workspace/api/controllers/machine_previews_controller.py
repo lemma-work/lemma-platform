@@ -107,7 +107,28 @@ async def create_preview(
 
 
 def _refuse_the_machines_own_port(machine: Machine, port: int) -> None:
-    refuse_unpreviewable_port(machine.kind, port)
+    from app.modules.workspace.services.my_machine import is_my_machine_on_this_mac
+
+    if not is_my_machine_on_this_mac(machine):
+        refuse_unpreviewable_port(machine.kind, port)
+        return
+    # The port is the Mac's: DevTools and Lemma's own are refused there, and
+    # without a preview domain (Desktop sets none) the server is already open
+    # to the person at the Mac, at its own address -- said, rather than the
+    # "previews are off" that would leave them looking for a setting.
+    from app.modules.workspace.domain.machine_errors import MachineConflict
+    from app.modules.workspace.services.machine_previews import (
+        previews_enabled,
+        refuse_unpreviewable_host_port,
+    )
+
+    refuse_unpreviewable_host_port(port)
+    if not previews_enabled():
+        raise MachineConflict(
+            "Previews need a preview domain, and this Lemma has none. The "
+            f"server is on this Mac: open http://localhost:{port}/ here.",
+            code="MACHINE_PREVIEWS_DISABLED",
+        )
 
 
 @router.get(

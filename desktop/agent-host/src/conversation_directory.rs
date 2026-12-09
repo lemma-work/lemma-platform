@@ -172,11 +172,24 @@ fn overlapping_owners(
     Ok(found)
 }
 
+/// The folder holding the registry under `root`.
+#[must_use]
+pub fn registry_folder(root: &Path) -> PathBuf {
+    root.join(".lemma")
+}
+
+/// Make the registry under `root` if it is not there yet: before a
+/// workspace rooted at `root` itself starts, so it is the host's and not
+/// something a command there wrote first.
+pub fn ensure_registry(root: &Path) -> anyhow::Result<()> {
+    open_registry(root).map(drop)
+}
+
 /// The registry under `root`, created if it is not there yet.
 fn open_registry(root: &Path) -> anyhow::Result<rusqlite::Connection> {
     anyhow::ensure!(root.is_absolute(), "Lemma workspace root must be absolute");
     directory(root)?;
-    let state = root.join(".lemma");
+    let state = registry_folder(root);
     directory(&state)?;
     let database = state.join("directories.sqlite3");
     if let Ok(metadata) = std::fs::symlink_metadata(&database) {

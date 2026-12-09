@@ -36,6 +36,7 @@ from app.modules.agent.infrastructure.providers.transport_errors import (
     response_budget_message,
 )
 from app.modules.usage.contracts import UsageLimitExceededError
+from app.modules.workspace.contracts.linux_sandbox import LinuxSandboxOff
 
 __all__ = [
     "PROVIDER_HTTP_ERROR",
@@ -165,6 +166,10 @@ def classify_run_failure(exc: BaseException) -> RunFailure:
             "available usage allowance. Usage resets with the billing period, "
             "or the plan limit can be raised.",
         )
+    if isinstance(exc, LinuxSandboxOff):
+        # Its own sentence names the setting. Without a code it read as the
+        # model's fault, with a button to the model settings.
+        return RunFailure("MACHINE_LINUX_SANDBOX_OFF", str(exc))
     if isinstance(exc, DomainError):
         if exc.code == "MODEL_PROVIDER_ATTEMPTS_EXHAUSTED" and isinstance(
             exc.__cause__, ModelHTTPError

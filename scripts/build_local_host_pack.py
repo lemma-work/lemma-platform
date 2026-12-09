@@ -591,6 +591,213 @@ def one_wheel(wheels: Path, distribution: str) -> Path:
     return matches[0]
 
 
+#: Where the workspace sandbox image's toolchain is declared. The host pack
+#: ships the same libraries for commands on the user's Mac.
+WORKSPACE_TEMPLATES = REPO_ROOT / "lemma-backend/sandbox-images/templates"
+#: The image's first-party Python packages. The pack's `cli/` already holds
+#: `lemma_sdk` and `lemma_cli`, which the tools' launcher puts on the path.
+HOST_TOOLS_FIRST_PARTY = ("lemma-sdk", "lemma-terminal", "lemma-pod-bundle")
+#: Node packages of the image the host does not get: the browser is its own
+#: piece of host execution, not a library a command calls.
+HOST_TOOLS_NODE_EXCLUDED = ("agent-browser",)
+#: Commands that take the place of the owner's own -- `python3`, `pnpm` --
+#: go in `tools/bin`, after Lemma's `lemma` and before the owner's PATH; the
+#: Agent Host puts `tools/fallback-bin` last, so a `node` the owner has wins.
+HOST_TOOLS_PYTHON_COMMANDS = ("python3", "python", "pip3", "pip")
+
+#: `tools/bin/python3`: the pack's interpreter with the workspace libraries
+#: and the CLI's packages ahead of its own. Found by `$0`, as `bin/lemma` is.
+#: `PYTHONPATH` rather than a venv: a venv's `pyvenv.cfg` names its base by
+#: absolute path, and the pack is unpacked wherever the app keeps it.
+HOST_PYTHON_LAUNCHER = """#!/bin/sh
+tools="${0%/bin/*}"
+if [ "$tools" = "$0" ]; then
+  echo "python3: run this launcher by its path inside the Lemma host pack" >&2
+  exit 1
+fi
+root="${tools%/tools}"
+PYTHONPATH="$tools/python:$root/cli${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
+__PIP__exec "$root/python/bin/python3" __ARGS__"$@"
+"""
+
+#: What `tools/bin/pip` adds: installs go to the user base the Agent Host gives
+#: commands (`PYTHONUSERBASE`, under its cache), which the launcher's
+#: `python3` imports from. The pack's interpreter is marked externally managed,
+#: and that refuses even `--user` without `--break-system-packages`; with no
+#: user base (run outside the Agent Host) nothing is changed and pip refuses
+#: as before, so neither the pack nor the owner's own Python is written.
+HOST_PIP_USER_INSTALLS = """if [ -n "${PYTHONUSERBASE:-}" ]; then
+  PIP_USER=1
+  PIP_BREAK_SYSTEM_PACKAGES=1
+  export PIP_USER PIP_BREAK_SYSTEM_PACKAGES
+fi
+"""
+
+#: `tools/bin/<name>` for a Node package's command: the pack's Node runs it.
+HOST_NODE_LAUNCHER = """#!/bin/sh
+tools="${0%/*bin/*}"
+if [ "$tools" = "$0" ]; then
+  echo "__NAME__: run this launcher by its path inside the Lemma host pack" >&2
+  exit 1
+fi
+NODE_PATH="$tools/node/node_modules${NODE_PATH:+:$NODE_PATH}"
+export NODE_PATH
+exec "$tools/node/bin/node" __SCRIPT__"$@"
+"""
+
+
+def install_host_tools(output: Path, executable: Path, wheels: Path, node: Path | None) -> None:
+    """The workspace toolchain, for host-execution commands on the user's Mac.
+
+    A VM sandbox's image carries Python with pandas, matplotlib and the rest,
+    and Node with `lit`, readability, turndown and pnpm; the agent's prompt
+    and skills rely on them. Commands on the Mac get the same, under
+    `backend/tools` -- inside the CLI root the Agent Host already makes
+    readable to commands -- so nothing is installed on the user's machine
+    (docs/architecture/desktop-host-execution.md §6). macOS only: host
+    execution is.
+    """
+    if sys.platform != "darwin":
+        return
+    tools = output / "backend" / "tools"
+    install_host_python_tools(tools, executable, wheels)
+    install_host_node_tools(tools, node)
+    shutil.copy2(
+        REPO_ROOT / "lemma-backend/sandbox_runtime/workspace/python_worker.py",
+        tools / "python_worker.py",
+    )
+    write_host_tool_launchers(tools)
+    run(
+        tools / "bin" / "python3",
+        "-c",
+        "import matplotlib, numpy, openpyxl, pandas, PIL, lemma_sdk; "
+        "print('host tools: python ok')",
+        env={**os.environ, "MPLCONFIGDIR": str(Path(tempfile.gettempdir()) / "mpl")},
+    )
+    run(tools / "bin" / "lit", "--version")
+    run(tools / "bin" / "pnpm", "--version")
+
+
+def install_host_python_tools(tools: Path, executable: Path, wheels: Path) -> None:
+    """The image's locked Python closure, into `tools/python`."""
+    requirements = wheels / "host-tools-requirements.txt"
+    run(
+        "uv",
+        "export",
+        "--project",
+        WORKSPACE_TEMPLATES / "workspace-python",
+        "--frozen",
+        "--no-dev",
+        "--no-emit-project",
+        *(
+            argument
+            for package in HOST_TOOLS_FIRST_PARTY
+            for argument in ("--no-emit-package", package)
+        ),
+        "--no-hashes",
+        "--quiet",
+        "--output-file",
+        requirements,
+    )
+    run(
+        "uv",
+        "pip",
+        "install",
+        "--python",
+        executable,
+        "--target",
+        tools / "python",
+        "--no-deps",
+        "--requirements",
+        requirements,
+    )
+    # Read-only to commands, like the CLI: compiled now or never cached.
+    compile_python_runtime(tools / "python", executable)
+
+
+def install_host_node_tools(tools: Path, node: Path | None) -> None:
+    """The image's locked Node packages, flat, into `tools/node`.
+
+    Hoisted, so `node_modules` holds files rather than pnpm's symbolic links,
+    which the pack's archive would store as copies anyway. Install scripts do
+    not run: the one package that has any is the excluded browser.
+    """
+    template = WORKSPACE_TEMPLATES / "workspace-node"
+    manifest = json.loads((template / "package.json").read_text(encoding="utf-8"))
+    pnpm = f"pnpm@{manifest['dependencies']['pnpm']}"
+    with tempfile.TemporaryDirectory(prefix="lemma-host-node-") as staging_dir:
+        staging = Path(staging_dir)
+        for name in ("package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"):
+            shutil.copy2(template / name, staging / name)
+        run(
+            "npx",
+            "--yes",
+            pnpm,
+            "install",
+            "--prod",
+            "--frozen-lockfile",
+            "--ignore-scripts",
+            "--config.node-linker=hoisted",
+            cwd=staging,
+            env={**os.environ, "npm_config_store_dir": str(staging / ".store")},
+        )
+        modules = staging / "node_modules"
+        for excluded in HOST_TOOLS_NODE_EXCLUDED:
+            shutil.rmtree(modules / excluded, ignore_errors=True)
+        shutil.rmtree(modules / ".bin", ignore_errors=True)
+        for state in (".modules.yaml", ".pnpm-workspace-state-v1.json", ".package-lock.json"):
+            (modules / state).unlink(missing_ok=True)
+        shutil.copytree(modules, tools / "node" / "node_modules", symlinks=False)
+    copy_node_runtime(tools, node)
+
+
+def host_node_commands(tools: Path) -> dict[str, Path]:
+    """Each command the image's own Node packages declare, by name."""
+    template = WORKSPACE_TEMPLATES / "workspace-node"
+    manifest = json.loads((template / "package.json").read_text(encoding="utf-8"))
+    commands: dict[str, Path] = {}
+    for package in sorted(manifest["dependencies"]):
+        if package in HOST_TOOLS_NODE_EXCLUDED:
+            continue
+        root = tools / "node" / "node_modules" / package
+        declared = json.loads((root / "package.json").read_text(encoding="utf-8")).get("bin")
+        if isinstance(declared, str):
+            declared = {package.rsplit("/", 1)[-1]: declared}
+        for name, script in (declared or {}).items():
+            commands[name] = (root / script).relative_to(tools)
+    return commands
+
+
+def write_host_tool_launchers(tools: Path) -> None:
+    """`tools/bin` and `tools/fallback-bin`: see `HOST_TOOLS_PYTHON_COMMANDS`."""
+    front = tools / "bin"
+    fallback = tools / "fallback-bin"
+    front.mkdir(parents=True, exist_ok=True)
+    fallback.mkdir(parents=True, exist_ok=True)
+
+    def write(path: Path, text: str) -> None:
+        path.write_text(text, encoding="utf-8")
+        path.chmod(0o755)
+
+    for name in HOST_TOOLS_PYTHON_COMMANDS:
+        pip = name.startswith("pip")
+        write(
+            front / name,
+            HOST_PYTHON_LAUNCHER.replace("__ARGS__", "-m pip " if pip else "").replace(
+                "__PIP__", HOST_PIP_USER_INSTALLS if pip else ""
+            ),
+        )
+    for name, script in host_node_commands(tools).items():
+        write(
+            front / name,
+            HOST_NODE_LAUNCHER.replace("__NAME__", name).replace(
+                "__SCRIPT__", f'"$tools/{script.as_posix()}" '
+            ),
+        )
+    write(fallback / "node", HOST_NODE_LAUNCHER.replace("__NAME__", "node").replace("__SCRIPT__", ""))
+
+
 def build_runtime_bundle(output: Path) -> None:
     """The first-party code the backend installs into workspace sandboxes.
 
@@ -933,6 +1140,7 @@ def main() -> None:
         wheels = Path(wheel_dir)
         executable = install_python(output, args.python, wheels, args.python_root)
         install_lemma_cli(output, executable, wheels)
+        install_host_tools(output, executable, wheels, args.node_root)
     copy_backend_assets(output)
     build_runtime_bundle(output)
     build_frontend(output, args.node_root)

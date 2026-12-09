@@ -26,6 +26,10 @@ from app.modules.workspace.domain.sandbox import (
     SandboxInstanceState,
 )
 from app.modules.workspace.infrastructure.sandbox_repository import SandboxRepository
+from app.modules.workspace.services.linux_sandbox import (
+    in_absent_linux_sandbox,
+    record_released,
+)
 from app.modules.workspace.process_output import has_stopped
 from app.modules.workspace.providers.base import (
     ProviderFailed,
@@ -59,10 +63,19 @@ _UNREACHABLE_GIVE_UP_MULTIPLE = 6
 
 class SandboxSweeper:
     def __init__(
-        self, *, service, uow_factory, release=None, held=None, idle_service=None
+        self,
+        *,
+        service,
+        uow_factory,
+        release=None,
+        held=None,
+        idle_service=None,
+        repository=None,
     ) -> None:
         self._service = service
         self._uow_factory = uow_factory
+        # The sandbox rows, read and written; a test hands in its own.
+        self._repository = repository or SandboxRepository
         # How an idle sandbox is stopped. The machine lifecycle's release by
         # default for a workspace: close the browser cleanly, copy the logins
         # off, then stop -- never a pause with a browser open.
@@ -109,13 +122,19 @@ class SandboxSweeper:
         """Stop sandboxes nobody has touched recently. Keeps every disk."""
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=idle_after_seconds)
         async with self._uow_factory() as uow:
-            stale = await SandboxRepository(uow).list_idle(
+            stale = await self._repository(uow).list_idle(
                 idle_before=cutoff, limit=limit
             )
 
         released = 0
         for sandbox in stale:
             try:
+                if in_absent_linux_sandbox(sandbox.id):
+                    # Not running, and nothing to ask: the VM is off.
+                    await record_released(
+                        self._uow_factory, sandbox.id, repository=self._repository
+                    )
+                    continue
                 if await self._is_busy(sandbox):
                     continue
                 if self._release is not None:
@@ -167,7 +186,7 @@ class SandboxSweeper:
             return False
 
         async with self._uow_factory() as uow:
-            repository = SandboxRepository(uow)
+            repository = self._repository(uow)
             instance = await repository.current_instance(sandbox.id)
             if instance is not None:
                 await repository.mark_instance_released(instance.id)
@@ -193,7 +212,7 @@ class SandboxSweeper:
         if self._held is not None and await self._held(sandbox.id):
             return True
         async with self._uow_factory() as uow:
-            current = await SandboxRepository(uow).current_instance(sandbox.id)
+            current = await self._repository(uow).current_instance(sandbox.id)
         if current is None or not current.provider_id:
             return False
         deadline_at = datetime.now(timezone.utc) + timedelta(seconds=15)
@@ -276,7 +295,7 @@ class SandboxSweeper:
                 continue
 
             async with self._uow_factory() as uow:
-                repository = SandboxRepository(uow)
+                repository = self._repository(uow)
                 sandbox = await repository.get(obj.sandbox_id)
                 instance = (
                     await repository.current_instance(obj.sandbox_id)
