@@ -307,7 +307,7 @@ fn the_downloaded_agent_browser_runs_and_cannot_be_rewritten() {
     let mut sandbox = sandbox();
     let commands = sandbox
         .home
-        .join("Library/Application Support/Lemma/agent-host/browser/agent-browser/0.37.1");
+        .join("Library/Application Support/Lemma/agent-host/browser/agent-browser/0.44.0");
     std::fs::create_dir_all(&commands).unwrap();
     let executable = commands.join("agent-browser");
     std::fs::write(&executable, "#!/bin/sh\necho \"agent-browser $*\"\n").unwrap();

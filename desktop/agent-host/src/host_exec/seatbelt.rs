@@ -452,7 +452,7 @@ mod tests {
             cdp_port: 4242,
             chrome_port: 4243,
             sockets: "/u/lemma-ab/abc".into(),
-            commands: Some("/data/browser/agent-browser/0.37.1".into()),
+            commands: Some("/data/browser/agent-browser/0.44.0".into()),
         };
         let with_browser = Confinement {
             browser: Some(browser.clone()),
@@ -461,7 +461,7 @@ mod tests {
         assert_eq!(
             with_browser.path_with_cli(Some(std::ffi::OsStr::new("/usr/bin"))),
             Some(OsString::from(
-                "/pack/backend/bin:/data/browser/agent-browser/0.37.1:/usr/bin"
+                "/pack/backend/bin:/data/browser/agent-browser/0.44.0:/usr/bin"
             ))
         );
         let browser_only = Confinement {
@@ -472,7 +472,7 @@ mod tests {
         assert_eq!(
             browser_only.path_with_cli(Some(std::ffi::OsStr::new("/usr/bin"))),
             Some(OsString::from(
-                "/data/browser/agent-browser/0.37.1:/usr/bin"
+                "/data/browser/agent-browser/0.44.0:/usr/bin"
             ))
         );
         // A pack that ships the workspace toolchain puts it right after.
