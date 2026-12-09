@@ -6,6 +6,7 @@
 
 use super::*;
 
+#[cfg(test)]
 pub(crate) fn install_from_manifest(
     manifest_path: &Path,
     install_root: &Path,
@@ -17,10 +18,12 @@ pub(crate) fn install_from_manifest(
         install_root,
         required_release,
         true,
+        true,
         progress,
     )
 }
 
+#[cfg(test)]
 pub(crate) fn reinstall_from_manifest(
     manifest_path: &Path,
     install_root: &Path,
@@ -32,6 +35,32 @@ pub(crate) fn reinstall_from_manifest(
         install_root,
         required_release,
         false,
+        true,
+        progress,
+    )
+}
+
+/// Install a release, with its guest runtime only when `with_guest`.
+///
+/// A Mac runs Lemma natively and boots the Linux VM only for the Linux
+/// sandbox, which is off unless somebody turns it on: without it the guest
+/// runtime -- about a third of the download -- is never used. Such a release
+/// gets an empty `managed-runtime/`, and [`install_guest`] fills it the moment
+/// the sandbox is wanted. Windows always runs the VM, so it always asks.
+pub(crate) fn install_runtime(
+    manifest_path: &Path,
+    install_root: &Path,
+    required_release: &str,
+    reinstall: bool,
+    with_guest: bool,
+    progress: &mut dyn FnMut(InstallProgress<'_>),
+) -> io::Result<InstalledRuntime> {
+    stage_from_manifest(
+        manifest_path,
+        install_root,
+        required_release,
+        !reinstall,
+        with_guest || !cfg!(target_os = "macos"),
         progress,
     )
 }
@@ -41,6 +70,7 @@ pub(crate) fn stage_from_manifest(
     install_root: &Path,
     required_release: &str,
     reuse_existing: bool,
+    with_guest: bool,
     progress: &mut dyn FnMut(InstallProgress<'_>),
 ) -> io::Result<InstalledRuntime> {
     let allow_local_artifacts = local_artifacts_enabled(manifest_path);
@@ -72,6 +102,9 @@ pub(crate) fn stage_from_manifest(
         && legacy_runtime.is_complete()
         && installed_artifacts_match(&legacy, &identity)
     {
+        if with_guest && !legacy_runtime.has_guest() {
+            install_guest(manifest_path, install_root, &legacy_runtime, progress)?;
+        }
         return Ok(legacy_runtime);
     }
     let identity_bytes = serde_json::to_vec(&identity).map_err(io::Error::other)?;
@@ -85,6 +118,9 @@ pub(crate) fn stage_from_manifest(
         && installed.is_complete()
         && installed_artifacts_match(&destination, &identity)
     {
+        if with_guest && !installed.has_guest() {
+            install_guest(manifest_path, install_root, &installed, progress)?;
+        }
         return Ok(installed);
     }
     let destination = if destination.try_exists()? {
@@ -107,7 +143,8 @@ pub(crate) fn stage_from_manifest(
             .checked_add(guest.expanded_size)
             .ok_or_else(|| invalid("combined expanded artifact size overflow"))?,
     )?;
-    let expanded_total = host.expanded_size + guest.expanded_size;
+    let guest_expanded = if with_guest { guest.expanded_size } else { 0 };
+    let expanded_total = host.expanded_size + guest_expanded;
     let resource_root = manifest_path.parent().unwrap_or_else(|| Path::new("."));
     // Before this one is created, so an install that was killed cannot leave
     // its expanded runtime on the disk for ever. See `prune_abandoned_staging`:
@@ -130,6 +167,9 @@ pub(crate) fn stage_from_manifest(
         let mut reused: HashMap<&'static str, String> = HashMap::new();
         if reuse_existing {
             for (component, artifact) in [(Component::Host, host), (Component::Guest, guest)] {
+                if component == Component::Guest && !with_guest {
+                    continue;
+                }
                 if let Some(digest) =
                     reuse_installed_component(install_root, component, artifact, &staging, progress)
                 {
@@ -138,7 +178,7 @@ pub(crate) fn stage_from_manifest(
             }
         }
         let fetch_host = !reused.contains_key(Component::Host.name());
-        let fetch_guest = !reused.contains_key(Component::Guest.name());
+        let fetch_guest = with_guest && !reused.contains_key(Component::Guest.name());
         let download_total =
             if fetch_host { host.size } else { 0 } + if fetch_guest { guest.size } else { 0 };
         let expanded_remaining = if fetch_host { host.expanded_size } else { 0 }
@@ -227,6 +267,11 @@ pub(crate) fn stage_from_manifest(
                 progress,
             )?;
         }
+        if !with_guest {
+            // Empty, and so recognisably a release without its guest: see
+            // `install_runtime`. locald wants the directory to exist.
+            fs::create_dir_all(staging.join(Component::Guest.tree()))?;
+        }
         progress(InstallProgress {
             stage: "validate",
             component: "runtime",
@@ -238,7 +283,7 @@ pub(crate) fn stage_from_manifest(
         let staged = installed_runtime(&staging, &manifest.version);
         validate_installed(&staged)?;
         write_installed_artifacts(&staging, &identity)?;
-        record_installed_contents(&staging, host, guest, &reused)?;
+        record_installed_contents(&staging, host, with_guest.then_some(guest), &reused)?;
         fs::create_dir_all(
             destination
                 .parent()
@@ -291,4 +336,143 @@ pub(crate) fn stage_from_manifest(
 pub(crate) fn short_identity(identity_bytes: &[u8]) -> String {
     let digest = Sha256::digest(identity_bytes);
     hex::encode(&digest[..4])
+}
+
+/// Add the guest runtime to an installed release that was installed without
+/// it (see [`install_runtime`]), for the Linux sandbox. Reused from another
+/// installed release when one holds the same archive's contents, downloaded
+/// otherwise; expanded beside the releases and moved into place only once it
+/// validates, so a failed or killed attempt leaves the release as it was.
+pub(crate) fn install_guest(
+    manifest_path: &Path,
+    install_root: &Path,
+    runtime: &InstalledRuntime,
+    progress: &mut dyn FnMut(InstallProgress<'_>),
+) -> io::Result<()> {
+    if runtime.has_guest() {
+        return Ok(());
+    }
+    let allow_local_artifacts = local_artifacts_enabled(manifest_path);
+    let manifest = load_manifest_with_policy(manifest_path, allow_local_artifacts)?;
+    if manifest.version != runtime.release {
+        return Err(invalid(format!(
+            "signed runtime release {} does not match the installed release {}",
+            manifest.version, runtime.release
+        )));
+    }
+    let host = artifact_for(&manifest.host_packs, host_target(), "native host pack")?;
+    let guest = artifact_for(
+        &manifest.guest_runtimes,
+        guest_target(),
+        "managed guest runtime",
+    )?;
+    validate_artifact_target(guest, "linux", host_architecture(), "managed guest runtime")?;
+    let release_root = runtime
+        .host_pack_root
+        .parent()
+        .ok_or_else(|| invalid("installed runtime has no release root"))?;
+    if !installed_artifacts_match(
+        release_root,
+        &artifact_identity(&manifest.version, host, guest),
+    ) {
+        return Err(invalid(
+            "the installed runtime was not installed from this release manifest",
+        ));
+    }
+    preflight_free_space(
+        install_root,
+        installation_space_required(guest.size, guest.expanded_size)?,
+    )?;
+    let started_at = unix_millis()?;
+    prune_abandoned_staging(install_root, started_at);
+    // Named as `stage_from_manifest` names its own, so a killed attempt is
+    // pruned the same way.
+    let staging = install_root.join("releases").join(format!(
+        ".{}-{}-{}.staging",
+        manifest.version,
+        std::process::id(),
+        started_at
+    ));
+    fs::create_dir_all(&staging)?;
+    let tree = staging.join(Component::Guest.tree());
+    let mut downloaded = None;
+    let result: io::Result<()> = (|| {
+        let digest = match reuse_installed_component(
+            install_root,
+            Component::Guest,
+            guest,
+            &staging,
+            progress,
+        ) {
+            Some(digest) => digest,
+            None => {
+                let downloads = install_root.join("downloads").join(&manifest.version);
+                fs::create_dir_all(&downloads)?;
+                let archive = download_artifact(
+                    &download_client()?,
+                    guest,
+                    &downloads.join("guest-runtime.zip"),
+                    "Downloading the Linux sandbox",
+                    ProgressSpan {
+                        completed_before: 0,
+                        total: guest.size,
+                    },
+                    manifest_path.parent().unwrap_or_else(|| Path::new(".")),
+                    allow_local_artifacts,
+                    progress,
+                )?;
+                downloaded = Some(archive.clone());
+                extract_archive(
+                    &archive,
+                    &tree,
+                    guest.expanded_size,
+                    "guest-extract",
+                    "guest",
+                    "Installing the Linux sandbox",
+                    ProgressSpan {
+                        completed_before: 0,
+                        total: guest.expanded_size,
+                    },
+                    progress,
+                )?;
+                tree_digest(&tree, &mut |_| {})?.0
+            }
+        };
+        validate_installed(&InstalledRuntime {
+            release: runtime.release.clone(),
+            host_pack_root: runtime.host_pack_root.clone(),
+            managed_runtime_root: tree.clone(),
+        })?;
+        // Only an empty directory is replaced: `remove_dir` refuses anything else.
+        if runtime.managed_runtime_root.try_exists()? {
+            fs::remove_dir(&runtime.managed_runtime_root)?;
+        }
+        fs::rename(&tree, &runtime.managed_runtime_root)?;
+        sync_directory(release_root)?;
+        // `new`, not `Default`: it carries the schema version.
+        let mut contents = match read_installed_contents(release_root) {
+            Some(contents) => contents,
+            None => InstalledContents::new(),
+        };
+        contents.set(
+            Component::Guest,
+            ComponentContents {
+                archive_sha256: guest.sha256.clone(),
+                tree_sha256: digest,
+            },
+        );
+        // The record is written create-only, so the new one is written beside
+        // the guest's staging and renamed over the old: replaced whole or not.
+        write_installed_contents(&staging, &contents)?;
+        fs::rename(
+            staging.join(INSTALLED_CONTENTS_FILE),
+            release_root.join(INSTALLED_CONTENTS_FILE),
+        )?;
+        sync_directory(release_root)
+    })();
+    let _ = fs::remove_dir_all(&staging);
+    if let Some(archive) = downloaded {
+        let _ = fs::remove_file(archive);
+    }
+    result
 }

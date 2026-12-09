@@ -371,10 +371,12 @@ async fn run_once(
 /// probe for one round trip per model.
 pub(crate) const MODEL_OPTION_SET_LIMIT: usize = 32;
 
-/// How long one model's options may take to come back. Shorter than a run's
-/// setup deadline: nothing waits on this but the probe, and an agent that
-/// does not answer one model is not asked about the next.
-pub(crate) const MODEL_OPTION_SET_DEADLINE: Duration = Duration::from_secs(10);
+/// How long one model's options may take to come back. An agent that does not
+/// answer one model is not asked about the next, and the probe is what a new
+/// install's "Which AI?" waits on: Claude Code answers in about a second, and
+/// its first probe on a new Mac spent eight of its nine and a half seconds
+/// here on one model that never answered.
+pub(crate) const MODEL_OPTION_SET_DEADLINE: Duration = Duration::from_secs(3);
 
 /// How long all the models' options may take together.
 ///

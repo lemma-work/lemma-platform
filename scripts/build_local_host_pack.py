@@ -13,6 +13,8 @@ import argparse
 import hashlib
 import json
 import os
+import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -269,7 +271,303 @@ def prune_python_runtime(python_root: Path) -> None:
                 continue
             for tests in sorted(root.rglob("tests"), reverse=True):
                 shutil.rmtree(tests, ignore_errors=True)
+        prune_test_suites(site_packages)
         prune_unused_twilio_domains(site_packages)
+
+
+#: Directory names a distribution ships its own test suite under.
+TEST_SUITE_DIRECTORIES = frozenset({"tests", "test"})
+
+
+def is_test_suite(directory: Path) -> bool:
+    """Whether a `tests`/`test` directory is a test suite, not an importable API.
+
+    Decided by what it holds: a pytest or unittest suite has `test_*.py`,
+    `*_test.py` or a `conftest.py` somewhere under it. A `test` directory that
+    is a module something imports -- jedi's `django-stubs/django-stubs/test`,
+    typeshed's `braintree/test`, both stubs for a real package's `test`
+    module -- holds none, and stays. `testing` directories (`numpy.testing`,
+    `sqlalchemy.testing`, `tornado.testing`) are public APIs and never match.
+    """
+    for path in directory.rglob("*.py"):
+        name = path.name
+        if name == "conftest.py" or name.startswith("test_") or name.endswith("_test.py"):
+            return True
+    return False
+
+
+def prune_test_suites(site_packages: Path) -> int:
+    """Remove the test suites distributions install beside their code.
+
+    `pandas/tests` alone is 37 MB, numpy's are 16 MB in each tree that holds
+    numpy, and `supertokens_python` and `caio` both install a top-level
+    `tests/`. Nothing imports them at run time: checked against every
+    `import`/`from` in the installed trees, the only references to a `tests` or
+    `test` module outside one are relative imports of a *file* of that name
+    (`jinja2/tests.py`, `pydantic_ai/models/test.py`), which this never touches.
+
+    Returns the bytes removed, so the build can say what it saved.
+    """
+    if not site_packages.is_dir():
+        return 0
+    removed = 0
+    for current, directories, _files in os.walk(site_packages):
+        for name in list(directories):
+            if name not in TEST_SUITE_DIRECTORIES:
+                continue
+            candidate = Path(current) / name
+            if candidate.is_symlink() or not is_test_suite(candidate):
+                continue
+            removed += tree_size(candidate)
+            shutil.rmtree(candidate)
+            directories.remove(name)
+    return removed
+
+
+#: `process.platform` names, and the ones a prebuilt binary's name uses for them.
+NODE_PLATFORMS = {
+    "darwin": "darwin",
+    "linux": "linux",
+    "linuxmusl": "linux",
+    "win32": "win32",
+    "freebsd": "freebsd",
+    "openbsd": "openbsd",
+    "netbsd": "netbsd",
+    "sunos": "sunos",
+    "android": "android",
+    "aix": "aix",
+}
+#: `process.arch` names. `universal` is a macOS fat binary: every arch.
+NODE_ARCHITECTURES = (
+    "x64",
+    "arm64",
+    "ia32",
+    "arm",
+    "ppc64",
+    "s390x",
+    "riscv64",
+    "loong64",
+    "mips64el",
+    "universal",
+)
+_NODE_TARGET = re.compile(
+    r"(?:^|[-.])("
+    + "|".join(sorted(NODE_PLATFORMS, key=len, reverse=True))
+    + r")-("
+    + "|".join(NODE_ARCHITECTURES)
+    + r")(?=$|[-.])"
+)
+#: Suffixes a native library or executable is shipped under in `node_modules`.
+_NATIVE_SUFFIXES = (".node", ".so", ".dylib", ".dll", ".exe")
+
+
+def node_target(
+    platform_name: str | None = None, machine: str | None = None
+) -> tuple[str, str]:
+    """This build's `(process.platform, process.arch)`: the pack's target."""
+    platform_name = sys.platform if platform_name is None else platform_name
+    machine = (platform.machine() if machine is None else machine).lower()
+    os_name = "win32" if platform_name.startswith("win") else platform_name
+    os_name = "linux" if os_name.startswith("linux") else os_name
+    arch = {
+        "x86_64": "x64",
+        "amd64": "x64",
+        "aarch64": "arm64",
+        "arm64": "arm64",
+        "i386": "ia32",
+        "i686": "ia32",
+        "x86": "ia32",
+    }.get(machine, machine)
+    return os_name, arch
+
+
+def named_target(name: str) -> tuple[str, str] | None:
+    """The `(platform, arch)` a package or binary's name says it is built for."""
+    match = _NODE_TARGET.search(name)
+    if match is None:
+        return None
+    return NODE_PLATFORMS[match.group(1)], match.group(2)
+
+
+def binary_platform(path: Path) -> str | None:
+    """The OS a native binary is for, by its magic number, or None if not one."""
+    try:
+        with path.open("rb") as handle:
+            magic = handle.read(4)
+    except OSError:
+        return None
+    if magic == b"\x7fELF":
+        return "linux"
+    if magic[:2] == b"MZ":
+        return "win32"
+    if magic in (
+        b"\xcf\xfa\xed\xfe",
+        b"\xce\xfa\xed\xfe",
+        b"\xfe\xed\xfa\xcf",
+        b"\xfe\xed\xfa\xce",
+        b"\xca\xfe\xba\xbe",
+    ):
+        return "darwin"
+    return None
+
+
+def _foreign(target: tuple[str, str] | None, current: tuple[str, str]) -> bool:
+    if target is None:
+        return False
+    os_name, arch = target
+    if os_name != current[0]:
+        return True
+    return arch not in (current[1], "universal")
+
+
+def prune_foreign_native_binaries(
+    tree: Path, target: tuple[str, str] | None = None
+) -> int:
+    """Remove prebuilt native code for platforms other than the pack's own.
+
+    npm packages ship native code three ways, and a hoisted install of a
+    locked graph brings whichever of them the lockfile resolved, not just the
+    one this machine loads:
+
+    - a per-platform package (`@reflink/reflink-win32-x64-msvc`,
+      `@img/sharp-linux-x64`), or a per-platform folder (`prebuilds/linux-x64`);
+    - a binary named for its platform (`liteparse.linux-x64-gnu.node`, 25 MB,
+      which `@llamaindex/liteparse` publishes inside its main package and the
+      macOS pack shipped);
+    - a library with no platform in its name at all (`libpdfium.so`, 8 MB,
+      beside it), recognised by its magic number instead.
+
+    Only inside a `node_modules` folder, and only native code: a loader probes
+    for its own platform's binary, so one for another platform is never
+    loaded. Returns the bytes removed.
+    """
+    current = node_target() if target is None else target
+    removed = 0
+    for current_dir, directories, files in os.walk(tree):
+        here = Path(current_dir)
+        inside = "node_modules" in here.relative_to(tree.parent).parts
+        for name in list(directories):
+            if inside and _foreign(named_target(name), current):
+                removed += tree_size(here / name)
+                shutil.rmtree(here / name)
+                directories.remove(name)
+        if not inside:
+            continue
+        for name in files:
+            path = here / name
+            if path.is_symlink():
+                continue
+            native = name.endswith(_NATIVE_SUFFIXES) or ".so." in name
+            if not native:
+                continue
+            foreign = _foreign(named_target(name), current)
+            found = binary_platform(path)
+            if foreign or (found is not None and found != current[0]):
+                removed += path.stat().st_size
+                path.unlink()
+    return removed
+
+
+def excluded_node_packages(modules: Path, excluded: tuple[str, ...]) -> list[str]:
+    """The excluded packages, and the platform binaries only they pull in.
+
+    `agent-browser` publishes its native CLI as optional per-platform packages
+    (`@agent-browser/cli-darwin-arm64`, 17 MB); removing the package and
+    leaving those shipped a browser binary nothing in the pack can run. One
+    that a kept package also depends on stays.
+    """
+
+    def manifest(path: Path) -> dict:
+        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+    pulled_in: set[str] = set()
+    for package in excluded:
+        pulled_in.update(manifest(modules / package / "package.json").get("optionalDependencies") or {})
+    excluded_set = set(excluded) | pulled_in
+    still_needed: set[str] = set()
+    for path in [*modules.glob("*/package.json"), *modules.glob("@*/*/package.json")]:
+        name = path.parent.relative_to(modules).as_posix()
+        if name in excluded_set:
+            continue
+        declared = manifest(path)
+        for field in ("dependencies", "optionalDependencies", "peerDependencies"):
+            still_needed.update(declared.get(field) or {})
+    return [*excluded, *sorted(pulled_in - still_needed)]
+
+
+def installed_distributions(site_packages: Path) -> dict[str, str]:
+    """`{normalized name: version}` for every `*.dist-info` in a tree."""
+    found: dict[str, str] = {}
+    if not site_packages.is_dir():
+        return found
+    for info in sorted(site_packages.glob("*.dist-info")):
+        metadata = info / "METADATA"
+        if not metadata.is_file():
+            continue
+        name = version = None
+        for line in metadata.read_text(encoding="utf-8", errors="replace").splitlines():
+            if not line:
+                break
+            if line.startswith("Name:"):
+                name = line.split(":", 1)[1].strip()
+            elif line.startswith("Version:"):
+                version = line.split(":", 1)[1].strip()
+        if name and version:
+            found[normalize_distribution(name)] = version
+    return found
+
+
+def normalize_distribution(name: str) -> str:
+    """PEP 503's normalized form, so `PyYAML` and `pyyaml` are one name."""
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+_PINNED_REQUIREMENT = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)\s*==\s*([^\s;\\]+)")
+
+
+def without_shadowed_requirements(
+    requirements: str, later_on_path: list[Path]
+) -> tuple[str, list[str]]:
+    """A requirements file minus what a later `sys.path` entry already gives.
+
+    `later_on_path` are the trees after the one being installed, in the order
+    the interpreter searches them. A distribution is left out only when the
+    first of them that has it at all has the *same* version: then the import
+    resolves to byte-identical code either way. A different version there, or
+    a different one in an earlier tree that would shadow a later match, keeps
+    it -- the installing tree's lock decides, as before.
+    """
+    providers = [installed_distributions(tree) for tree in later_on_path]
+    kept: list[str] = []
+    skipped: list[str] = []
+    for line in requirements.splitlines():
+        match = _PINNED_REQUIREMENT.match(line)
+        if match is None:
+            kept.append(line)
+            continue
+        name = normalize_distribution(match.group(1))
+        version = match.group(2)
+        provided = next(
+            (provider[name] for provider in providers if name in provider), None
+        )
+        if provided == version:
+            skipped.append(f"{name}=={version}")
+        else:
+            kept.append(line)
+    return "\n".join(kept) + "\n", skipped
+
+
+def write_unshadowed_requirements(requirements: Path, later_on_path: list[Path]) -> None:
+    text, skipped = without_shadowed_requirements(
+        requirements.read_text(encoding="utf-8"), later_on_path
+    )
+    requirements.write_text(text, encoding="utf-8")
+    if skipped:
+        print(
+            f"+ not installing {len(skipped)} distributions already on the path "
+            f"at the same version: {', '.join(skipped)}",
+            flush=True,
+        )
 
 
 def prune_unused_twilio_domains(site_packages: Path) -> None:
@@ -515,11 +813,33 @@ sys.exit(main())
 
 
 def install_lemma_cli(output: Path, executable: Path, wheels: Path) -> None:
-    """The host pack's `lemma`, in its `backend/`; see `install_lemma_cli_into`."""
-    install_lemma_cli_into(output / "backend", executable, wheels)
+    """The host pack's `lemma`, in its `backend/`; see `install_lemma_cli_into`.
+
+    Here, and only here, the CLI runs on the backend's own interpreter, whose
+    site-packages the launcher searches after `cli/`; a distribution the
+    backend already has at the same version is not installed twice.
+    """
+    install_lemma_cli_into(
+        output / "backend",
+        executable,
+        wheels,
+        shared_site_packages=[backend_site_packages(output / "backend/python")],
+    )
 
 
-def install_lemma_cli_into(root: Path, executable: Path, wheels: Path) -> None:
+def backend_site_packages(python_root: Path) -> Path:
+    """The standalone interpreter's own site-packages, on POSIX or Windows."""
+    for candidate in sorted(python_root.glob("lib/python3*/site-packages")):
+        return candidate
+    return python_root / "Lib" / "site-packages"
+
+
+def install_lemma_cli_into(
+    root: Path,
+    executable: Path,
+    wheels: Path,
+    shared_site_packages: list[Path] | None = None,
+) -> None:
     """The `lemma` CLI of this release, for commands run on the user's Mac.
 
     Host execution runs an agent's commands on the Mac, where the user may have
@@ -560,6 +880,8 @@ def install_lemma_cli_into(root: Path, executable: Path, wheels: Path) -> None:
         "--output-file",
         requirements,
     )
+    if shared_site_packages:
+        write_unshadowed_requirements(requirements, shared_site_packages)
     run(
         "uv",
         "pip",
@@ -568,12 +890,17 @@ def install_lemma_cli_into(root: Path, executable: Path, wheels: Path) -> None:
         executable,
         "--target",
         backend / "cli",
+        # The export is the whole locked closure. Once the shared
+        # distributions are taken out of it, resolving would only put them
+        # back: `--target` does not see the interpreter's site-packages.
+        *(("--no-deps",) if shared_site_packages else ()),
         "--find-links",
         wheels,
         "--requirements",
         requirements,
         *cli_wheels,
     )
+    prune_test_suites(backend / "cli")
     # Compiled here because it cannot be later: a host command runs the CLI
     # under a sandbox that lets it read the pack and write none of it, so a
     # missing `.pyc` is compiled again in memory on every `lemma` call.
@@ -627,6 +954,7 @@ def install_function_runtime(output: Path, executable: Path, wheels: Path) -> No
         requirements,
         one_wheel(wheels, "lemma_sdk"),
     )
+    prune_test_suites(runtime / "site-packages")
     source = REPO_ROOT / "lemma-backend" / "sandbox_runtime"
     destination = runtime / "app" / "sandbox_runtime"
     destination.mkdir(parents=True, exist_ok=True)
@@ -776,6 +1104,16 @@ def install_host_python_tools(tools: Path, executable: Path, wheels: Path) -> No
         "--output-file",
         requirements,
     )
+    # `tools/bin/python3` runs the backend's interpreter with `tools/python`
+    # and then `cli/` on PYTHONPATH, ahead of its own site-packages. What the
+    # first of those later trees already holds at the locked version --
+    # pillow, numpy's neighbours, httpx, rich -- would be a second, shadowing
+    # copy of the same files.
+    backend = tools.parent
+    write_unshadowed_requirements(
+        requirements,
+        [backend / "cli", backend_site_packages(backend / "python")],
+    )
     run(
         "uv",
         "pip",
@@ -788,6 +1126,7 @@ def install_host_python_tools(tools: Path, executable: Path, wheels: Path) -> No
         "--requirements",
         requirements,
     )
+    prune_test_suites(tools / "python")
     # Read-only to commands, like the CLI: compiled now or never cached.
     compile_python_runtime(tools / "python", executable)
 
@@ -819,12 +1158,16 @@ def install_host_node_tools(tools: Path, node: Path | None) -> None:
             env={**os.environ, "npm_config_store_dir": str(staging / ".store")},
         )
         modules = staging / "node_modules"
-        for excluded in HOST_TOOLS_NODE_EXCLUDED:
+        for excluded in excluded_node_packages(modules, HOST_TOOLS_NODE_EXCLUDED):
             shutil.rmtree(modules / excluded, ignore_errors=True)
+        for scope in modules.glob("@*"):
+            if scope.is_dir() and not any(scope.iterdir()):
+                scope.rmdir()
         shutil.rmtree(modules / ".bin", ignore_errors=True)
         for state in (".modules.yaml", ".pnpm-workspace-state-v1.json", ".package-lock.json"):
             (modules / state).unlink(missing_ok=True)
         shutil.copytree(modules, tools / "node" / "node_modules", symlinks=False)
+    prune_foreign_native_binaries(tools / "node" / "node_modules")
     copy_node_runtime(tools, node)
 
 
@@ -1066,12 +1409,19 @@ def build_frontend(output: Path, explicit_node_root: Path | None) -> None:
     run("node", "scripts/complete-standalone.mjs", cwd=FRONTEND)
 
     frontend = output / "frontend"
-    copy_node_runtime(frontend, explicit_node_root)
+    # On macOS the host tools already carry Node under `backend/tools`, the one
+    # place sandboxed commands may read, and locald starts the frontend on that
+    # binary (`host-pack-layout.json`). A second 117 MB copy here was pure
+    # download.
+    shared_node = output / "backend" / "tools" / "node" / "bin" / "node"
+    if not (sys.platform == "darwin" and shared_node.is_file()):
+        copy_node_runtime(frontend, explicit_node_root)
     standalone = FRONTEND / ".next/standalone"
     if not standalone.is_dir():
         raise SystemExit(f"Next standalone output is missing: {standalone}")
     standalone_server(standalone)
     shutil.copytree(standalone, frontend, dirs_exist_ok=True)
+    prune_foreign_native_binaries(frontend)
     shutil.copy2(
         REPO_ROOT / "desktop/runtime/frontend-launcher.mjs",
         frontend / "frontend-launcher.mjs",

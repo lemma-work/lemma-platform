@@ -306,6 +306,11 @@ function LinuxSandboxRow({ sandbox }: { sandbox: LinuxSandbox }) {
             consequence={<>
                 {wording.consequence}
                 {wording.pending && <span role="status"> {wording.pending}</span>}
+                {/* A Mac installs without the sandbox's Linux image, so the
+                    first time it is turned on that image downloads first. */}
+                {change.isPending && change.variables === true && (
+                    <span role="status"> Downloading the Linux sandbox if it isn’t here yet, about 260 MB. This can take a few minutes.</span>
+                )}
                 {problem && <span className="kset-said--bad" role="alert"> {problem}</span>}
             </>}
         >

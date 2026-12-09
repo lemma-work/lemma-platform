@@ -201,7 +201,7 @@ export function Transcript({
                     return (
                         <div className="failed">
                             <span>{noModel ? noModelSentence(teammate.name) : failure.text}</span>
-                            {noModel ? <AddModelAction /> : modelsAction && <OpenModelsAction />}
+                            {noModel ? <AddModelAction podId={podId} /> : modelsAction && <OpenModelsAction />}
                             {onRetry && !noModel && (
                                 <button className="btn" onClick={onRetry}>
                                     Try again
@@ -225,7 +225,7 @@ export function Transcript({
                 {error && (state !== "failed" || onReload) && (
                     <div className="conversation-error" role="alert">
                         <p>{noModel ? noModelSentence(teammate.name) : error}</p>
-                        {noModel ? <AddModelAction /> : modelsAction && <OpenModelsAction />}
+                        {noModel ? <AddModelAction podId={podId} /> : modelsAction && <OpenModelsAction />}
                         {onReload && <button className="earlier" onClick={onReload} disabled={loading}>{reloadLabel}</button>}
                     </div>
                 )}

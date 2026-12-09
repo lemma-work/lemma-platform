@@ -429,7 +429,17 @@ function AddAgent({
        runs on that computer already, and the first model of its list is
        only the first model of its list. */
     const [settings, setSettings] = useState<AgentSettings>({ model: "", selections: {} });
-    const [shared, setShared] = useState(false);
+    /* Off until it is read -- except where nothing else can answer: with no
+       model anywhere in the organization, an agent kept to yourself answers
+       no Lemma, yours included, which is the trap it used to set. Your
+       ticking or unticking always wins. */
+    const runtimes = useQuery({ queryKey: ["runtimes", orgId], queryFn: () => source.listRuntimes(orgId), staleTime: 30_000 });
+    const [sharedByHand, setShared] = useState<boolean | null>(null);
+    /* What a Lemma with no model of its own falls back to is the system's or
+       an organization-wide one; somebody's personal agent is never that. */
+    const nothingElse = runtimes.isSuccess
+        && !runtimes.data.some((one) => !one.archived && (one.scope === "org" || one.scope === "system"));
+    const shared = sharedByHand ?? nothingElse;
     const [error, setError] = useState("");
 
     const add = useMutation({
@@ -473,6 +483,9 @@ function AddAgent({
                         {/* The one setting here that hands your machine to
                             other people, so it is off until it is read. */}
                         <em>Runs on {computer.name}, signed in as you, with your files in reach.</em>
+                        {nothingElse && sharedByHand === null && (
+                            <em>On, because nothing else here can answer yet: kept to yourself, it would answer no Lemma, yours included.</em>
+                        )}
                     </span>
                 </label>
                 {error && <Problem>{error}</Problem>}
