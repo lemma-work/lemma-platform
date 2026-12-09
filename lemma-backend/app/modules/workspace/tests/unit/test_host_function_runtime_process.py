@@ -10,6 +10,7 @@ pod's folder is unreadable and unwritable, the pod's own folder is writable.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import shutil
 import sys
@@ -500,6 +501,84 @@ async def test_a_runtime_whose_drain_went_unanswered_is_not_handed_out(
         with pytest.raises(httpx.TransportError):
             async with httpx.AsyncClient(trust_env=False) as client:
                 await client.get(f"{endpoint.url}/healthz")
+
+
+class _LateBusyThenLostDrained(httpx.AsyncBaseTransport):
+    """The first drain reaches a busy runtime and its 409 is held back; the
+    second, sent once the runtime is idle, drains it and its 200 is lost."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.second_sent = asyncio.Event()
+        self.deliver_first = asyncio.Event()
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        self.calls += 1
+        call = self.calls
+        if call == 2:
+            self.second_sent.set()
+        async with httpx.AsyncHTTPTransport() as real:
+            response = await real.handle_async_request(request)
+            content = await response.aread()
+        if call == 1:
+            await self.deliver_first.wait()
+        elif call == 2:
+            raise httpx.ReadTimeout("the answer was lost", request=request)
+        return httpx.Response(response.status_code, content=content, request=request)
+
+
+async def test_a_late_busy_answer_never_hides_a_drain_that_went_unanswered(
+    runtime_root: Path, tmp_path: Path
+) -> None:
+    """Overlapping drains: a 409 from while the runtime was busy, arriving
+    after a later drain took effect and lost its 200, must not clear the mark
+    -- the runtime is draining and must not be handed out. Drains on one
+    runtime go one at a time, so the later one is asked after the 409."""
+    artifact = build_artifact(WAIT_CODE, tmp_path / "build")
+    finished = tmp_path / "finish"
+    wire = _LateBusyThenLostDrained()
+    async with (
+        artifact_gateway({artifact.revision_hash: artifact.content}) as gateway,
+        started_runtime(runtime_root, confinement="none", transport=wire) as runtime,
+    ):
+        provider = runtime.provider
+        run = asyncio.create_task(
+            runtime.invoke(
+                gateway=gateway, artifact=artifact, input_data={"until": str(finished)}
+            )
+        )
+
+        async def listed() -> tuple[ProcessDescriptor, ...]:
+            return await provider.list_processes(runtime.instance, deadline_at=_soon())
+
+        def release() -> asyncio.Task[None]:
+            return asyncio.create_task(
+                provider.release(
+                    runtime.instance, kind=SandboxKind.FUNCTION, deadline_at=_soon()
+                )
+            )
+
+        try:
+            await _first(listed)
+            busy = release()
+            await _first(lambda: asyncio.sleep(0, wire.calls == 1))
+        finally:
+            finished.touch()
+        assert (await run)["status"] == "completed"
+        idle = release()
+        # Unserialized, the second drain goes out now; serialized, it waits
+        # for the first answer, and this wait only gives it the chance.
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(wire.second_sent.wait(), 1.0)
+        wire.deliver_first.set()
+        with pytest.raises(ProviderNotReady):
+            await busy
+        with pytest.raises(ProviderNotReady):
+            await idle
+
+        assert (
+            await provider.inspect(runtime.instance.name, deadline_at=_soon()) is None
+        )
 
 
 async def test_a_fresh_install_makes_the_runtimes_folder(runtime_root: Path) -> None:

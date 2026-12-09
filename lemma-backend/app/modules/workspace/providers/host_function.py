@@ -98,6 +98,7 @@ class _Runtime:
     profile_digest: str | None
     #: Asked to drain, and no answer came back: it may refuse all new work.
     drain_unknown: bool = False
+    drain_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
 
     @property
     def running(self) -> bool:
@@ -342,31 +343,33 @@ class HostFunctionProvider:
 
     async def _drain(self, runtime: _Runtime, deadline_at: datetime) -> bool:
         """Whether the runtime drained; unanswered, it is marked for ``inspect``
-        to ask again before handing it out."""
-        remaining = (deadline_at - datetime.now(timezone.utc)).total_seconds()
-        runtime.drain_unknown = True
-        try:
-            async with httpx.AsyncClient(
-                timeout=httpx.Timeout(max(0.1, min(remaining, 5.0))),
-                trust_env=False,
-                transport=self._transport,
-            ) as client:
-                response = await client.post(
-                    f"http://127.0.0.1:{runtime.port}/drain",
-                    headers={RUNTIME_TOKEN_HEADER: runtime.token},
+        to ask again before handing it out. One at a time: a late answer must
+        never overwrite a newer one."""
+        async with runtime.drain_lock:
+            remaining = (deadline_at - datetime.now(timezone.utc)).total_seconds()
+            runtime.drain_unknown = True
+            try:
+                async with httpx.AsyncClient(
+                    timeout=httpx.Timeout(max(0.1, min(remaining, 5.0))),
+                    trust_env=False,
+                    transport=self._transport,
+                ) as client:
+                    response = await client.post(
+                        f"http://127.0.0.1:{runtime.port}/drain",
+                        headers={RUNTIME_TOKEN_HEADER: runtime.token},
+                    )
+            except httpx.HTTPError as exc:
+                raise ProviderNotReady(
+                    "the function runtime did not answer whether it is idle"
+                ) from exc
+            runtime.drain_unknown = False
+            if response.status_code == 409:
+                return False
+            if response.status_code != 200:
+                raise ProviderNotReady(
+                    f"the function runtime refused to drain ({response.status_code})"
                 )
-        except httpx.HTTPError as exc:
-            raise ProviderNotReady(
-                "the function runtime did not answer whether it is idle"
-            ) from exc
-        runtime.drain_unknown = False
-        if response.status_code == 409:
-            return False
-        if response.status_code != 200:
-            raise ProviderNotReady(
-                f"the function runtime refused to drain ({response.status_code})"
-            )
-        return True
+            return True
 
     async def reach_port(
         self, instance: ProviderInstance, *, port: int, deadline_at: datetime
