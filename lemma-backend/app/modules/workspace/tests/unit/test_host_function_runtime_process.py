@@ -510,6 +510,7 @@ class _LateBusyThenLostDrained(httpx.AsyncBaseTransport):
     def __init__(self) -> None:
         self.calls = 0
         self.second_sent = asyncio.Event()
+        self.first_answered = asyncio.Event()
         self.deliver_first = asyncio.Event()
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
@@ -521,6 +522,8 @@ class _LateBusyThenLostDrained(httpx.AsyncBaseTransport):
             response = await real.handle_async_request(request)
             content = await response.aread()
         if call == 1:
+            assert response.status_code == 409, "the runtime was not busy"
+            self.first_answered.set()
             await self.deliver_first.wait()
         elif call == 2:
             raise httpx.ReadTimeout("the answer was lost", request=request)
@@ -561,7 +564,8 @@ async def test_a_late_busy_answer_never_hides_a_drain_that_went_unanswered(
         try:
             await _first(listed)
             busy = release()
-            await _first(lambda: asyncio.sleep(0, wire.calls == 1))
+            # The runtime has answered the first drain busy before the run ends.
+            await wire.first_answered.wait()
         finally:
             finished.touch()
         assert (await run)["status"] == "completed"

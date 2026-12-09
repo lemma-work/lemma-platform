@@ -40,8 +40,10 @@ between the two reads that:
 | Artifact ABI | `lemma-function-python-3.14-macos-arm64-1` | `lemma-function-python-3.14-linux-x86_64-1` |
 | Gateway the runtime reaches the backend at | `FUNCTION_HOST_RUNTIME_GATEWAY_URL` (loopback), else `API_URL` | `FUNCTION_RUNTIME_GATEWAY_URL`, else `API_URL` |
 
-Desktop has no switch that writes `FUNCTION_RUNTIME_TARGET` today. Set
-`FUNCTION_RUNTIME_TARGET=sandbox` to run functions in the Linux sandbox.
+Desktop offers no way to run functions in the Linux sandbox yet: locald
+starts the backend with a cleared environment and does not pass
+`FUNCTION_RUNTIME_TARGET`, and the VM is enabled by a setting of its own. On
+other deployments the backend's environment sets it.
 
 **The two fabrics never share anything.** Separate rows and ids mean a
 switch never adopts the other fabric's runtime; the endpoint cache keys on
@@ -53,8 +55,8 @@ same source saved for the Mac and for the VM is two revisions. A runtime
 refuses an artifact built for another ABI before importing anything, with
 "Save the function again to rebuild it for where functions now run"
 (`sandbox_runtime/function/worker.py`). Rebuilding existing revisions
-automatically when the target changes is not done yet: a fresh install builds
-every revision for the host.
+automatically when the target changes is not done yet: a fresh Desktop
+install, on the default target, builds every revision for the host.
 
 A dependency that publishes nothing for macOS arm64 fails the save with a
 message that says so and names the Linux sandbox as the way out, rather than
@@ -188,5 +190,5 @@ carries them -- `WORKSPACE_HOST_FUNCTION_RUNTIME_PATH`,
 | Backend unit (`test_host_function_launch.py`, `test_host_routing.py`, `test_function_artifact_builder.py`, `test_function_runtime_gateway_url.py`) | the launch plan as data (`-S` in a pack, an environment with none of the backend's, canonical Seatbelt parameters, a folder per pod, and a link at the pod's entry never becoming `ROOT`); the target truth table and the profile per target; the build platform, and the macOS message; loopback gateway on the host; host function ids routed to the host provider only |
 | Backend, real process (`test_host_function_runtime_process.py`) | the provider starts a runtime that fetches and runs an artifact without the backend's environment; release stops it, but backs off from a runtime that took work after the sweep looked, and a runtime whose drain went unanswered is asked again before it is handed out; the folder above the pods' is made on a fresh install; it stops when its stdin closes, and mid-run within `HOST_GRACEFUL_SHUTDOWN_SECONDS` plus 8 seconds of slack -- bounded, not proof of the grace itself; a run in flight is listed for the idle sweep; a link planted at `runtime.log` or in place of the pod's folder or `runs` is replaced, not written through, and a FIFO there is never waited on; destroying an old epoch, or one still stopping, never removes the folder a newer epoch runs in; it refuses a Linux artifact; on macOS (`local_host`), under the real profile, a file outside the pod's folder is unreadable and unwritable, its own folder writable, and the folder itself cannot be moved |
 | `sandbox_runtime` (`test_function_resource_limits.py`, `test_function_worker_orphan.py`, `test_function_server.py`) | the rlimits are lowered when asked, never raised, and untouched otherwise; a worker whose runtime died before it started is killed; `/activity` lists unsettled runs and inspections; `/drain` refuses while busy and, once drained, turns runs and inspections away with 503 |
-| Backend e2e (`test_host_function_execution_e2e.py`) | no sandbox fabric up: saving a function with a third-party package (and a compiled one on macOS) builds for the host; an API run through the HTTP API writes a record through the Lemma API with its delegated token; a workflow function node's run, started by its `function.run` item, completes on this machine and writes its record |
+| Backend e2e (`test_host_function_execution_e2e.py`) | no sandbox fabric up: saving a function with a third-party package (and a compiled one on macOS) builds for the host; an API run through the HTTP API writes a record through the Lemma API with its delegated token; a JOB function queued through `FunctionControlAdapter.execute_function`, as a workflow node queues it, and run by its `function.run` work item completes on this machine and writes its record (no workflow node, suspension or resumption is exercised) |
 | locald (`native_host_pack/tests/manifest.rs`, `domain.rs`, `layout.rs`) | the loopback gateway and folder always; the runtime, Python and `uv` only from a pack that carries them; the layout contract |

@@ -610,8 +610,7 @@ pub(crate) fn build(
 /// otherwise the backend keeps looking for one on PATH, as before.
 ///
 /// Where functions run is not rendered here: unset, the backend runs them on
-/// this Mac. The Linux sandbox setting writes `FUNCTION_RUNTIME_TARGET=sandbox`
-/// when it is on.
+/// this Mac. Nothing writes `FUNCTION_RUNTIME_TARGET` yet.
 fn insert_host_function_env(
     backend_env: &mut BTreeMap<&'static str, String>,
     bindings: &Bindings,
