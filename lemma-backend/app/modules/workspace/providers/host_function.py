@@ -128,6 +128,8 @@ class HostFunctionProvider:
         self._config = config
         self._ports_poll_seconds = ports_poll_seconds
         self._ports_watch: asyncio.Task[None] | None = None
+        # Kills already off the books: `close` waits for them too.
+        self._killing: set[asyncio.Task[None]] = set()
         # Seams: how a drain request travels, and a hook awaited
         # as a runtime is about to start or stop ("start" / "stop").
         self._transport = transport
@@ -316,7 +318,9 @@ class HostFunctionProvider:
         runtimes = list(self._runtimes.values())
         self._runtimes.clear()
         await asyncio.gather(
-            *(self._stop(runtime) for runtime in runtimes), return_exceptions=True
+            *(self._stop(runtime) for runtime in runtimes),
+            *self._killing,
+            return_exceptions=True,
         )
 
     # ---------------------------------------------------------------- ops
@@ -420,7 +424,9 @@ class HostFunctionProvider:
     def _lock(self, sandbox_id: UUID) -> asyncio.Lock:
         return self._locks.setdefault(sandbox_id, asyncio.Lock())
 
-    async def _stop_if_ports_moved(self, runtime: _Runtime) -> bool:
+    async def _stop_if_ports_moved(
+        self, runtime: _Runtime, current: frozenset[int] | None = None
+    ) -> bool:
         """Stop ``runtime`` if the agent's browser's ports moved since it
         launched, and say whether it did.
 
@@ -434,7 +440,8 @@ class HostFunctionProvider:
         """
         if self._config.confinement != "seatbelt":
             return False
-        current = await run_blocking(self._config.refused_ports)
+        if current is None:
+            current = await run_blocking(self._config.refused_ports)
         if current == runtime.refused_ports:
             return False
         logger.info(
@@ -445,7 +452,12 @@ class HostFunctionProvider:
         self._runtimes.pop(runtime.name, None)
         # Killed, not asked to wind down: the Agent Host holds a gate on new
         # ports back for `PORTS_HANDOVER`, which this has to finish inside.
-        await self._stop(runtime, graceful=False)
+        # Its own task, shielded: cancelling the watch (`close`) must not leave
+        # a runtime that is off the books half-stopped.
+        kill = asyncio.ensure_future(self._stop(runtime, graceful=False))
+        self._killing.add(kill)
+        kill.add_done_callback(self._killing.discard)
+        await asyncio.shield(kill)
         return True
 
     def _watch_ports(self) -> None:
@@ -467,23 +479,32 @@ class HostFunctionProvider:
     async def _stop_runtimes_whose_ports_moved(self) -> None:
         while self._runtimes:
             await asyncio.sleep(self._ports_poll_seconds)
+            try:
+                # Read once a round: every runtime is judged against the same
+                # ports, so none waits a round behind another's kill.
+                current = await run_blocking(self._config.refused_ports)
+            except OSError, ValueError:
+                # A ports file mid-write: read again next round.
+                logger.exception("workspace.host_function.ports_check_failed")
+                continue
             # All at once: one after another, a few slow stops would add up
             # past the Agent Host's handover.
             await asyncio.gather(
                 *(
-                    self._stop_this_one_if_ports_moved(runtime)
+                    self._stop_this_one_if_ports_moved(runtime, current)
                     for runtime in list(self._runtimes.values())
                 )
             )
 
-    async def _stop_this_one_if_ports_moved(self, runtime: _Runtime) -> None:
+    async def _stop_this_one_if_ports_moved(
+        self, runtime: _Runtime, current: frozenset[int]
+    ) -> None:
         try:
             async with self._lock(runtime.sandbox_id):
                 if self._runtimes.get(runtime.name) is runtime:
-                    await self._stop_if_ports_moved(runtime)
-        except OSError, ValueError:
-            # A ports file mid-write, or a stop the kernel refused: checked
-            # again next round; inspect and create check too.
+                    await self._stop_if_ports_moved(runtime, current)
+        except OSError:
+            # A stop the kernel refused: tried again next round.
             logger.exception(
                 "workspace.host_function.ports_check_failed",
                 sandbox_id=str(runtime.sandbox_id),
