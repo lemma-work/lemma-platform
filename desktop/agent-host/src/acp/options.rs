@@ -196,8 +196,9 @@ pub(crate) fn option_value(option: &JsonMap) -> Option<&Value> {
 /// The first is the mode that asks least while still checking each action:
 /// Claude Code's `auto` (a classifier approves routine actions and stops
 /// risky ones) and Codex's `agent` (workspace writes; in `codex-acp` 2.x,
-/// "Auto review", asking only about actions its reviewer judges unsafe). OpenCode (`build`, `plan`) and Cursor (`agent`,
-/// `plan`, `ask`) have no such mode over ACP; their own permission settings
+/// "Auto review", asking only about actions its reviewer judges unsafe).
+/// `opencode` (`build`, `plan`) and Cursor (`agent`, `plan`, `ask`) have no
+/// such mode over ACP; their own permission settings
 /// decide what asks. Claude Code offers `auto` only for a model that
 /// supports it, so `default` stays next in line.
 pub(crate) fn preferred_safe_value(adapter_key: &str, options: &[JsonMap]) -> Option<Value> {
