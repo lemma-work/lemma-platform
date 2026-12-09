@@ -23,11 +23,14 @@ pub const MAX_GRANTS: usize = 8;
 /// parameters for (`RESOLVED_0` .. `RESOLVED_15`).
 pub const MAX_RESOLVED: usize = 16;
 
-/// Every credential path the profile denies under `HOME`, relative to it.
+/// Every credential path the profile denies under `HOME`, relative to it, as
+/// a `subpath` or a `literal`.
 ///
-/// The profile names them itself; this copy exists only to find the ones that
-/// are symbolic links, whose targets the kernel matches instead (see
-/// `resolved_credentials`). A test holds the two lists together.
+/// The profile names them itself; this copy exists to find the ones that are
+/// symbolic links, whose targets the kernel matches instead (see
+/// `resolved_credentials`), and to keep a CLI root from widening reads over
+/// any of them (`lemma_cli_root`). A test holds the two lists together, in
+/// both directions.
 pub const CREDENTIAL_PATHS: &[&str] = &[
     ".ssh",
     ".aws",
@@ -53,10 +56,81 @@ pub const CREDENTIAL_PATHS: &[&str] = &[
     ".codex/auth.json",
     ".claude/.credentials.json",
     ".zsh_history",
+    ".zsh_sessions",
     ".bash_history",
-    ".lemma",
+    ".bash_sessions",
+    ".local/share/fish/fish_history",
+    ".python_history",
+    ".node_repl_history",
+    ".psql_history",
+    ".mysql_history",
+    ".sqlite_history",
+    ".irb_history",
     "Library/Keychains",
+    "Library/Application Support/Google/Chrome",
+    "Library/Application Support/Chromium",
+    "Library/Application Support/Microsoft Edge",
+    "Library/Application Support/Vivaldi",
+    "Library/Application Support/com.operasoftware.Opera",
+    "Library/Application Support/Firefox",
+    "Library/Application Support/Arc",
+    "Library/Application Support/BraveSoftware",
+    "Library/Application Support/Slack",
+    "Library/Application Support/discord",
+    "Library/Safari",
+    "Library/Mail",
+    "Library/Messages",
+    "Library/Cookies",
     "Library/Application Support/Lemma",
+    "Library/Caches/lemma-desktop",
+    "Library/Preferences/lemma-desktop.plist",
+    ".lemma",
+];
+
+/// The credential names the profile denies by `prefix` under `HOME`: every
+/// copy of the desktop app's own data, whatever its bundle id.
+pub const CREDENTIAL_PREFIXES: &[&str] = &[
+    "Library/Application Support/work.lemma.",
+    "Library/WebKit/work.lemma.",
+    "Library/HTTPStorages/work.lemma.",
+    "Library/Caches/work.lemma.",
+    "Library/Preferences/work.lemma.",
+];
+
+/// The coding agents' and tools' settings folders the profile keeps as they
+/// are (`keep-as-is`): each can name a program that something outside the
+/// sandbox runs without being asked.
+pub const KEPT_FOLDERS: &[&str] = &[
+    ".claude",
+    ".codex",
+    ".gemini",
+    ".opencode",
+    ".cursor",
+    ".vscode",
+    ".idea",
+];
+
+/// The single files of the same kind.
+pub const KEPT_FILES: &[&str] = &["opencode.json", ".mcp.json", ".envrc"];
+
+/// How deep under the root and each grant `existing_repositories` looks for
+/// a repository the owner already has: a bound folder of projects holds a
+/// repository per project, and a project holds its submodules.
+const REPOSITORY_DEPTH: usize = 6;
+/// The most folders one start reads, so a bound folder the size of a disk
+/// does not hold the exec-server's start up.
+const REPOSITORY_SEARCH_BUDGET: usize = 20_000;
+/// The most repositories one profile keeps.
+const MAX_KEPT_REPOSITORIES: usize = 128;
+/// Folders that hold dependencies and build output, never a repository of
+/// the owner's.
+const NOT_SEARCHED: &[&str] = &[
+    "node_modules",
+    ".venv",
+    "venv",
+    "target",
+    "__pycache__",
+    ".cache",
 ];
 
 /// Whether this machine can confine commands at all.
@@ -115,17 +189,15 @@ impl Confinement {
         for (index, grant) in grants.iter().enumerate() {
             define(&format!("GRANT_{index}"), grant);
         }
-        for (index, git) in existing_repositories(&self.root, &grants)
-            .iter()
-            .enumerate()
-        {
-            define(&format!("GIT_{index}"), git);
-        }
         for (index, resolved) in resolved_credentials(&self.home).iter().enumerate() {
             define(&format!("RESOLVED_{index}"), resolved);
         }
-        if let Some(registry) = registry_inside(&self.root) {
-            define("REGISTRY", &registry);
+        let registry = registry_inside(&self.root);
+        if let Some(registry) = &registry {
+            define("REGISTRY", registry);
+            // The root base: an Agent Host run starts somewhere in it, and
+            // fetches in its own clones there.
+            define("HOST_CLONES", &self.root.join("repos"));
         }
         if let Some(cli) = &self.lemma_cli {
             define("LEMMA_CLI", cli);
@@ -136,9 +208,21 @@ impl Confinement {
                 define("BROWSER_COMMANDS", commands);
             }
         }
+        let mut texts = vec![(
+            "KEEP_REPOSITORIES",
+            repositories_pattern(&existing_repositories(&self.root, &grants)),
+        )];
+        if registry.is_some() {
+            texts.push(("KEEP_ANY_DEPTH", any_depth_pattern(&self.root)));
+        }
         if let Some(browser) = &self.browser {
-            arguments.push("-D".into());
-            arguments.push(format!("BROWSER_CHROME_PORT={}", browser.chrome_port).into());
+            texts.push(("BROWSER_CHROME_PORT", Some(browser.chrome_port.to_string())));
+        }
+        for (name, value) in texts {
+            if let Some(value) = value {
+                arguments.push("-D".into());
+                arguments.push(format!("{name}={value}").into());
+            }
         }
         arguments
     }
@@ -236,15 +320,35 @@ pub fn lemma_cli_root(raw: &str, home: &Path) -> Option<PathBuf> {
     if !root.join("bin/lemma").is_file() || home.starts_with(&root) {
         return None;
     }
-    let denied = CREDENTIAL_PATHS.iter().any(|relative| {
-        let path = home.join(relative);
-        let real = std::fs::canonicalize(&path).unwrap_or(path);
-        root.starts_with(&real)
-    });
     let excepted = [CLI_ROOT_EXCEPTION, DOWNLOADED_CLI_EXCEPTION]
         .iter()
         .any(|exception| root.starts_with(home.join(exception)));
-    (!denied || excepted).then_some(root)
+    // The profile allows the CLI root's reads after every denial, so a root
+    // that holds a denied path -- `~/Library`, which holds the keychains and
+    // every browser's profile -- would make that path readable too. Refused
+    // whatever else it holds; a pack's own folder holds none.
+    let with_real = |path: PathBuf| {
+        let real = std::fs::canonicalize(&path).ok();
+        std::iter::once(path).chain(real)
+    };
+    let denied = CREDENTIAL_PATHS
+        .iter()
+        .flat_map(|relative| with_real(home.join(relative)))
+        .any(|denied| denied.starts_with(&root) || (!excepted && root.starts_with(&denied)));
+    // A prefix names no folder of its own: the folder it is in may not be
+    // inside the root, and the root may not start with it.
+    let prefixed = CREDENTIAL_PREFIXES.iter().any(|prefix| {
+        let prefix = home.join(prefix);
+        let holds = prefix.parent().is_some_and(|folder| {
+            with_real(folder.to_path_buf()).any(|folder| folder.starts_with(&root))
+        });
+        let inside = root
+            .to_str()
+            .zip(prefix.to_str())
+            .is_some_and(|(root, prefix)| root.starts_with(prefix));
+        holds || inside
+    });
+    (!denied && !prefixed).then_some(root)
 }
 
 /// The conversation directory registry, when the root holds it: a root that
@@ -260,17 +364,98 @@ fn registry_inside(root: &Path) -> Option<PathBuf> {
         .then_some(folder)
 }
 
-/// The `.git` of the root and of each grant, where one exists now.
+/// The `.git` of every repository in the root and each grant, at any depth
+/// up to `REPOSITORY_DEPTH`, where one exists now: a bound folder of
+/// projects, a project's submodules and nested checkouts.
 ///
 /// Read when an exec-server starts, not when a workspace is chosen, so a
 /// repository a command made becomes the owner's to keep from the next start
 /// on -- and a folder gaining one does not count as a different workspace.
+/// Symbolic links are not followed: what a link reaches is not in the folder.
 fn existing_repositories(root: &Path, grants: &[&PathBuf]) -> Vec<PathBuf> {
-    std::iter::once(root)
-        .chain(grants.iter().map(|grant| grant.as_path()))
-        .map(|folder| folder.join(".git"))
-        .filter(|git| std::fs::symlink_metadata(git).is_ok())
-        .collect()
+    let mut found: Vec<PathBuf> = Vec::new();
+    let mut budget = REPOSITORY_SEARCH_BUDGET;
+    for folder in std::iter::once(root).chain(grants.iter().map(|grant| grant.as_path())) {
+        let mut pending = vec![(folder.to_path_buf(), 0)];
+        while let Some((directory, depth)) = pending.pop() {
+            if budget == 0 || found.len() >= MAX_KEPT_REPOSITORIES {
+                tracing::warn!(
+                    root = %root.display(),
+                    "more folders or repositories than the sandbox profile keeps; the rest are not kept"
+                );
+                return found;
+            }
+            budget -= 1;
+            let git = directory.join(".git");
+            if std::fs::symlink_metadata(&git).is_ok() && !found.contains(&git) {
+                found.push(git);
+            }
+            if depth == REPOSITORY_DEPTH {
+                continue;
+            }
+            let Ok(entries) = std::fs::read_dir(&directory) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let name = entry.file_name();
+                let searched = entry.file_type().is_ok_and(|kind| kind.is_dir())
+                    && name != ".git"
+                    && !NOT_SEARCHED.iter().any(|skipped| name == *skipped);
+                if searched {
+                    pending.push((entry.path(), depth + 1));
+                }
+            }
+        }
+    }
+    found
+}
+
+/// One regular expression for the profile's `KEEP_REPOSITORIES`: each `.git`,
+/// its config and hooks, and the config and hooks of the submodules under its
+/// `modules`. A path that is not UTF-8 cannot be spelt in one and is left out.
+fn repositories_pattern(gits: &[PathBuf]) -> Option<String> {
+    let alternatives: Vec<String> = gits
+        .iter()
+        .filter_map(|git| git.to_str())
+        .map(regex_quote)
+        .collect();
+    (!alternatives.is_empty()).then(|| {
+        format!(
+            "^({})((/modules/.+)?/(config|hooks(/.*)?))?$",
+            alternatives.join("|")
+        )
+    })
+}
+
+/// One regular expression for the profile's `KEEP_ANY_DEPTH`: under `root`,
+/// at any depth, every kept settings folder and file, and every repository's
+/// `.git` with its config and hooks.
+fn any_depth_pattern(root: &Path) -> Option<String> {
+    let alternatives = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| regex_quote(name))
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    Some(format!(
+        r"^{}/(.+/)?(({})(/.*)?|{}|\.git((/modules/.+)?/(config|hooks(/.*)?))?)$",
+        regex_quote(root.to_str()?),
+        alternatives(KEPT_FOLDERS),
+        alternatives(KEPT_FILES),
+    ))
+}
+
+/// `text`, matched literally by a Seatbelt regular expression.
+fn regex_quote(text: &str) -> String {
+    let mut quoted = String::with_capacity(text.len());
+    for character in text.chars() {
+        if r"\.+*?()[]{}^$|".contains(character) {
+            quoted.push('\\');
+        }
+        quoted.push(character);
+    }
+    quoted
 }
 
 /// Where each credential path really is, for the ones that are symbolic
@@ -401,10 +586,10 @@ mod tests {
                 "the profile has no rule for GRANT_{index}"
             );
         }
-        for index in 0..=MAX_GRANTS {
+        for name in ["KEEP_REPOSITORIES", "KEEP_ANY_DEPTH", "HOST_CLONES"] {
             assert!(
-                PROFILE.contains(&format!("(param \"GIT_{index}\")")),
-                "the profile has no rule for GIT_{index}"
+                PROFILE.contains(&format!("(param \"{name}\")")),
+                "the profile has no rule for {name}"
             );
         }
         for index in 0..MAX_RESOLVED {
@@ -415,14 +600,97 @@ mod tests {
         }
     }
 
+    /// Every `(home-path "/…")` the profile's credential denial names, with
+    /// whether it is a `prefix`.
+    fn profile_credentials() -> Vec<(String, bool)> {
+        let start = PROFILE
+            .find("(deny file-read* file-write*\n  (subpath (home-path")
+            .expect("the profile's credential denial");
+        let block = &PROFILE[start..];
+        let block = &block[..block.find("\n\n").expect("the denial ends")];
+        block
+            .lines()
+            .map(str::trim)
+            .filter_map(|line| {
+                let prefix = line.starts_with("(prefix ");
+                let (_, rest) = line.split_once("(home-path \"/")?;
+                let (relative, _) = rest.split_once('"')?;
+                Some((relative.to_owned(), prefix))
+            })
+            .collect()
+    }
+
     #[test]
-    fn every_credential_path_resolved_here_is_one_the_profile_denies() {
-        for relative in CREDENTIAL_PATHS {
+    fn the_credential_lists_here_are_exactly_the_profiles() {
+        let profile = profile_credentials();
+        assert!(profile.len() > 40, "{profile:?}");
+        for (relative, prefix) in &profile {
+            let list = if *prefix {
+                CREDENTIAL_PREFIXES
+            } else {
+                CREDENTIAL_PATHS
+            };
             assert!(
-                PROFILE.contains(&format!("(home-path \"/{relative}\")")),
-                "{relative} is resolved for links but the profile does not deny it"
+                list.contains(&relative.as_str()),
+                "the profile denies {relative}, which is not resolved for links here"
             );
         }
+        for (list, prefix) in [(CREDENTIAL_PATHS, false), (CREDENTIAL_PREFIXES, true)] {
+            for relative in list {
+                assert!(
+                    profile.contains(&((*relative).to_owned(), prefix)),
+                    "{relative} is resolved for links but the profile does not deny it"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_kept_settings_here_are_the_profiles() {
+        for folder in KEPT_FOLDERS {
+            assert!(
+                PROFILE.contains(&format!("(subpath (string-append folder \"/{folder}\"))")),
+                "{folder} is not kept at the top of the root"
+            );
+        }
+        for file in KEPT_FILES {
+            assert!(
+                PROFILE.contains(&format!("(literal (string-append folder \"/{file}\"))")),
+                "{file} is not kept at the top of the root"
+            );
+        }
+    }
+
+    #[test]
+    fn repositories_are_found_at_depth_without_following_links() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(directory.path()).unwrap();
+        for git in [
+            ".git",
+            "projects/a/.git",
+            "projects/a/vendor/sub/.git",
+            "node_modules/x/.git",
+        ] {
+            std::fs::create_dir_all(root.join(git)).unwrap();
+        }
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(outside.path().join(".git")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(outside.path(), root.join("linked")).unwrap();
+        let mut found = existing_repositories(&root, &[]);
+        found.sort();
+        assert_eq!(
+            found,
+            [
+                root.join(".git"),
+                root.join("projects/a/.git"),
+                root.join("projects/a/vendor/sub/.git"),
+            ]
+        );
+        let pattern = repositories_pattern(&found).unwrap();
+        assert!(pattern.starts_with(&format!("^({}", regex_quote(root.to_str().unwrap()))));
+        assert_eq!(regex_quote("/a.b/c+d"), r"/a\.b/c\+d");
+        assert!(repositories_pattern(&[]).is_none());
     }
 
     #[cfg(unix)]
@@ -444,6 +712,7 @@ mod tests {
         std::fs::canonicalize(at).unwrap()
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_cli_root_is_a_folder_with_bin_lemma_outside_the_owners_secrets() {
         let directory = tempfile::tempdir().unwrap();
@@ -467,6 +736,24 @@ mod tests {
         assert_eq!(lemma_cli_root(pairing.to_str().unwrap(), &home), None);
         let ssh = cli_root(&home.join(".ssh/tools"));
         assert_eq!(lemma_cli_root(ssh.to_str().unwrap(), &home), None);
+
+        // Nor a folder that holds one: the read the profile allows on the
+        // root comes after the denials, and would undo them.
+        std::fs::create_dir_all(home.join("Library/Keychains")).unwrap();
+        let library = cli_root(&home.join("Library"));
+        assert_eq!(lemma_cli_root(library.to_str().unwrap(), &home), None);
+        let dotfiles = cli_root(&home.join("dotfiles"));
+        std::fs::create_dir_all(dotfiles.join("ssh")).unwrap();
+        std::os::unix::fs::symlink(dotfiles.join("ssh"), home.join(".ssh-link")).unwrap();
+        assert_eq!(
+            lemma_cli_root(dotfiles.to_str().unwrap(), &home),
+            Some(dotfiles.clone())
+        );
+        std::fs::remove_dir_all(home.join(".ssh")).unwrap();
+        std::os::unix::fs::symlink(dotfiles.join("ssh"), home.join(".ssh")).unwrap();
+        assert_eq!(lemma_cli_root(dotfiles.to_str().unwrap(), &home), None);
+        let webkit = cli_root(&home.join("Library/WebKit/work.lemma.desktop/x"));
+        assert_eq!(lemma_cli_root(webkit.to_str().unwrap(), &home), None);
 
         // Nor the home folder, nor a folder without the CLI in it.
         cli_root(&home);

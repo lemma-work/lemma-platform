@@ -60,6 +60,13 @@ fn chrome_is_headless_on_its_own_profile_and_says_it_is_chrome() {
     assert!(!arguments.iter().any(|argument| argument == "--no-sandbox"));
 }
 
+/// locald kills the host's process group five seconds after asking it to
+/// stop, and Chrome is not in that group: its own grace has to end first.
+#[test]
+fn chrome_stops_within_the_grace_locald_gives_the_host() {
+    assert!(chrome::STOP_GRACE < Duration::from_secs(5));
+}
+
 #[test]
 fn the_active_port_is_the_first_line() {
     assert_eq!(
@@ -190,6 +197,45 @@ async fn get_version(port: u16) -> serde_json::Value {
         .json()
         .await
         .unwrap()
+}
+
+/// The backend keeps the browser's ports out of what it runs on this Mac,
+/// from the record beside the profile; a later host process takes the same
+/// ports while they are free, so that record stays true.
+#[tokio::test]
+async fn the_ports_are_recorded_for_the_backend_and_kept_across_restarts() {
+    let folder = tempfile::tempdir().unwrap();
+    let executable = folder.path().join("no-chrome");
+    let first = browser_with(folder.path(), executable.clone(), Duration::from_secs(600));
+    let gate = first.serve_gate().unwrap();
+    let chrome = first.chrome_port().unwrap();
+    let recorded: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(folder.path().join(super::PORTS_FILE)).unwrap())
+            .unwrap();
+    assert_eq!(
+        recorded,
+        serde_json::json!({ "gate": gate, "chrome": chrome })
+    );
+
+    // A restart, with the old gate gone: the recorded ports are taken again.
+    let (gate, chrome) = (free_port(), free_port());
+    std::fs::write(
+        folder.path().join(super::PORTS_FILE),
+        serde_json::json!({ "gate": gate, "chrome": chrome }).to_string(),
+    )
+    .unwrap();
+    let second = browser_with(folder.path(), executable.clone(), Duration::from_secs(600));
+    assert_eq!(second.serve_gate().unwrap(), gate);
+    assert_eq!(second.chrome_port(), Some(chrome));
+
+    // Taken by something else: new ports, recorded in their place.
+    let third = browser_with(folder.path(), executable, Duration::from_secs(600));
+    let moved = third.serve_gate().unwrap();
+    assert_ne!(moved, gate);
+    let recorded: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(folder.path().join(super::PORTS_FILE)).unwrap())
+            .unwrap();
+    assert_eq!(recorded["gate"], moved);
 }
 
 #[tokio::test]

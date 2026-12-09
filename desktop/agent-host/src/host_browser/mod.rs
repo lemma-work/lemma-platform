@@ -152,7 +152,12 @@ pub struct HostBrowser {
 
 /// The two loopback ports of one host process's browser, chosen once when
 /// the gate starts and kept for the life of the process.
-#[derive(Clone, Copy, Debug)]
+///
+/// Recorded in `<data>/browser/ports.json` (`PORTS_FILE`) for the backend on
+/// this Mac, which keeps both out of reach of what it runs here too -- a
+/// pod's functions, a preview -- and reused by the next host process when
+/// they are still free, so what the backend read stays true across restarts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Ports {
     /// Where clients connect.
     gate: u16,
@@ -161,6 +166,9 @@ struct Ports {
     /// is an error, never a move to another port the sandbox would not deny.
     chrome: u16,
 }
+
+/// Beside the profile: the gate's and Chrome's ports, as `{"gate", "chrome"}`.
+pub const PORTS_FILE: &str = "ports.json";
 
 /// Names a browser executable to use instead of downloading one.
 pub const EXECUTABLE_OVERRIDE: &str = "LEMMA_AGENT_HOST_BROWSER_EXECUTABLE";
@@ -342,18 +350,16 @@ impl HostBrowser {
         }
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|error| std::io::Error::other(error.to_string()))?;
-        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+        let (listener, chrome) = self.reserve_ports()?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
-        let chrome = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?
-            .local_addr()?
-            .port();
         let _entered = runtime.enter();
         let listener = tokio::net::TcpListener::from_std(listener)?;
         if self.ports.set(Ports { gate: port, chrome }).is_err() {
             // Another caller won the race; its gate serves.
             return Ok(self.gate_port().unwrap_or(port));
         }
+        self.record_ports(Ports { gate: port, chrome });
         let gate = Arc::clone(self);
         runtime.spawn(async move { gate.accept(listener).await });
         let reaper = Arc::downgrade(self);
@@ -372,6 +378,47 @@ impl HostBrowser {
             "the agent's browser gate is listening on loopback"
         );
         Ok(port)
+    }
+
+    /// The gate's listener and Chrome's port: the ones the last host process
+    /// recorded, when both are free, so the backend's record stays true;
+    /// otherwise two new ones.
+    fn reserve_ports(&self) -> std::io::Result<(std::net::TcpListener, u16)> {
+        let listen = |port| std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port));
+        let previous = std::fs::read(self.ports_file())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Ports>(&bytes).ok())
+            .filter(|ports| ports.gate != 0 && ports.chrome != 0 && ports.gate != ports.chrome);
+        if let Some(ports) = previous
+            && let Ok(listener) = listen(ports.gate)
+            && listen(ports.chrome).is_ok()
+        {
+            return Ok((listener, ports.chrome));
+        }
+        let listener = listen(0)?;
+        let chrome = listen(0)?.local_addr()?.port();
+        Ok((listener, chrome))
+    }
+
+    fn ports_file(&self) -> PathBuf {
+        self.profile.with_file_name(PORTS_FILE)
+    }
+
+    fn record_ports(&self, ports: Ports) {
+        let file = self.ports_file();
+        let written = serde_json::to_vec(&ports)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| {
+                if let Some(folder) = file.parent() {
+                    std::fs::create_dir_all(folder)?;
+                }
+                let partial = file.with_extension("json.partial");
+                std::fs::write(&partial, bytes)?;
+                std::fs::rename(&partial, &file)
+            });
+        if let Err(error) = written {
+            tracing::warn!(%error, "could not record the browser's ports for the backend");
+        }
     }
 
     async fn accept(self: Arc<Self>, listener: tokio::net::TcpListener) {

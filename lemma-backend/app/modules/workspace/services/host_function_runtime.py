@@ -12,10 +12,15 @@ import sys
 import tempfile
 from pathlib import Path
 
+from app.modules.function.contracts.runtime_gateway import host_runtime_gateway_url
 from app.modules.workspace.config import workspace_settings
 from app.modules.workspace.providers.host_function import HostFunctionProvider
 from app.modules.workspace.providers.host_function_launch import (
     HostFunctionLaunchConfig,
+)
+from app.modules.workspace.providers.lemma_listeners import (
+    agent_browser_ports,
+    loopback_port,
 )
 
 
@@ -33,6 +38,15 @@ def host_function_launch_config() -> HostFunctionLaunchConfig:
             or Path(tempfile.gettempdir()) / "lemma-host-functions"
         ),
         confinement=settings.host_function_confinement,
+        # A function reaches the backend on this Mac's loopback and nothing
+        # else there: not the agent's browser, not locald, not the person's
+        # own servers. See host_function_sandbox.sb.
+        gateway_ports=tuple(
+            port
+            for port in (loopback_port(host_runtime_gateway_url()),)
+            if port is not None
+        ),
+        refused_ports=agent_browser_ports,
     )
 
 

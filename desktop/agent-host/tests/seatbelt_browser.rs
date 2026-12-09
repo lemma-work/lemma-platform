@@ -92,7 +92,17 @@ fn chromes_own_debugging_port_is_out_of_reach_and_other_loopback_ports_are_not()
     let dev_port = dev_server.local_addr().unwrap().port();
     let sandbox = sandbox(chrome_port);
 
-    for host in ["127.0.0.1", "localhost"] {
+    // Every spelling of loopback, `::ffff:0.0.0.0` among them: the kernel
+    // delivers it to a listener on 127.0.0.1, and Seatbelt's `localhost`
+    // does not cover it.
+    for host in [
+        "127.0.0.1",
+        "localhost",
+        "0.0.0.0",
+        "::1",
+        "::ffff:127.0.0.1",
+        "::ffff:0.0.0.0",
+    ] {
         let output = sandbox.run(&python_connect(chrome_port, host));
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(!output.status.success(), "{host}:{chrome_port} was reached");

@@ -8,6 +8,7 @@ values.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import sys
 from pathlib import Path
@@ -27,7 +28,12 @@ from app.modules.workspace.providers.host_function_launch import (
     SANDBOX_EXEC,
     HostFunctionLaunchConfig,
     plan_launch,
+    port_parameters,
     seatbelt_parameters,
+)
+from app.modules.workspace.providers.lemma_listeners import (
+    agent_browser_ports,
+    lemma_ports_on_this_machine,
 )
 from app.modules.workspace.services.local_sandbox_client import LocalSandboxClient
 from app.modules.workspace.services.function_runtime_target import (
@@ -236,6 +242,74 @@ def test_at_most_four_extra_reads(tmp_path: Path) -> None:
             runtime=tmp_path,
             extra_reads=(tmp_path,) * 5,
         )
+
+
+def test_a_function_reaches_only_the_gateway_on_loopback(tmp_path: Path) -> None:
+    """The gateway's port is the one loopback port left open; the agent's
+    browser's are refused on every address, read when the runtime starts --
+    the Agent Host may have moved them since the backend did."""
+    browser = {"ports": frozenset({9333, 9334})}
+    config = dataclasses.replace(
+        _pack(tmp_path),
+        gateway_ports=(8711,),
+        refused_ports=lambda: browser["ports"],
+    )
+    launch = plan_launch(
+        config, sandbox_id=host_function_sandbox_id(uuid4()), token="t", listen_fd=7
+    )
+    parameters = _parameters(launch.argv)
+    assert parameters["GATEWAY_PORT_0"] == "8711"
+    assert {parameters["REFUSED_PORT_0"], parameters["REFUSED_PORT_1"]} == {
+        "9333",
+        "9334",
+    }
+    profile = launch.argv[2]
+    assert '(deny network-outbound (remote ip "localhost:*"))' in profile
+    assert '(string-append "*:" (param name))' in profile
+    for name in ("GATEWAY_PORT_1", *(f"REFUSED_PORT_{index}" for index in range(4))):
+        assert f'"{name}"' in profile
+
+    browser["ports"] = frozenset({9335})
+    relaunched = plan_launch(
+        config, sandbox_id=host_function_sandbox_id(uuid4()), token="t", listen_fd=7
+    )
+    assert _parameters(relaunched.argv)["REFUSED_PORT_0"] == "9335"
+
+
+def test_port_parameters_never_refuse_the_gateway_and_cap_the_rest() -> None:
+    assert port_parameters((8711,), frozenset({8711, 1, 2, 3, 4, 5})) == (
+        "-D",
+        "GATEWAY_PORT_0=8711",
+        *("-D", "REFUSED_PORT_0=1"),
+        *("-D", "REFUSED_PORT_1=2"),
+        *("-D", "REFUSED_PORT_2=3"),
+        *("-D", "REFUSED_PORT_3=4"),
+    )
+    assert port_parameters((), frozenset()) == ()
+    with pytest.raises(ValueError):
+        port_parameters((1, 2, 3), frozenset())
+
+
+def test_the_agent_browsers_ports_are_read_from_beside_the_agent_hosts_config(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    config = tmp_path / "agent-host" / "config.json"
+    (config.parent / "browser").mkdir(parents=True)
+    monkeypatch.setattr(
+        workspace_settings, "desktop_agent_host_config_path", str(config)
+    )
+    assert agent_browser_ports() == frozenset()
+    (config.parent / "browser" / "ports.json").write_text(
+        '{"gate": 51001, "chrome": 51002}'
+    )
+    assert agent_browser_ports() == frozenset({51001, 51002})
+    assert {51001, 51002} <= lemma_ports_on_this_machine()
+    (config.parent / "browser" / "ports.json").write_text(
+        '{"gate": "x", "chrome": true}'
+    )
+    assert agent_browser_ports() == frozenset()
+    monkeypatch.setattr(workspace_settings, "desktop_agent_host_config_path", None)
+    assert agent_browser_ports() == frozenset()
 
 
 # ------------------------------------------------------------- the target

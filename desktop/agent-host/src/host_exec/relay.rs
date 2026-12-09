@@ -864,10 +864,23 @@ impl ExecRelay {
         let root = if let Some(root) = chosen {
             root
         } else {
+            // Made one real folder at a time and held to the same rules as
+            // any other root: a command that swapped the folder for a link to
+            // the home folder does not get the home folder as its next root.
             let root = default_root(&paths.root_base, params, workspace)?;
-            super::server::create_private_dir(&root)
-                .map_err(|error| OpFailure::io(&error, &root))?;
-            std::fs::canonicalize(&root).map_err(|error| OpFailure::io(&error, &root))?
+            crate::conversation_directory::make_beneath(&paths.root_base, &root)
+                .ok()
+                .and_then(|made| admissible(&made, &paths.root_base, &paths.home, &bound))
+                .ok_or_else(|| {
+                    OpFailure::new(
+                        kind::PERMISSION_DENIED,
+                        format!(
+                            "{} is not a folder this conversation's workspace can use: \
+                             something in its path is a link or not a folder",
+                            root.display()
+                        ),
+                    )
+                })?
         };
         // A folder under the root base is this workspace's from now on, and
         // one another paired workspace owns is refused rather than shared.
@@ -962,10 +975,12 @@ impl ExecRelay {
     ) -> Option<PathBuf> {
         let paths = &self.paths;
         let remembered = super::roots::remembered(&paths.roots, conversation?)?;
-        let under_base = std::fs::canonicalize(&paths.root_base)
-            .is_ok_and(|base| remembered.starts_with(&base) && remembered != base);
-        if under_base && !remembered.exists() {
-            super::server::create_private_dir(&remembered).ok()?;
+        let base = std::fs::canonicalize(&paths.root_base).ok();
+        if let Some(base) = base.filter(|base| remembered.starts_with(base) && remembered != *base)
+            && std::fs::symlink_metadata(&remembered).is_err()
+        {
+            // Never through a link: see `make_beneath`.
+            crate::conversation_directory::make_beneath(&base, &remembered).ok()?;
         }
         admissible(&remembered, &paths.root_base, &paths.home, bound)
     }

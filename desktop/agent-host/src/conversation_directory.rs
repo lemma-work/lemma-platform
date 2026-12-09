@@ -86,6 +86,47 @@ pub fn claim_shared(root: &Path, target: Uuid, relative: &str) -> anyhow::Result
     Ok(path)
 }
 
+/// Make `folder`, a folder under `base`, one real folder at a time, and
+/// answer its canonical path.
+///
+/// For host execution's default workspace roots. Every folder below `base`
+/// must be a real folder, not a link -- a command in a workspace can replace
+/// one with a link to the home folder, and following it would hand the next
+/// workspace opened there the home folder as its root -- and the folder that
+/// results must be under `base` as `base` really is. `base` itself may be a
+/// link: the owner can keep `~/lemma` anywhere.
+pub fn make_beneath(base: &Path, folder: &Path) -> anyhow::Result<PathBuf> {
+    let relative = folder
+        .strip_prefix(base)
+        .map_err(|_| anyhow::anyhow!("{} is not under {}", folder.display(), base.display()))?;
+    anyhow::ensure!(
+        relative
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_))),
+        "{} is not a plain folder under {}",
+        folder.display(),
+        base.display()
+    );
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(base)?;
+    let real_base = std::fs::canonicalize(base)?;
+    let mut path = real_base.clone();
+    for part in relative.components() {
+        path.push(part);
+        directory(&path)?;
+    }
+    let real = std::fs::canonicalize(&path)?;
+    anyhow::ensure!(
+        real == path && real.starts_with(&real_base),
+        "conversation directory cannot contain symbolic links: {}",
+        folder.display()
+    );
+    Ok(real)
+}
+
 fn directory(path: &Path) -> anyhow::Result<()> {
     #[cfg(unix)]
     let created = {
@@ -483,5 +524,28 @@ mod tests {
         assert!(prepare(temp.path(), target, "/home/user/lemma/project/child").is_err());
         assert!(!outside.path().join("child").exists());
         assert!(prepare(temp.path(), target, "/home/user/lemma/project").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_made_beneath_the_base_never_goes_through_a_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(temp.path()).unwrap();
+        // The base itself may be a link the owner made.
+        std::fs::create_dir_all(home.join("elsewhere/lemma")).unwrap();
+        std::os::unix::fs::symlink(home.join("elsewhere/lemma"), home.join("lemma")).unwrap();
+        let base = home.join("lemma");
+        let made = make_beneath(&base, &base.join("c/2026-12-09/s")).unwrap();
+        assert_eq!(made, home.join("elsewhere/lemma/c/2026-12-09/s"));
+        // A folder under it replaced with a link to the home folder is not.
+        std::fs::remove_dir(&made).unwrap();
+        std::os::unix::fs::symlink(&home, &made).unwrap();
+        assert!(make_beneath(&base, &base.join("c/2026-12-09/s")).is_err());
+        std::fs::remove_file(&made).unwrap();
+        std::fs::remove_dir(home.join("elsewhere/lemma/c/2026-12-09")).unwrap();
+        std::os::unix::fs::symlink(&home, home.join("elsewhere/lemma/c/2026-12-09")).unwrap();
+        assert!(make_beneath(&base, &base.join("c/2026-12-09/s")).is_err());
+        assert!(!home.join("s").exists());
+        assert!(make_beneath(&base, &base.join("c/../x")).is_err());
     }
 }

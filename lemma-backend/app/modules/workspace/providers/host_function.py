@@ -8,19 +8,14 @@ credential minted for that process alone.
 
 **Why the backend starts it.** A function runs for whoever calls it -- a
 workflow, a schedule, an app, a contact -- whether or not anybody is signed in
-to this Mac. The Agent Host is paired to one person, pauses while they are
-signed out, and its ``op`` channel acts only for that person's runs, so it is
-the wrong owner. locald supervises a fixed set of services and the backend has
-no channel to ask it for one per pod. The backend is already where a
-sandbox's lifecycle is decided (create, idle release, quarantine, sweep), and
-it runs on this Mac, supervised by locald; a runtime is its child, tied to it
-by a pipe: when the backend exits, however it exits, the runtime's stdin
-closes and the runtime stops itself and every worker it started
-(``runner._exit_when_stdin_closes``, ``worker._exit_when_orphaned``).
-
-Nothing here survives a backend restart, and nothing needs to: a function
-sandbox holds no files, and the next run starts a fresh runtime, which finds
-the pod's artifact cache still on disk.
+to this Mac. The Agent Host is paired to one person and acts only for their
+runs; locald supervises a fixed set of services. The backend already decides a
+sandbox's lifecycle (create, idle release, quarantine, sweep) and runs on this
+Mac; a runtime is its child, tied to it by a pipe: when the backend exits,
+however it exits, the runtime's stdin closes and the runtime stops itself and
+every worker it started (``runner._exit_when_stdin_closes``,
+``worker._exit_when_orphaned``). Nothing here survives a backend restart, and
+nothing needs to: the next run finds the pod's artifact cache still on disk.
 """
 
 from __future__ import annotations
@@ -71,6 +66,7 @@ from app.modules.workspace.providers.host_function_launch import (
     plan_launch,
     pod_root,
 )
+from app.modules.workspace.providers.lemma_listeners import watch_function_runtimes
 
 logger = get_logger(__name__)
 
@@ -130,6 +126,10 @@ class HostFunctionProvider:
         self._observe = observe
         self._runtimes: dict[str, _Runtime] = {}
         self._locks: dict[UUID, asyncio.Lock] = {}
+        watch_function_runtimes(self)  # Lemma's own ports: never a preview.
+
+    def runtime_ports(self) -> frozenset[int]:
+        return frozenset(runtime.port for runtime in self._runtimes.values())
 
     # ---------------------------------------------------------- lifecycle
 
