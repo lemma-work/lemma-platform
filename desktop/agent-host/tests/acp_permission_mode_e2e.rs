@@ -256,3 +256,31 @@ async fn a_refused_mode_with_nothing_to_move_to_refuses_the_turn() {
         .any(|line| line.contains("\"session/prompt\""));
     assert!(!prompted, "the agent was prompted");
 }
+
+/// An agent that answers a model switch with no options says nothing about
+/// the mode the switch moved it to -- Claude Code's `acceptEdits`, here. The
+/// turn is refused rather than run in a mode nobody checked.
+#[tokio::test]
+async fn a_model_switch_that_reports_nothing_refuses_the_turn() {
+    let directory = TempDir::new().unwrap();
+    let log = directory.path().join("messages.jsonl");
+    let request = run(
+        scripted(&log, "auto-mode-fallback-silent"),
+        directory.path().join("run"),
+        "incapable",
+        JsonMap::new(),
+    );
+    let outcome = AcpDriver::default()
+        .run(request, std::sync::Arc::new(Quiet))
+        .await;
+    let error = outcome.expect_err("the turn is refused");
+    assert!(
+        format!("{error:#}").contains("permission mode"),
+        "{error:#}"
+    );
+    let prompted = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .any(|line| line.contains("\"session/prompt\""));
+    assert!(!prompted, "the agent was prompted");
+}

@@ -43,7 +43,12 @@ pub const PORT_FILE: &str = "LemmaDebuggingPort";
 pub const ACTIVE_PORT_FILE: &str = "DevToolsActivePort";
 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
-const STOP_GRACE: Duration = Duration::from_secs(10);
+/// How long Chrome gets to write its profile out when asked to stop. Inside
+/// the five seconds locald gives the whole host to exit
+/// (`agent_host::process::terminate_process_tree`), with room for the rest of
+/// the host's shutdown: Chrome is in a process group of its own, so locald's
+/// kill of the host's group would not reach a Chrome still stopping.
+pub(crate) const STOP_GRACE: Duration = Duration::from_secs(3);
 
 /// Chrome's command line for `profile`.
 ///
