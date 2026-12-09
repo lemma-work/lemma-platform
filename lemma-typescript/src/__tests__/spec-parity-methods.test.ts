@@ -184,7 +184,9 @@ describe("channel files", () => {
     vi.stubGlobal("fetch", fetch);
     setTestingToken("TOKEN");
     const blob = await client().channels.file("p1", "c 1", "m1", "f1");
-    expect(await blob.text()).toBe("bytes");
+    // `arrayBuffer`, not `text`: jsdom's Blob in CI has no `text()` (the
+    // binary-downloads tests read bodies the same way).
+    expect(new TextDecoder().decode(await blob.arrayBuffer())).toBe("bytes");
     expect(sent(fetch)).toMatchObject({
       url: "https://api.test/pods/p1/channels/c%201/messages/m1/files/f1", method: "GET",
     });

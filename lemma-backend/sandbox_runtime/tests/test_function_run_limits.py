@@ -290,6 +290,10 @@ async def test_async_code_is_cancelled_before_the_deadline_with_its_logs(
     assert response.error.name == "TimeoutError"
     assert "started async" in response.stdout
     assert "cancelled cleanly" in response.stderr
+    # The worker answered, not the pool: a worker killed at the hard deadline
+    # is reported with the same message but no traceback, and its saved logs
+    # could still hold the line above.
+    assert response.error.traceback
 
 
 @pytest.mark.asyncio
@@ -305,6 +309,8 @@ async def test_sync_code_is_interrupted_before_the_deadline_with_its_logs(
     assert response.error is not None
     assert response.error.name == "TimeoutError"
     assert "started sync" in response.stdout
+    # The worker answered, not the pool's hard kill, which has no traceback.
+    assert response.error.traceback
 
 
 @pytest.mark.asyncio
