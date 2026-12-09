@@ -50,7 +50,11 @@ class Output(BaseModel):
 
 def _sync(ctx, data):
     print("started sync", flush=True)
-    time.sleep(60)
+    try:
+        time.sleep(60)
+    except TimeoutError:
+        print("interrupted before the deadline", flush=True)
+        raise
     return Output()
 
 def _stubborn(ctx, data):
@@ -276,10 +280,11 @@ async def test_the_function_is_told_its_deadline(tmp_path: Path) -> None:
 async def test_async_code_is_cancelled_before_the_deadline_with_its_logs(
     tmp_path: Path,
 ) -> None:
-    started = time.monotonic()
     response = await _run(tmp_path, {"mode": "async_hang"}, seconds=4)
 
-    assert time.monotonic() - started < 4
+    # "cancelled cleanly" is the proof it stopped before the hard deadline: a
+    # killed worker prints nothing more. A wall-clock bound would also count
+    # the worker's start-up, which a slow runner can push past the deadline.
     assert not response.ok
     assert response.error is not None
     assert response.error.name == "TimeoutError"
@@ -291,10 +296,11 @@ async def test_async_code_is_cancelled_before_the_deadline_with_its_logs(
 async def test_sync_code_is_interrupted_before_the_deadline_with_its_logs(
     tmp_path: Path,
 ) -> None:
-    started = time.monotonic()
     response = await _run(tmp_path, {"mode": "sync_hang"}, seconds=4)
 
-    assert time.monotonic() - started < 4
+    # Only the soft interrupt lets it print: the line, not a wall-clock bound
+    # that also counts the worker's start-up, proves it beat the hard deadline.
+    assert "interrupted before the deadline" in response.stdout
     assert not response.ok
     assert response.error is not None
     assert response.error.name == "TimeoutError"
