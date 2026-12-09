@@ -25,11 +25,13 @@ from sandbox_runtime.function.runtime_models import LINUX_RUNTIME_ABI
 
 from app.modules.workspace.domain.sandbox import SandboxKind
 from app.modules.workspace.process_output import has_stopped
-from app.modules.workspace.providers.base import ProcessDescriptor
+from app.modules.workspace.providers.base import ProcessDescriptor, ProviderNotReady
+from app.modules.workspace.providers.host_function import _log_tail
 from app.modules.workspace.providers.host_function_launch import SANDBOX_EXEC
 from app.modules.workspace.providers.host_routing import HostRoutingProvider
 from app.modules.workspace.tests.unit.host_function_harness import (
     PROBE_CODE,
+    REDIRECT_CODE,
     SLEEP_CODE,
     artifact_gateway,
     build_artifact,
@@ -172,10 +174,16 @@ async def test_seatbelt_confines_a_function_to_its_pods_folder(
 
 
 async def _until(condition, *, seconds: float = 15.0) -> None:
+    await _first(condition, seconds=seconds)
+
+
+async def _first(probe, *, seconds: float = 15.0):
+    """The first truthy answer ``probe`` gives -- the one that ended the wait."""
     deadline = asyncio.get_running_loop().time() + seconds
-    while not await condition():
+    while not (answer := await probe()):
         assert asyncio.get_running_loop().time() < deadline, "never happened"
         await asyncio.sleep(0.05)
+    return answer
 
 
 def _soon() -> datetime:
@@ -206,11 +214,7 @@ async def test_a_run_in_flight_keeps_the_runtime_busy_for_the_idle_sweep(
             )
         )
 
-        async def running() -> bool:
-            return bool(await listed())
-
-        await _until(running)
-        (process,) = await listed()
+        (process,) = await _first(listed)
         assert not has_stopped(process)
         UUID(process.process_id)
 
@@ -328,17 +332,35 @@ async def test_a_destroy_still_stopping_cannot_remove_a_new_epochs_folder(
             await let_it_stop.wait()
             await stop(target)
 
+        start = provider._start
+        lock = provider._lock
+        asked = asyncio.Event()
+        started = asyncio.Event()
+
+        async def recorded_start(spec):
+            started.set()
+            return await start(spec)
+
+        def recorded_lock(sandbox_id):
+            asked.set()
+            return lock(sandbox_id)
+
         provider._stop = slow_stop  # type: ignore[method-assign]
+        provider._start = recorded_start  # type: ignore[method-assign]
         destroy = asyncio.create_task(
             provider.destroy(runtime.instance.name, deadline_at=_soon())
         )
         try:
             await stopping.wait()
+            provider._lock = recorded_lock  # type: ignore[method-assign]
             create = asyncio.create_task(
                 provider.create(spec_for(runtime.sandbox_id, epoch=2))
             )
-            await asyncio.sleep(0.2)
-            started_early = create.done()
+            # The create has asked for the lock. Uncontended, it would have
+            # gone straight on into the start in that same step -- nothing in
+            # between yields -- so by now ``started`` says which happened.
+            await asked.wait()
+            started_early = started.is_set()
         finally:
             let_it_stop.set()
         await destroy
@@ -348,3 +370,99 @@ async def test_a_destroy_still_stopping_cannot_remove_a_new_epochs_folder(
             replacement, kind=SandboxKind.FUNCTION, deadline_at=_soon()
         )
         assert (runtime.root / "home").is_dir()
+
+
+@_SEATBELT
+@pytest.mark.local_host
+async def test_a_confined_function_cannot_move_its_pods_folder(
+    runtime_root: Path, tmp_path: Path
+) -> None:
+    """Moving the folder is the first step of putting a link to anywhere in
+    its place, which the next launch would hand to the runtime as its own."""
+    artifact = build_artifact(REDIRECT_CODE, tmp_path / "build")
+    async with (
+        artifact_gateway({artifact.revision_hash: artifact.content}) as gateway,
+        started_runtime(runtime_root, confinement="seatbelt") as runtime,
+    ):
+        report = await runtime.invoke(gateway=gateway, artifact=artifact, input_data={})
+        assert runtime.root.is_dir() and not runtime.root.is_symlink()
+    assert report["status"] == "completed", report
+    assert report["output_data"] == {"moved_root": "denied", "wrote_in_root": "allowed"}
+
+
+async def test_a_link_in_place_of_the_pods_folder_is_replaced_not_followed(
+    runtime_root: Path, tmp_path: Path
+) -> None:
+    """Whatever the profile allows, the unconfined backend makes the pod's
+    folders and opens its log: a link where any of them should be is removed,
+    and nothing is created or deleted at its target."""
+    elsewhere = tmp_path / "LaunchAgents"
+    elsewhere.mkdir()
+    (elsewhere / "keep.plist").write_text("untouched")
+    async with started_runtime(runtime_root, confinement="none") as runtime:
+        provider = runtime.provider
+        await provider.release(
+            runtime.instance, kind=SandboxKind.FUNCTION, deadline_at=_soon()
+        )
+        shutil.rmtree(runtime.root)
+        runtime.root.symlink_to(elsewhere, target_is_directory=True)
+
+        instance = await provider.create(spec_for(runtime.sandbox_id, epoch=2))
+        await provider.wait_ready(
+            instance, kind=SandboxKind.FUNCTION, deadline_at=_soon()
+        )
+        assert not runtime.root.is_symlink()
+        assert (runtime.root / "home").is_dir()
+        await provider.release(instance, kind=SandboxKind.FUNCTION, deadline_at=_soon())
+
+        (runtime.root / "runs").rmdir()
+        (runtime.root / "runs").symlink_to(elsewhere, target_is_directory=True)
+        instance = await provider.create(spec_for(runtime.sandbox_id, epoch=3))
+        await provider.wait_ready(
+            instance, kind=SandboxKind.FUNCTION, deadline_at=_soon()
+        )
+        assert not (runtime.root / "runs").is_symlink()
+    assert sorted(path.name for path in elsewhere.iterdir()) == ["keep.plist"]
+    assert (elsewhere / "keep.plist").read_text() == "untouched"
+
+
+async def test_an_idle_release_leaves_a_runtime_that_took_work_running(
+    runtime_root: Path, tmp_path: Path
+) -> None:
+    """The sweep's "idle" is a snapshot; a run admitted after it must not be
+    stopped underneath. Release drains first and backs off when it finds
+    work; once the work is done, it stops the runtime."""
+    artifact = build_artifact(SLEEP_CODE, tmp_path / "build")
+    async with (
+        artifact_gateway({artifact.revision_hash: artifact.content}) as gateway,
+        started_runtime(runtime_root, confinement="none") as runtime,
+    ):
+        provider = runtime.provider
+        run = asyncio.create_task(
+            runtime.invoke(
+                gateway=gateway, artifact=artifact, input_data={"seconds": 2}
+            )
+        )
+
+        async def listed() -> tuple[ProcessDescriptor, ...]:
+            return await provider.list_processes(runtime.instance, deadline_at=_soon())
+
+        await _first(listed)
+        with pytest.raises(ProviderNotReady):
+            await provider.release(
+                runtime.instance, kind=SandboxKind.FUNCTION, deadline_at=_soon()
+            )
+        assert (await run)["status"] == "completed"
+
+        await provider.release(
+            runtime.instance, kind=SandboxKind.FUNCTION, deadline_at=_soon()
+        )
+        assert (
+            await provider.inspect(runtime.instance.name, deadline_at=_soon()) is None
+        )
+
+
+async def test_reading_the_log_never_waits_on_a_planted_fifo(tmp_path: Path) -> None:
+    fifo = tmp_path / "runtime.log"
+    os.mkfifo(fifo)
+    assert await asyncio.wait_for(asyncio.to_thread(_log_tail, fifo), 5) == "no output"

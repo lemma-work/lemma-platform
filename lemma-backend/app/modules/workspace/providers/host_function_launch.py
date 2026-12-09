@@ -73,7 +73,10 @@ def plan_launch(
     token: str,
     listen_fd: int,
 ) -> HostFunctionLaunch:
-    root = Path(os.path.realpath(pod_root(config, sandbox_id)))
+    # The folder above is resolved, the pod's own entry is not: the function
+    # can write inside that entry, and a link it left there must never become
+    # the profile's ROOT -- the backend replaces it before the launch.
+    root = Path(os.path.realpath(config.root)) / sandbox_id.hex
     # Not resolved: a virtual environment's interpreter is a link, and only
     # by the link's own path does it find its `pyvenv.cfg`.
     python = Path(os.path.abspath(config.python))

@@ -539,30 +539,25 @@ class WorkspaceSettings(BaseSettings):
 
     # --- Functions on the Mac itself (docs/architecture/desktop-host-functions.md),
     # written by locald; read only through `services/function_runtime_target.py`.
+    #: `auto`: `host` on Desktop on macOS, else `sandbox`.
     function_runtime_target: Literal["auto", "host", "sandbox"] = Field(
-        default="auto",
-        validation_alias=AliasChoices("FUNCTION_RUNTIME_TARGET"),
-        description="`auto`: `host` on Desktop on macOS, else `sandbox`",
+        "auto", validation_alias=AliasChoices("FUNCTION_RUNTIME_TARGET")
     )
+    #: The host pack's CPython; unset, this backend's interpreter.
     host_function_python: Optional[str] = Field(
-        default=None,
-        validation_alias=AliasChoices("WORKSPACE_HOST_FUNCTION_PYTHON"),
-        description="The host pack's CPython; unset, this backend's interpreter",
+        None, validation_alias=AliasChoices("WORKSPACE_HOST_FUNCTION_PYTHON")
     )
+    #: The pack's `function-runtime/`; unset, this backend's source.
     host_function_runtime_path: Optional[str] = Field(
-        default=None,
-        validation_alias=AliasChoices("WORKSPACE_HOST_FUNCTION_RUNTIME_PATH"),
-        description="The pack's `function-runtime/`; unset, this backend's source",
+        None, validation_alias=AliasChoices("WORKSPACE_HOST_FUNCTION_RUNTIME_PATH")
     )
+    #: Parent of each pod's folder, its only writable place.
     host_function_root: Optional[str] = Field(
-        default=None,
-        validation_alias=AliasChoices("WORKSPACE_HOST_FUNCTION_ROOT"),
-        description="Parent of each pod's folder, its only writable place",
+        None, validation_alias=AliasChoices("WORKSPACE_HOST_FUNCTION_ROOT")
     )
+    #: `none` runs unconfined: for tests where Seatbelt is absent.
     host_function_confinement: Literal["seatbelt", "none"] = Field(
-        default="seatbelt",
-        validation_alias=AliasChoices("WORKSPACE_HOST_FUNCTION_CONFINEMENT"),
-        description="`none` runs unconfined: for tests where Seatbelt is absent",
+        "seatbelt", validation_alias=AliasChoices("WORKSPACE_HOST_FUNCTION_CONFINEMENT")
     )
 
     # Moved from `app/core/config.py`: the callback URLs the sandbox uses to

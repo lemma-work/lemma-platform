@@ -464,3 +464,59 @@ async def test_activity_names_each_run_and_inspection_until_it_settles(
         finish_run.set()
         finish_inspection.set()
         await service.close()
+
+
+async def test_a_drain_refuses_while_busy_then_turns_new_work_away(
+    monkeypatch,
+) -> None:
+    """The idle release's guard: draining checks for work and shuts the door
+    in one step, so a run can never slip in between the check and the stop.
+    A run turned away is answered 503, which the backend replays elsewhere."""
+
+    app = create_app(max_workers=1, max_cached_revisions=1)
+    service = FunctionRuntimeService(max_workers=1, max_cached_revisions=1)
+    app.state.runtime = service
+    function_id = uuid4()
+    finish_run = asyncio.Event()
+
+    async def execute(**_kwargs):
+        await finish_run.wait()
+        return _report()
+
+    monkeypatch.setattr(service, "_execute", execute)
+    headers = {
+        "Authorization": "Bearer function-token",
+        "If-Match": f'"sha256:{"a" * 64}"',
+        "X-Lemma-Gateway-Url": "https://gateway.lemma.test",
+    }
+    body = _invocation(function_id).model_dump(mode="json")
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://runtime.test"
+        ) as client:
+            first = uuid4()
+            accepted = await client.post(
+                f"/functions/{function_id}/runs/{first}",
+                headers={**headers, "Prefer": "respond-async"},
+                json=body,
+            )
+            assert accepted.status_code == 202
+            busy = await client.post("/drain")
+            assert (busy.status_code, busy.json()) == (409, {"drained": False})
+
+            finish_run.set()
+            await service._runs[first].task
+            drained = await client.post("/drain")
+            assert (drained.status_code, drained.json()) == (200, {"drained": True})
+
+            refused = await client.post(
+                f"/functions/{function_id}/runs/{uuid4()}", headers=headers, json=body
+            )
+            assert refused.status_code == 503
+            inspection = await client.post(
+                f"/functions/{function_id}/schemas", headers=headers
+            )
+            assert inspection.status_code == 503
+    finally:
+        finish_run.set()
+        await service.close()

@@ -11,7 +11,7 @@
 ;;   own pod's folder. Nothing in the home folder beyond the path to those.
 ;;   Metadata (stat, readlink) is allowed everywhere, because resolving a path
 ;;   walks every folder above it; contents are not.
-;; - writes: the pod's own folder, and nothing else.
+;; - writes: inside the pod's own folder (not its entry), and nothing else.
 ;; - network: open, as on the agent's profile, and for now (outbound
 ;;   restriction is later work). Unix-domain sockets are refused except DNS.
 ;;
@@ -117,3 +117,9 @@
   (subpath (param "ROOT"))
   (literal "/dev/null")
   (literal "/dev/zero"))
+
+;; Everything inside the pod's folder, but not the folder's own entry: a
+;; function that could remove or rename it could put a link to anywhere in
+;; its place, and the next launch would hand that target to the runtime.
+;; Later rules win, so this narrows the rule above.
+(deny file-write* (literal (param "ROOT")))

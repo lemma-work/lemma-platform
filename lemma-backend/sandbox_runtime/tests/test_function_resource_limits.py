@@ -71,16 +71,19 @@ def test_a_limit_already_lower_than_asked_is_kept() -> None:
     import resource
 
     _, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    # 128 unless the inherited hard limit is lower; setrlimit refuses a soft
+    # limit above it.
+    soft = 128 if hard == resource.RLIM_INFINITY else min(128, hard)
     limits = _limits(
         {**os.environ, "LEMMA_FUNCTION_RLIMIT_NOFILE": "256"},
         before=(
-            "resource.setrlimit(resource.RLIMIT_NOFILE, "
-            "(128, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))"
+            f"resource.setrlimit(resource.RLIMIT_NOFILE, "
+            f"({soft}, resource.getrlimit(resource.RLIMIT_NOFILE)[1]))"
         ),
     )
 
-    assert limits["nofile"] == _lowered((128, hard), 256)
-    assert limits["nofile"][0] == 128
+    assert limits["nofile"] == _lowered((soft, hard), 256)
+    assert limits["nofile"][0] == soft
 
 
 def test_a_sandbox_that_asks_for_nothing_keeps_its_limits() -> None:

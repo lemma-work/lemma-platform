@@ -155,7 +155,7 @@ class HostFunctionProvider:
         ) as health:
             while True:
                 if not runtime.running:
-                    self._fail_exited(runtime)
+                    await self._fail_exited(runtime)
                 try:
                     response = await health.get(
                         f"http://127.0.0.1:{runtime.port}/healthz"
@@ -187,11 +187,23 @@ class HostFunctionProvider:
     async def release(
         self, instance: ProviderInstance, *, kind: SandboxKind, deadline_at: datetime
     ) -> None:
-        """Stop the process. The pod's folder, and its artifact cache, stay."""
-        del kind, deadline_at
-        runtime = self._runtimes.pop(instance.name, None)
-        if runtime is not None:
-            await self._stop(runtime)
+        """Stop an idle runtime. The pod's folder, and its artifact cache, stay.
+
+        Only the idle sweep releases a function sandbox, and its "nothing is
+        running" is a snapshot taken before this call. So the runtime is first
+        asked to drain -- refuse new work, atomically, if it has none -- and a
+        runtime that took work in between is left running: the next sweep asks
+        again. A run turned away by a draining runtime is answered 503, which
+        the invoker replays on a fresh one. ``destroy`` stops unconditionally.
+        """
+        del kind
+        runtime = self._runtimes.get(instance.name)
+        if runtime is None:
+            return
+        if runtime.running and not await self._drain(runtime, deadline_at):
+            raise ProviderNotReady("the function runtime took new work; it stays")
+        self._runtimes.pop(instance.name, None)
+        await self._stop(runtime)
 
     async def destroy(self, name: str, *, deadline_at: datetime) -> None:
         """Stop the process and remove the pod's folder -- unless a newer
@@ -307,6 +319,29 @@ class HostFunctionProvider:
             for index in range(activity.inspections)
         )
 
+    async def _drain(self, runtime: _Runtime, deadline_at: datetime) -> bool:
+        remaining = (deadline_at - datetime.now(timezone.utc)).total_seconds()
+        try:
+            async with httpx.AsyncClient(
+                timeout=httpx.Timeout(max(0.1, min(remaining, 5.0))),
+                trust_env=False,
+            ) as client:
+                response = await client.post(
+                    f"http://127.0.0.1:{runtime.port}/drain",
+                    headers={RUNTIME_TOKEN_HEADER: runtime.token},
+                )
+        except httpx.HTTPError as exc:
+            raise ProviderNotReady(
+                "the function runtime did not answer whether it is idle"
+            ) from exc
+        if response.status_code == 409:
+            return False
+        if response.status_code != 200:
+            raise ProviderNotReady(
+                f"the function runtime refused to drain ({response.status_code})"
+            )
+        return True
+
     async def reach_port(
         self, instance: ProviderInstance, *, port: int, deadline_at: datetime
     ) -> SandboxEndpoint:
@@ -402,9 +437,9 @@ class HostFunctionProvider:
             pid=process.pid,
         )
 
-    def _fail_exited(self, runtime: _Runtime) -> NoReturn:
+    async def _fail_exited(self, runtime: _Runtime) -> NoReturn:
         self._runtimes.pop(runtime.name, None)
-        tail = _log_tail(runtime.log_path)
+        tail = await run_blocking(_log_tail, runtime.log_path)
         logger.warning(
             "workspace.host_function.runtime_exited",
             sandbox_id=str(runtime.sandbox_id),
@@ -426,12 +461,43 @@ class HostFunctionProvider:
 
 
 def _prepare_pod_root(root: Path, log_path: Path) -> IO[bytes]:
-    for folder in (root, root / "home", root / "tmp", root / "cache", root / "runs"):
-        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    """The pod's folder and the four inside it, as real folders.
+
+    Everything here is the function's to write except the pod's folder entry
+    itself (the profile denies that), so anything in its place that is not a
+    plain folder -- a link to somewhere else above all -- is removed, never
+    followed, before this unconfined backend makes or opens anything in it.
+    """
+    _ensure_real_folder(root)
+    for name in ("home", "tmp", "cache"):
+        _ensure_real_folder(root / name)
     # Run scratch belongs to the runs of the runtime that made it.
-    shutil.rmtree(root / "runs", ignore_errors=True)
-    (root / "runs").mkdir(mode=0o700, exist_ok=True)
+    _remove_entry(root / "runs")
+    (root / "runs").mkdir(mode=0o700)
     return _open_runtime_log(log_path)
+
+
+def _ensure_real_folder(path: Path) -> None:
+    try:
+        existing = os.lstat(path)
+    except FileNotFoundError:
+        existing = None
+    if existing is not None and not stat.S_ISDIR(existing.st_mode):
+        path.unlink()
+        existing = None
+    if existing is None:
+        path.mkdir(mode=0o700)
+
+
+def _remove_entry(path: Path) -> None:
+    try:
+        existing = os.lstat(path)
+    except FileNotFoundError:
+        return
+    if stat.S_ISDIR(existing.st_mode):
+        shutil.rmtree(path)
+    else:
+        path.unlink()
 
 
 def _open_runtime_log(log_path: Path) -> IO[bytes]:
@@ -454,11 +520,9 @@ def _open_runtime_log(log_path: Path) -> IO[bytes]:
         or existing.st_nlink != 1
         or existing.st_size > _LOG_LIMIT_BYTES
     ):
-        if stat.S_ISDIR(existing.st_mode):
-            shutil.rmtree(log_path)
-        else:
-            log_path.unlink()
-    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW
+        _remove_entry(log_path)
+    # Non-blocking: a FIFO planted in between would otherwise hold the open.
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
     descriptor = os.open(log_path, flags, 0o600)
     opened = os.fstat(descriptor)
     if not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1:
@@ -466,12 +530,22 @@ def _open_runtime_log(log_path: Path) -> IO[bytes]:
         raise ProviderFailed(
             "The function runtime's log on this Mac is not a plain file"
         )
+    os.set_blocking(descriptor, True)
     return os.fdopen(descriptor, "ab")
 
 
 def _log_tail(path: Path) -> str:
+    """The end of the runtime's log, or "no output".
+
+    The function may have put anything at this path by now. Opened without
+    following a link and without blocking -- a FIFO would otherwise hold the
+    open until a writer came -- and read only if it is a plain file.
+    """
     try:
-        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            os.close(descriptor)
+            return "no output"
         with os.fdopen(descriptor, "rb") as handle:
             handle.seek(0, os.SEEK_END)
             handle.seek(max(0, handle.tell() - _LOG_TAIL_BYTES))

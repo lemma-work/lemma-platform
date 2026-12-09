@@ -259,3 +259,43 @@ async def execute(context, data: Input) -> Output:
     await asyncio.sleep(data.seconds)
     return Output(slept=data.seconds)
 """
+
+
+#: A function that tries to move its pod's folder out of the way -- the first
+#: step of putting a link to somewhere else in its place -- and writes inside
+#: it, which it may.
+REDIRECT_CODE = """# input_type_name: Input
+# output_type_name: Output
+# function_name: execute
+import os
+import pathlib
+
+from pydantic import BaseModel
+
+
+class Input(BaseModel):
+    pass
+
+
+class Output(BaseModel):
+    moved_root: str
+    wrote_in_root: str
+
+
+def _attempt(action) -> str:
+    try:
+        action()
+    except PermissionError:
+        return "denied"
+    except OSError as exc:
+        return f"error {exc.errno}"
+    return "allowed"
+
+
+async def execute(context, data: Input) -> Output:
+    root = pathlib.Path(os.environ["HOME"]).parent
+    return Output(
+        moved_root=_attempt(lambda: root.rename(root.with_name(root.name + "-x"))),
+        wrote_in_root=_attempt(lambda: (root / "note.txt").write_text("x")),
+    )
+"""

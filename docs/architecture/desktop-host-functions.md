@@ -92,7 +92,12 @@ then signals the process group.
 idle the whole time it runs. Before the idle sweep releases a host runtime it
 asks it what it has in flight (`GET /activity`: every unsettled run, every
 schema inspection), through the provider's `list_processes`; a runtime that
-cannot answer is busy. **Destroy** removes the pod's folder, which carries no
+cannot answer is busy. That answer is a snapshot, so release itself first
+asks the runtime to drain (`POST /drain`): under its admission lock it either
+finds work and changes nothing -- release then backs off until the next sweep
+-- or finds none and turns every later run and inspection away with 503, which
+the invoker replays on a fresh runtime. Only the idle sweep releases a function
+sandbox. **Destroy** stops unconditionally and removes the pod's folder, which carries no
 epoch, under the sandbox's lock that `create` takes, and not while a newer
 epoch of the same sandbox runs in it.
 
@@ -143,11 +148,16 @@ for anyone who can call it:
   resolving a path walks every folder above it; contents are not. A checkout
   adds its virtual environment and SDK source, and may list (not read) the
   backend's source root so the import system finds `sandbox_runtime` in it.
-- **Writes:** the pod's own folder, `/dev/null` and `/dev/zero`. So
-  anything in that folder may be a link the function planted: the backend,
-  which is not confined, opens the runtime's log there with `O_NOFOLLOW` after
-  removing anything but a plain file with one link, and follows nothing else
-  in it.
+- **Writes:** inside the pod's own folder, `/dev/null` and `/dev/zero`. Not
+  the folder's own entry: a function that could move it could put a link to
+  anywhere in its place, and the next launch would hand that target to the
+  runtime. Inside it anything may be a link the function planted, so the
+  backend, which is not confined, never resolves the pod's entry, replaces
+  whatever is not a real folder at it and at `home`, `tmp`, `cache` and `runs`
+  before making anything there, and opens the runtime's log with
+  `O_NOFOLLOW | O_NONBLOCK` after removing anything but a plain file with one
+  link. Run scratch it removes without following links; the runtime's own
+  writes through a link are the kernel's to refuse.
 - **Network:** open, for now; outbound restriction is later work. Unix-domain
   sockets are refused except DNS.
 
@@ -175,7 +185,7 @@ carries them -- `WORKSPACE_HOST_FUNCTION_RUNTIME_PATH`,
 | Lane | What it proves |
 |---|---|
 | Backend unit (`test_host_function_launch.py`, `test_host_routing.py`, `test_function_artifact_builder.py`, `test_function_runtime_gateway_url.py`) | the launch plan as data (`-S` in a pack, an environment with none of the backend's, canonical Seatbelt parameters, a folder per pod); the target truth table and the profile per target; the build platform, and the macOS message; loopback gateway on the host; host function ids routed to the host provider only |
-| Backend, real process (`test_host_function_runtime_process.py`) | the provider starts a runtime that fetches and runs an artifact without the backend's environment; release stops it; it stops when its stdin closes, within its grace even mid-run; a run in flight is listed for the idle sweep; a link planted at `runtime.log` is replaced, not written through; destroying an old epoch, or one still stopping, never removes the folder a newer epoch runs in; it refuses a Linux artifact; on macOS (`local_host`), under the real profile, a file outside the pod's folder is unreadable and unwritable and its own folder writable |
-| `sandbox_runtime` (`test_function_resource_limits.py`, `test_function_worker_orphan.py`, `test_function_server.py`) | the rlimits are lowered when asked, never raised, and untouched otherwise; a worker whose runtime died before it started is killed; `/activity` lists unsettled runs and inspections |
+| Backend, real process (`test_host_function_runtime_process.py`) | the provider starts a runtime that fetches and runs an artifact without the backend's environment; release stops it, but backs off from a runtime that took work after the sweep looked; it stops when its stdin closes, and mid-run within `HOST_GRACEFUL_SHUTDOWN_SECONDS` plus 8 seconds of slack -- bounded, not proof of the grace itself; a run in flight is listed for the idle sweep; a link planted at `runtime.log` or in place of the pod's folder or `runs` is replaced, not written through, and a FIFO there is never waited on; destroying an old epoch, or one still stopping, never removes the folder a newer epoch runs in; it refuses a Linux artifact; on macOS (`local_host`), under the real profile, a file outside the pod's folder is unreadable and unwritable, its own folder writable, and the folder itself cannot be moved |
+| `sandbox_runtime` (`test_function_resource_limits.py`, `test_function_worker_orphan.py`, `test_function_server.py`) | the rlimits are lowered when asked, never raised, and untouched otherwise; a worker whose runtime died before it started is killed; `/activity` lists unsettled runs and inspections; `/drain` refuses while busy and, once drained, turns runs and inspections away with 503 |
 | Backend e2e (`test_host_function_execution_e2e.py`) | no sandbox fabric up: saving a function with a third-party package (and a compiled one on macOS) builds for the host; an API run through the HTTP API writes a record through the Lemma API with its delegated token; a workflow function node's run, started by its `function.run` item, runs on the same runtime |
 | locald (`native_host_pack/tests/manifest.rs`, `domain.rs`, `layout.rs`) | the loopback gateway and folder always; the runtime, Python and `uv` only from a pack that carries them; the layout contract |
