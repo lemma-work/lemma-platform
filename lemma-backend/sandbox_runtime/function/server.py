@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -63,7 +64,16 @@ class _Run:
 class FunctionRuntimeService:
     """Resident, cache-backed runtime with no durable execution state."""
 
-    def __init__(self, *, max_workers: int, max_cached_revisions: int) -> None:
+    def __init__(
+        self,
+        *,
+        max_workers: int,
+        max_cached_revisions: int,
+        gateway_client: Callable[[str], GatewayClient] | None = None,
+    ) -> None:
+        # The client this runtime fetches artifacts and reports runs through;
+        # a test hands in one it can hold, to keep a run or inspection going.
+        self._gateway_client = gateway_client or GatewayClient
         self._workers = RevisionWorkerRegistry(
             max_workers=max_workers,
             max_cached_revisions=max_cached_revisions,
@@ -273,7 +283,7 @@ class FunctionRuntimeService:
         async with self._lock:
             gateway = self._gateways.get(gateway_url)
             if gateway is None:
-                gateway = GatewayClient(gateway_url)
+                gateway = self._gateway_client(gateway_url)
                 self._gateways[gateway_url] = gateway
             return gateway
 

@@ -32,6 +32,7 @@ import shutil
 import signal
 import socket
 import stat
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -95,6 +96,8 @@ class _Runtime:
     token: str = field(repr=False)
     log_path: Path
     profile_digest: str | None
+    #: Asked to drain, and no answer came back: it may refuse all new work.
+    drain_unknown: bool = False
 
     @property
     def running(self) -> bool:
@@ -112,8 +115,18 @@ class HostFunctionProvider:
     resumes_stopped_instances = False
     capabilities = frozenset({ProviderCapability.PORT_REACH})
 
-    def __init__(self, config: HostFunctionLaunchConfig) -> None:
+    def __init__(
+        self,
+        config: HostFunctionLaunchConfig,
+        *,
+        transport: httpx.AsyncBaseTransport | None = None,
+        observe: Callable[[str, UUID], Awaitable[None]] | None = None,
+    ) -> None:
         self._config = config
+        # Seams: how a drain request travels, and a hook awaited
+        # as a runtime is about to start or stop ("start" / "stop").
+        self._transport = transport
+        self._observe = observe
         self._runtimes: dict[str, _Runtime] = {}
         self._locks: dict[UUID, asyncio.Lock] = {}
 
@@ -174,7 +187,6 @@ class HostFunctionProvider:
     async def inspect(
         self, name: str, *, deadline_at: datetime
     ) -> ProviderInstance | None:
-        del deadline_at
         runtime = self._runtimes.get(name)
         if runtime is None:
             return None
@@ -182,6 +194,14 @@ class HostFunctionProvider:
             # Gone by itself -- a crash, or the stdin watch. Reported gone, so
             # the next ensure starts a new one.
             self._runtimes.pop(name, None)
+            return None
+        if runtime.drain_unknown and await self._drain(runtime, deadline_at):
+            # A release whose drain went unanswered: the runtime may be turning
+            # every run away. Asked again -- draining is idempotent and safe --
+            # it either took the drain and is stopped, so the next ensure
+            # starts a new one, or it has work and never drained, and stays.
+            self._runtimes.pop(name, None)
+            await self._stop(runtime)
             return None
         return self._instance(runtime)
 
@@ -321,11 +341,15 @@ class HostFunctionProvider:
         )
 
     async def _drain(self, runtime: _Runtime, deadline_at: datetime) -> bool:
+        """Whether the runtime drained; unanswered, it is marked for ``inspect``
+        to ask again before handing it out."""
         remaining = (deadline_at - datetime.now(timezone.utc)).total_seconds()
+        runtime.drain_unknown = True
         try:
             async with httpx.AsyncClient(
                 timeout=httpx.Timeout(max(0.1, min(remaining, 5.0))),
                 trust_env=False,
+                transport=self._transport,
             ) as client:
                 response = await client.post(
                     f"http://127.0.0.1:{runtime.port}/drain",
@@ -335,6 +359,7 @@ class HostFunctionProvider:
             raise ProviderNotReady(
                 "the function runtime did not answer whether it is idle"
             ) from exc
+        runtime.drain_unknown = False
         if response.status_code == 409:
             return False
         if response.status_code != 200:
@@ -384,6 +409,8 @@ class HostFunctionProvider:
                 token=token,
                 listen_fd=listener.fileno(),
             )
+            if self._observe is not None:
+                await self._observe("start", spec.sandbox_id)
             log_path = launch.pod_root / "runtime.log"
             log = await run_blocking(_prepare_pod_root, launch.pod_root, log_path)
             try:
@@ -420,6 +447,8 @@ class HostFunctionProvider:
         )
 
     async def _stop(self, runtime: _Runtime) -> None:
+        if self._observe is not None:
+            await self._observe("stop", runtime.sandbox_id)
         process = runtime.process
         if process.returncode is None and process.stdin is not None:
             process.stdin.close()
@@ -469,6 +498,9 @@ def _prepare_pod_root(root: Path, log_path: Path) -> IO[bytes]:
     plain folder -- a link to somewhere else above all -- is removed, never
     followed, before this unconfined backend makes or opens anything in it.
     """
+    # The configured folder above is the backend's own, not the function's:
+    # made on first use (a fresh install has none), with its parents.
+    root.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     _ensure_real_folder(root)
     for name in ("home", "tmp", "cache"):
         _ensure_real_folder(root / name)

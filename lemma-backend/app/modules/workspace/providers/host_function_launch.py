@@ -135,9 +135,14 @@ def seatbelt_parameters(
         **{f"READ_{index}": path for index, path in enumerate(extra_reads)},
         **({"LIST_0": listable} if listable is not None else {}),
     }
+    resolved = {name: os.path.realpath(path) for name, path in values.items()}
+    # The pod's own entry is never followed: a link the function left there
+    # is replaced only after this runs, and its target must never become the
+    # profile's ROOT. Only the folder above, the backend's, is resolved.
+    resolved["ROOT"] = os.path.join(os.path.realpath(root.parent), root.name)
     parameters: list[str] = []
-    for name, path in values.items():
-        parameters.extend(("-D", f"{name}={os.path.realpath(path)}"))
+    for name, path in resolved.items():
+        parameters.extend(("-D", f"{name}={path}"))
     return tuple(parameters)
 
 

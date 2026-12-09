@@ -33,6 +33,7 @@ from app.modules.workspace.tests.unit.host_function_harness import (
     PROBE_CODE,
     REDIRECT_CODE,
     SLEEP_CODE,
+    WAIT_CODE,
     artifact_gateway,
     build_artifact,
     spec_for,
@@ -321,51 +322,40 @@ async def test_a_destroy_still_stopping_cannot_remove_a_new_epochs_folder(
     """The service commits the destroy, then provisions the next epoch without
     waiting for the old one to stop. The new epoch's start waits for the
     destroy to finish, so the removal never lands under a running runtime."""
-    async with started_runtime(runtime_root, confinement="none") as runtime:
-        provider = runtime.provider
-        stop = provider._stop
-        stopping = asyncio.Event()
-        let_it_stop = asyncio.Event()
+    events: list[str] = []
+    stopping = asyncio.Event()
+    let_it_stop = asyncio.Event()
 
-        async def slow_stop(target) -> None:
+    async def observe(what: str, sandbox_id: UUID) -> None:
+        events.append(what)
+        if what == "stop" and not let_it_stop.is_set():
             stopping.set()
             await let_it_stop.wait()
-            await stop(target)
 
-        start = provider._start
-        lock = provider._lock
-        asked = asyncio.Event()
-        started = asyncio.Event()
-
-        async def recorded_start(spec):
-            started.set()
-            return await start(spec)
-
-        def recorded_lock(sandbox_id):
-            asked.set()
-            return lock(sandbox_id)
-
-        provider._stop = slow_stop  # type: ignore[method-assign]
-        provider._start = recorded_start  # type: ignore[method-assign]
+    async with started_runtime(
+        runtime_root, confinement="none", observe=observe
+    ) as runtime:
+        provider = runtime.provider
+        events.clear()
         destroy = asyncio.create_task(
             provider.destroy(runtime.instance.name, deadline_at=_soon())
         )
         try:
             await stopping.wait()
-            provider._lock = recorded_lock  # type: ignore[method-assign]
             create = asyncio.create_task(
                 provider.create(spec_for(runtime.sandbox_id, epoch=2))
             )
-            # The create has asked for the lock. Uncontended, it would have
-            # gone straight on into the start in that same step -- nothing in
-            # between yields -- so by now ``started`` says which happened.
-            await asked.wait()
-            started_early = started.is_set()
+            # One turn of the loop runs the create's first step. Uncontended,
+            # nothing in it yields before the start is announced, so by now
+            # ``events`` says whether it waited for the lock.
+            await asyncio.sleep(0)
+            started_early = "start" in events
         finally:
             let_it_stop.set()
         await destroy
         replacement = await create
         assert not started_early, "the new epoch started while the old was stopping"
+        assert events == ["stop", "start"]
         await provider.wait_ready(
             replacement, kind=SandboxKind.FUNCTION, deadline_at=_soon()
         )
@@ -432,7 +422,8 @@ async def test_an_idle_release_leaves_a_runtime_that_took_work_running(
     """The sweep's "idle" is a snapshot; a run admitted after it must not be
     stopped underneath. Release drains first and backs off when it finds
     work; once the work is done, it stops the runtime."""
-    artifact = build_artifact(SLEEP_CODE, tmp_path / "build")
+    artifact = build_artifact(WAIT_CODE, tmp_path / "build")
+    finished = tmp_path / "finish"
     async with (
         artifact_gateway({artifact.revision_hash: artifact.content}) as gateway,
         started_runtime(runtime_root, confinement="none") as runtime,
@@ -440,18 +431,22 @@ async def test_an_idle_release_leaves_a_runtime_that_took_work_running(
         provider = runtime.provider
         run = asyncio.create_task(
             runtime.invoke(
-                gateway=gateway, artifact=artifact, input_data={"seconds": 2}
+                gateway=gateway, artifact=artifact, input_data={"until": str(finished)}
             )
         )
 
         async def listed() -> tuple[ProcessDescriptor, ...]:
             return await provider.list_processes(runtime.instance, deadline_at=_soon())
 
-        await _first(listed)
-        with pytest.raises(ProviderNotReady):
-            await provider.release(
-                runtime.instance, kind=SandboxKind.FUNCTION, deadline_at=_soon()
-            )
+        try:
+            # Held until ``finished`` exists: busy through the whole assertion.
+            await _first(listed)
+            with pytest.raises(ProviderNotReady):
+                await provider.release(
+                    runtime.instance, kind=SandboxKind.FUNCTION, deadline_at=_soon()
+                )
+        finally:
+            finished.touch()
         assert (await run)["status"] == "completed"
 
         await provider.release(
@@ -460,6 +455,58 @@ async def test_an_idle_release_leaves_a_runtime_that_took_work_running(
         assert (
             await provider.inspect(runtime.instance.name, deadline_at=_soon()) is None
         )
+
+
+class _FirstDrainAnswerLost(httpx.AsyncBaseTransport):
+    """Delivers every drain, and loses the first one's answer: the runtime
+    drained, and the backend never heard."""
+
+    def __init__(self) -> None:
+        self.lost = False
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        async with httpx.AsyncHTTPTransport() as real:
+            response = await real.handle_async_request(request)
+            content = await response.aread()
+        if not self.lost:
+            self.lost = True
+            raise httpx.ReadTimeout("the answer was lost", request=request)
+        return httpx.Response(response.status_code, content=content, request=request)
+
+
+async def test_a_runtime_whose_drain_went_unanswered_is_not_handed_out(
+    runtime_root: Path,
+) -> None:
+    """A drained runtime turns every run away. When the backend never heard
+    that it drained, the next ensure must not reuse it: ``inspect`` asks
+    again and stops the one that did, so a fresh one starts."""
+    lossy = _FirstDrainAnswerLost()
+    async with started_runtime(
+        runtime_root, confinement="none", transport=lossy
+    ) as runtime:
+        provider = runtime.provider
+        endpoint = await provider.reach_port(
+            runtime.instance, port=8090, deadline_at=_soon()
+        )
+        with pytest.raises(ProviderNotReady):
+            await provider.release(
+                runtime.instance, kind=SandboxKind.FUNCTION, deadline_at=_soon()
+            )
+        assert lossy.lost
+
+        assert (
+            await provider.inspect(runtime.instance.name, deadline_at=_soon()) is None
+        )
+        with pytest.raises(httpx.TransportError):
+            async with httpx.AsyncClient(trust_env=False) as client:
+                await client.get(f"{endpoint.url}/healthz")
+
+
+async def test_a_fresh_install_makes_the_runtimes_folder(runtime_root: Path) -> None:
+    """Nothing makes the configured folder ahead of the first runtime."""
+    fresh = runtime_root / "data" / "function-runtimes"
+    async with started_runtime(fresh, confinement="none") as runtime:
+        assert (runtime.root / "home").is_dir()
 
 
 async def test_reading_the_log_never_waits_on_a_planted_fifo(tmp_path: Path) -> None:

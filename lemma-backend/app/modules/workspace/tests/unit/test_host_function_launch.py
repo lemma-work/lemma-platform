@@ -9,6 +9,7 @@ values.
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 from uuid import uuid4
 
@@ -194,9 +195,37 @@ def test_seatbelt_parameters_are_canonical(tmp_path: Path) -> None:
     link = tmp_path / "link"
     link.symlink_to(real)
 
-    parameters = seatbelt_parameters(root=link, python_prefix=link, runtime=link)
+    parameters = _parameters(
+        seatbelt_parameters(root=link / "pod", python_prefix=link, runtime=link)
+    )
 
-    assert set(_parameters(parameters).values()) == {os.path.realpath(real)}
+    # ROOT's own last entry is the pod's, never followed; the folder above is.
+    assert parameters.pop("ROOT") == os.path.join(os.path.realpath(real), "pod")
+    assert set(parameters.values()) == {os.path.realpath(real)}
+
+
+def test_a_link_at_the_pods_entry_never_becomes_the_profiles_root(
+    tmp_path: Path,
+) -> None:
+    """A function can leave a link where its folder was; the profile is
+    planned before the backend replaces it, and must name the pod's own
+    folder, not the link's target -- here the folder holding every pod's."""
+    runtimes = tmp_path / "runtimes"
+    runtimes.mkdir()
+    sandbox_id = host_function_sandbox_id(uuid4())
+    (runtimes / sandbox_id.hex).symlink_to(runtimes, target_is_directory=True)
+    config = HostFunctionLaunchConfig(
+        python=Path(sys.executable),
+        runtime_path=None,
+        root=runtimes,
+        confinement="seatbelt",
+    )
+
+    launch = plan_launch(config, sandbox_id=sandbox_id, token="t", listen_fd=3)
+
+    expected = os.path.join(os.path.realpath(runtimes), sandbox_id.hex)
+    assert _parameters(launch.argv)["ROOT"] == expected
+    assert str(launch.pod_root) == expected
 
 
 def test_at_most_four_extra_reads(tmp_path: Path) -> None:

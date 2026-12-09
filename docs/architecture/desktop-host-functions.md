@@ -1,8 +1,9 @@
 # Functions on the host on Desktop
 
 **Status:** macOS on Apple Silicon, local deployments. The default there; the
-Linux sandbox (the VM) remains the opt-in. Everywhere else functions run in
-the deployment's sandbox fabric unchanged.
+Linux sandbox (the VM) remains the opt-in. Everywhere else the default
+(`FUNCTION_RUNTIME_TARGET=auto`) runs functions in the deployment's sandbox
+fabric unchanged; an explicit `host` selects the host on any platform.
 
 **Related:** [Sandbox function execution](sandbox/function-execution.md) ·
 [Host execution on Desktop](desktop-host-execution.md) ·
@@ -37,9 +38,10 @@ between the two reads that:
 | Profile on the lease | `function-python-v1-host` | `function-python-v1` |
 | Dependencies built for | `aarch64-apple-darwin` | `x86_64-manylinux_2_28` (or `FUNCTION_BUILDER_PYTHON_PLATFORM`) |
 | Artifact ABI | `lemma-function-python-3.14-macos-arm64-1` | `lemma-function-python-3.14-linux-x86_64-1` |
-| Gateway the runtime reaches the backend at | `FUNCTION_HOST_RUNTIME_GATEWAY_URL` (loopback) | `FUNCTION_RUNTIME_GATEWAY_URL` |
+| Gateway the runtime reaches the backend at | `FUNCTION_HOST_RUNTIME_GATEWAY_URL` (loopback), else `API_URL` | `FUNCTION_RUNTIME_GATEWAY_URL`, else `API_URL` |
 
-The Linux-sandbox switch on Desktop has that one setting to write.
+Desktop has no switch that writes `FUNCTION_RUNTIME_TARGET` today. Set
+`FUNCTION_RUNTIME_TARGET=sandbox` to run functions in the Linux sandbox.
 
 **The two fabrics never share anything.** Separate rows and ids mean a
 switch never adopts the other fabric's runtime; the endpoint cache keys on
@@ -52,8 +54,7 @@ refuses an artifact built for another ABI before importing anything, with
 "Save the function again to rebuild it for where functions now run"
 (`sandbox_runtime/function/worker.py`). Rebuilding existing revisions
 automatically when the target changes is not done yet: a fresh install builds
-every revision for the host, and the switch that would change the target
-comes with its UI.
+every revision for the host.
 
 A dependency that publishes nothing for macOS arm64 fails the save with a
 message that says so and names the Linux sandbox as the way out, rather than
@@ -158,8 +159,8 @@ for anyone who can call it:
   `O_NOFOLLOW | O_NONBLOCK` after removing anything but a plain file with one
   link. Run scratch it removes without following links; the runtime's own
   writes through a link are the kernel's to refuse.
-- **Network:** open, for now; outbound restriction is later work. Unix-domain
-  sockets are refused except DNS.
+- **Network:** open, for now; outbound restriction is later work. Outbound
+  connections to Unix-domain sockets are refused, except DNS's.
 
 `WORKSPACE_HOST_FUNCTION_CONFINEMENT=none` runs without it, for a platform
 that has no Seatbelt (a Linux CI runner running the host lane).
@@ -184,8 +185,8 @@ carries them -- `WORKSPACE_HOST_FUNCTION_RUNTIME_PATH`,
 
 | Lane | What it proves |
 |---|---|
-| Backend unit (`test_host_function_launch.py`, `test_host_routing.py`, `test_function_artifact_builder.py`, `test_function_runtime_gateway_url.py`) | the launch plan as data (`-S` in a pack, an environment with none of the backend's, canonical Seatbelt parameters, a folder per pod); the target truth table and the profile per target; the build platform, and the macOS message; loopback gateway on the host; host function ids routed to the host provider only |
-| Backend, real process (`test_host_function_runtime_process.py`) | the provider starts a runtime that fetches and runs an artifact without the backend's environment; release stops it, but backs off from a runtime that took work after the sweep looked; it stops when its stdin closes, and mid-run within `HOST_GRACEFUL_SHUTDOWN_SECONDS` plus 8 seconds of slack -- bounded, not proof of the grace itself; a run in flight is listed for the idle sweep; a link planted at `runtime.log` or in place of the pod's folder or `runs` is replaced, not written through, and a FIFO there is never waited on; destroying an old epoch, or one still stopping, never removes the folder a newer epoch runs in; it refuses a Linux artifact; on macOS (`local_host`), under the real profile, a file outside the pod's folder is unreadable and unwritable, its own folder writable, and the folder itself cannot be moved |
+| Backend unit (`test_host_function_launch.py`, `test_host_routing.py`, `test_function_artifact_builder.py`, `test_function_runtime_gateway_url.py`) | the launch plan as data (`-S` in a pack, an environment with none of the backend's, canonical Seatbelt parameters, a folder per pod, and a link at the pod's entry never becoming `ROOT`); the target truth table and the profile per target; the build platform, and the macOS message; loopback gateway on the host; host function ids routed to the host provider only |
+| Backend, real process (`test_host_function_runtime_process.py`) | the provider starts a runtime that fetches and runs an artifact without the backend's environment; release stops it, but backs off from a runtime that took work after the sweep looked, and a runtime whose drain went unanswered is asked again before it is handed out; the folder above the pods' is made on a fresh install; it stops when its stdin closes, and mid-run within `HOST_GRACEFUL_SHUTDOWN_SECONDS` plus 8 seconds of slack -- bounded, not proof of the grace itself; a run in flight is listed for the idle sweep; a link planted at `runtime.log` or in place of the pod's folder or `runs` is replaced, not written through, and a FIFO there is never waited on; destroying an old epoch, or one still stopping, never removes the folder a newer epoch runs in; it refuses a Linux artifact; on macOS (`local_host`), under the real profile, a file outside the pod's folder is unreadable and unwritable, its own folder writable, and the folder itself cannot be moved |
 | `sandbox_runtime` (`test_function_resource_limits.py`, `test_function_worker_orphan.py`, `test_function_server.py`) | the rlimits are lowered when asked, never raised, and untouched otherwise; a worker whose runtime died before it started is killed; `/activity` lists unsettled runs and inspections; `/drain` refuses while busy and, once drained, turns runs and inspections away with 503 |
-| Backend e2e (`test_host_function_execution_e2e.py`) | no sandbox fabric up: saving a function with a third-party package (and a compiled one on macOS) builds for the host; an API run through the HTTP API writes a record through the Lemma API with its delegated token; a workflow function node's run, started by its `function.run` item, runs on the same runtime |
+| Backend e2e (`test_host_function_execution_e2e.py`) | no sandbox fabric up: saving a function with a third-party package (and a compiled one on macOS) builds for the host; an API run through the HTTP API writes a record through the Lemma API with its delegated token; a workflow function node's run, started by its `function.run` item, completes on this machine and writes its record |
 | locald (`native_host_pack/tests/manifest.rs`, `domain.rs`, `layout.rs`) | the loopback gateway and folder always; the runtime, Python and `uv` only from a pack that carries them; the layout contract |

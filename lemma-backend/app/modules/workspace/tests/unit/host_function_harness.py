@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import sys
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -166,6 +166,8 @@ async def started_runtime(
     confinement: Literal["seatbelt", "none"],
     python: Path | None = None,
     runtime_path: Path | None = None,
+    transport: httpx.AsyncBaseTransport | None = None,
+    observe: Callable[[str, UUID], Awaitable[None]] | None = None,
 ) -> AsyncIterator[StartedRuntime]:
     provider = HostFunctionProvider(
         HostFunctionLaunchConfig(
@@ -173,7 +175,9 @@ async def started_runtime(
             runtime_path=runtime_path,
             root=root,
             confinement=confinement,
-        )
+        ),
+        transport=transport,
+        observe=observe,
     )
     sandbox_id = host_function_sandbox_id(uuid4())
     deadline = datetime.now(timezone.utc) + timedelta(seconds=60)
@@ -258,6 +262,32 @@ class Output(BaseModel):
 async def execute(context, data: Input) -> Output:
     await asyncio.sleep(data.seconds)
     return Output(slept=data.seconds)
+"""
+
+
+#: A function that runs until a file the test makes exists: a run the test
+#: holds in flight for as long as it needs, and then lets finish.
+WAIT_CODE = """# input_type_name: Input
+# output_type_name: Output
+# function_name: execute
+import asyncio
+import os
+
+from pydantic import BaseModel
+
+
+class Input(BaseModel):
+    until: str
+
+
+class Output(BaseModel):
+    waited: bool
+
+
+async def execute(context, data: Input) -> Output:
+    while not os.path.exists(data.until):
+        await asyncio.sleep(0.02)
+    return Output(waited=True)
 """
 
 
