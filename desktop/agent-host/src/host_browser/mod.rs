@@ -420,17 +420,17 @@ impl HostBrowser {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn connections(&self) -> usize {
         self.connections.load(Ordering::SeqCst)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn reap(&self) {
         self.stop_if_idle().await;
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) async fn is_running(&self) -> bool {
         self.running.lock().await.is_some()
     }
