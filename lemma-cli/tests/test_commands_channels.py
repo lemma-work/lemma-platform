@@ -4,7 +4,6 @@ import json
 from types import SimpleNamespace
 
 from lemma_cli.cli_core.app import app
-from lemma_cli.cli_core.commands import channel_lines, channels
 
 
 class Recorder:
@@ -38,9 +37,9 @@ def _client(
     return FakeClient()
 
 
-def test_list_reads_the_kind_in_any_case(runner, patch_run, json_state):
+def test_list_reads_the_kind_in_any_case(runner, use_client, json_state):
     fake = Recorder()
-    patch_run(channels, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
 
     result = runner.invoke(app, ["channels", "list", "--kind", "group", "--json"])
 
@@ -51,10 +50,10 @@ def test_list_reads_the_kind_in_any_case(runner, patch_run, json_state):
 
 
 def test_an_unknown_kind_is_refused_before_anything_is_asked(
-    runner, patch_run, json_state
+    runner, use_client, json_state
 ):
     fake = Recorder()
-    patch_run(channels, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
 
     result = runner.invoke(app, ["channels", "list", "--kind", "room"])
 
@@ -62,9 +61,9 @@ def test_an_unknown_kind_is_refused_before_anything_is_asked(
     assert fake.calls == []
 
 
-def test_post_names_the_agents_and_members_it_mentions(runner, patch_run, json_state):
+def test_post_names_the_agents_and_members_it_mentions(runner, use_client, json_state):
     fake = Recorder()
-    patch_run(channel_lines, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
 
     result = runner.invoke(
         app,
@@ -96,9 +95,9 @@ def test_post_names_the_agents_and_members_it_mentions(runner, patch_run, json_s
     assert kwargs["client_message_id"] is None
 
 
-def test_an_answer_needs_something_to_say(runner, patch_run, json_state):
+def test_an_answer_needs_something_to_say(runner, use_client, json_state):
     fake = Recorder()
-    patch_run(channel_lines, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
 
     refused = runner.invoke(app, ["channels", "messages", "answer", "ch-1", "line-1"])
     answered = runner.invoke(
@@ -119,9 +118,9 @@ def test_an_answer_needs_something_to_say(runner, patch_run, json_state):
     assert fake.calls == [("answer", ("ch-1", "line-1", {"seats": 3}), {})]
 
 
-def test_a_source_is_switched_under_its_channel(runner, patch_run, json_state):
+def test_a_source_is_switched_under_its_channel(runner, use_client, json_state):
     sources = Recorder()
-    patch_run(channels, client=_client(Recorder(), sources), state=json_state)
+    use_client(client=_client(Recorder(), sources), state=json_state)
 
     switched = runner.invoke(
         app,
@@ -148,9 +147,9 @@ def test_a_source_is_switched_under_its_channel(runner, patch_run, json_state):
     ]
 
 
-def test_a_contacts_agent_is_switched_on_or_off(runner, patch_run, json_state):
+def test_a_contacts_agent_is_switched_on_or_off(runner, use_client, json_state):
     fake = Recorder()
-    patch_run(channels, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
 
     off = runner.invoke(app, ["channels", "agent", "ch-1", "off", "--json"])
     on = runner.invoke(
@@ -168,9 +167,9 @@ def test_a_contacts_agent_is_switched_on_or_off(runner, patch_run, json_state):
     ]
 
 
-def test_an_update_sends_only_what_was_named(runner, patch_run, json_state):
+def test_an_update_sends_only_what_was_named(runner, use_client, json_state):
     fake = Recorder()
-    patch_run(channels, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
 
     result = runner.invoke(
         app,
@@ -195,9 +194,9 @@ def test_an_update_sends_only_what_was_named(runner, patch_run, json_state):
     ]
 
 
-def test_a_member_is_named_by_kind_and_id(runner, patch_run, json_state):
+def test_a_member_is_named_by_kind_and_id(runner, use_client, json_state):
     fake = Recorder()
-    patch_run(channels, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
 
     result = runner.invoke(
         app,
@@ -227,9 +226,9 @@ def test_a_member_is_named_by_kind_and_id(runner, patch_run, json_state):
     ]
 
 
-def test_notify_levels_go_to_your_own_membership(runner, patch_run, json_state):
+def test_notify_levels_go_to_your_own_membership(runner, use_client, json_state):
     fake = Recorder()
-    patch_run(channels, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
 
     result = runner.invoke(
         app,
@@ -246,9 +245,9 @@ def test_notify_levels_go_to_your_own_membership(runner, patch_run, json_state):
     ]
 
 
-def test_read_marks_up_to_the_given_line(runner, patch_run, json_state):
+def test_read_marks_up_to_the_given_line(runner, use_client, json_state):
     fake = Recorder()
-    patch_run(channels, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
 
     result = runner.invoke(app, ["channels", "read", "ch-1", "--seq", "12", "--json"])
 
@@ -256,9 +255,9 @@ def test_read_marks_up_to_the_given_line(runner, patch_run, json_state):
     assert fake.calls == [("mark_read", ("ch-1", 12), {})]
 
 
-def test_leaving_needs_only_the_channel(runner, patch_run, json_state):
+def test_leaving_needs_only_the_channel(runner, use_client, json_state):
     fake = Recorder()
-    patch_run(channels, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
 
     result = runner.invoke(app, ["channels", "leave", "ch-1", "--json"])
 
@@ -267,11 +266,10 @@ def test_leaving_needs_only_the_channel(runner, patch_run, json_state):
 
 
 def test_outreach_writes_to_a_contact_on_the_named_handle(
-    runner, patch_run, json_state
+    runner, use_client, json_state
 ):
     contacts_fake = Recorder()
-    patch_run(
-        channels,
+    use_client(
         client=_client(Recorder(), contacts_fake=contacts_fake),
         state=json_state,
     )

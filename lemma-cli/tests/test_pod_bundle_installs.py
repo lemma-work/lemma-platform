@@ -22,7 +22,6 @@ from lemma_cli.cli_app.pod_bundle_installs import (
     record_install,
 )
 from lemma_cli.cli_core.app import app
-from lemma_cli.cli_core.commands import pods
 from tests.test_pod_bundle import FakeClient
 
 pytestmark = pytest.mark.unit
@@ -490,7 +489,7 @@ def test_a_table_the_bundle_made_earlier_stays_the_bundles(tmp_path: Path):
 
 
 @pytest.fixture
-def installs(patch_run):
+def installs(use_client):
     fake = FakeInstalls(
         installed={
             "bundle_key": "support-inbox",
@@ -511,7 +510,7 @@ def installs(patch_run):
     state = SimpleNamespace(
         config={"defaults": {"pod_id": POD_UUID}}, output="pretty", server="local"
     )
-    patch_run(pods, client=SimpleNamespace(bundle_installs=fake), state=state)
+    use_client(client=SimpleNamespace(bundle_installs=fake), state=state)
     return fake
 
 

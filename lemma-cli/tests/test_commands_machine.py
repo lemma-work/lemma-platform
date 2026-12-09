@@ -116,8 +116,8 @@ def _state_with_pod(pod_id: str, output: str = "pretty") -> SimpleNamespace:
     )
 
 
-def _patch(patch_run, state, machines: FakeMachines) -> None:
-    patch_run(machine, client=SimpleNamespace(machines=machines), state=state)
+def _patch(use_client, state, machines: FakeMachines) -> None:
+    use_client(client=SimpleNamespace(machines=machines), state=state)
 
 
 @pytest.mark.parametrize(
@@ -158,11 +158,11 @@ def test_a_ref_with_no_path_is_a_usage_error(spec) -> None:
 
 
 def test_exec_streams_output_and_exits_with_the_commands_code(
-    runner, patch_run
+    runner, use_client
 ) -> None:
     stream = FakeStream([("stdout", "hello\n"), ("stderr", "oops\n")], 3, "failed")
     machines = FakeMachines(stream)
-    _patch(patch_run, _state_with_pod(POD_B), machines)
+    _patch(use_client, _state_with_pod(POD_B), machines)
 
     result = runner.invoke(
         app, ["machine", "exec", "--env", "A=1", "pod:builder", "ls", "-la"]
@@ -181,10 +181,10 @@ def test_exec_streams_output_and_exits_with_the_commands_code(
 
 
 def test_exec_runs_a_single_argument_as_a_shell_line(
-    runner, patch_run, json_state
+    runner, use_client, json_state
 ) -> None:
     machines = FakeMachines(FakeStream([("stdout", "ok\n")], 0, "succeeded"))
-    _patch(patch_run, json_state, machines)
+    _patch(use_client, json_state, machines)
 
     result = runner.invoke(
         app, ["machines", "exec", "--json", "me", "npm ci && npm test"]
@@ -202,10 +202,10 @@ def test_exec_runs_a_single_argument_as_a_shell_line(
 
 
 def test_exec_with_pod_flag_targets_that_pod_not_the_stored_default(
-    runner, patch_run
+    runner, use_client
 ) -> None:
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(patch_run, _state_with_pod(POD_B), machines)
+    _patch(use_client, _state_with_pod(POD_B), machines)
 
     result = runner.invoke(
         app, ["machine", "exec", "--pod", POD_A, "pod:bay-1", "true"]
@@ -219,12 +219,12 @@ def test_exec_with_pod_flag_targets_that_pod_not_the_stored_default(
 
 
 @pytest.mark.parametrize("flag", [["--pod", POD_A], [f"--pod={POD_A}"]])
-def test_a_pod_flag_after_the_ref_is_a_usage_error(runner, patch_run, flag) -> None:
+def test_a_pod_flag_after_the_ref_is_a_usage_error(runner, use_client, flag) -> None:
     """Everything after the ref is the command, so a `--pod` typed there is
     swallowed into the shell line and the ref binds to the stored default
     pod. Refuse it rather than run on the wrong pod."""
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(patch_run, _state_with_pod(POD_B), machines)
+    _patch(use_client, _state_with_pod(POD_B), machines)
 
     result = runner.invoke(app, ["machine", "exec", "pod:bay-1", "true", *flag])
 
@@ -233,9 +233,9 @@ def test_a_pod_flag_after_the_ref_is_a_usage_error(runner, patch_run, flag) -> N
     assert machines.calls == []  # nothing ran, on any pod
 
 
-def test_a_bare_pod_ref_resolves_to_the_stored_default(runner, patch_run) -> None:
+def test_a_bare_pod_ref_resolves_to_the_stored_default(runner, use_client) -> None:
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(patch_run, _state_with_pod(POD_B), machines)
+    _patch(use_client, _state_with_pod(POD_B), machines)
 
     result = runner.invoke(app, ["machine", "exec", "pod:bay-1", "true"])
 
@@ -243,10 +243,10 @@ def test_a_bare_pod_ref_resolves_to_the_stored_default(runner, patch_run) -> Non
     assert machines.calls[0][1][0] == f"pod:{POD_B}:bay-1"
 
 
-def test_the_refs_own_pod_wins_over_the_flag(runner, patch_run) -> None:
+def test_the_refs_own_pod_wins_over_the_flag(runner, use_client) -> None:
     named = "33333333-3333-3333-3333-333333333333"
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(patch_run, _state_with_pod(POD_B), machines)
+    _patch(use_client, _state_with_pod(POD_B), machines)
 
     result = runner.invoke(
         app, ["machine", "exec", "--pod", POD_A, f"pod:{named}:bay-1", "true"]
@@ -256,11 +256,11 @@ def test_the_refs_own_pod_wins_over_the_flag(runner, patch_run) -> None:
     assert machines.calls[0][1][0] == f"pod:{named}:bay-1"
 
 
-def test_a_quoted_command_may_itself_mention_pod(runner, patch_run) -> None:
+def test_a_quoted_command_may_itself_mention_pod(runner, use_client) -> None:
     """One argument is a shell line as written; a `--pod` inside it is the
     command's own, not the CLI's."""
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(patch_run, _state_with_pod(POD_B), machines)
+    _patch(use_client, _state_with_pod(POD_B), machines)
 
     result = runner.invoke(
         app, ["machine", "exec", "pod:bay-1", "kubectl logs --pod web"]
@@ -281,9 +281,9 @@ def test_a_quoted_command_may_itself_mention_pod(runner, patch_run) -> None:
         ["machine", "kill", "--pod", POD_A, "me", "p-1", "-y"],
     ],
 )
-def test_the_pod_flag_needs_a_pod_ref(runner, patch_run, args) -> None:
+def test_the_pod_flag_needs_a_pod_ref(runner, use_client, args) -> None:
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(patch_run, _state_with_pod(POD_B), machines)
+    _patch(use_client, _state_with_pod(POD_B), machines)
 
     result = runner.invoke(app, args)
 
@@ -291,9 +291,9 @@ def test_the_pod_flag_needs_a_pod_ref(runner, patch_run, args) -> None:
     assert machines.calls == []
 
 
-def test_ps_and_kill_resolve_the_ref_like_exec(runner, patch_run) -> None:
+def test_ps_and_kill_resolve_the_ref_like_exec(runner, use_client) -> None:
     machines = FakeMachines()
-    _patch(patch_run, _state_with_pod(POD_B), machines)
+    _patch(use_client, _state_with_pod(POD_B), machines)
 
     listed = runner.invoke(app, ["machine", "ps", "--pod", POD_A, "pod:bay-1"])
     killed = runner.invoke(
@@ -307,7 +307,7 @@ def test_ps_and_kill_resolve_the_ref_like_exec(runner, patch_run) -> None:
     ]
 
 
-def test_shell_resolves_the_ref_like_exec(patch_run, monkeypatch) -> None:
+def test_shell_resolves_the_ref_like_exec(use_client, monkeypatch) -> None:
     """The real ``run_shell`` runs here, against the fake client with a real
     pty as its terminal: nothing inside the shell path is doubled. CliRunner
     cannot drive it -- it replaces sys.stdin/stdout with pipes, which the tty
@@ -315,7 +315,7 @@ def test_shell_resolves_the_ref_like_exec(patch_run, monkeypatch) -> None:
     """
     pty = pytest.importorskip("pty")  # run_shell needs a POSIX terminal
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(patch_run, _state_with_pod(POD_B), machines)
+    _patch(use_client, _state_with_pod(POD_B), machines)
     master_fd, slave_fd = pty.openpty()
     stdin = os.fdopen(os.dup(slave_fd), encoding="utf-8")
     stdout = os.fdopen(os.dup(slave_fd), "w", encoding="utf-8")
@@ -348,12 +348,12 @@ def test_machine_commands_advertise_the_pod_flag(runner, command) -> None:
 
 
 def test_cp_uploads_a_local_file_into_a_directory(
-    runner, patch_run, json_state, tmp_path
+    runner, use_client, json_state, tmp_path
 ) -> None:
     local = tmp_path / "report.csv"
     local.write_bytes(b"a,b\n")
     machines = FakeMachines()
-    _patch(patch_run, json_state, machines)
+    _patch(use_client, json_state, machines)
 
     result = runner.invoke(app, ["machine", "cp", str(local), "me:/home/user/lemma/"])
 
@@ -361,10 +361,10 @@ def test_cp_uploads_a_local_file_into_a_directory(
     assert machines.files.written == {("me", "/home/user/lemma/report.csv"): b"a,b\n"}
 
 
-def test_cp_downloads_a_machine_file(runner, patch_run, json_state, tmp_path) -> None:
+def test_cp_downloads_a_machine_file(runner, use_client, json_state, tmp_path) -> None:
     machines = FakeMachines()
     machines.files.remote[("pod:builder", "/home/user/lemma/app.zip")] = b"PK"
-    _patch(patch_run, json_state, machines)
+    _patch(use_client, json_state, machines)
 
     result = runner.invoke(
         app,
@@ -375,8 +375,8 @@ def test_cp_downloads_a_machine_file(runner, patch_run, json_state, tmp_path) ->
     assert (tmp_path / "app.zip").read_bytes() == b"PK"
 
 
-def test_cp_needs_exactly_one_side_on_a_machine(runner, patch_run, json_state) -> None:
-    _patch(patch_run, json_state, FakeMachines())
+def test_cp_needs_exactly_one_side_on_a_machine(runner, use_client, json_state) -> None:
+    _patch(use_client, json_state, FakeMachines())
 
     result = runner.invoke(app, ["machine", "cp", "./a", "./b"])
 
@@ -385,10 +385,10 @@ def test_cp_needs_exactly_one_side_on_a_machine(runner, patch_run, json_state) -
 
 
 def test_reset_of_work_losing_scopes_needs_confirm(
-    runner, patch_run, json_state
+    runner, use_client, json_state
 ) -> None:
     machines = FakeMachines()
-    _patch(patch_run, json_state, machines)
+    _patch(use_client, json_state, machines)
 
     refused = runner.invoke(app, ["machine", "reset", "me", "--scope", "home", "-y"])
     assert refused.exit_code == 1
@@ -452,10 +452,10 @@ def test_shell_refuses_without_a_terminal(runner) -> None:
     ],
 )
 def test_exec_refuses_its_own_option_after_the_ref(
-    runner, patch_run, pod_state, words, flag
+    runner, use_client, pod_state, words, flag
 ) -> None:
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(patch_run, pod_state, machines)
+    _patch(use_client, pod_state, machines)
 
     result = runner.invoke(app, ["machine", "exec", "me", *words])
 
@@ -467,10 +467,10 @@ def test_exec_refuses_its_own_option_after_the_ref(
 
 
 def test_exec_passes_anything_after_a_double_dash_through(
-    runner, patch_run, pod_state
+    runner, use_client, pod_state
 ) -> None:
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(patch_run, pod_state, machines)
+    _patch(use_client, pod_state, machines)
 
     result = runner.invoke(app, ["machine", "exec", "me", "--", "--time-limit", "30"])
 
@@ -479,11 +479,11 @@ def test_exec_passes_anything_after_a_double_dash_through(
 
 
 def test_exec_asks_for_a_git_credential_by_connector_and_repositories(
-    runner, patch_run
+    runner, use_client
 ) -> None:
     # A UUID stored default, so exec's pod: ref resolves without an API call.
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(patch_run, _state_with_pod(POD_B), machines)
+    _patch(use_client, _state_with_pod(POD_B), machines)
 
     result = runner.invoke(
         app,
@@ -540,10 +540,10 @@ def test_no_git_credential_asks_for_none() -> None:
     ],
 )
 def test_exec_refuses_an_exec_only_option_anywhere_in_the_command(
-    runner, patch_run, pod_state, words
+    runner, use_client, pod_state, words
 ) -> None:
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(patch_run, pod_state, machines)
+    _patch(use_client, pod_state, machines)
 
     result = runner.invoke(app, ["machine", "exec", "pod:builder", *words])
 
@@ -556,10 +556,10 @@ def test_exec_refuses_an_exec_only_option_anywhere_in_the_command(
 
 
 def test_an_exec_only_option_after_a_double_dash_is_the_commands(
-    runner, patch_run, pod_state
+    runner, use_client, pod_state
 ) -> None:
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(patch_run, pod_state, machines)
+    _patch(use_client, pod_state, machines)
 
     leading = runner.invoke(
         app, ["machine", "exec", "me", "--", "tool", "--repo", "acme/x"]
@@ -577,10 +577,10 @@ def test_an_exec_only_option_after_a_double_dash_is_the_commands(
 
 
 def test_a_pod_named_by_name_goes_to_the_api_as_written(
-    runner, patch_run, pod_state
+    runner, use_client, pod_state
 ) -> None:
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(patch_run, pod_state, machines)
+    _patch(use_client, pod_state, machines)
 
     bare = runner.invoke(app, ["machine", "exec", "--pod", "web", "pod:builder", "ls"])
     named = runner.invoke(
@@ -595,9 +595,9 @@ def test_a_pod_named_by_name_goes_to_the_api_as_written(
     ]
 
 
-def test_exec_asks_for_further_app_permissions(runner, patch_run, pod_state) -> None:
+def test_exec_asks_for_further_app_permissions(runner, use_client, pod_state) -> None:
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(patch_run, pod_state, machines)
+    _patch(use_client, pod_state, machines)
 
     result = runner.invoke(
         app,

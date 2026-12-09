@@ -181,7 +181,7 @@ def test_workflows_runs_list_dispatches_api(monkeypatch):
     assert fake_wf._calls.get("runs_list", {}).get("workflow") == "my-wf"
 
 
-def test_workflows_runs_retry_resumes_the_failed_run(patch_run):
+def test_workflows_runs_retry_resumes_the_failed_run(use_client):
     fake_wf = FakeWorkflows()
 
     def retry_run(run_id):
@@ -189,8 +189,7 @@ def test_workflows_runs_retry_resumes_the_failed_run(patch_run):
         return {"id": run_id, "status": "RUNNING"}
 
     fake_wf.retry_run = retry_run
-    patch_run(
-        workflows,
+    use_client(
         client=SimpleNamespace(pod=lambda pod_id: _make_fake_pod(fake_wf)),
         state=SimpleNamespace(config={"_runtime": {"pod": "pod-1"}}, output="json"),
     )

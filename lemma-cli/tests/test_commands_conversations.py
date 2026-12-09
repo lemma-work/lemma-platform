@@ -157,7 +157,7 @@ def test_conversations_stop_dispatches_api(monkeypatch):
     assert captured.get("id") == "conv-1"
 
 
-def test_conversations_retry_starts_a_new_run(patch_run):
+def test_conversations_retry_starts_a_new_run(use_client):
     captured = {}
 
     class CapturingConversations(FakeConversations):
@@ -166,8 +166,7 @@ def test_conversations_retry_starts_a_new_run(patch_run):
             return {"conversation_id": conversation_id, "agent_run_id": "run-2"}
 
     fake_convs = CapturingConversations()
-    patch_run(
-        conversations,
+    use_client(
         client=SimpleNamespace(
             pod=lambda pod_id: _make_fake_pod(fake_convs), conversations=fake_convs
         ),

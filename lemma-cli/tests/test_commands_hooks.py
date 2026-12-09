@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 
 from lemma_cli.cli_core.app import app
-from lemma_cli.cli_core.commands import hooks
 
 HOOK = {
     "id": "h-1",
@@ -40,10 +39,10 @@ def _client(pod: FakePod):
 
 
 def test_create_sends_the_table_and_fields_and_says_the_url_is_shown_once(
-    runner, patch_run, json_state
+    runner, use_client, json_state
 ):
     pod = FakePod(ISSUED)
-    patch_run(hooks, client=_client(pod), state=json_state)
+    use_client(client=_client(pod), state=json_state)
 
     result = runner.invoke(
         app,
@@ -77,9 +76,9 @@ def test_create_sends_the_table_and_fields_and_says_the_url_is_shown_once(
     assert "not shown again" in result.stderr
 
 
-def test_create_needs_a_table_and_well_formed_fields(runner, patch_run, json_state):
+def test_create_needs_a_table_and_well_formed_fields(runner, use_client, json_state):
     pod = FakePod()
-    patch_run(hooks, client=_client(pod), state=json_state)
+    use_client(client=_client(pod), state=json_state)
 
     no_table = runner.invoke(app, ["hook", "create", "x"])
     bad_field = runner.invoke(app, ["hook", "create", "x", "-t", "t", "-F", "email"])
@@ -89,9 +88,9 @@ def test_create_needs_a_table_and_well_formed_fields(runner, patch_run, json_sta
     assert pod.calls == []
 
 
-def test_enable_disable_and_update_patch_the_hook(runner, patch_run, json_state):
+def test_enable_disable_and_update_patch_the_hook(runner, use_client, json_state):
     pod = FakePod()
-    patch_run(hooks, client=_client(pod), state=json_state)
+    use_client(client=_client(pod), state=json_state)
 
     for args in (
         ["hook", "disable", "typeform"],
@@ -110,10 +109,10 @@ def test_enable_disable_and_update_patch_the_hook(runner, patch_run, json_state)
 
 
 def test_rotate_and_delete_refuse_without_yes_when_nobody_can_answer(
-    runner, patch_run, json_state
+    runner, use_client, json_state
 ):
     pod = FakePod(ISSUED)
-    patch_run(hooks, client=_client(pod), state=json_state)
+    use_client(client=_client(pod), state=json_state)
 
     refused = runner.invoke(app, ["hook", "rotate", "typeform"])
     rotated = runner.invoke(app, ["hook", "rotate", "typeform", "--yes"])
@@ -129,9 +128,9 @@ def test_rotate_and_delete_refuse_without_yes_when_nobody_can_answer(
     ]
 
 
-def test_list_takes_limit(runner, patch_run, json_state):
+def test_list_takes_limit(runner, use_client, json_state):
     pod = FakePod({"items": [HOOK, {**HOOK, "name": "tally"}]})
-    patch_run(hooks, client=_client(pod), state=json_state)
+    use_client(client=_client(pod), state=json_state)
 
     result = runner.invoke(app, ["hooks", "list", "--limit", "1", "--json"])
 

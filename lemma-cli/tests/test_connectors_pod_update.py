@@ -12,7 +12,6 @@ from types import SimpleNamespace
 from typer.testing import CliRunner
 
 from lemma_cli.cli_core.app import app
-from lemma_cli.cli_core.commands import connectors
 
 runner = CliRunner()
 
@@ -61,9 +60,8 @@ class _Client:
         return SimpleNamespace(connectors=PodConnectors(), pod_id=pod_id)
 
 
-def _patch(patch_run, captured: dict) -> None:
-    patch_run(
-        connectors,
+def _patch(use_client, captured: dict) -> None:
+    use_client(
         client=_Client(_ORG_DEFAULT, captured),
         state=SimpleNamespace(
             config={"_runtime": {"org": None, "pod": None}}, output="json"
@@ -72,10 +70,10 @@ def _patch(patch_run, captured: dict) -> None:
 
 
 def test_pod_update_moves_a_connector_to_an_installation_in_the_pods_org(
-    patch_run,
+    use_client,
 ):
     captured: dict = {}
-    _patch(patch_run, captured)
+    _patch(use_client, captured)
 
     result = runner.invoke(
         app,
@@ -99,9 +97,9 @@ def test_pod_update_moves_a_connector_to_an_installation_in_the_pods_org(
     }
 
 
-def test_pod_update_takes_an_installation_id_and_other_changes(patch_run):
+def test_pod_update_takes_an_installation_id_and_other_changes(use_client):
     captured: dict = {}
-    _patch(patch_run, captured)
+    _patch(use_client, captured)
 
     result = runner.invoke(
         app,
@@ -125,9 +123,9 @@ def test_pod_update_takes_an_installation_id_and_other_changes(patch_run):
     assert captured["update"]["required"] is False
 
 
-def test_pod_update_with_nothing_to_change_says_so(patch_run):
+def test_pod_update_with_nothing_to_change_says_so(use_client):
     captured: dict = {}
-    _patch(patch_run, captured)
+    _patch(use_client, captured)
 
     result = runner.invoke(app, ["connectors", "pod-update", "--pod", _POD, "github"])
 
@@ -145,10 +143,9 @@ def _remove_client(captured: dict) -> SimpleNamespace:
     )
 
 
-def test_pod_remove_drops_the_connector_from_the_pod(patch_run):
+def test_pod_remove_drops_the_connector_from_the_pod(use_client):
     captured: dict = {}
-    patch_run(
-        connectors,
+    use_client(
         client=_remove_client(captured),
         state=SimpleNamespace(config={"_runtime": {"pod": _POD}}, output="json"),
     )
@@ -161,10 +158,9 @@ def test_pod_remove_drops_the_connector_from_the_pod(patch_run):
     assert captured["removed"] == "github"
 
 
-def test_pod_remove_refuses_without_yes_when_nobody_can_answer(patch_run):
+def test_pod_remove_refuses_without_yes_when_nobody_can_answer(use_client):
     captured: dict = {}
-    patch_run(
-        connectors,
+    use_client(
         client=_remove_client(captured),
         state=SimpleNamespace(config={"_runtime": {"pod": _POD}}, output="json"),
     )

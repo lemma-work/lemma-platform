@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import os
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Iterator, NoReturn
@@ -186,8 +187,38 @@ def humanize_error(exc: Exception) -> str:
     return str(exc)
 
 
+#: Opens the client a command runs against, given the command's state.
+ClientFactory = Callable[["CliState"], AbstractContextManager["Lemma"]]
+
+_client_factory: ContextVar[ClientFactory | None] = ContextVar(
+    "lemma_cli_client_factory", default=None
+)
+
+
+@contextmanager
+def using_client_factory(factory: ClientFactory) -> Iterator[None]:
+    """Open every client in this context with ``factory`` instead of from the
+    state's server and token.
+
+    The one seam between a command and the API: a caller that embeds the CLI
+    supplies its own client here, and a test supplies a fake one, while the
+    command, its state and ``run_with_client``'s error handling all run for
+    real. Scoped to the current context, so it cannot leak past the ``with``.
+    """
+    token = _client_factory.set(factory)
+    try:
+        yield
+    finally:
+        _client_factory.reset(token)
+
+
 @contextmanager
 def client_session(state: CliState) -> Iterator[Lemma]:
+    factory = _client_factory.get()
+    if factory is not None:
+        with factory(state) as client:
+            yield client
+        return
     from lemma_sdk import Lemma
 
     use_env = state.server_source == "env"
