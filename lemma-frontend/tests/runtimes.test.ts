@@ -19,6 +19,7 @@ import {
     readLocalAgent,
     readRuntime,
     runtimeTrouble,
+    defaultModelLabel,
     shortModel,
     stillLooking,
     type Computer,
@@ -344,4 +345,12 @@ test("a model name reads as its short end", () => {
     assert.equal(shortModel("anthropic/models/claude-sonnet-5"), "claude-sonnet-5");
     assert.equal(shortModel("openai/routers/auto"), "auto");
     assert.equal(shortModel("gpt-5"), "gpt-5");
+});
+
+test("a coding agent with no model named runs on its own, not on nothing", () => {
+    assert.equal(defaultModelLabel("", { kind: "agent", name: "Claude Code" }), "Claude Code’s own");
+    assert.equal(defaultModelLabel("", { kind: "key", name: "Anthropic" }), "Default (no model set)");
+    assert.equal(defaultModelLabel("", undefined), "Default (no model set)");
+    assert.equal(defaultModelLabel("opus", { kind: "agent", name: "Claude Code" }), "Default (opus)");
+    assert.equal(defaultModelLabel("Default (recommended)", { kind: "agent", name: "Codex" }), "Default (recommended)");
 });

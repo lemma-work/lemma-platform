@@ -11,11 +11,11 @@ import { openSettings } from "./open-settings";
 import { capitalised, useThisComputer } from "./this-computer";
 import { ThisComputerAgents, ThisComputerCard } from "./this-computer-card";
 import { readStatus, useAgentHost } from "./agent-host";
-import { hostExecutionError, hostExecutionSwitch } from "./this-mac";
+import { hostExecutionError, hostExecutionSwitch, linuxSandboxWording, readLinuxSandbox } from "./this-mac";
 import {
     RELEASES_PAGE, channelLine, friendlyError, healthDetail, stuckStarting, healthLine, healthState, onLocalWorkspaceOrigin, updateProblem,
     sandboxWording, updateOffer, sharingBusy, startupWarningLine, thisMac, thisMacAvailability,
-    type StartupWarning, type ThisMacAvailability, type ThisMacSnapshot,
+    type LinuxSandbox, type StartupWarning, type ThisMacAvailability, type ThisMacSnapshot,
 } from "./this-mac";
 import { ThisMacSharing } from "./this-mac-sharing";
 import { ThisMacServerSetup } from "./this-mac-setup";
@@ -251,20 +251,10 @@ function useStartingSince(snapshot: ThisMacSnapshot | null): number | null {
 
 /* ── coding agents ─────────────────────────────────────────────────── */
 
-/** This computer's coding agents, how its commands may run, and the sandbox
- *  its Lemmas work in. */
+/** This computer's coding agents, how its commands may run, and the Linux
+ *  sandbox its Lemmas may work in. */
 function CodingAgents() {
-    const noun = useThisComputer();
     const snapshot = useThisMacSnapshot();
-    const queryClient = useQueryClient();
-    const [problem, setProblem] = useState<string | null>(null);
-    const prepare = useMutation({
-        mutationFn: () => thisMac.prepareSandbox(),
-        onSuccess: () => {
-            queryClient.setQueryData<ThisMacSnapshot>(["this-mac"], (was) => was && { ...was, sandbox_images: { state: "downloading", detail: "" } });
-        },
-        onError: (cause) => setProblem(friendlyError(cause)),
-    });
     return (
         <div className="kset-stack">
             {/* The same group the Models page leads with, so this computer
@@ -280,35 +270,99 @@ function CodingAgents() {
                 <button type="button" className="kset-link" onClick={() => openSettings("models")}>Models</button>.
             </p>
             <div className="klist">
-                <HostExecution />
+                <HostExecution linuxSandbox={snapshot.data?.linux_sandbox ?? null} />
                 <Loading snapshot={snapshot}>
-                    {(data) => {
-                        const images = data.sandbox_images;
-                        const wording = sandboxWording(
-                            images?.state,
-                            noun,
-                            images ? downloadedSoFar({ doneMb: images.done_mb, totalMb: images.total_mb }) : null,
-                        );
-                        return (
-                            <SettingRow name="Workspace sandbox" consequence={wording.text}>
-                                {wording.offer && (
-                                    <button type="button" className="b b--s b--secondary" disabled={prepare.isPending} onClick={() => { setProblem(null); prepare.mutate(); }}>
-                                        <DownloadIcon /> {data.sandbox_images?.state === "failed" ? "Try again" : "Download"}
-                                    </button>
-                                )}
-                            </SettingRow>
-                        );
-                    }}
+                    {(data) => (data.linux_sandbox?.native
+                        ? <LinuxSandboxRow sandbox={data.linux_sandbox} />
+                        /* An installation that still runs everything in the
+                           VM, where the VM is not optional but its images
+                           can still be fetched ahead of time. */
+                        : <SandboxImagesRow data={data} />)}
                 </Loading>
             </div>
-            {problem && <p className="kset-said kset-said--bad" role="alert">{problem}</p>}
         </div>
     );
 }
 
-/** "Run commands on this Mac". Owner's runs only: the backend keeps every
- *  teammate's run in the VM whatever this says. */
-function HostExecution() {
+/** "Linux sandbox": whether Lemma boots its VM. Read at the next start, so a
+ *  change says so and offers the restart that applies it. */
+function LinuxSandboxRow({ sandbox }: { sandbox: LinuxSandbox }) {
+    const noun = useThisComputer();
+    const queryClient = useQueryClient();
+    const [problem, setProblem] = useState<string | null>(null);
+    const change = useMutation({
+        mutationFn: (enabled: boolean) => thisMac.setLinuxSandbox(enabled),
+        onSuccess: (answer) => {
+            const next = readLinuxSandbox(answer);
+            if (next) queryClient.setQueryData<ThisMacSnapshot>(["this-mac"], (was) => was && { ...was, linux_sandbox: next });
+        },
+        onError: (cause) => setProblem(friendlyError(cause)),
+    });
+    const restart = useMutation({ mutationFn: () => thisMac.restart(), onError: (cause) => setProblem(friendlyError(cause)) });
+    const wording = linuxSandboxWording(sandbox, noun);
+    return (
+        <SettingRow
+            name="Linux sandbox"
+            consequence={<>
+                {wording.consequence}
+                {wording.pending && <span role="status"> {wording.pending}</span>}
+                {problem && <span className="kset-said--bad" role="alert"> {problem}</span>}
+            </>}
+        >
+            {wording.pending && (
+                <button type="button" className="b b--s b--secondary" disabled={restart.isPending} onClick={() => { setProblem(null); restart.mutate(); }}>
+                    <RefreshIcon /> {restart.isPending ? "Restarting…" : "Restart"}
+                </button>
+            )}
+            <Switch
+                label="Linux sandbox"
+                checked={change.isPending ? change.variables === true : sandbox.enabled}
+                disabled={change.isPending || restart.isPending}
+                onChange={(next) => { setProblem(null); change.mutate(next); }}
+            />
+        </SettingRow>
+    );
+}
+
+/** The VM's images, for an installation that cannot run without the VM. */
+function SandboxImagesRow({ data }: { data: ThisMacSnapshot }) {
+    const noun = useThisComputer();
+    const queryClient = useQueryClient();
+    const [problem, setProblem] = useState<string | null>(null);
+    const prepare = useMutation({
+        mutationFn: () => thisMac.prepareSandbox(),
+        onSuccess: () => {
+            queryClient.setQueryData<ThisMacSnapshot>(["this-mac"], (was) => was && { ...was, sandbox_images: { state: "downloading", detail: "" } });
+        },
+        onError: (cause) => setProblem(friendlyError(cause)),
+    });
+    const images = data.sandbox_images;
+    const wording = sandboxWording(
+        images?.state,
+        noun,
+        images ? downloadedSoFar({ doneMb: images.done_mb, totalMb: images.total_mb }) : null,
+    );
+    return (
+        <SettingRow
+            name="Linux sandbox"
+            consequence={<>
+                {wording.text}
+                {problem && <span className="kset-said--bad" role="alert"> {problem}</span>}
+            </>}
+        >
+            {wording.offer && (
+                <button type="button" className="b b--s b--secondary" disabled={prepare.isPending} onClick={() => { setProblem(null); prepare.mutate(); }}>
+                    <DownloadIcon /> {images?.state === "failed" ? "Try again" : "Download"}
+                </button>
+            )}
+        </SettingRow>
+    );
+}
+
+/** "Run commands on this Mac". Owner's runs only: while the VM runs, the
+ *  backend keeps every teammate's run in it whatever this says. While it does
+ *  not, this is the only place commands run, and locald holds it on. */
+function HostExecution({ linuxSandbox }: { linuxSandbox: LinuxSandbox | null }) {
     const noun = useThisComputer();
     const host = useAgentHost();
     const [problem, setProblem] = useState<string | null>(null);
@@ -319,7 +373,7 @@ function HostExecution() {
         onSuccess: (answer) => { if (readStatus(answer)) void host.refetch(); },
         onError: (cause) => setProblem(hostExecutionError(cause, noun)),
     });
-    const row = hostExecutionSwitch(host.status, { error: host.error, noun });
+    const row = hostExecutionSwitch(host.status, { error: host.error, noun, linuxSandbox });
     return (
         <SettingRow
             name={"Run commands on " + noun}

@@ -324,6 +324,17 @@ export function shortModel(name: string): string {
     return trimmed.split("/").filter(Boolean).at(-1) || trimmed;
 }
 
+/** What the model picker's first row says the default is.
+ *
+ *  A coding agent may name its own default model "Default (recommended)", so
+ *  that is not wrapped again. An agent that names no model runs on whatever it
+ *  is set to itself -- that is its own choice, not a missing one. */
+export function defaultModelLabel(resolvedLabel: string, runtime: Pick<Runtime, "kind" | "name"> | undefined): string {
+    if (/^default\b/i.test(resolvedLabel)) return resolvedLabel;
+    if (resolvedLabel) return "Default (" + resolvedLabel + ")";
+    return runtime?.kind === "agent" ? `${runtime.name}’s own` : "Default (no model set)";
+}
+
 function readModel(raw: unknown): RuntimeModel | null {
     const entry = (raw ?? {}) as { name?: string; display_name?: string | null; capabilities?: unknown };
     const name = asString(entry.name);

@@ -234,6 +234,23 @@ def test_quota_exhaustion_reads_as_a_limit_not_a_misconfiguration() -> None:
     assert "The run failed" in generic
 
 
+def test_a_fault_in_lemma_itself_does_not_blame_the_model_settings() -> None:
+    """A package missing from the install failed every Desktop turn and every
+    plugin import with "check the model settings" -- on a Claude Code runtime
+    that has no model settings to check."""
+    from app.modules.agent.services.run_finalizer import run_failure_message
+
+    missing = run_failure_message(
+        ImportError("DOCUMENT_PROCESSOR is set to 'xberg' but it is not installed")
+    )
+    assert "inside Lemma itself" in missing
+    assert "model settings" not in missing
+    assert "xberg" not in missing
+
+    unknown = run_failure_message(RuntimeError("Authorization: Bearer sk-secret"))
+    assert "model settings" in unknown
+
+
 class TestAProviderRefusalSaysWhichRefusalItWas:
     """401, 404 and a context overflow all read as one sentence telling the
     reader to check the runtime configuration, which is the right action for

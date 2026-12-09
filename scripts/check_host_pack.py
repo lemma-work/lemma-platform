@@ -190,6 +190,25 @@ def check_lemma_cli(pack: Path) -> None:
     print(f"  cli      {version.splitlines()[0]} at {launcher.relative_to(pack)}")
 
 
+def check_native_infra(pack: Path) -> None:
+    """PostgreSQL and Valkey execute from the pack, on macOS.
+
+    locald runs them from `infra/` before migrations; a pack without them, or
+    with a library path that still names the build machine, fails at the first
+    start, before anything is on screen to explain it.
+    """
+    if sys.platform != "darwin":
+        return
+    infra = pack / "infra"
+    for program, flag in (
+        (infra / "postgres" / "bin" / "postgres", "--version"),
+        (infra / "postgres" / "bin" / "initdb", "--version"),
+        (infra / "valkey" / "bin" / "valkey-server", "--version"),
+    ):
+        answer = check_output(program, flag)
+        print(f"  infra    {answer.splitlines()[0]} at {program.relative_to(pack)}")
+
+
 def check_function_runtime(pack: Path) -> None:
     """The pods' function runtime starts from the pack the way the backend
     starts it: the packed interpreter, `-S`, and the runtime's own tree.
@@ -241,6 +260,7 @@ def main() -> int:
     check_node(pack)
     check_derived(pack)
     check_lemma_cli(pack)
+    check_native_infra(pack)
     check_function_runtime(pack)
     print("Host pack is startable.")
     return 0

@@ -96,6 +96,7 @@ def _build_lemma_local_provider():
             executable=executable,
             callback_required=workspace_settings.local_callback_required,
             callback_url=workspace_settings.local_callback_url,
+            vm_enabled=workspace_settings.local_vm_enabled,
         ),
         RuntimeCredentialSigner(key=key.encode()),
     )

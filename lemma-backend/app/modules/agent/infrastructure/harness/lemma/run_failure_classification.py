@@ -77,6 +77,24 @@ _UNCLASSIFIED = (
     f"The run failed. Check the model settings for this Lemma ({_SETTINGS})."
 )
 
+#: Exceptions only Lemma's own code or installation raises: a package missing
+#: from the install, a name or attribute that is not there. No setting the
+#: reader can change causes them, so sending them to the model settings sent
+#: people hunting for a fault that was never theirs.
+_LEMMA_FAULTS: tuple[type[BaseException], ...] = (
+    ImportError,
+    NameError,
+    AttributeError,
+    AssertionError,
+    NotImplementedError,
+)
+
+_LEMMA_FAULT = (
+    "The run failed because of an error inside Lemma itself, not because of "
+    "this Lemma's settings or model. Nothing you sent was lost — the server "
+    "log has the details."
+)
+
 
 @dataclass(frozen=True, slots=True)
 class RunFailure:
@@ -213,6 +231,8 @@ def _runtime_failure_message(exc: BaseException) -> str:
         )
     if not isinstance(exc, Exception):
         return "Agent run was interrupted (timeout or shutdown)"
+    if isinstance(exc, _LEMMA_FAULTS):
+        return _LEMMA_FAULT
     return _UNCLASSIFIED
 
 
