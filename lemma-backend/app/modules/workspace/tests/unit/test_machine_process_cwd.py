@@ -23,6 +23,7 @@ from app.modules.workspace.domain.machine import (
     MachineVisibility,
 )
 from app.modules.workspace.domain.machine_errors import MachineConflict
+from app.modules.workspace.services.machine_roots import fixed_roots
 from sandbox_runtime.paths import HOME_ROOT, WORKSPACE_ROOT
 
 MACHINE = Machine(
@@ -54,18 +55,18 @@ MACHINE = Machine(
     ],
 )
 def test_a_directory_is_read_the_way_the_file_api_reads_a_path(asked, runs_in):
-    assert _cwd(MACHINE, asked) == runs_in
+    assert _cwd(fixed_roots(MACHINE), asked) == runs_in
 
 
 @pytest.mark.parametrize("asked", ["/etc", "../..", "~/../root", "/home/userx"])
 def test_a_directory_outside_the_home_is_refused(asked):
     with pytest.raises(MachineConflict) as refused:
-        _cwd(MACHINE, asked)
+        _cwd(fixed_roots(MACHINE), asked)
     assert refused.value.code == "MACHINE_PATH_OUTSIDE_HOME"
 
 
 def test_a_connected_machine_reads_from_its_own_home():
     laptop = replace(MACHINE, kind=MachineKind.CONNECTED, home="/Users/ada")
-    assert _cwd(laptop, None) == "/Users/ada/lemma"
-    assert _cwd(laptop, "src") == "/Users/ada/lemma/src"
-    assert _cwd(laptop, "~/code") == "/Users/ada/code"
+    assert _cwd(fixed_roots(laptop), None) == "/Users/ada/lemma"
+    assert _cwd(fixed_roots(laptop), "src") == "/Users/ada/lemma/src"
+    assert _cwd(fixed_roots(laptop), "~/code") == "/Users/ada/code"

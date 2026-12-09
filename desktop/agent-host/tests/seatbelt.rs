@@ -60,6 +60,7 @@ fn sandbox() -> Sandbox {
             cache,
             grants: Vec::new(),
             lemma_cli: None,
+            browser: None,
         },
         _directory: directory,
         home,
@@ -257,6 +258,76 @@ fn unix_domain_sockets_are_refused_but_names_still_resolve() {
     assert!(listener.accept().is_err(), "the socket was reached");
     // getaddrinfo goes through mDNSResponder's socket, which stays open.
     sandbox.succeeds("/usr/bin/python3 -c 'import socket; socket.getaddrinfo(\"localhost\", 80)'");
+}
+
+#[test]
+fn the_browser_daemon_socket_folder_is_the_one_unix_socket_a_command_may_reach() {
+    let mut sandbox = sandbox();
+    // In the owner's temporary folder, as the relay makes it: writable under
+    // the profile, and short enough for a socket path.
+    let short = tempfile::Builder::new()
+        .prefix("sb")
+        .tempdir_in(&sandbox.confinement.user_tmp)
+        .unwrap();
+    let base = std::fs::canonicalize(short.path()).unwrap();
+    let sockets = base.join("lemma-ab/w");
+    std::fs::create_dir_all(&sockets).unwrap();
+    sandbox.confinement.browser = Some(lemma_agent_host::host_browser::Wiring {
+        cdp_port: 9,
+        chrome_port: 10,
+        sockets: sockets.clone(),
+        commands: None,
+    });
+    // What agent-browser does: the daemon listens in the folder, the command
+    // line connects to it -- both inside the sandbox.
+    sandbox.succeeds(&format!(
+        "/usr/bin/python3 -c '\
+import socket\n\
+s = socket.socket(socket.AF_UNIX); s.bind(\"{0}/lemma.sock\"); s.listen(1)\n\
+c = socket.socket(socket.AF_UNIX); c.connect(\"{0}/lemma.sock\")'",
+        sockets.display()
+    ));
+    // Any other socket stays out of reach.
+    let outside = base.join("agent.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&outside).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    sandbox.is_denied(&format!(
+        "/usr/bin/python3 -c 'import socket; socket.socket(socket.AF_UNIX).connect(\"{}\")'",
+        outside.display()
+    ));
+    assert!(listener.accept().is_err(), "the socket was reached");
+}
+
+/// The `agent-browser` the host downloaded sits in Lemma's denied data; a
+/// command may run it, and may not change it for the next conversation.
+#[test]
+fn the_downloaded_agent_browser_runs_and_cannot_be_rewritten() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mut sandbox = sandbox();
+    let commands = sandbox
+        .home
+        .join("Library/Application Support/Lemma/agent-host/browser/agent-browser/0.44.0");
+    std::fs::create_dir_all(&commands).unwrap();
+    let executable = commands.join("agent-browser");
+    std::fs::write(&executable, "#!/bin/sh\necho \"agent-browser $*\"\n").unwrap();
+    std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let pairing = sandbox
+        .home
+        .join("Library/Application Support/Lemma/agent-host/pairing.json");
+    std::fs::write(&pairing, "{}").unwrap();
+    sandbox.confinement.browser = Some(lemma_agent_host::host_browser::Wiring {
+        cdp_port: 9,
+        chrome_port: 10,
+        sockets: sandbox.confinement.user_tmp.join("lemma-ab/w"),
+        commands: Some(commands.clone()),
+    });
+
+    sandbox.succeeds(&format!("'{}' snapshot", executable.display()));
+    sandbox.is_denied(&format!("echo x > '{}'", executable.display()));
+    sandbox.is_denied(&format!("touch '{}/other'", commands.display()));
+    // Only that folder: the host's own data beside it stays unreadable.
+    sandbox.is_denied(&format!("cat '{}'", pairing.display()));
 }
 
 #[test]
@@ -523,6 +594,69 @@ async fn the_cli_lemma_names_is_first_on_path_under_the_profile() {
     // The owner's own tools are still on the PATH behind it.
     let (code, output) = run_to_exit(&relay, "command -v git").await;
     assert_eq!(code, 0, "{output}");
+
+    op(&relay, "workspace.close", json!({})).await.unwrap();
+}
+
+/// My machine while the Linux sandbox is off: the root is `~/lemma` itself,
+/// every conversation's folder writable under it, under the same profile as
+/// a conversation's -- and the directory registry inside it is the host's,
+/// never rewritten by a command.
+#[tokio::test]
+async fn the_whole_root_base_opens_confined_with_its_registry_kept() {
+    let sandbox = sandbox();
+    let data = sandbox.home.join("agent-host-data");
+    std::fs::create_dir_all(&data).unwrap();
+    let relay = ExecRelay::new(
+        Arc::new(ProcessLauncher {
+            executable: PathBuf::from(env!("CARGO_BIN_EXE_lemma-agent-host")),
+            data_root: data,
+            sandboxed: true,
+        }),
+        RelayPaths {
+            root_base: sandbox.home.join("lemma"),
+            home: sandbox.home.clone(),
+            tmp: sandbox.confinement.user_tmp.clone(),
+            cache: sandbox.confinement.cache.clone(),
+            folders: sandbox.home.join("no-folders.json"),
+            roots: sandbox.home.join("agent-host-data/conversation-roots.json"),
+            target: uuid::Uuid::from_u128(1),
+            bundled_cli: Vec::new(),
+        },
+        None,
+    );
+    relay.set_enabled(true);
+    let opened = op(
+        &relay,
+        "workspace.open",
+        json!({ "machine": true, "grants": [] }),
+    )
+    .await
+    .unwrap();
+    let base = std::fs::canonicalize(sandbox.home.join("lemma")).unwrap();
+    assert_eq!(opened["root"], json!(base));
+
+    // A conversation's folder is part of it.
+    let (code, output) = run_to_exit(
+        &relay,
+        "touch c/2026-09-25/seatbelt/from-the-terminal && mkdir -p notes && echo ok",
+    )
+    .await;
+    assert_eq!(code, 0, "{output}");
+    assert!(sandbox.root.join("from-the-terminal").is_file());
+
+    // The registry the relay made before starting it stays the host's.
+    assert!(base.join(".lemma/directories.sqlite3").is_file());
+    let (code, output) = run_to_exit(&relay, "echo x >> .lemma/directories.sqlite3").await;
+    assert_ne!(code, 0, "{output}");
+    assert!(output.contains("Operation not permitted"), "{output}");
+
+    // Still nothing beside it, and still no credentials.
+    let (code, _) = run_to_exit(&relay, "touch ../outside").await;
+    assert_ne!(code, 0);
+    let (code, output) = run_to_exit(&relay, "cat ~/.ssh/id_ed25519").await;
+    assert_ne!(code, 0);
+    assert!(!output.contains("PRIVATE KEY"));
 
     op(&relay, "workspace.close", json!({})).await.unwrap();
 }

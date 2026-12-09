@@ -30,6 +30,11 @@ pub(crate) fn native_splash_url(url: &tauri::Url) -> bool {
 /// wherever the user happens to be inside it, so a window would otherwise be
 /// renamed by navigation.
 pub(crate) fn pod_app_window_title(target: &tauri::Url) -> String {
+    // The workspace's own host (`app.<domain>`) opened beside it is Lemma,
+    // not an app called "app".
+    if target.host_str().and_then(|host| host.split('.').next()) == Some("app") {
+        return "Lemma".to_owned();
+    }
     target
         .host_str()
         .and_then(|host| host.split('.').next())
