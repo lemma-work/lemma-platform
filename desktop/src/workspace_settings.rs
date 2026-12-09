@@ -843,6 +843,11 @@ fn set_linux_sandbox_impl(app: AppHandle, enabled: bool) -> Result<Value, String
     // wanted: fetched now, before the switch says it is on, so the restart
     // the page offers has a VM to boot.
     if enabled && cfg!(target_os = "macos") {
+        // Under the install lock, read and checked inside it: a second
+        // switch press waits here and then sees the guest the first one
+        // published, instead of trying to publish over it.
+        let shell: State<Shell> = app.state();
+        let _install_guard = shell.runtime_install.lock_or_recover();
         if let Some(runtime) = configured_runtime(&read_config(), "installedRuntime") {
             if !runtime.has_guest() {
                 crate::runtime_setup::install_guest_runtime(

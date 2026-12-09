@@ -22,6 +22,7 @@ import { useThisComputer } from "@/desktop/this-computer";
 import { ThisMacModelSuggestions } from "@/desktop/this-mac-models";
 import { LOCAL_SERVERS, LOCAL_SERVER_KEY, detectLocalServers, friendlyError, thisMac } from "@/desktop/this-mac";
 import { useThisMacAvailability } from "@/desktop/this-mac-settings";
+import { existingAgentRuntime } from "@/desktop/agent-as-ai";
 import {
     asksAboutImages,
     canBeOrganizationDefault,
@@ -429,26 +430,27 @@ function AddAgent({
        runs on that computer already, and the first model of its list is
        only the first model of its list. */
     const [settings, setSettings] = useState<AgentSettings>({ model: "", selections: {} });
-    /* Off until it is read -- except where nothing else can answer: with no
-       model anywhere in the organization, an agent kept to yourself answers
-       no Lemma, yours included, which is the trap it used to set. Your
-       ticking or unticking always wins. */
-    const runtimes = useQuery({ queryKey: ["runtimes", orgId], queryFn: () => source.listRuntimes(orgId), staleTime: 30_000 });
-    const [sharedByHand, setShared] = useState<boolean | null>(null);
-    /* What a Lemma with no model of its own falls back to is the system's or
-       an organization-wide one; somebody's personal agent is never that. */
-    const nothingElse = runtimes.isSuccess
-        && !runtimes.data.some((one) => !one.archived && (one.scope === "org" || one.scope === "system"));
-    const shared = sharedByHand ?? nothingElse;
+    const [shared, setShared] = useState(false);
     const [error, setError] = useState("");
+    /* A Lemma with no AI of its own falls back to a model provider -- the
+       system's or an organization-wide key -- and never to a coding agent,
+       shared or not. With none of those here, an agent added only to the
+       list answers nothing, so it is made the AI of every Lemma that names
+       none: the one-option case, chosen for the person. */
+    const runtimes = useQuery({ queryKey: ["runtimes", orgId], queryFn: () => source.listRuntimes(orgId), staleTime: 30_000 });
+    const nothingElse = runtimes.isSuccess
+        && !runtimes.data.some((one) => !one.archived && one.kind === "key" && (one.scope === "org" || one.scope === "system"));
 
     const add = useMutation({
-        mutationFn: () => source.addLocalAgent(orgId, agent.id, {
-            name: name.trim(),
-            model: settings.model,
-            selections: agentSettingsChanges({ model: "", selections: {} }, settings).config_selections ?? {},
-            shared,
-        }),
+        mutationFn: async () => {
+            await source.addLocalAgent(orgId, agent.id, {
+                name: name.trim(),
+                model: settings.model,
+                selections: agentSettingsChanges({ model: "", selections: {} }, settings).config_selections ?? {},
+                shared,
+            });
+            if (nothingElse) await pointUnsetLemmasAt(orgId, agent);
+        },
         onSuccess: () => { onAdded(); onClose(); },
         onError: (problem) => setError(problem instanceof Error ? problem.message : "That could not be added."),
     });
@@ -483,15 +485,32 @@ function AddAgent({
                         {/* The one setting here that hands your machine to
                             other people, so it is off until it is read. */}
                         <em>Runs on {computer.name}, signed in as you, with your files in reach.</em>
-                        {nothingElse && sharedByHand === null && (
-                            <em>On, because nothing else here can answer yet: kept to yourself, it would answer no Lemma, yours included.</em>
-                        )}
+
                     </span>
                 </label>
                 {error && <Problem>{error}</Problem>}
             </div>
         </Modal>
     );
+}
+
+/** Point every Lemma that names no AI at the agent just added.
+ *
+ *  Only when nothing in the organization can answer for them, so it never
+ *  overrides a choice. A Lemma this person may not change keeps what it
+ *  has; the count of those is returned. */
+async function pointUnsetLemmasAt(orgId: string, agent: Pick<LocalAgent, "id" | "name">): Promise<number> {
+    const added = existingAgentRuntime(await source.listRuntimes(orgId), agent);
+    if (!added) return 0;
+    const pods = await source.listPods(orgId);
+    const results = await Promise.allSettled(pods.map(async (pod) => {
+        if (await source.getPodRuntime(pod.id)) return;
+        await source.setPodRuntime(pod.id, { runtimeId: added.id, model: "" });
+    }));
+    /* Not thrown: the agent is added either way, and a second press of Add
+       would add it twice. A Lemma left out still offers "Use …" on its own
+       "no model" failure. */
+    return results.filter((one) => one.status === "rejected").length;
 }
 
 /** What a Test found: the route answered with these models, or it did not. */

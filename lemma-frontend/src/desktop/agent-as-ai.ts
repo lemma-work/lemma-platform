@@ -7,7 +7,7 @@
  *  workspace has no model of its own -- and an agent added before is used
  *  as it is rather than added twice. */
 
-import { source } from "@/data";
+import { NEW_CONVERSATION, source } from "@/data";
 import type { LocalAgent, Runtime } from "@/data/runtimes";
 
 /** The runtime already standing for `agent`, an organization-wide one
@@ -18,7 +18,15 @@ export function existingAgentRuntime(runtimes: readonly Runtime[], agent: Pick<L
 }
 
 export async function makeAgentTheAi(
-    { orgId, podId, agent }: { orgId: string; podId: string; agent: Pick<LocalAgent, "id" | "name"> },
+    { orgId, podId, agent, conversationId }: {
+        orgId: string;
+        podId: string;
+        agent: Pick<LocalAgent, "id" | "name">;
+        /** The chat this was chosen from. One pinned to a model of its own
+         *  -- one that just failed for having none -- is handed back to the
+         *  Lemma's AI, or the choice would not reach the next message. */
+        conversationId?: string | null;
+    },
 ): Promise<void> {
     const find = async () => existingAgentRuntime(await source.listRuntimes(orgId), agent);
     let runtime = await find();
@@ -28,4 +36,8 @@ export async function makeAgentTheAi(
     }
     if (!runtime) throw new Error(`${agent.name} was added, but Lemma couldn’t find it again. Pick it in Settings › Models.`);
     await source.setPodRuntime(podId, { runtimeId: runtime.id, model: "" });
+    if (conversationId && conversationId !== NEW_CONVERSATION) {
+        const pinned = await source.getConversationRuntime(podId, conversationId);
+        if (pinned && pinned.runtimeId !== runtime.id) await source.setConversationRuntime(podId, conversationId, null);
+    }
 }

@@ -12,12 +12,12 @@ import { KeyIcon } from "@/ui/icons";
  *  the installation's own model, which every teammate then falls back to.
  *  Everywhere else it is Settings → Models, where an organization adds a
  *  provider. Settings decides for itself whether this reader may change it. */
-export function AddModelAction({ podId }: { podId?: string } = {}) {
+export function AddModelAction({ podId, conversationId }: { podId?: string; conversationId?: string | null } = {}) {
     if (useThisMacAvailability() === "shown") {
         /* A coding agent already ready here first: one press, no key. */
         return (
             <>
-                {podId && <UseAgentOffer podId={podId} />}
+                {podId && <UseAgentOffer podId={podId} conversationId={conversationId} />}
                 <SetUpAiModelLink compact={false} />
             </>
         );

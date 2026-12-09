@@ -443,10 +443,12 @@ pub(crate) fn install_guest(
             host_pack_root: runtime.host_pack_root.clone(),
             managed_runtime_root: tree.clone(),
         })?;
-        // Only an empty directory is replaced: `remove_dir` refuses anything else.
-        if runtime.managed_runtime_root.try_exists()? {
-            fs::remove_dir(&runtime.managed_runtime_root)?;
-        }
+        // One step: POSIX `rename` replaces an empty directory atomically and
+        // refuses a populated one, so there is no moment with no
+        // `managed-runtime/` (which locald and validation both require), and
+        // a guest another install already published is never overwritten.
+        // Only reached on macOS: every other platform installs the guest up
+        // front.
         fs::rename(&tree, &runtime.managed_runtime_root)?;
         sync_directory(release_root)?;
         // `new`, not `Default`: it carries the schema version.
