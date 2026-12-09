@@ -12,8 +12,9 @@
 ;;   Metadata (stat, readlink) is allowed everywhere, because resolving a path
 ;;   walks every folder above it; contents are not.
 ;; - writes: inside the pod's own folder (not its entry), and nothing else.
-;; - network: open, as on the agent's profile, and for now (outbound
-;;   restriction is later work). Unix-domain sockets are refused except DNS.
+;; - network: open to the internet, as on the agent's profile (outbound
+;;   restriction is later work); on loopback, only the backend's gateway.
+;;   Unix-domain sockets are refused except DNS.
 ;;
 ;; Parameters, all canonical absolute paths (the kernel matches real paths, so
 ;; /var and /tmp must already be spelled /private/var and /private/tmp):
@@ -26,6 +27,12 @@
 ;;   LIST_0          optional folder whose entries -- names, not contents --
 ;;                   may be listed: a development checkout's source root, so
 ;;                   the import system can find RUNTIME in it
+;; And two lists of port numbers:
+;;   GATEWAY_PORT_0..1     the backend's loopback ports a function reaches it
+;;                         on; with one, every other loopback port is refused
+;;   REFUSED_PORT_0..3     loopback ports refused on every address, connect
+;;                         and bind: the agent's browser's gate and Chrome's
+;;                         own debugging port
 ;;
 ;; This file is data and is tested as data:
 ;; app/modules/workspace/tests/unit/test_host_function_runtime_process.py runs
@@ -75,6 +82,34 @@
 (deny network-outbound (remote unix-socket))
 (allow network-outbound
   (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
+
+;; But not this Mac's own loopback, beyond the backend's gateway the runtime
+;; and the SDK talk to: everything else listening there acts for the person at
+;; this Mac -- the agent's browser (its gate forwards cookie reads and
+;; `Runtime.evaluate`; Chrome's own port is unfiltered CDP, `file://` pages
+;; included), locald, the person's own dev servers. Seatbelt's `localhost`
+;; leaves one spelling out (`::ffff:0.0.0.0`, which the kernel delivers to a
+;; listener on 127.0.0.1), so the ports known to matter most are refused on
+;; every address as well (REFUSED_PORT_n).
+;;
+;; Denied whether or not a gateway port is given: a backend whose gateway is
+;; not on loopback names none, and its functions reach nothing on loopback.
+(deny network-outbound (remote ip "localhost:*"))
+(if (param "GATEWAY_PORT_0")
+  (allow network-outbound
+    (remote ip (string-append "localhost:" (param "GATEWAY_PORT_0")))))
+(if (param "GATEWAY_PORT_1")
+  (allow network-outbound
+    (remote ip (string-append "localhost:" (param "GATEWAY_PORT_1")))))
+(define (refuse-port name)
+  (if (param name)
+    (begin
+      (deny network-outbound (remote ip (string-append "*:" (param name))))
+      (deny network-bind (local ip (string-append "*:" (param name)))))))
+(refuse-port "REFUSED_PORT_0")
+(refuse-port "REFUSED_PORT_1")
+(refuse-port "REFUSED_PORT_2")
+(refuse-port "REFUSED_PORT_3")
 
 ;; ---------------------------------------------------------------- reads
 

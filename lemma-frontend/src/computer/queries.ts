@@ -6,6 +6,7 @@ import { startupProgress } from "./startup";
 import { MAX_READ_BYTES, MAX_TEXT_BYTES, viewerFor, type BrowserState, type Listing } from "./machine";
 import { wholeFileFrom, type Slice } from "./whole-file";
 import { openExternalWhenReady } from "@/desktop/open-external";
+import { settlesWithin } from "./settles";
 
 export function useWorkspaceStatus(enabled: boolean) {
     const cache = useQueryClient();
@@ -13,11 +14,10 @@ export function useWorkspaceStatus(enabled: boolean) {
         queryKey: ["computer", "status"],
         queryFn: () => lemma().machines.startup("me"),
         enabled: live() && enabled,
-        /* Quickly while it is coming up, slowly while it is up or asleep,
-           and not at all once it has said it cannot be asked: that answer
-           does not change by itself, and the pane offers to check again. */
-        refetchInterval: (query) => startupProgress(query.state.data) ? 3_000
-            : query.state.data?.state === "unavailable" ? false : 15_000,
+        /* Quickly while it is coming up, slowly otherwise -- unavailable
+           included: on Desktop that is this Mac's Agent Host not connected
+           yet, which a relaunch or a wake from sleep fixes by itself. */
+        refetchInterval: (query) => startupProgress(query.state.data) ? 3_000 : 15_000,
         refetchOnWindowFocus: true,
         retry: false,
     });
@@ -86,13 +86,19 @@ export function useFiles(path: string | null, wake: boolean, enabled = true) {
     });
 }
 
+const BROWSER_CHECK_MS = 20_000;
+
 /** Whether there is a browser to watch. Never starts anything. */
 export function useBrowser(enabled: boolean) {
     return useQuery({
         queryKey: ["computer", "browser"],
         queryFn: async () => {
-            const found = await lemma().request<{ state?: string; detail?: string | null }>(
-                "GET", "/machines/me/browser",
+            /* Bounded body and all: the client lets go of its timeout, and of
+               any signal it was given, once the headers arrive, and a check
+               that never settles holds "Check again" disabled for good. */
+            const found = await settlesWithin(
+                lemma().request<{ state?: string; detail?: string | null }>("GET", "/machines/me/browser"),
+                BROWSER_CHECK_MS,
             );
             /* With the server's sentence, which is what an `unsupported`
                answer has to say to anybody. */

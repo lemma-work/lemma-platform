@@ -34,6 +34,7 @@ from app.modules.function.application.function_runtime_route_resolver import (
 )
 from app.modules.function.config import function_settings
 from app.modules.workspace.contracts.function_runtime import functions_run_on_host
+from app.modules.function.contracts.runtime_gateway import host_runtime_gateway_url
 from app.modules.function.contracts.runtime import (
     RuntimeAcceptedResponse,
     RuntimeIdentity,
@@ -60,11 +61,8 @@ def runtime_gateway_url() -> str:
     the Desktop VM).
     """
     if functions_run_on_host():
-        configured = (
-            function_settings.function_host_runtime_gateway_url or settings.api_url
-        )
-    else:
-        configured = function_settings.function_runtime_gateway_url or settings.api_url
+        return host_runtime_gateway_url()
+    configured = function_settings.function_runtime_gateway_url or settings.api_url
     return configured.rstrip("/")
 
 

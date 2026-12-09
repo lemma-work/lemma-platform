@@ -32,6 +32,7 @@ from app.modules.workspace.domain.machine import (
     MachineTemplate,
     validate_machine_name,
 )
+from app.modules.workspace.domain.linux_sandbox import LINUX_SANDBOX_OFF
 from app.modules.workspace.domain.machine_access import CallerKind, MachineCaller
 from app.modules.workspace.domain.machine_errors import (
     MachineConflict,
@@ -97,6 +98,16 @@ async def create_pod_machine(
     run_slots: int,
 ) -> Machine:
     _enabled()
+    # A pod machine lives in the Linux sandbox: made while it is off, it is a
+    # row every later use refuses. A setting of this install, so asked before
+    # anything about the pod.
+    from app.modules.workspace.services.linux_sandbox import linux_sandbox_off
+
+    if linux_sandbox_off():
+        # A domain refusal rather than `LinuxSandboxOff`: a bundle import makes
+        # pod machines through here, and reports only domain errors in words
+        # -- anything else reads as "a transient error".
+        raise MachinePolicyRefused(LINUX_SANDBOX_OFF, code="MACHINE_LINUX_SANDBOX_OFF")
     await require_in_pod(uow, pod_id, user_id, manage=True)
     try:
         validate_machine_name(name)

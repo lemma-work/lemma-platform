@@ -160,6 +160,19 @@ fn flat_choices(options: Option<&Value>) -> Vec<JsonMap> {
     flat
 }
 
+/// Whether the agent reports a permission, approval or sandbox mode: one this
+/// host keeps out of the values it refuses.
+pub(crate) fn has_policy_option(options: &[SessionConfigOption]) -> bool {
+    options.iter().any(|option| {
+        let Ok(raw) = serde_json::to_value(option) else {
+            return false;
+        };
+        let id = raw.get("id").and_then(Value::as_str).unwrap_or_default();
+        let category = raw.get("category").and_then(Value::as_str).unwrap_or(id);
+        is_policy_bearing_option(id, category)
+    })
+}
+
 /// Whether an option decides what an agent is allowed to do.
 ///
 /// Matched on whole words, not on substrings. `"model".contains("mode")` is

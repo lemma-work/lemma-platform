@@ -399,8 +399,8 @@ export function ComputerView({ podId, conversationId, visible, lead, trail }: {
                             detail={unavailable.detail}
                             conversationId={conversationId}
                             cwd={home.data ?? null}
-                            checking={workspace.isFetching}
-                            onCheck={() => void workspace.refetch()}
+                            checking={workspace.isFetching || browser.isFetching}
+                            onCheck={() => { void workspace.refetch(); void browser.refetch(); }}
                         />
                     )}
                     {onMine && !preparing && !unavailable && (

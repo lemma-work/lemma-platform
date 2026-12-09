@@ -44,7 +44,7 @@ mod tests;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -65,6 +65,15 @@ pub const AGENT_BROWSER_IDLE_TIMEOUT_MS: u32 = 300_000;
 pub const AGENT_BROWSER_SESSION: &str = "lemma";
 
 const REAP_EVERY: Duration = Duration::from_secs(30);
+
+/// How long a gate on ports other than the recorded ones waits before it
+/// serves. A function runtime the backend started before refuses only the
+/// ports it was launched with; the backend notices a new record within a
+/// second (`PORTS_POLL_SECONDS` in `providers/host_function.py`) and kills
+/// every such runtime at once, together, within its kill grace (2 s). Nothing
+/// on the new ports -- the gate, then Chrome, which starts only through it --
+/// answers before that is done.
+pub const PORTS_HANDOVER: Duration = Duration::from_secs(10);
 
 /// What Lemma is told about this host's browser, beside host execution.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -147,12 +156,23 @@ pub struct HostBrowser {
     connections: AtomicUsize,
     last_used: StdMutex<Instant>,
     ports: OnceLock<Ports>,
+    /// Held while `serve_gate` reserves, records and publishes `ports`.
+    serving: StdMutex<()>,
+    /// Set once by `shut_down`: no start after it (`ensure_running`).
+    shutting_down: AtomicBool,
+    /// `PORTS_HANDOVER`, but for tests.
+    pub(crate) handover: Duration,
     idle_stop: Duration,
 }
 
 /// The two loopback ports of one host process's browser, chosen once when
 /// the gate starts and kept for the life of the process.
-#[derive(Clone, Copy, Debug)]
+///
+/// Recorded in `<data>/browser/ports.json` (`PORTS_FILE`) for the backend on
+/// this Mac, which keeps both out of reach of what it runs here too -- a
+/// pod's functions, a preview -- and reused by the next host process when
+/// they are still free, so what the backend read stays true across restarts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct Ports {
     /// Where clients connect.
     gate: u16,
@@ -161,6 +181,9 @@ struct Ports {
     /// is an error, never a move to another port the sandbox would not deny.
     chrome: u16,
 }
+
+/// Beside the profile: the gate's and Chrome's ports, as `{"gate", "chrome"}`.
+pub const PORTS_FILE: &str = "ports.json";
 
 /// Names a browser executable to use instead of downloading one.
 pub const EXECUTABLE_OVERRIDE: &str = "LEMMA_AGENT_HOST_BROWSER_EXECUTABLE";
@@ -198,7 +221,10 @@ impl HostBrowser {
             connections: AtomicUsize::new(0),
             last_used: StdMutex::new(Instant::now()),
             ports: OnceLock::new(),
+            serving: StdMutex::new(()),
+            shutting_down: AtomicBool::new(false),
             idle_stop,
+            handover: PORTS_HANDOVER,
         }
     }
 
@@ -235,8 +261,20 @@ impl HostBrowser {
             .get(data_root)
             .cloned();
         if let Some(browser) = browser {
-            browser.stop().await;
+            browser.shut_down().await;
         }
+    }
+
+    /// Stops the browser for good: the host is exiting. Unlike `stop`, no
+    /// later connection starts it again -- one arriving while the workers
+    /// wind down would otherwise start a Chrome nothing is left to stop.
+    pub async fn shut_down(&self) {
+        // Set before `stop` takes the lock: a start already holding it gives
+        // up on the Chrome it is waiting for, stopping and reaping it, so
+        // the lock comes free well inside locald's grace; one after it sees
+        // the flag.
+        self.shutting_down.store(true, Ordering::SeqCst);
+        self.stop().await;
     }
 
     /// The gate's port, once it listens.
@@ -340,22 +378,39 @@ impl HostBrowser {
         if let Some(port) = self.gate_port() {
             return Ok(port);
         }
+        // One caller at a time from here, so exactly one pair is reserved,
+        // recorded and published: a caller that lost a race must not write
+        // its own pair over the one that serves.
+        let _serving = self
+            .serving
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(port) = self.gate_port() {
+            return Ok(port);
+        }
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|error| std::io::Error::other(error.to_string()))?;
-        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+        let (listener, chrome, moved) = self.reserve_ports()?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
-        let chrome = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?
-            .local_addr()?
-            .port();
         let _entered = runtime.enter();
         let listener = tokio::net::TcpListener::from_std(listener)?;
+        // On disk before it is published: the backend refuses what it runs
+        // here Chrome's port from this record, so a gate whose ports it does
+        // not know must not serve. A failure drops the listener and its port.
+        self.record_ports(Ports { gate: port, chrome })?;
         if self.ports.set(Ports { gate: port, chrome }).is_err() {
-            // Another caller won the race; its gate serves.
+            // Unreachable while `serving` is held; the published gate serves.
             return Ok(self.gate_port().unwrap_or(port));
         }
         let gate = Arc::clone(self);
-        runtime.spawn(async move { gate.accept(listener).await });
+        let handover = if moved { self.handover } else { Duration::ZERO };
+        runtime.spawn(async move {
+            // Connections made meanwhile wait in the backlog; one a stale
+            // runtime made is closed by the time it is accepted.
+            tokio::time::sleep(handover).await;
+            gate.accept(listener).await;
+        });
         let reaper = Arc::downgrade(self);
         runtime.spawn(async move {
             loop {
@@ -372,6 +427,50 @@ impl HostBrowser {
             "the agent's browser gate is listening on loopback"
         );
         Ok(port)
+    }
+
+    /// The gate's listener and Chrome's port: the ones the last host process
+    /// recorded, when both are free, so the backend's record stays true;
+    /// otherwise two new ones.
+    /// The gate's listener and Chrome's port: the recorded pair while both are
+    /// free, else a new one -- and whether it is new, which the backend's
+    /// runtimes do not refuse yet.
+    fn reserve_ports(&self) -> std::io::Result<(std::net::TcpListener, u16, bool)> {
+        let listen = |port| std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port));
+        let previous = std::fs::read(self.ports_file())
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Ports>(&bytes).ok())
+            .filter(|ports| ports.gate != 0 && ports.chrome != 0 && ports.gate != ports.chrome);
+        if let Some(ports) = previous
+            && let Ok(listener) = listen(ports.gate)
+            && listen(ports.chrome).is_ok()
+        {
+            return Ok((listener, ports.chrome, false));
+        }
+        let listener = listen(0)?;
+        let chrome = listen(0)?.local_addr()?.port();
+        Ok((listener, chrome, true))
+    }
+
+    fn ports_file(&self) -> PathBuf {
+        self.profile.with_file_name(PORTS_FILE)
+    }
+
+    fn record_ports(&self, ports: Ports) -> std::io::Result<()> {
+        let file = self.ports_file();
+        let bytes = serde_json::to_vec(&ports).map_err(std::io::Error::other)?;
+        if let Some(folder) = file.parent() {
+            std::fs::create_dir_all(folder)?;
+        }
+        let partial = file.with_extension("json.partial");
+        std::fs::write(&partial, bytes)?;
+        std::fs::rename(&partial, &file).map_err(|error| {
+            let _ = std::fs::remove_file(&partial);
+            std::io::Error::new(
+                error.kind(),
+                format!("could not record the browser's ports for the backend: {error}"),
+            )
+        })
     }
 
     async fn accept(self: Arc<Self>, listener: tokio::net::TcpListener) {
@@ -426,6 +525,10 @@ impl HostBrowser {
     /// When Chrome cannot be downloaded or started.
     pub async fn ensure_running(&self) -> anyhow::Result<u16> {
         let mut running = self.running.lock().await;
+        anyhow::ensure!(
+            !self.shutting_down.load(Ordering::SeqCst),
+            "the agent's browser is shutting down with Agent Host"
+        );
         if let Some(current) = running.as_mut() {
             if current.is_alive().await {
                 return Ok(current.port);
@@ -445,6 +548,7 @@ impl HostBrowser {
             &self.profile,
             self.installer.pin().major(),
             wanted,
+            &self.shutting_down,
         )
         .await?;
         let port = started.port;

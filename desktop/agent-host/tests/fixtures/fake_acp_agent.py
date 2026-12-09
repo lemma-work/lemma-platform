@@ -127,6 +127,7 @@ def per_model_options(model):
 # such a model moves the session from `auto` to `acceptEdits`, and selecting
 # `auto` on it lands on `acceptEdits` too -- reported as a success.
 AUTO_MODE_MODELS = {"capable": True, "incapable": False}
+AUTO_MODE_VARIANTS = ("auto-mode-fallback", "auto-mode-fallback-silent")
 auto_mode_state = {"model": "capable", "mode": "auto"}
 
 
@@ -281,17 +282,19 @@ for raw_line in sys.stdin:
                 ],
             },
         )
-    elif method == "session/new" and MODE == "auto-mode-fallback":
+    elif method == "session/new" and MODE in AUTO_MODE_VARIANTS:
         result(
             request_id,
             {"sessionId": "fake-session", "configOptions": auto_mode_options()},
         )
-    elif method == "session/set_config_option" and MODE == "auto-mode-fallback":
+    elif method == "session/set_config_option" and MODE in AUTO_MODE_VARIANTS:
         params = message["params"]
-        result(
-            request_id,
-            {"configOptions": set_auto_mode_option(params["configId"], params["value"])},
-        )
+        options = set_auto_mode_option(params["configId"], params["value"])
+        # "auto-mode-fallback-silent": the same agent, answering every write
+        # with no options, so the mode it moved to is never said.
+        if MODE == "auto-mode-fallback-silent":
+            options = []
+        result(request_id, {"configOptions": options})
     elif method == "session/new" and MODE == "per-model-options":
         result(
             request_id,

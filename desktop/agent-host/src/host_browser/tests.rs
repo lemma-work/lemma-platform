@@ -60,6 +60,13 @@ fn chrome_is_headless_on_its_own_profile_and_says_it_is_chrome() {
     assert!(!arguments.iter().any(|argument| argument == "--no-sandbox"));
 }
 
+/// locald kills the host's process group five seconds after asking it to
+/// stop, and Chrome is not in that group: its own grace has to end first.
+#[test]
+fn chrome_stops_within_the_grace_locald_gives_the_host() {
+    assert!(chrome::STOP_GRACE < Duration::from_secs(5));
+}
+
 #[test]
 fn the_active_port_is_the_first_line() {
     assert_eq!(
@@ -161,21 +168,24 @@ fn requests(folder: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn bind_any() -> std::net::TcpListener {
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap()
+}
+
 fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+    bind_any().local_addr().unwrap().port()
 }
 
 fn browser_with(folder: &Path, executable: PathBuf, idle: Duration) -> Arc<HostBrowser> {
-    Arc::new(HostBrowser::with(
+    let mut browser = HostBrowser::with(
         Installer::new(folder.join("chrome"), Pin::chrome()),
         folder.join("profile"),
         Some(executable),
         idle,
-    ))
+    );
+    // Fresh ports in every test; the handover has its own test.
+    browser.handover = Duration::ZERO;
+    Arc::new(browser)
 }
 
 async fn get_version(port: u16) -> serde_json::Value {
@@ -190,6 +200,108 @@ async fn get_version(port: u16) -> serde_json::Value {
         .json()
         .await
         .unwrap()
+}
+
+/// The backend keeps the browser's ports out of what it runs on this Mac,
+/// from the record beside the profile; a later host process takes the same
+/// ports while they are free, so that record stays true.
+#[tokio::test]
+async fn the_ports_are_recorded_for_the_backend_and_kept_across_restarts() {
+    let folder = tempfile::tempdir().unwrap();
+    let executable = folder.path().join("no-chrome");
+    let first = browser_with(folder.path(), executable.clone(), Duration::from_secs(600));
+    let gate = first.serve_gate().unwrap();
+    let chrome = first.chrome_port().unwrap();
+    let recorded: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(folder.path().join(super::PORTS_FILE)).unwrap())
+            .unwrap();
+    assert_eq!(
+        recorded,
+        serde_json::json!({ "gate": gate, "chrome": chrome })
+    );
+
+    // A restart, with the old gate gone: the recorded ports are taken again.
+    // Both are picked while held, so they differ, and let go only just
+    // before the restart; another process can still take one in that gap,
+    // which is the fallback below working, so it is tried again.
+    let mut reused = None;
+    for _ in 0..5 {
+        let held = [bind_any(), bind_any()];
+        let [gate, chrome] = held
+            .each_ref()
+            .map(|listener| listener.local_addr().unwrap().port());
+        std::fs::write(
+            folder.path().join(super::PORTS_FILE),
+            serde_json::json!({ "gate": gate, "chrome": chrome }).to_string(),
+        )
+        .unwrap();
+        drop(held);
+        let second = browser_with(folder.path(), executable.clone(), Duration::from_secs(600));
+        if second.serve_gate().unwrap() == gate && second.chrome_port() == Some(chrome) {
+            reused = Some((second, gate));
+            break;
+        }
+    }
+    let (_second, gate) = reused.expect("the recorded ports are taken again while free");
+
+    // Taken by something else: new ports, recorded in their place.
+    let third = browser_with(folder.path(), executable, Duration::from_secs(600));
+    let moved = third.serve_gate().unwrap();
+    assert_ne!(moved, gate);
+    let recorded: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(folder.path().join(super::PORTS_FILE)).unwrap())
+            .unwrap();
+    assert_eq!(recorded["gate"], moved);
+}
+
+/// The backend learns which port to refuse from the record, so a gate whose
+/// ports could not be recorded does not serve at all, and lets its port go.
+#[tokio::test]
+async fn a_gate_whose_ports_cannot_be_recorded_does_not_serve() {
+    let folder = tempfile::tempdir().unwrap();
+    // A non-empty folder where the record goes: nothing can be renamed over it.
+    std::fs::create_dir_all(folder.path().join(super::PORTS_FILE).join("taken")).unwrap();
+    let browser = browser_with(
+        folder.path(),
+        folder.path().join("no-chrome"),
+        Duration::from_secs(600),
+    );
+    assert!(browser.serve_gate().is_err());
+    assert_eq!(browser.gate_port(), None);
+    assert_eq!(browser.chrome_port(), None);
+    assert!(browser.status().is_none());
+    assert!(!folder.path().join("ports.json.partial").exists());
+
+    // Once the record can be written, the same browser serves.
+    std::fs::remove_dir_all(folder.path().join(super::PORTS_FILE)).unwrap();
+    let gate = browser.serve_gate().unwrap();
+    let recorded: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(folder.path().join(super::PORTS_FILE)).unwrap())
+            .unwrap();
+    assert_eq!(recorded["gate"], gate);
+}
+
+/// Shutting the host down stops the browser for good: a connection that
+/// arrives while the workers wind down does not start a Chrome nothing is
+/// left to stop. An idle stop, by contrast, stays restartable (see
+/// `an_idle_browser_is_stopped_and_a_watched_one_is_not`).
+#[tokio::test]
+async fn a_browser_shut_down_with_the_host_is_not_started_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let Some(fake) = fake_chrome(folder.path()) else {
+        return;
+    };
+    let browser = browser_with(folder.path(), fake, Duration::from_secs(600));
+    browser.serve_gate().unwrap();
+    browser.ensure_running().await.unwrap();
+    assert_eq!(starts(folder.path()), 1);
+
+    browser.shut_down().await;
+    assert!(!browser.is_running().await);
+    let refused = browser.ensure_running().await.unwrap_err();
+    assert!(refused.to_string().contains("shutting down"), "{refused:#}");
+    assert!(!browser.is_running().await);
+    assert_eq!(starts(folder.path()), 1, "no Chrome after shutdown");
 }
 
 #[tokio::test]
@@ -282,10 +394,16 @@ async fn a_debugging_port_somebody_else_holds_fails_the_start() {
     };
     let squatter = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = squatter.local_addr().unwrap().port();
-    let error = chrome::start(&fake, &folder.path().join("profile"), "1", port)
-        .await
-        .err()
-        .expect("a taken port is refused");
+    let error = chrome::start(
+        &fake,
+        &folder.path().join("profile"),
+        "1",
+        port,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .await
+    .err()
+    .expect("a taken port is refused");
     assert!(
         format!("{error:#}").contains(&format!("debugging port {port}")),
         "{error:#}"
@@ -350,12 +468,28 @@ async fn a_browser_left_running_on_the_profile_is_adopted() {
     };
     let profile = folder.path().join("profile");
     let port = free_port();
-    let left = chrome::start(&fake, &profile, "1", port).await.unwrap();
+    let left = chrome::start(
+        &fake,
+        &profile,
+        "1",
+        port,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .await
+    .unwrap();
     assert_eq!(left.port, port);
 
     // As if the host that started it were gone: its handle is not consulted,
     // only the profile and the port it left behind.
-    let adopted = chrome::start(&fake, &profile, "1", port).await.unwrap();
+    let adopted = chrome::start(
+        &fake,
+        &profile,
+        "1",
+        port,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .await
+    .unwrap();
     assert_eq!(adopted.port, port);
     assert_eq!(starts(folder.path()), 1, "no second browser on the profile");
     drop(adopted);
@@ -516,6 +650,7 @@ fn browser_commanding(folder: &Path, installs: &str, pin: Pin) -> Arc<HostBrowse
         Duration::from_secs(60),
     );
     browser.commands = Some(Installer::new(folder.join(installs), pin));
+    browser.handover = Duration::ZERO;
     Arc::new(browser)
 }
 
@@ -550,4 +685,120 @@ async fn opening_a_workspace_waits_for_agent_browser_and_says_why_it_cannot() {
         "{reason}"
     );
     assert!(!broken.commands.as_ref().unwrap().is_installed());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_start_still_waiting_for_chrome_gives_up_when_the_host_shuts_down() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let Some(python) = ["/usr/bin/python3", "/opt/homebrew/bin/python3"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|path| path.is_file())
+    else {
+        return;
+    };
+    let folder = tempfile::tempdir().unwrap();
+    // A Chrome that takes the connection and never answers it, and ignores
+    // `SIGTERM`: the probe stalls, and only a kill stops it.
+    let pid_file = folder.path().join("pid");
+    let stalled = folder.path().join("stalled-chrome");
+    std::fs::write(
+        &stalled,
+        format!(
+            r#"#!{python}
+import os, signal, socket, sys
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+port = int(next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--remote-debugging-port=")))
+server = socket.socket()
+server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+server.bind(("127.0.0.1", port))
+server.listen(8)
+open("{pid}", "w").write(str(os.getpid()))
+held = []
+while True:
+    held.append(server.accept()[0])
+"#,
+            python = python.display(),
+            pid = pid_file.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&stalled, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let abandon = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&abandon);
+    let watched = pid_file.clone();
+    let flagged = Arc::new(std::sync::Mutex::new(None::<std::time::Instant>));
+    let flagged_at = Arc::clone(&flagged);
+    tokio::spawn(async move {
+        // Once it is listening, so the probe is the thing waiting.
+        while !watched.is_file() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        *flagged_at.lock().unwrap() = Some(std::time::Instant::now());
+        flag.store(true, Ordering::SeqCst);
+    });
+    let error = chrome::start(
+        &stalled,
+        &folder.path().join("profile"),
+        "1",
+        free_port(),
+        &abandon,
+    )
+    .await
+    .err()
+    .expect("a start the host abandons fails");
+    let flagged_after = flagged.lock().unwrap().expect("the flag was set").elapsed();
+    assert!(
+        format!("{error:#}").contains("stopping before it finished starting"),
+        "{error:#}"
+    );
+    assert!(
+        flagged_after < Duration::from_secs(1),
+        "gave up {flagged_after:?} after the flag: a stalled probe or a SIGTERM grace held it"
+    );
+    let pid: i32 = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let gone = rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid).unwrap());
+    assert!(gone.is_err(), "the stalled Chrome was left running");
+}
+
+/// On ports the backend's runtimes do not refuse yet, the gate answers
+/// nothing until the handover has passed: a connection made meanwhile waits.
+#[tokio::test]
+async fn a_gate_on_new_ports_answers_nothing_until_the_handover_has_passed() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let folder = tempfile::tempdir().unwrap();
+    let mut browser = HostBrowser::with(
+        Installer::new(folder.path().join("chrome"), Pin::chrome()),
+        folder.path().join("profile"),
+        Some(folder.path().join("no-chrome")),
+        Duration::from_secs(600),
+    );
+    browser.handover = Duration::from_millis(800);
+    let browser = Arc::new(browser);
+    let began = std::time::Instant::now();
+    let gate = browser.serve_gate().unwrap();
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", gate))
+        .await
+        .unwrap();
+    stream
+        .write_all(b"GET /json/version HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        .await
+        .unwrap();
+    let mut first = [0u8; 1];
+    let read = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut first))
+        .await
+        .expect("the gate answers once the handover has passed");
+    assert!(read.is_ok());
+    assert!(
+        began.elapsed() >= Duration::from_millis(750),
+        "answered after {:?}, inside the handover",
+        began.elapsed()
+    );
 }

@@ -4,7 +4,9 @@
 
 use agent_client_protocol::v1::schema::SessionId;
 
-use super::options::{option_value, preferred_safe_value, refused_policy_option};
+use super::options::{
+    has_policy_option, option_value, preferred_safe_value, refused_policy_option,
+};
 
 use super::{
     AcpCallbacks, AcpRunOutcome, Agent, CancelNotification, ConfigOption, ConnectionTo,
@@ -325,6 +327,7 @@ pub(crate) async fn configure_session(
     let mut applied = Applied {
         latest: session.config_options.clone(),
         written: Vec::new(),
+        unverified: false,
     };
     for write in plan.policy_resets {
         applied
@@ -390,6 +393,9 @@ struct Applied {
     /// says nothing about where its settings stand.
     latest: Option<Vec<SessionConfigOption>>,
     written: Vec<ConfigWrite>,
+    /// A write was answered with no options while the agent had a policed
+    /// mode, which any write can move (`auto` to `acceptEdits`): now unknown.
+    unverified: bool,
 }
 
 impl Applied {
@@ -401,6 +407,8 @@ impl Applied {
     ) -> Result<Vec<SessionConfigOption>, AcpError> {
         self.written.push(write.clone());
         let after = set_option(connection, session_id, write).await?;
+        self.unverified |=
+            after.is_empty() && self.latest.as_deref().is_some_and(has_policy_option);
         self.latest = (!after.is_empty()).then(|| after.clone());
         Ok(after)
     }
@@ -422,6 +430,9 @@ impl Applied {
     ) -> Result<(), AcpError> {
         loop {
             let Some(options) = self.latest.as_deref() else {
+                if self.unverified {
+                    return Err(invalid("the agent stopped reporting its permission mode"));
+                }
                 return Ok(());
             };
             let Some(refused) = refused_policy_option(adapter_key, options) else {

@@ -14,9 +14,12 @@ import contextlib
 import os
 import shutil
 import sys
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from uuid import UUID
+from typing import Any
+from urllib.parse import urlsplit
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -24,6 +27,8 @@ import pytest
 from sandbox_runtime.function.runner import HOST_GRACEFUL_SHUTDOWN_SECONDS
 from sandbox_runtime.function.runtime_models import LINUX_RUNTIME_ABI
 
+from app.modules.test_support.e2e.waiters import eventually
+from app.modules.workspace.domain.host_functions import host_function_sandbox_id
 from app.modules.workspace.domain.sandbox import SandboxKind
 from app.modules.workspace.process_output import has_stopped
 from app.modules.workspace.providers.base import ProcessDescriptor, ProviderNotReady
@@ -47,6 +52,14 @@ _SEATBELT = pytest.mark.skipif(
     sys.platform != "darwin" or not os.path.exists(SANDBOX_EXEC),
     reason="Seatbelt is macOS's",
 )
+
+
+def _gateway_port(gateway: str) -> tuple[int, ...]:
+    """The stand-in gateway's loopback port: under Seatbelt the only loopback
+    port the runtime reaches, and how its artifact arrives."""
+    port = urlsplit(gateway).port
+    assert port is not None
+    return (port,)
 
 
 def _short_root() -> Path:
@@ -157,7 +170,9 @@ async def test_seatbelt_confines_a_function_to_its_pods_folder(
     artifact = build_artifact(PROBE_CODE, tmp_path / "build")
     async with (
         artifact_gateway({artifact.revision_hash: artifact.content}) as gateway,
-        started_runtime(runtime_root, confinement="seatbelt") as runtime,
+        started_runtime(
+            runtime_root, confinement="seatbelt", gateway_ports=_gateway_port(gateway)
+        ) as runtime,
     ):
         report = await runtime.invoke(
             gateway=gateway,
@@ -373,12 +388,266 @@ async def test_a_confined_function_cannot_move_its_pods_folder(
     artifact = build_artifact(REDIRECT_CODE, tmp_path / "build")
     async with (
         artifact_gateway({artifact.revision_hash: artifact.content}) as gateway,
-        started_runtime(runtime_root, confinement="seatbelt") as runtime,
+        started_runtime(
+            runtime_root, confinement="seatbelt", gateway_ports=_gateway_port(gateway)
+        ) as runtime,
     ):
         report = await runtime.invoke(gateway=gateway, artifact=artifact, input_data={})
         assert runtime.root.is_dir() and not runtime.root.is_symlink()
     assert report["status"] == "completed", report
     assert report["output_data"] == {"moved_root": "denied", "wrote_in_root": "allowed"}
+
+
+@_SEATBELT
+@pytest.mark.local_host
+async def test_a_runtime_launched_before_the_browsers_ports_moved_is_not_reused(
+    runtime_root: Path,
+) -> None:
+    """Its profile refuses the agent's browser's ports as they were at launch.
+    Once an Agent Host restart moves them, it could reach Chrome on the new
+    port, so neither the warm path (``inspect``) nor ``create`` hands it out:
+    it is stopped, and the next one is launched refusing the new ports."""
+    browser = {"ports": frozenset({9333, 9334})}
+    async with started_runtime(
+        runtime_root, confinement="seatbelt", refused_ports=lambda: browser["ports"]
+    ) as runtime:
+        provider = runtime.provider
+        name = runtime.instance.name
+        first = provider._runtimes[name]
+        assert first.refused_ports == {9333, 9334}
+        assert await provider.inspect(name, deadline_at=_soon()) is not None
+
+        browser["ports"] = frozenset({9333, 9444})
+        assert await provider.inspect(name, deadline_at=_soon()) is None
+        assert not first.running
+
+        replacement = await provider.create(spec_for(runtime.sandbox_id, epoch=1))
+        await provider.wait_ready(
+            replacement, kind=SandboxKind.FUNCTION, deadline_at=_soon()
+        )
+        second = provider._runtimes[name]
+        assert second is not first
+        assert second.refused_ports == {9333, 9444}
+
+        # `create` checks too, for a caller that goes straight to it.
+        browser["ports"] = frozenset({9555})
+        await provider.create(spec_for(runtime.sandbox_id, epoch=1))
+        assert not second.running
+        assert provider._runtimes[name].refused_ports == {9555}
+
+
+def _running_of(runtimes: list[Any]) -> Callable[[], Awaitable[list[bool]]]:
+    async def running() -> list[bool]:
+        return [runtime.running for runtime in runtimes]
+
+    return running
+
+
+@_SEATBELT
+@pytest.mark.local_host
+async def test_every_runtime_whose_ports_moved_is_stopped_together(
+    runtime_root: Path,
+) -> None:
+    """Stale runtimes are stopped all at once, not one after another: slow
+    stops must not add up past the Agent Host's handover on the new ports.
+    Each stop waits for the other to begin, which only stops made together
+    can both do."""
+    browser = {"ports": frozenset({9333, 9334})}
+    stopping: list[UUID] = []
+    both_stopping = asyncio.Event()
+    saw_the_other: list[bool] = []
+
+    async def observe(event: str, sandbox_id: UUID) -> None:
+        if event != "stop":
+            return
+        stopping.append(sandbox_id)
+        if len(stopping) == 2:
+            both_stopping.set()
+        try:
+            await asyncio.wait_for(both_stopping.wait(), timeout=10)
+        except TimeoutError:
+            saw_the_other.append(False)
+        else:
+            saw_the_other.append(True)
+
+    async with started_runtime(
+        runtime_root,
+        confinement="seatbelt",
+        refused_ports=lambda: browser["ports"],
+        observe=observe,
+        ports_poll_seconds=0.05,
+    ) as runtime:
+        provider = runtime.provider
+        other = host_function_sandbox_id(uuid4())
+        await provider.create(spec_for(other, epoch=1))
+        stale = list(provider._runtimes.values())
+        assert len(stale) == 2
+
+        browser["ports"] = frozenset({9333, 9444})
+        await eventually(
+            label="both stale runtimes stopped",
+            probe=_running_of(stale),
+            done=lambda running: not any(running),
+            timeout_seconds=15,
+        )
+        assert saw_the_other == [True, True], "stopped one after another"
+
+
+@_SEATBELT
+@pytest.mark.local_host
+async def test_a_replacement_waits_for_the_runtime_whose_ports_moved_to_exit(
+    runtime_root: Path,
+) -> None:
+    """``inspect`` stops a runtime whose ports moved under the lock ``create``
+    takes: a ``create`` arriving mid-stop waits, so the old runtime -- which
+    refuses only the old ports -- has exited before its replacement starts."""
+    browser = {"ports": frozenset({9333, 9334})}
+    tracked: dict[str, object] = {}
+    old_running_at_replacement: list[bool] = []
+
+    async def observe(event: str, sandbox_id: UUID) -> None:
+        first = tracked.get("first")
+        if first is None:
+            return
+        if event == "stop" and "create" not in tracked:
+            tracked["create"] = asyncio.create_task(
+                provider.create(spec_for(sandbox_id, epoch=1))
+            )
+            # Until the competing `create` is queued on the sandbox's lock --
+            # or, were it not held, has got as far as starting a runtime.
+            lock = provider._lock(sandbox_id)
+
+            async def where_create_is() -> bool:
+                return bool(old_running_at_replacement) or bool(lock._waiters)
+
+            await eventually(
+                label="the competing create queued or starting",
+                probe=where_create_is,
+                done=bool,
+                timeout_seconds=10,
+            )
+        if event == "start":
+            old_running_at_replacement.append(first.running)
+
+    async with started_runtime(
+        runtime_root,
+        confinement="seatbelt",
+        refused_ports=lambda: browser["ports"],
+        observe=observe,
+        ports_poll_seconds=3600,
+    ) as runtime:
+        provider = runtime.provider
+        tracked["first"] = provider._runtimes[runtime.instance.name]
+        browser["ports"] = frozenset({9333, 9444})
+        assert (
+            await provider.inspect(runtime.instance.name, deadline_at=_soon()) is None
+        )
+        await tracked["create"]
+        assert old_running_at_replacement == [False]
+
+
+@_SEATBELT
+@pytest.mark.local_host
+async def test_a_sandbox_held_elsewhere_does_not_delay_the_ports_watch(
+    runtime_root: Path,
+) -> None:
+    """The watch waits on no sandbox lock: one held by a slow call elsewhere
+    -- a create, a destroy -- cannot keep a stale runtime alive past the
+    Agent Host's handover."""
+    browser = {"ports": frozenset({9333, 9334})}
+    async with started_runtime(
+        runtime_root,
+        confinement="seatbelt",
+        refused_ports=lambda: browser["ports"],
+        ports_poll_seconds=0.05,
+    ) as runtime:
+        provider = runtime.provider
+        first = provider._runtimes[runtime.instance.name]
+        async with provider._lock(runtime.sandbox_id):
+            browser["ports"] = frozenset({9333, 9444})
+            await eventually(
+                label="the stale runtime stopped while its lock is held",
+                probe=_running_of([first]),
+                done=lambda running: not any(running),
+                timeout_seconds=15,
+            )
+
+
+@_SEATBELT
+@pytest.mark.local_host
+async def test_a_replacement_waits_for_a_runtime_retired_by_a_drain(
+    runtime_root: Path,
+) -> None:
+    """``inspect`` retires a runtime whose earlier drain went unanswered once
+    it takes the drain; a ``create`` arriving meanwhile waits for it to exit
+    rather than starting alongside it."""
+    tracked: dict[str, Any] = {}
+    old_running_at_replacement: list[bool] = []
+
+    async def observe(event: str, sandbox_id: UUID) -> None:
+        first = tracked.get("first")
+        if first is None:
+            return
+        if event == "stop" and "create" not in tracked:
+            tracked["create"] = asyncio.create_task(
+                provider.create(spec_for(sandbox_id, epoch=1))
+            )
+            lock = provider._lock(sandbox_id)
+
+            async def where_create_is() -> bool:
+                return bool(old_running_at_replacement) or lock.locked()
+
+            await eventually(
+                label="the competing create inside its lock",
+                probe=where_create_is,
+                done=bool,
+                timeout_seconds=10,
+            )
+        if event == "start":
+            old_running_at_replacement.append(first.running)
+
+    async with started_runtime(
+        runtime_root, confinement="seatbelt", observe=observe
+    ) as runtime:
+        provider = runtime.provider
+        first = provider._runtimes[runtime.instance.name]
+        tracked["first"] = first
+        first.drain_unknown = True
+        assert (
+            await provider.inspect(runtime.instance.name, deadline_at=_soon()) is None
+        )
+        await tracked["create"]
+        assert old_running_at_replacement == [False]
+
+
+@_SEATBELT
+@pytest.mark.local_host
+async def test_a_runtime_nobody_asks_about_is_stopped_when_the_ports_move(
+    runtime_root: Path,
+) -> None:
+    """A dispatch can reach a runtime without ``inspect`` or ``create`` --
+    through the function module's cached endpoint, or the sandbox service's
+    cached handle -- so the provider does not wait to be asked: a runtime
+    whose browser ports moved is stopped on its own, and the cached endpoint
+    then refuses the connection and is dropped."""
+    browser = {"ports": frozenset({9333, 9334})}
+    async with started_runtime(
+        runtime_root,
+        confinement="seatbelt",
+        refused_ports=lambda: browser["ports"],
+        ports_poll_seconds=0.05,
+    ) as runtime:
+        first = runtime.provider._runtimes[runtime.instance.name]
+        assert first.running
+
+        browser["ports"] = frozenset({9333, 9444})
+        await eventually(
+            label="the runtime nobody asked about stopped",
+            probe=_running_of([first]),
+            done=lambda running: not any(running),
+            timeout_seconds=15,
+        )
+        assert runtime.instance.name not in runtime.provider._runtimes
 
 
 async def test_a_link_in_place_of_the_pods_folder_is_replaced_not_followed(

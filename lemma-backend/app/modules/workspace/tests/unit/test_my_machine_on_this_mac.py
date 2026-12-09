@@ -622,3 +622,53 @@ async def test_with_no_browser_on_the_mac_logins_say_so(vm_off):
     with pytest.raises(LinuxSandboxOff) as refused:
         await service._relay(OWNER, start=False)
     assert str(refused.value) == NO_BROWSER_WITHOUT_LINUX_SANDBOX
+
+
+def test_the_agent_syncs_files_from_its_folder_on_this_mac():
+    """`sync_files` checked paths against the sandbox's `/home/user`, so a
+    run's own files on the Mac were refused as outside the machine."""
+    from app.modules.workspace.services.machine_roots import sync_path
+
+    mac = MachineRoots(home=MAC_ROOT, workspace=MAC_ROOT, on_this_mac=True)
+    run = f"{MAC_ROOT}/c/2026-12-09/chat"
+
+    assert sync_path(mac, "out/report.pdf", cwd=run) == f"{run}/out/report.pdf"
+    assert sync_path(mac, f"{run}/a.txt", cwd=MAC_ROOT) == f"{run}/a.txt"
+    # Taken as written: a trailing space is part of a filename, and `~notes`
+    # is a file in the run's folder, not a home path.
+    assert sync_path(mac, "report.pdf ", cwd=run) == f"{run}/report.pdf "
+    assert sync_path(mac, "~notes.txt", cwd=run) == f"{run}/~notes.txt"
+    assert sync_path(mac, "~/x.txt", cwd=run) == f"{MAC_ROOT}/x.txt"
+    for outside in (
+        "/Users/ada/.ssh/id_ed25519",
+        "../../../../../.ssh/id",
+        "/etc/hosts",
+    ):
+        with pytest.raises(MachineConflict) as refused:
+            sync_path(mac, outside, cwd=run)
+        assert refused.value.code == "MACHINE_PATH_OUTSIDE_HOME"
+
+
+async def test_a_pod_machine_is_refused_in_words_while_the_linux_sandbox_is_off(
+    vm_off, monkeypatch
+):
+    """A domain refusal, so a bundle import that makes one says why rather
+    than "a transient error"; and before anything is asked of the pod."""
+    from app.modules.workspace.domain.machine import MachineTemplate
+    from app.modules.workspace.domain.machine_errors import MachinePolicyRefused
+    from app.modules.workspace.services import pod_machines
+
+    monkeypatch.setattr(workspace_settings, "pod_machines_enabled", True)
+    with pytest.raises(MachinePolicyRefused) as refused:
+        await pod_machines.create_pod_machine(
+            None,  # type: ignore[arg-type]  -- never reached
+            pod_id=POD,
+            user_id=OWNER,
+            name="build",
+            display_name=None,
+            template=MachineTemplate.WORKSPACE,
+            size=None,
+            run_slots=1,
+        )
+    assert refused.value.code == "MACHINE_LINUX_SANDBOX_OFF"
+    assert "Linux sandbox" in str(refused.value)

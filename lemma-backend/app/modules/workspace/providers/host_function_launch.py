@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
@@ -37,6 +38,14 @@ RLIMIT_FSIZE_BYTES = 4 * 1024 * 1024 * 1024
 
 _PROFILE = Path(__file__).with_name("host_function_sandbox.sb")
 _MAX_EXTRA_READS = 4
+#: How many of each port list the profile has parameters for
+#: (``GATEWAY_PORT_n``, ``REFUSED_PORT_n``).
+_MAX_GATEWAY_PORTS = 2
+_MAX_REFUSED_PORTS = 4
+
+
+def _no_ports() -> frozenset[int]:
+    return frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -51,6 +60,13 @@ class HostFunctionLaunchConfig:
     root: Path
     confinement: Literal["seatbelt", "none"]
     gateway_hosts: tuple[str, ...] = ("127.0.0.1", "localhost")
+    #: The loopback ports the backend's gateway listens on: under Seatbelt
+    #: the only loopback ports a function reaches on this Mac. None when the
+    #: gateway is not on loopback, and then no loopback port at all.
+    gateway_ports: tuple[int, ...] = ()
+    #: Loopback ports refused on every address, read at each launch: the
+    #: agent's browser's, which change when the Agent Host restarts.
+    refused_ports: Callable[[], frozenset[int]] = _no_ports
     max_workers: int = 32
     runtime_abi: str = HOST_RUNTIME_ABI
 
@@ -60,6 +76,10 @@ class HostFunctionLaunch:
     argv: tuple[str, ...]
     env: dict[str, str]
     pod_root: Path
+    #: The ports refused on every address this launch's profile was given
+    #: (``config.refused_ports()`` as read for it): fixed for the runtime's
+    #: life, so a runtime launched with others is out of date.
+    refused_ports: frozenset[int] = frozenset()
 
 
 def pod_root(config: HostFunctionLaunchConfig, sandbox_id: UUID) -> Path:
@@ -97,6 +117,7 @@ def plan_launch(
     env = _environment(config, root=root, token=token, code_paths=code_paths)
     if config.confinement == "none":
         return HostFunctionLaunch(argv=python_argv, env=env, pod_root=root)
+    refused = config.refused_ports()
     return HostFunctionLaunch(
         argv=(
             SANDBOX_EXEC,
@@ -111,10 +132,12 @@ def plan_launch(
                     _backend_source_root() if config.runtime_path is None else None
                 ),
             ),
+            *port_parameters(config.gateway_ports, refused),
             *python_argv,
         ),
         env=env,
         pod_root=root,
+        refused_ports=refused,
     )
 
 
@@ -143,6 +166,26 @@ def seatbelt_parameters(
     parameters: list[str] = []
     for name, path in resolved.items():
         parameters.extend(("-D", f"{name}={path}"))
+    return tuple(parameters)
+
+
+def port_parameters(
+    gateway: tuple[int, ...], refused: frozenset[int]
+) -> tuple[str, ...]:
+    """The profile's ``GATEWAY_PORT_n`` and ``REFUSED_PORT_n``. Refused
+    ports past what the profile can express are dropped, gateway ports are
+    not: a gateway missing from the list would cut the runtime off."""
+    if len(gateway) > _MAX_GATEWAY_PORTS:
+        raise ValueError("at most two gateway ports")
+    named = [(f"GATEWAY_PORT_{index}", port) for index, port in enumerate(gateway)]
+    kept = sorted(port for port in refused if port not in gateway)
+    named += [
+        (f"REFUSED_PORT_{index}", port)
+        for index, port in enumerate(kept[:_MAX_REFUSED_PORTS])
+    ]
+    parameters: list[str] = []
+    for name, port in named:
+        parameters.extend(("-D", f"{name}={int(port)}"))
     return tuple(parameters)
 
 

@@ -25,6 +25,7 @@ from app.modules.workspace.providers.base import ProviderCapability, require_cap
 from app.modules.workspace.providers.host_routing import HostRoutingProvider
 from app.modules.workspace.providers.lemma_listeners import (
     lemma_ports_on_this_machine,
+    watch_function_runtimes,
 )
 from app.modules.workspace.services.machine_previews import (
     refuse_unpreviewable_host_port,
@@ -72,6 +73,36 @@ def test_lemmas_own_loopback_ports_and_devtools_are_not_previews(monkeypatch) ->
     # The Mac's ordinary dev-server ports, 8080 included, are the person's.
     for port in (3000, 5173, 8080):
         refuse_unpreviewable_host_port(port)
+
+
+def test_the_agents_browser_and_function_runtimes_are_lemmas_too(
+    monkeypatch, tmp_path
+) -> None:
+    """The browser's gate hands out cookies and `Runtime.evaluate`, Chrome's
+    own port is unfiltered CDP, and a function runtime is a pod's: none is a
+    preview, and none is reached for a host sandbox's port."""
+    _hosted_infra(monkeypatch)
+    monkeypatch.setattr(settings, "api_url", "http://127.0.0.1:8711")
+    monkeypatch.setattr(settings, "frontend_url", "http://localhost:3801")
+    config = tmp_path / "config.json"
+    (tmp_path / "browser").mkdir()
+    (tmp_path / "browser" / "ports.json").write_text('{"gate": 51001, "chrome": 51002}')
+    monkeypatch.setattr(
+        workspace_settings, "desktop_agent_host_config_path", str(config)
+    )
+
+    class _Runtimes:
+        def runtime_ports(self) -> frozenset[int]:
+            return frozenset({51003})
+
+    runtimes = _Runtimes()
+    watch_function_runtimes(runtimes)
+    assert {51001, 51002, 51003} <= lemma_ports_on_this_machine()
+    for port in (51001, 51002, 51003):
+        with pytest.raises(MachineConflict):
+            refuse_unpreviewable_host_port(port)
+    refuse_unpreviewable_host_port(3000)
+    del runtimes
 
 
 def test_a_hosted_api_names_no_port_on_this_machine(monkeypatch) -> None:

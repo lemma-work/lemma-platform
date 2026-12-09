@@ -54,6 +54,7 @@ from app.modules.workspace.services.machine_lifecycle import (
     AGENT_SCOPES,
     MachineLifecycle,
 )
+from app.modules.workspace.services.linux_sandbox import linux_sandbox_off
 from app.modules.workspace.services.machine_policy import policy_for_user
 from app.modules.workspace.services.machine_resolver import MachineResolver
 from app.modules.workspace.domain.machine_access import MachineCaller
@@ -344,7 +345,8 @@ async def machine_policy(
             for template in MachineTemplate
             if policy.sizes_for(template)
         ],
-        max_pod_machines=policy.max_pod_machines,
+        # Zero while the Linux sandbox is off: that is where they run.
+        max_pod_machines=0 if linux_sandbox_off() else policy.max_pod_machines,
         max_connected_machines=policy.max_connected_machines,
         max_running=policy.max_running,
     )

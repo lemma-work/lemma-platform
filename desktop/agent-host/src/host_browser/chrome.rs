@@ -43,7 +43,12 @@ pub const PORT_FILE: &str = "LemmaDebuggingPort";
 pub const ACTIVE_PORT_FILE: &str = "DevToolsActivePort";
 
 const START_TIMEOUT: Duration = Duration::from_secs(30);
-const STOP_GRACE: Duration = Duration::from_secs(10);
+/// How long Chrome gets to write its profile out when asked to stop. Inside
+/// the five seconds locald gives the whole host to exit
+/// (`agent_host::process::terminate_process_tree`), with room for the rest of
+/// the host's shutdown: Chrome is in a process group of its own, so locald's
+/// kill of the host's group would not reach a Chrome still stopping.
+pub(crate) const STOP_GRACE: Duration = Duration::from_secs(3);
 
 /// Chrome's command line for `profile`.
 ///
@@ -159,11 +164,16 @@ impl Running {
 /// When `port` is taken by anything else: Chrome would start without its
 /// debugging endpoint, or a squatter would stand in for it. Never moved to
 /// another port, which the sandbox would not deny.
+///
+/// `abandon` set while it waits for Chrome to answer -- the host shutting
+/// down -- stops and reaps the starting Chrome rather than waiting out
+/// `START_TIMEOUT` with it running in a process group of its own.
 pub async fn start(
     executable: &Path,
     profile: &Path,
     major: &str,
     port: u16,
+    abandon: &std::sync::atomic::AtomicBool,
 ) -> anyhow::Result<Running> {
     create_private_dir(profile)
         .with_context(|| format!("could not create {}", profile.display()))?;
@@ -226,12 +236,24 @@ pub async fn start(
             bail!("the agent's browser exited as it started ({status})");
         }
         // Nothing else can be answering: the port was free a moment ago, and
-        // no confined command may bind it.
-        if answers(port).await {
+        // no confined command may bind it. A probe that stalls does not hold
+        // the host's shutdown: `abandon` cuts it short.
+        let answered = tokio::select! {
+            answered = answers(port) => answered,
+            () = set(abandon) => false,
+        };
+        if answered {
             return Ok(Running {
                 port,
                 child: Some(child),
             });
+        }
+        if abandon.load(std::sync::atomic::Ordering::SeqCst) {
+            // Killed, not asked: a Chrome that has not answered yet has no
+            // sign-ins to flush, and one ignoring `SIGTERM` must not outlive
+            // the host -- locald's kill does not reach its process group.
+            kill_now(&mut child).await;
+            bail!("the agent's browser was stopping before it finished starting");
         }
         if tokio::time::Instant::now() >= deadline {
             let _ = child.kill().await;
@@ -285,6 +307,27 @@ async fn browser_socket(port: u16) -> Option<String> {
 }
 
 /// Whether Chrome's debugging endpoint answers on `port`.
+/// Once `flag` is set.
+async fn set(flag: &std::sync::atomic::AtomicBool) {
+    while !flag.load(std::sync::atomic::Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// `SIGKILL` to the child's whole process group -- Chrome's helpers are in
+/// it -- and reaped.
+async fn kill_now(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(group) = child
+        .id()
+        .and_then(|pid| i32::try_from(pid).ok())
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    }
+    let _ = child.kill().await;
+}
+
 pub async fn answers(port: u16) -> bool {
     browser_socket(port).await.is_some()
 }

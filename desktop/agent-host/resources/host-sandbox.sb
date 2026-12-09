@@ -16,16 +16,34 @@
 ;;                         (/private/var/folders/../T); writable
 ;;   CACHE                 the package caches host commands use; writable
 ;;   GRANT_0..GRANT_7      optional further folders the owner granted; writable
-;;   GIT_0..GIT_8          the `.git` folders of ROOT and the grants that
-;;                         existed when the exec-server started; kept as they are
+;;   KEEP_REPOSITORIES     optional: a regular expression matching the `.git`
+;;                         of every repository found in ROOT and the grants, at
+;;                         any depth, when the exec-server started, and its
+;;                         config and hooks (submodules' included); kept as
+;;                         they are
 ;;   REGISTRY              optional: the directory registry inside ROOT, when
 ;;                         ROOT is the whole root base; kept as it is
-;;   RESOLVED_0..RESOLVED_15  where a credential path below really is, when it
-;;                         is a symbolic link; denied like the path itself
+;;   KEEP_ANY_DEPTH        optional, with REGISTRY: a regular expression
+;;                         matching every coding agent's settings and every
+;;                         repository's `.git`, config and hooks at any depth
+;;                         under ROOT; kept as they are
+;;   HOST_CLONES           optional, with REGISTRY: the Agent Host's own
+;;                         repository clones under ROOT (`repos`); kept as
+;;                         they are
+;;   KEEP_REPOSITORY_ENTRIES  optional, with KEEP_REPOSITORIES: a regular
+;;                         expression matching every folder between ROOT or a
+;;                         grant and each of those repositories, the
+;;                         repository's own folder included; their entries
+;;                         cannot be removed, renamed or replaced
+;;   RESOLVED_0, RESOLVED_1, ...  where a credential path below (or an entry
+;;                         a `prefix` below matches) really is, when it is a
+;;                         symbolic link; denied like the path itself; as
+;;                         many as given, numbered from 0 without a gap
 ;; And, for the agent's browser (optional; see the network section):
 ;;   BROWSER_SOCKETS       the folder agent-browser's daemon socket is in
 ;;   BROWSER_COMMANDS      the downloaded agent-browser; readable
-;;   BROWSER_CHROME_PORT   Chrome's own debugging port, a number; denied
+;;   BROWSER_CHROME_PORT   Chrome's own debugging port, a number; denied on
+;;                         every address that reaches it
 ;;
 ;; This file is data and is tested as data: tests/seatbelt.rs and
 ;; tests/seatbelt_browser.rs run real processes under it and check each denial
@@ -130,10 +148,16 @@
 ;; fixed port for the life of the Agent Host, is not reachable from here, so
 ;; the gate cannot be stepped around: no connecting to it, and no binding it
 ;; first to stand in for Chrome. Every other loopback port stays open.
+;;
+;; `*:` rather than `localhost:`: Seatbelt's `localhost` covers 127.0.0.1,
+;; ::1, 0.0.0.0 and ::ffff:127.0.0.1, but not ::ffff:0.0.0.0, which the
+;; kernel also delivers to a listener on 127.0.0.1. Measured
+;; (tests/seatbelt_browser.rs). No host anywhere is reached on this port
+;; instead, which costs nothing: it is a random high port.
 (if (param "BROWSER_CHROME_PORT")
   (begin
     (deny network-outbound
-      (remote ip (string-append "localhost:" (param "BROWSER_CHROME_PORT"))))
+      (remote ip (string-append "*:" (param "BROWSER_CHROME_PORT"))))
     (deny network-bind
       (local ip (string-append "*:" (param "BROWSER_CHROME_PORT"))))))
 
@@ -185,6 +209,7 @@
     (subpath (string-append folder "/.codex"))
     (subpath (string-append folder "/.gemini"))
     (subpath (string-append folder "/.opencode"))
+    (subpath (string-append folder "/.cursor"))
     (literal (string-append folder "/opencode.json"))
     (literal (string-append folder "/.mcp.json"))
     (literal (string-append folder "/.envrc"))
@@ -200,30 +225,55 @@
 (if (param "GRANT_6") (keep-as-is (param "GRANT_6")))
 (if (param "GRANT_7") (keep-as-is (param "GRANT_7")))
 
-;; A repository that was already there is the owner's: its config (where
-;; `core.fsmonitor` or `core.hooksPath` names a program the owner's shell
-;; prompt runs on every `cd`) and the `.git` entry itself (a gitdir pointer, or
-;; a folder to swap out) stay as they are. A repository a command makes is its
-;; own, and `git init` has to be able to write its config.
-(define (keep-repository git)
-  (deny file-write*
-    (literal git)
-    (literal (string-append git "/config"))
-    (subpath (string-append git "/hooks"))))
-(if (param "GIT_0") (keep-repository (param "GIT_0")))
-(if (param "GIT_1") (keep-repository (param "GIT_1")))
-(if (param "GIT_2") (keep-repository (param "GIT_2")))
-(if (param "GIT_3") (keep-repository (param "GIT_3")))
-(if (param "GIT_4") (keep-repository (param "GIT_4")))
-(if (param "GIT_5") (keep-repository (param "GIT_5")))
-(if (param "GIT_6") (keep-repository (param "GIT_6")))
-(if (param "GIT_7") (keep-repository (param "GIT_7")))
-(if (param "GIT_8") (keep-repository (param "GIT_8")))
+;; A repository that was already there is the owner's, however deep in the
+;; root or a grant it sits (a bound folder of projects, a submodule): its
+;; config (where `core.fsmonitor` or `core.hooksPath` names a program the
+;; owner's shell prompt runs on every `cd`), its hooks, a submodule's config
+;; and hooks under `.git/modules`, and the `.git` entry itself (a gitdir
+;; pointer, or a folder to swap out) stay as they are. The host finds them when
+;; the exec-server starts (`seatbelt::existing_repositories`). A repository a
+;; command makes is its own, and `git init` or `git clone` has to be able to
+;; write its config.
+(if (param "KEEP_REPOSITORIES")
+  (deny file-write* (regex (param "KEEP_REPOSITORIES"))))
+;; Nor can a command carry one of those repositories away from the paths kept
+;; above -- rename `projects` in `GRANT/projects/app/.git` and the config is
+;; writable at its new path. Every folder from the root or grant down to each
+;; repository, the repository's own included, keeps its entry, as the root
+;; and grants do below; what is inside each stays writable.
+(if (param "KEEP_REPOSITORY_ENTRIES")
+  (deny file-write-unlink file-write-create
+    (regex (param "KEEP_REPOSITORY_ENTRIES"))))
+
+;; The root and each grant themselves: their contents are writable, their
+;; own entries are not. A command that could remove the root and put a link
+;; in its place would have the next workspace opened there confined to
+;; wherever the link points.
+(deny file-write-unlink file-write-create (literal (param "ROOT")))
+(if (param "GRANT_0") (deny file-write-unlink file-write-create (literal (param "GRANT_0"))))
+(if (param "GRANT_1") (deny file-write-unlink file-write-create (literal (param "GRANT_1"))))
+(if (param "GRANT_2") (deny file-write-unlink file-write-create (literal (param "GRANT_2"))))
+(if (param "GRANT_3") (deny file-write-unlink file-write-create (literal (param "GRANT_3"))))
+(if (param "GRANT_4") (deny file-write-unlink file-write-create (literal (param "GRANT_4"))))
+(if (param "GRANT_5") (deny file-write-unlink file-write-create (literal (param "GRANT_5"))))
+(if (param "GRANT_6") (deny file-write-unlink file-write-create (literal (param "GRANT_6"))))
+(if (param "GRANT_7") (deny file-write-unlink file-write-create (literal (param "GRANT_7"))))
 
 ;; The host's record of which paired workspace owns which folder under
 ;; ~/lemma, when the root is ~/lemma itself (a person's own machine rather
 ;; than one conversation's folder). Readable; never rewritten from here.
 (if (param "REGISTRY") (deny file-write* (subpath (param "REGISTRY"))))
+
+;; And on the whole root base, every folder in it is one an Agent Host run
+;; may start in, unconfined -- a conversation's, a repository's worktree, at
+;; whatever depth -- so the agents' settings and every repository's `.git`
+;; are kept at any depth, not only at the top. A repository cannot be made
+;; here: the root base is Lemma's, and its folders are the conversations'.
+(if (param "KEEP_ANY_DEPTH")
+  (deny file-write* (regex (param "KEEP_ANY_DEPTH"))))
+;; The Agent Host's own clones (`~/lemma/repos/<owner>/<repo>`), which it
+;; fetches in and makes worktrees from with the owner's own, unconfined git.
+(if (param "HOST_CLONES") (deny file-write* (subpath (param "HOST_CLONES"))))
 
 ;; ---------------------------------------------------------------- credentials
 
@@ -298,25 +348,16 @@
 
 ;; The same paths where they really are, when one of them is a symbolic link
 ;; (a dotfiles repository, a synced folder): the kernel matches the resolved
-;; path, so a denial of the link alone denies nothing.
-(define (deny-resolved name)
-  (if (param name) (deny file-read* file-write* (subpath (param name)))))
-(deny-resolved "RESOLVED_0")
-(deny-resolved "RESOLVED_1")
-(deny-resolved "RESOLVED_2")
-(deny-resolved "RESOLVED_3")
-(deny-resolved "RESOLVED_4")
-(deny-resolved "RESOLVED_5")
-(deny-resolved "RESOLVED_6")
-(deny-resolved "RESOLVED_7")
-(deny-resolved "RESOLVED_8")
-(deny-resolved "RESOLVED_9")
-(deny-resolved "RESOLVED_10")
-(deny-resolved "RESOLVED_11")
-(deny-resolved "RESOLVED_12")
-(deny-resolved "RESOLVED_13")
-(deny-resolved "RESOLVED_14")
-(deny-resolved "RESOLVED_15")
+;; path, so a denial of the link alone denies nothing. As many as the host
+;; finds: RESOLVED_0, RESOLVED_1, ... up to the first one not given, so no
+;; linked credential is ever left out for want of a parameter.
+(define (deny-resolved-from index)
+  (let ((name (string-append "RESOLVED_" (number->string index))))
+    (if (param name)
+      (begin
+        (deny file-read* file-write* (subpath (param name)))
+        (deny-resolved-from (+ index 1))))))
+(deny-resolved-from 0)
 
 ;; Except the login keychain file itself. `gh` and git's osxkeychain helper
 ;; open it in-process to find their item, and securityd then decides whether

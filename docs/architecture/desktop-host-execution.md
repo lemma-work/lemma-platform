@@ -371,8 +371,10 @@ Commands are not path-checked, only sandboxed.
 
 `desktop/agent-host/resources/host-sandbox.sb`, compiled into the binary and
 passed as `sandbox-exec -p`, parameterised with `-D ROOT=… -D HOME=… -D TMP=…
--D USER_TMP=… -D CACHE=… -D GRANT_0=… … -D GRANT_7=…`, plus `GIT_0…GIT_8` and
-`RESOLVED_0…RESOLVED_15` (below), all canonical paths (Seatbelt matches
+-D USER_TMP=… -D CACHE=… -D GRANT_0=… … -D GRANT_7=…`, plus
+`RESOLVED_0`, `RESOLVED_1`, … (as many as needed), `KEEP_REPOSITORIES`,
+`KEEP_REPOSITORY_ENTRIES` and, on the root base,
+`REGISTRY`, `KEEP_ANY_DEPTH` and `HOST_CLONES` (below), all canonical paths (Seatbelt matches
 `/private/var`, not `/var`). It is modelled on Claude Code's and Codex's:
 **deny by default**, then broad reads, narrow writes, open network. Deny by
 default rather than allow by default, because an allowed default also allows
@@ -405,9 +407,10 @@ sandbox.
   (the app's web storage, its signed-in session included, for release,
   candidate and QA bundle ids alike). The denials come after every allow, so a
   root or grant that contains one still cannot reach it. A credential path
-  that is a **symbolic link** is denied where it really points too
-  (`RESOLVED_n`, resolved by the host when the exec-server starts), because
-  the kernel matches the resolved path.
+  that is a **symbolic link** -- or a `work.lemma.*` entry that is one -- is
+  denied where it really points too (`RESOLVED_n`, every one, resolved by the
+  host when the exec-server starts), because the kernel matches the resolved
+  path.
 - **Lemma's own CLI.** A host pack ships the `lemma` CLI of its release,
   `backend/bin/lemma` beside the pack's own Python, under Lemma's data folder
   (`~/Library/Application Support/Lemma/runtime/releases/…`), which is denied
@@ -477,18 +480,49 @@ sandbox.
     `~/.m2/repository` has no environment variable and is not redirected, so
     Maven downloads fail on the host.
 - **Kept as they are, in the root and every grant:** `.git/hooks`, `.claude`,
-  `.codex`, `.gemini`, `.opencode`, `opencode.json`, `.mcp.json`, `.envrc`,
-  `.vscode` and `.idea` -- git's hooks, the coding agents' settings (their
-  hooks and MCP servers; the Agent Host starts those agents unconfined),
-  direnv, and editor tasks all run without being asked. And a repository
-  that **already existed** when the exec-server started (`GIT_n`) keeps its
-  `.git` entry and `.git/config` (where `core.fsmonitor` or `core.hooksPath`
-  names a program the user's shell prompt runs on every `cd`). Commits,
-  branches and pushes still work; `git push -u` pushes but cannot record the
-  upstream. A repository a command creates is its own: `git init` may write
-  its config, and makes no hooks, because `GIT_TEMPLATE_DIR` is an empty
-  folder under `CACHE`. Project files themselves -- `package.json` scripts, a
-  `Makefile` -- are the work, and are the user's to review before running.
+  `.codex`, `.gemini`, `.opencode`, `.cursor`, `opencode.json`, `.mcp.json`,
+  `.envrc`, `.vscode` and `.idea` -- git's hooks, the coding agents' settings
+  (their hooks and MCP servers; the Agent Host starts those agents
+  unconfined), direnv, and editor tasks all run without being asked
+  (`seatbelt::KEPT_FOLDERS`, `KEPT_FILES`). And every repository that
+  **already existed** when the exec-server started, at any depth up to six
+  folders down the root or a grant -- a bound folder of projects, a
+  submodule -- keeps its `.git` entry, `.git/config` (where `core.fsmonitor`
+  or `core.hooksPath` names a program the user's shell prompt runs on every
+  `cd`), its hooks, and the config and hooks of its submodules under
+  `.git/modules` (`KEEP_REPOSITORIES`, one regular expression; at most 128
+  repositories and 20,000 folders looked at, the root's and each grant's own
+  repository first, past which the rest are not kept and a warning says so;
+  every folder from the root or grant down to each, the repository's own
+  included, cannot be renamed or removed (`KEEP_REPOSITORY_ENTRIES`), which
+  would carry its `.git` out from under the rule; a repository whose path is
+  not UTF-8 cannot be named in a regular expression, so the exec-server
+  refuses to start; links are not followed, nor are
+  `node_modules`, `.venv`, `venv`, `target`, `__pycache__` and `.cache`).
+  Commits, branches and pushes still work; `git push -u` pushes but cannot
+  record the upstream. A repository a command creates or clones is its own:
+  `git init` and `git clone` may write its config, and make no hooks, because
+  `GIT_TEMPLATE_DIR` is an empty folder under `CACHE`. Project files
+  themselves -- `package.json` scripts, a `Makefile` -- are the work, and are
+  the user's to review before running.
+- **The root's and each grant's own entry** can be neither removed nor
+  created (`file-write-unlink`, `file-write-create` on the literal path), so
+  a command cannot put a link to the home folder where its root was for the
+  next workspace to open in. Everything inside them stays writable. The relay
+  backs this up when it opens a workspace: a default root is made one real
+  folder at a time and refused (`permission_denied`) if any folder in its
+  path is a link (`conversation_directory::make_beneath`), and goes through
+  the same admissibility check as any other root.
+- **On the root base** (`machine: true`, §5), every folder is one an Agent
+  Host run may start in unconfined, so the coding agents' settings above and
+  every `.git`, its config and hooks are kept **at any depth** under it
+  (`KEEP_ANY_DEPTH`), and the Agent Host's own clones, `~/lemma/repos`, which
+  it fetches in with the person's own git and makes each conversation's
+  worktree from -- a branch rewritten there would be checked out, agent
+  settings and all, for the next run -- are read-only (`HOST_CLONES`). So a
+  repository cannot be made or cloned there, and a commit in a worktree fails
+  (its objects and refs are the clone's); files in conversations' folders
+  and worktrees are still the person's to edit.
 - **Network:** open, outbound and loopback, for TCP and UDP. `npm install` and
   `npm run dev` need both. **Unix-domain sockets are refused** -- each one is a
   service acting for the user outside the sandbox: the Docker daemon,
@@ -499,6 +533,9 @@ sandbox.
   One loopback port is closed: the agent's browser's own debugging port
   (`BROWSER_CHROME_PORT`), which a command may neither connect to nor bind,
   so it drives the browser only through the gate ([§10](#10-the-agents-browser-on-the-mac)).
+  It is denied as `*:<port>`, every host: Seatbelt's `localhost` covers
+  `127.0.0.1`, `::1`, `0.0.0.0` and `::ffff:127.0.0.1` but not
+  `::ffff:0.0.0.0`, which the kernel delivers to a listener on `127.0.0.1`.
 - **Processes:** fork and exec are allowed. Children inherit the profile and
   cannot drop it. Setuid programs (`ps`, `sudo`) cannot run under any
   sandbox profile.
@@ -557,8 +594,8 @@ processes (§8).
 | Lane | What it proves |
 |---|---|
 | Rust unit (`make desktop-test`) | exec-server op handling, output ring and sequences, chunked write and digest, path policy including symlink escape, env scrubbing; Python sessions keeping their namespace, a retried operation answered once, a timeout killing the worker and starting fresh, a session's `cwd` held to the workspace; the toolchain on `PATH` and `NODE_PATH` (`src/host_exec/`); the browser gate's CDP rules, and the gate against a stand-in Chrome -- a refused command answered by the gate and never received, an allowed one received as sent, no compression offered, `/json/new?file:` and pipelined requests refused, a binary or oversized message closing the connection (`src/host_browser/`) |
-| Rust, macOS only (`tests/seatbelt_browser.rs`) | under the real profile: Chrome's debugging port (`BROWSER_CHROME_PORT`) refused to `127.0.0.1` and `localhost` and not bindable on `127.0.0.1` or `0.0.0.0`, while another loopback port is reachable and bindable; no port denied without a browser |
-| Rust, macOS only (`tests/seatbelt.rs`) | under the real profile, with a test-made `HOME`: a host pack's `bin/lemma` runs with `LEMMA_CLI` set and not without it, stays unwritable, and the pairing secrets beside the pack stay unreadable; through the relay, the `lemma` a command finds is the one `workspace.open` named; `cat ~/.ssh/x` denied, including through a symbolic link, `touch ~/x` denied; the app's WebKit and HTTPStorages data, `~/.git-credentials`, `~/.codex/auth.json`, shell history and `~/.lemma` unreadable, `~/.config/gh` readable; writes in the root, `CACHE` (through the package managers' environment variables) and both temporary folders allowed; `~/.npm/_npx`, `~/Library/pnpm`, `~/Library/Caches`, `~/.cache`, `~/.cargo/registry` and `/private/tmp` denied; in an existing repository `.git/hooks`, `.git/config` and `.git` itself kept, `.claude`, `.mcp.json`, `.envrc` and `.vscode` kept, while commit and branch work; `git init` of a fresh root works; a Unix-domain socket connect refused while names still resolve; grants; `curl` to loopback; and the real exec-server binary under `sandbox-exec`, driven through the relay |
+| Rust, macOS only (`tests/seatbelt_browser.rs`) | under the real profile: Chrome's debugging port (`BROWSER_CHROME_PORT`) refused at `127.0.0.1`, `localhost`, `0.0.0.0`, `::1`, `::ffff:127.0.0.1` and `::ffff:0.0.0.0`, and not bindable on `127.0.0.1` or `0.0.0.0`, while another loopback port is reachable and bindable; no port denied without a browser |
+| Rust, macOS only (`tests/seatbelt.rs`) | under the real profile, with a test-made `HOME`: a host pack's `bin/lemma` runs with `LEMMA_CLI` set and not without it, stays unwritable, and the pairing secrets beside the pack stay unreadable; through the relay, the `lemma` a command finds is the one `workspace.open` named; `cat ~/.ssh/x` denied, including through a symbolic link, `touch ~/x` denied; the app's WebKit and HTTPStorages data, `~/.git-credentials`, `~/.codex/auth.json`, shell history and `~/.lemma` unreadable, `~/.config/gh` readable; writes in the root, `CACHE` (through the package managers' environment variables) and both temporary folders allowed; `~/.npm/_npx`, `~/Library/pnpm`, `~/Library/Caches`, `~/.cache`, `~/.cargo/registry` and `/private/tmp` denied; in an existing repository `.git/hooks`, `.git/config` and `.git` itself kept, `.claude`, `.cursor`, `.mcp.json`, `.envrc` and `.vscode` kept, while commit and branch work; a repository nested in a grant, and its submodule's config, kept while a new one can be made or cloned beside it; `git init` of a fresh root works; the root itself can be neither removed nor moved, and a default root replaced by a link to the home folder is never the next root; on the root base, a conversation's `.claude`, `.mcp.json`, a worktree's `.codex` and `.git` and the Agent Host's clones kept while their files stay editable; a CLI root holding `~/Library` refused; a Unix-domain socket connect refused while names still resolve; grants; `curl` to loopback; and the real exec-server binary under `sandbox-exec`, driven through the relay |
 | Link tests (`src/link/tests.rs`) | `op` → relay → exec-server → `op_ok` across a real WebSocket, disabled host, no handler, unopened workspace, exec-server restart, a crashed exec-server's commands killed by the relay, root-hint admissibility, a folder under `~/lemma` given only to the workspace that owns it, a conversation re-opening in the folder it remembers (and a folder the owner binds later winning), a waiting read not blocking other ops |
 | Backend unit | provider maps every op and every failure kind, the Python ops (the pack's interpreter named, output and timeout bounded, no pack → the `exec_command` sentence) and port reach at `127.0.0.1`; selection truth table (paired user, user with no host, another user's own host, steered, inbound, host offline, toggle off, cloud); tool filtering for Agent Host runs |
 | Bulk bytes (`src/link/tests.rs`, `transfer.rs`, `runtime/event_payloads.rs`; backend `test_agent_host_transfers.py`, `test_agent_host_transfers_e2e.py`) | a 1 MiB chunk written and read through transfers with no frame near the ceiling, digest and size refusals, `max_bytes` bounding output reads; event batches bounded by bytes, images uploaded as blobs and named, oversized events cut; the routes' refusals (no or unknown secret, another host, used, expired, too large, wrong digest, a run the host does not hold); a host without `transfers` served inline by its link session |
@@ -687,7 +724,10 @@ answer, and the live view and the browser tool agree on the Mac.
   sandbox cannot nest inside `sandbox-exec` -- on its own profile,
   `<data>/browser/profile`, never the person's Chrome profile, so a sign-in
   survives a restart. It is stopped gracefully (SIGTERM, then
-  `Browser.close` for one it adopted) so the profile is written out.
+  `Browser.close` for one it adopted) so the profile is written out, within
+  3 seconds, and while the host's runs wind down rather than after them:
+  Chrome is in a process group of its own, which locald's kill of the host's
+  group five seconds after asking it to stop does not reach.
 - **The gate.** A loopback port in front of Chrome's debugging port, stable
   for the life of the Agent Host. The first connection starts Chrome; ten
   minutes with no connection stops it. The port is reported in `hello` as
@@ -739,10 +779,14 @@ to reach files the profile denies. Two pieces close that:
   (`host_browser/chrome.rs`, which records it in the profile as
   `LemmaDebuggingPort` so the next process finds a Chrome left running and
   closes it if it is on another port). Each exec-server's profile denies
-  `network-outbound` to `localhost:<port>` and `network-bind` on `*:<port>`
+  `network-outbound` to `*:<port>` and `network-bind` on `*:<port>`
   (`BROWSER_CHROME_PORT`), so a command can neither reach Chrome directly nor
   take the port first and stand in for it; every other loopback port stays
-  open. If the port is taken when Chrome starts, the start fails with that
+  open. Both ports are recorded in `<data>/browser/ports.json`, for the
+  backend on the same Mac -- which refuses them to a pod's functions and to
+  previews and port reach (`providers/lemma_listeners.py`) -- and the next
+  host process takes the same two again while they are free, so that record
+  stays true across restarts. If the port is taken when Chrome starts, the start fails with that
   reason rather than moving Chrome to a port the sandbox does not deny.
 - **The gate reads CDP** (`host_browser/gate.rs`, `host_browser/cdp_filter.rs`).
   Over HTTP it serves only `/json`, `/json/list`, `/json/version`,

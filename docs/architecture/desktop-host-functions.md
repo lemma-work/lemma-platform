@@ -184,8 +184,20 @@ for anyone who can call it:
   `O_NOFOLLOW | O_NONBLOCK` after removing anything but a plain file with one
   link. Run scratch it removes without following links; the runtime's own
   writes through a link are the kernel's to refuse.
-- **Network:** open, for now; outbound restriction is later work. Outbound
-  connections to Unix-domain sockets are refused, except DNS's.
+- **Network:** open to the internet, for now; outbound restriction is later
+  work. On this Mac's loopback the profile allows the backend's gateway
+  (`GATEWAY_PORT_n`, the port of `FUNCTION_HOST_RUNTIME_GATEWAY_URL`, else
+  `API_URL`) and denies other ports at the addresses Seatbelt's `localhost`
+  matches: everything else listening there acts for the person at the Mac --
+  the agent's browser, whose gate forwards cookie reads and `Runtime.evaluate`
+  and whose Chrome port is unfiltered CDP, locald, their own dev servers. The
+  browser's two ports, read from the Agent Host's `browser/ports.json` at each
+  launch -- the gate does not serve until they are written there -- are
+  refused on every address and for bind (`REFUSED_PORT_n`). A runtime
+  launched before those ports moved is killed, whether or not it is asked
+  for, within a second or so; a gate on new ports serves
+  nothing, Chrome included, until that handover has passed.
+  Outbound connections to Unix-domain sockets are refused, except DNS's.
 
 `WORKSPACE_HOST_FUNCTION_CONFINEMENT=none` runs without it, for a platform
 that has no Seatbelt (a Linux CI runner running the host lane).
@@ -211,7 +223,7 @@ carries them -- `WORKSPACE_HOST_FUNCTION_RUNTIME_PATH`,
 | Lane | What it proves |
 |---|---|
 | Backend unit (`test_host_function_launch.py`, `test_host_routing.py`, `test_function_artifact_builder.py`, `test_function_runtime_gateway_url.py`) | the launch plan as data (`-S` in a pack, an environment with none of the backend's, canonical Seatbelt parameters, a folder per pod, and a link at the pod's entry never becoming `ROOT`); the target truth table and the profile per target; the build platform, and the macOS message; loopback gateway on the host; host function ids routed to the host provider only |
-| Backend, real process (`test_host_function_runtime_process.py`) | the provider starts a runtime that fetches and runs an artifact without the backend's environment; release stops it, but backs off from a runtime that took work after the sweep looked, and a runtime whose drain went unanswered is asked again before it is handed out; the folder above the pods' is made on a fresh install; it stops when its stdin closes, and mid-run within `HOST_GRACEFUL_SHUTDOWN_SECONDS` plus 8 seconds of slack -- bounded, not proof of the grace itself; a run in flight is listed for the idle sweep; a link planted at `runtime.log` or in place of the pod's folder or `runs` is replaced, not written through, and a FIFO there is never waited on; destroying an old epoch, or one still stopping, never removes the folder a newer epoch runs in; it refuses a Linux artifact; on macOS (`local_host`), under the real profile, a file outside the pod's folder is unreadable and unwritable, its own folder writable, and the folder itself cannot be moved |
+| Backend, real process (`test_host_function_runtime_process.py`) | the provider starts a runtime that fetches and runs an artifact without the backend's environment; release stops it, but backs off from a runtime that took work after the sweep looked, and a runtime whose drain went unanswered is asked again before it is handed out; the folder above the pods' is made on a fresh install; it stops when its stdin closes, and mid-run within `HOST_GRACEFUL_SHUTDOWN_SECONDS` plus 8 seconds of slack -- bounded, not proof of the grace itself; a run in flight is listed for the idle sweep; a link planted at `runtime.log` or in place of the pod's folder or `runs` is replaced, not written through, and a FIFO there is never waited on; destroying an old epoch, or one still stopping, never removes the folder a newer epoch runs in; it refuses a Linux artifact; on macOS (`local_host`), under the real profile, a file outside the pod's folder is unreadable and unwritable, its own folder writable, and the folder itself cannot be moved; and (`test_host_function_network.py`) the gateway is reached; a stand-in browser port and another loopback port are refused at `127.0.0.1`, `0.0.0.0`, `::1` and `::ffff:127.0.0.1`, and the browser port at `::ffff:0.0.0.0` too |
 | `sandbox_runtime` (`test_function_resource_limits.py`, `test_function_worker_orphan.py`, `test_function_server.py`) | the rlimits are lowered when asked, never raised, and untouched otherwise; a worker whose runtime died before it started is killed; `/activity` lists unsettled runs and inspections; `/drain` refuses while busy and, once drained, turns runs and inspections away with 503 |
 | Backend e2e (`test_host_function_execution_e2e.py`) | no sandbox fabric up: saving a function with a third-party package (and a compiled one on macOS) builds for the host; an API run through the HTTP API writes a record through the Lemma API with its delegated token; a JOB function queued through `FunctionControlAdapter.execute_function`, as a workflow node queues it, and run by its `function.run` work item completes on this machine and writes its record (no workflow node, suspension or resumption is exercised) |
 | locald (`native_host_pack/tests/manifest.rs`, `domain.rs`, `layout.rs`) | the loopback gateway and folder always; the runtime, Python and `uv` only from a pack that carries them; the layout contract |

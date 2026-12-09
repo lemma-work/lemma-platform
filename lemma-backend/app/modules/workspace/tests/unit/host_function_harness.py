@@ -168,6 +168,9 @@ async def started_runtime(
     runtime_path: Path | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
     observe: Callable[[str, UUID], Awaitable[None]] | None = None,
+    gateway_ports: tuple[int, ...] = (),
+    refused_ports: frozenset[int] | Callable[[], frozenset[int]] = frozenset(),
+    ports_poll_seconds: float = 1.0,
 ) -> AsyncIterator[StartedRuntime]:
     provider = HostFunctionProvider(
         HostFunctionLaunchConfig(
@@ -175,9 +178,14 @@ async def started_runtime(
             runtime_path=runtime_path,
             root=root,
             confinement=confinement,
+            gateway_ports=gateway_ports,
+            refused_ports=(
+                refused_ports if callable(refused_ports) else (lambda: refused_ports)
+            ),
         ),
         transport=transport,
         observe=observe,
+        ports_poll_seconds=ports_poll_seconds,
     )
     sandbox_id = host_function_sandbox_id(uuid4())
     deadline = datetime.now(timezone.utc) + timedelta(seconds=60)
@@ -328,4 +336,42 @@ async def execute(context, data: Input) -> Output:
         moved_root=_attempt(lambda: root.rename(root.with_name(root.name + "-x"))),
         wrote_in_root=_attempt(lambda: (root / "note.txt").write_text("x")),
     )
+"""
+
+
+#: A function that tries each loopback address it is given and reports what
+#: happened: a function reaching the agent's browser, locald, or the person's
+#: own servers on this Mac.
+CONNECT_CODE = """# input_type_name: Input
+# output_type_name: Output
+# function_name: execute
+import socket
+
+from pydantic import BaseModel
+
+
+class Input(BaseModel):
+    targets: list[str]
+
+
+class Output(BaseModel):
+    reached: dict[str, str]
+
+
+def _attempt(target: str) -> str:
+    host, _, port = target.rpartition(":")
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.socket(family) as connection:
+        connection.settimeout(3)
+        try:
+            connection.connect((host, int(port)))
+        except PermissionError:
+            return "denied"
+        except OSError as exc:
+            return f"error {exc.errno}"
+    return "connected"
+
+
+async def execute(context, data: Input) -> Output:
+    return Output(reached={target: _attempt(target) for target in data.targets})
 """
