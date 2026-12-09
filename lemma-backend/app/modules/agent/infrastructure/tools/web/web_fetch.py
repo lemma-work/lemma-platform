@@ -381,16 +381,7 @@ async def _capture_batch(
     )
     if not renders:
         return
-    if render_ctx is not workspace.ctx:
-        # The Mac's copy of the context, without the agent's `machine:`: its
-        # session is the one the Mac's browser saves into, which the run's own
-        # (routed to that machine) is not, and with the VM off cannot open.
-        workspace = _Workspace(render_ctx, workspace.stack)
-        if not batch.inline:
-            session = await workspace.session()
-            await session.exec_command(
-                cmd=f"mkdir -p {shlex.quote(batch.out_dir)}", timeout=20
-            )
+    workspace, inline = _render_target(workspace, render_ctx, inline=batch.inline)
     for index, url in enumerate(to_render):
         if index >= MAX_BROWSER_RENDERS:
             pages[url] = WebFetchPage(
@@ -428,9 +419,24 @@ async def _capture_batch(
         )
         pages[url] = (
             await _with_saved_text(session, page, limit=batch.inline_limit)
-            if batch.inline
+            if inline
             else page
         )
+
+
+def _render_target(
+    workspace: _Workspace, render_ctx: ToolContext, *, inline: bool
+) -> tuple[_Workspace, bool]:
+    """Where the renders are saved, and whether their text comes back inline.
+
+    The Mac's copy of the context drops the agent's `machine:`: its session is
+    the one the Mac's browser saves into, which the run's own (routed to that
+    machine) is not, and with the VM off cannot open. The agent could not
+    read those files through its own session either, so their text is inline.
+    """
+    if render_ctx is workspace.ctx:
+        return workspace, inline
+    return _Workspace(render_ctx, workspace.stack), True
 
 
 async def _where_to_render(

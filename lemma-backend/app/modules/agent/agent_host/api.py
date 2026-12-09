@@ -34,6 +34,7 @@ if TYPE_CHECKING:
         recorded_host_workspace as recorded_host_workspace,
     )
     from app.modules.agent.agent_host.control.native_commands import (
+        settle_browser_on_the_mac as settle_browser_on_the_mac,
         settle_native_commands as settle_native_commands,
     )
     from app.modules.agent.agent_host.control.ops import (
@@ -98,6 +99,7 @@ _EXPORTS: dict[str, str] = {
     "choose_host_workspace": "control.host_execution_selection",
     "host_folder_for": "control.host_execution_selection",
     "recorded_host_workspace": "control.host_execution_selection",
+    "settle_browser_on_the_mac": "control.native_commands",
     "settle_native_commands": "control.native_commands",
     "AgentHostOpClient": "control.ops",
     "cancel_abandoned_host_runs": "control.recovery",

@@ -452,6 +452,7 @@ class RunSession:
         """
         from app.modules.agent.agent_host.api import (
             choose_host_workspace,
+            settle_browser_on_the_mac,
             settle_native_commands,
         )
 
@@ -468,8 +469,10 @@ class RunSession:
             agent_run=self.run,
             harness_id=_harness_id(self.runtime_profile),
         )
-        if ctx.host_runs_native_commands:
-            ctx.browser_on_the_mac = await _browser_on_the_mac(ctx)
+        if ctx.host_runs_native_commands:  # kept: relayed calls read it back
+            ctx.browser_on_the_mac = await settle_browser_on_the_mac(
+                self.run.id, lambda: _browser_on_the_mac(ctx)
+            )
 
     async def resume_context(
         self,

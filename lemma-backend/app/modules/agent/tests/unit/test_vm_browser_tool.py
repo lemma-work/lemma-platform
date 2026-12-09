@@ -509,3 +509,22 @@ async def test_a_run_settled_on_the_macs_browser_never_saves_into_the_vm(vm_on):
 
     assert not result.success and "cannot be reached" in result.error
     assert runtime.vm_sessions == 0 and runtime.host_sessions == 0
+
+
+def test_renders_for_a_pinned_run_come_back_inline_from_the_macs_session():
+    """The run's own session goes to its pinned machine -- with the VM off,
+    nowhere -- so it could not read the Mac's saved render: the text is
+    returned inline, from the session the render was saved in."""
+    from contextlib import AsyncExitStack
+
+    from app.modules.agent.infrastructure.tools.web import web_fetch
+
+    ctx = _host_ctx().model_copy(update={"machine": "me"})
+    placed = ctx.model_copy(update={"machine": None})
+    own = web_fetch._Workspace(ctx, AsyncExitStack())
+
+    target, inline = web_fetch._render_target(own, placed, inline=False)
+    assert target.ctx is placed and inline
+
+    same, inline = web_fetch._render_target(own, ctx, inline=False)
+    assert same is own and not inline
