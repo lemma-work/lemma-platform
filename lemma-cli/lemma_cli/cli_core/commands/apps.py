@@ -147,6 +147,35 @@ def _origin(url: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
+#: The keys agent-browser reads from an automatically discovered
+#: `./agent-browser.json`; it ignores the rest as untrusted.
+_PROJECT_CONFIG_KEYS = frozenset(
+    {
+        "headed",
+        "json",
+        "debug",
+        "userAgent",
+        "hideScrollbars",
+        "annotate",
+        "colorScheme",
+        "maxOutput",
+        "screenshotQuality",
+        "screenshotFormat",
+        "idleTimeout",
+    }
+)
+
+
+def _json_object(path: Path) -> dict:
+    """``path`` as a JSON object, or ``{}`` when it is missing or not one --
+    the same files agent-browser would skip."""
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
 def _agent_browser_config(headers: str) -> str:
     """A private agent-browser config file carrying ``headers``; returns its path.
 
@@ -157,20 +186,24 @@ def _agent_browser_config(headers: str) -> str:
     alone (``mkstemp`` creates it 0600). ``--config`` replaces the config
     agent-browser would have read -- ``$AGENT_BROWSER_CONFIG``, which a
     workspace sandbox points at its proxy, profile, Chrome and arguments, or
-    else ``~/.agent-browser/config.json`` -- so that one is copied in first.
+    else ``~/.agent-browser/config.json`` with the allowlisted keys of
+    ``./agent-browser.json`` over it -- so that is copied in first.
     """
-    settings: dict = {}
     selected = os.environ.get("AGENT_BROWSER_CONFIG")
-    base = (
-        Path(selected) if selected else Path.home() / ".agent-browser" / "config.json"
-    )
-    try:
-        loaded = json.loads(base.read_text(encoding="utf-8"))
-        if isinstance(loaded, dict):
-            settings = loaded
-    except OSError, ValueError:
-        # No user config, or one agent-browser itself would refuse: start clean.
-        settings = {}
+    if selected:
+        settings = _json_object(Path(selected))
+    else:
+        settings = _json_object(Path.home() / ".agent-browser" / "config.json")
+        # Default discovery also takes these keys, and only these, from the
+        # project's `./agent-browser.json` -- over the user's own.
+        project = _json_object(Path.cwd() / "agent-browser.json")
+        settings.update(
+            {
+                key: value
+                for key, value in project.items()
+                if key in _PROJECT_CONFIG_KEYS
+            }
+        )
     # A string of JSON, which is the type agent-browser's config gives it.
     settings["headers"] = headers
     descriptor, path = tempfile.mkstemp(prefix="lemma-agent-browser-", suffix=".json")

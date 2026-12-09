@@ -237,45 +237,65 @@ def test_apps_open_never_puts_the_token_in_argv(monkeypatch):
     assert any(secret in call["config"] for call in calls)
 
 
-def test_apps_open_sends_no_global_option_inside_a_batch_item(monkeypatch, tmp_path):
-    """agent-browser 0.42+ rejects a global option such as `--headers` inside a
-    batch item, which broke `lemma apps open` on every new machine."""
+def _agent_browser_signed_in_through_the_environment(monkeypatch, home):
+    """The token and addresses as a sandbox supplies them -- environment
+    variables the CLI's own resolvers read, so nothing inside `apps open` is
+    replaced -- and agent-browser recorded rather than run: each call's
+    command, its batch items, and the config file it was handed (read while it
+    still exists)."""
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.delenv("LEMMA_SERVER", raising=False)
+    monkeypatch.delenv("AGENT_BROWSER_CONFIG", raising=False)
+    monkeypatch.setenv("LEMMA_TOKEN", "tok")
+    monkeypatch.setenv("LEMMA_BASE_URL", "https://api.example.com")
+    monkeypatch.setenv("LEMMA_AUTH_URL", "https://auth.example.com")
     calls: list[dict] = []
-    monkeypatch.setenv("HOME", str(tmp_path))
-    (tmp_path / ".agent-browser").mkdir()
-    (tmp_path / ".agent-browser" / "config.json").write_text('{"headed": true}')
 
     def fake_run(command, **kwargs):
-        calls.append({"command": command, "items": json.loads(kwargs["input"])})
+        config = {}
+        if "--config" in command:
+            config = json.loads(
+                Path(command[command.index("--config") + 1]).read_text()
+            )
+        calls.append(
+            {
+                "command": command,
+                "items": json.loads(kwargs["input"]),
+                "config": config,
+            }
+        )
         return SimpleNamespace(returncode=0, stdout="[]", stderr="")
 
     monkeypatch.setattr(
         apps.shutil, "which", lambda _name: "/usr/local/bin/agent-browser"
     )
     monkeypatch.setattr(apps.subprocess, "run", fake_run)
-    monkeypatch.setattr(apps, "resolve_token", lambda *a, **k: "tok")
-    monkeypatch.setattr(
-        apps, "resolve_base_url", lambda *a, **k: "https://api.example.com"
-    )
-    monkeypatch.setattr(
-        apps, "resolve_auth_url", lambda *a, **k: "https://auth.example.com"
-    )
-    client, _ = _make_client_and_captured()
-    _patch(monkeypatch, client)
+    return calls
 
-    result = runner.invoke(
-        app, ["--pod", "pod-1", "apps", "open", "--url", "https://app.example.com"]
-    )
 
+def _open_signed_in():
+    result = runner.invoke(app, ["apps", "open", "--url", "https://app.example.com"])
     assert result.exit_code == 0, result.output
+
+
+def test_apps_open_sends_no_global_option_inside_a_batch_item(monkeypatch, tmp_path):
+    """agent-browser 0.42+ rejects a global option such as `--headers` inside a
+    batch item, which broke `lemma apps open` on every new machine."""
+    calls = _agent_browser_signed_in_through_the_environment(monkeypatch, tmp_path)
+    (tmp_path / ".agent-browser").mkdir()
+    (tmp_path / ".agent-browser" / "config.json").write_text('{"headed": true}')
+
+    _open_signed_in()
+
     for call in calls:
         for item in call["items"]:
             assert "--headers" not in item, item
     first = calls[0]["command"]
-    assert first[:2] == ["agent-browser", "--config"] and first[3:] == [
-        "batch",
-        "--bail",
-    ]
+    assert first[:2] == ["agent-browser", "--config"]
+    assert first[3:] == ["batch", "--bail"]
+    # The user's own settings ride along with the header.
+    assert calls[0]["config"]["headed"] is True
+    assert json.loads(calls[0]["config"]["headers"]) == {"Authorization": "Bearer tok"}
     # The temporary config is gone once the call returns.
     assert not Path(first[2]).exists()
 
@@ -283,40 +303,42 @@ def test_apps_open_sends_no_global_option_inside_a_batch_item(monkeypatch, tmp_p
 def test_apps_open_keeps_the_sandbox_browser_config(monkeypatch, tmp_path):
     """`--config` replaces `$AGENT_BROWSER_CONFIG`, which in a workspace holds
     the proxy, profile and Chrome the sandbox's browser needs."""
+    calls = _agent_browser_signed_in_through_the_environment(monkeypatch, tmp_path)
     sandbox = tmp_path / "config.json"
     sandbox.write_text('{"proxy": "http://proxy:3128", "profile": "/home/user/p"}')
     monkeypatch.setenv("AGENT_BROWSER_CONFIG", str(sandbox))
-    seen: list[dict] = []
 
-    def fake_run(command, **kwargs):
-        if "--config" in command:
-            seen.append(
-                json.loads(Path(command[command.index("--config") + 1]).read_text())
-            )
-        return SimpleNamespace(returncode=0, stdout="[]", stderr="")
+    _open_signed_in()
 
-    monkeypatch.setattr(
-        apps.shutil, "which", lambda _name: "/usr/local/bin/agent-browser"
-    )
-    monkeypatch.setattr(apps.subprocess, "run", fake_run)
-    monkeypatch.setattr(apps, "resolve_token", lambda *a, **k: "tok")
-    monkeypatch.setattr(
-        apps, "resolve_base_url", lambda *a, **k: "https://api.example.com"
-    )
-    monkeypatch.setattr(
-        apps, "resolve_auth_url", lambda *a, **k: "https://auth.example.com"
-    )
-    client, _ = _make_client_and_captured()
-    _patch(monkeypatch, client)
+    config = calls[0]["config"]
+    assert config["proxy"] == "http://proxy:3128"
+    assert config["profile"] == "/home/user/p"
+    assert json.loads(config["headers"]) == {"Authorization": "Bearer tok"}
 
-    result = runner.invoke(
-        app, ["--pod", "pod-1", "apps", "open", "--url", "https://app.example.com"]
-    )
 
-    assert result.exit_code == 0, result.output
-    assert seen and seen[0]["proxy"] == "http://proxy:3128"
-    assert seen[0]["profile"] == "/home/user/p"
-    assert json.loads(seen[0]["headers"]) == {"Authorization": "Bearer tok"}
+def test_apps_open_keeps_the_projects_browser_settings(monkeypatch, tmp_path):
+    """With no `$AGENT_BROWSER_CONFIG`, agent-browser also reads the allowlisted
+    keys of `./agent-browser.json`; `--config` turns that discovery off, so
+    those keys are carried over, over the user's own."""
+    calls = _agent_browser_signed_in_through_the_environment(monkeypatch, tmp_path)
+    (tmp_path / ".agent-browser").mkdir()
+    (tmp_path / ".agent-browser" / "config.json").write_text(
+        '{"userAgent": "user", "colorScheme": "dark"}'
+    )
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "agent-browser.json").write_text(
+        '{"userAgent": "project", "proxy": "http://not-allowlisted"}'
+    )
+    monkeypatch.chdir(project)
+
+    _open_signed_in()
+
+    config = calls[0]["config"]
+    assert config["userAgent"] == "project"
+    assert config["colorScheme"] == "dark"
+    # agent-browser ignores a project file's other keys; so does this.
+    assert "proxy" not in config
 
 
 _POD_UUID = "01a02962-89c2-72be-a2d8-9c6966f24104"

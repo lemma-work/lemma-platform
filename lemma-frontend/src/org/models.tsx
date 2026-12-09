@@ -438,8 +438,7 @@ function AddAgent({
        list answers nothing, so it is made the AI of every Lemma that names
        none: the one-option case, chosen for the person. */
     const runtimes = useQuery({ queryKey: ["runtimes", orgId], queryFn: () => source.listRuntimes(orgId), staleTime: 30_000 });
-    const nothingElse = runtimes.isSuccess
-        && !runtimes.data.some((one) => !one.archived && one.kind === "key" && (one.scope === "org" || one.scope === "system"));
+    const nothingElse = runtimes.isSuccess && !fallbackExists(runtimes.data);
 
     const add = useMutation({
         mutationFn: async () => {
@@ -516,13 +515,24 @@ function AddAgent({
     );
 }
 
+/** Whether a Lemma with no AI of its own has something to fall back to: a
+ *  live model provider of the system's or the whole organization's. */
+function fallbackExists(runtimes: readonly Runtime[]): boolean {
+    return runtimes.some((one) => !one.archived && one.kind === "key" && (one.scope === "org" || one.scope === "system"));
+}
+
 /** Point every Lemma that names no AI at the agent just added.
  *
  *  Only when nothing in the organization can answer for them, so it never
  *  overrides a choice. A Lemma this person may not change keeps what it
  *  has; the count of those is returned. */
 async function pointUnsetLemmasAt(orgId: string, agent: Pick<LocalAgent, "id" | "name">): Promise<number> {
-    const added = existingAgentRuntime(await source.listRuntimes(orgId), agent);
+    const runtimes = await source.listRuntimes(orgId);
+    /* Asked again of the list read after the agent was added: a provider
+       somebody added meanwhile answers these Lemmas already, and a pin here
+       would outrank it for good. */
+    if (fallbackExists(runtimes)) return 0;
+    const added = existingAgentRuntime(runtimes, agent);
     if (!added) return 0;
     const pods = await source.listPods(orgId);
     const results = await Promise.allSettled(pods.map(async (pod) => {
