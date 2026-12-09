@@ -177,12 +177,15 @@ fn free_port() -> u16 {
 }
 
 fn browser_with(folder: &Path, executable: PathBuf, idle: Duration) -> Arc<HostBrowser> {
-    Arc::new(HostBrowser::with(
+    let mut browser = HostBrowser::with(
         Installer::new(folder.join("chrome"), Pin::chrome()),
         folder.join("profile"),
         Some(executable),
         idle,
-    ))
+    );
+    // Fresh ports in every test; the handover has its own test.
+    browser.handover = Duration::ZERO;
+    Arc::new(browser)
 }
 
 async fn get_version(port: u16) -> serde_json::Value {
@@ -647,6 +650,7 @@ fn browser_commanding(folder: &Path, installs: &str, pin: Pin) -> Arc<HostBrowse
         Duration::from_secs(60),
     );
     browser.commands = Some(Installer::new(folder.join(installs), pin));
+    browser.handover = Duration::ZERO;
     Arc::new(browser)
 }
 
@@ -688,20 +692,54 @@ async fn opening_a_workspace_waits_for_agent_browser_and_says_why_it_cannot() {
 async fn a_start_still_waiting_for_chrome_gives_up_when_the_host_shuts_down() {
     use std::os::unix::fs::PermissionsExt as _;
     use std::sync::atomic::{AtomicBool, Ordering};
+    let Some(python) = ["/usr/bin/python3", "/opt/homebrew/bin/python3"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|path| path.is_file())
+    else {
+        return;
+    };
     let folder = tempfile::tempdir().unwrap();
-    // A Chrome that never answers on its debugging port.
-    let silent = folder.path().join("silent-chrome");
-    std::fs::write(&silent, "#!/bin/sh\nexec sleep 60\n").unwrap();
-    std::fs::set_permissions(&silent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // A Chrome that takes the connection and never answers it, and ignores
+    // `SIGTERM`: the probe stalls, and only a kill stops it.
+    let pid_file = folder.path().join("pid");
+    let stalled = folder.path().join("stalled-chrome");
+    std::fs::write(
+        &stalled,
+        format!(
+            r#"#!{python}
+import os, signal, socket, sys
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+port = int(next(a.split("=", 1)[1] for a in sys.argv if a.startswith("--remote-debugging-port=")))
+server = socket.socket()
+server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+server.bind(("127.0.0.1", port))
+server.listen(8)
+open("{pid}", "w").write(str(os.getpid()))
+held = []
+while True:
+    held.append(server.accept()[0])
+"#,
+            python = python.display(),
+            pid = pid_file.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&stalled, std::fs::Permissions::from_mode(0o755)).unwrap();
     let abandon = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&abandon);
+    let watched = pid_file.clone();
     tokio::spawn(async move {
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        // Once it is listening, so the probe is the thing waiting.
+        while !watched.is_file() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
         flag.store(true, Ordering::SeqCst);
     });
     let began = std::time::Instant::now();
     let error = chrome::start(
-        &silent,
+        &stalled,
         &folder.path().join("profile"),
         "1",
         free_port(),
@@ -710,13 +748,55 @@ async fn a_start_still_waiting_for_chrome_gives_up_when_the_host_shuts_down() {
     .await
     .err()
     .expect("a start the host abandons fails");
+    let flagged_after = began.elapsed();
     assert!(
         format!("{error:#}").contains("stopping before it finished starting"),
         "{error:#}"
     );
     assert!(
-        began.elapsed() < Duration::from_secs(5),
-        "gave up in {:?}, not after the start timeout",
+        flagged_after < Duration::from_secs(3),
+        "gave up in {flagged_after:?}: a stalled probe or a SIGTERM grace held it"
+    );
+    let pid: i32 = std::fs::read_to_string(&pid_file)
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    let gone = rustix::process::test_kill_process(rustix::process::Pid::from_raw(pid).unwrap());
+    assert!(gone.is_err(), "the stalled Chrome was left running");
+}
+
+/// On ports the backend's runtimes do not refuse yet, the gate answers
+/// nothing until the handover has passed: a connection made meanwhile waits.
+#[tokio::test]
+async fn a_gate_on_new_ports_answers_nothing_until_the_handover_has_passed() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let folder = tempfile::tempdir().unwrap();
+    let mut browser = HostBrowser::with(
+        Installer::new(folder.path().join("chrome"), Pin::chrome()),
+        folder.path().join("profile"),
+        Some(folder.path().join("no-chrome")),
+        Duration::from_secs(600),
+    );
+    browser.handover = Duration::from_millis(800);
+    let browser = Arc::new(browser);
+    let began = std::time::Instant::now();
+    let gate = browser.serve_gate().unwrap();
+    let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", gate))
+        .await
+        .unwrap();
+    stream
+        .write_all(b"GET /json/version HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        .await
+        .unwrap();
+    let mut first = [0u8; 1];
+    let read = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut first))
+        .await
+        .expect("the gate answers once the handover has passed");
+    assert!(read.is_ok());
+    assert!(
+        began.elapsed() >= Duration::from_millis(750),
+        "answered after {:?}, inside the handover",
         began.elapsed()
     );
 }

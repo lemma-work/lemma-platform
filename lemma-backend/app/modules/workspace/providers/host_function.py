@@ -73,7 +73,10 @@ from app.modules.workspace.providers.lemma_listeners import watch_function_runti
 
 logger = get_logger(__name__)
 
-#: How often running runtimes are checked against the browser's ports.
+#: How often running runtimes are checked against the browser's ports. The
+#: Agent Host keeps a gate on new ports from serving for `PORTS_HANDOVER`
+#: (10 s, `host_browser/mod.rs`), which counts on this, plus the stop and
+#: kill graces below, ending a stale runtime first: raise that with these.
 PORTS_POLL_SECONDS = 1.0
 
 #: The header the runtime requires on every call but its readiness probe

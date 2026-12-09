@@ -193,7 +193,10 @@ for anyone who can call it:
   and whose Chrome port is unfiltered CDP, locald, their own dev servers. The
   browser's two ports, read from the Agent Host's `browser/ports.json` at each
   launch -- the gate does not serve until they are written there -- are
-  refused on every address and for bind (`REFUSED_PORT_n`).
+  refused on every address and for bind (`REFUSED_PORT_n`). A runtime
+  launched before those ports moved is stopped, whether or not it is asked
+  for, within a second and its stop graces; a gate on new ports serves
+  nothing, Chrome included, until that handover has passed.
   Outbound connections to Unix-domain sockets are refused, except DNS's.
 
 `WORKSPACE_HOST_FUNCTION_CONFINEMENT=none` runs without it, for a platform

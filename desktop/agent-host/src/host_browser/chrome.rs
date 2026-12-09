@@ -236,20 +236,23 @@ pub async fn start(
             bail!("the agent's browser exited as it started ({status})");
         }
         // Nothing else can be answering: the port was free a moment ago, and
-        // no confined command may bind it.
-        if answers(port).await {
+        // no confined command may bind it. A probe that stalls does not hold
+        // the host's shutdown: `abandon` cuts it short.
+        let answered = tokio::select! {
+            answered = answers(port) => answered,
+            () = set(abandon) => false,
+        };
+        if answered {
             return Ok(Running {
                 port,
                 child: Some(child),
             });
         }
         if abandon.load(std::sync::atomic::Ordering::SeqCst) {
-            Running {
-                port,
-                child: Some(child),
-            }
-            .stop()
-            .await;
+            // Killed, not asked: a Chrome that has not answered yet has no
+            // sign-ins to flush, and one ignoring `SIGTERM` must not outlive
+            // the host -- locald's kill does not reach its process group.
+            kill_now(&mut child).await;
             bail!("the agent's browser was stopping before it finished starting");
         }
         if tokio::time::Instant::now() >= deadline {
@@ -304,6 +307,27 @@ async fn browser_socket(port: u16) -> Option<String> {
 }
 
 /// Whether Chrome's debugging endpoint answers on `port`.
+/// Once `flag` is set.
+async fn set(flag: &std::sync::atomic::AtomicBool) {
+    while !flag.load(std::sync::atomic::Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// `SIGKILL` to the child's whole process group -- Chrome's helpers are in
+/// it -- and reaped.
+async fn kill_now(child: &mut tokio::process::Child) {
+    #[cfg(unix)]
+    if let Some(group) = child
+        .id()
+        .and_then(|pid| i32::try_from(pid).ok())
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    }
+    let _ = child.kill().await;
+}
+
 pub async fn answers(port: u16) -> bool {
     browser_socket(port).await.is_some()
 }

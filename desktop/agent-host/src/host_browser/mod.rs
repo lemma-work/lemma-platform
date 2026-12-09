@@ -66,6 +66,15 @@ pub const AGENT_BROWSER_SESSION: &str = "lemma";
 
 const REAP_EVERY: Duration = Duration::from_secs(30);
 
+/// How long a gate on ports other than the recorded ones waits before it
+/// serves. A function runtime the backend started before refuses only the
+/// ports it was launched with; the backend notices a new record within a
+/// second (`PORTS_POLL_SECONDS` in `providers/host_function.py`) and stops
+/// such a runtime within its stop and kill graces (5 s and 2 s there). Nothing
+/// on the new ports -- the gate, then Chrome, which starts only through it --
+/// answers before that is done.
+pub const PORTS_HANDOVER: Duration = Duration::from_secs(10);
+
 /// What Lemma is told about this host's browser, beside host execution.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BrowserStatus {
@@ -151,6 +160,8 @@ pub struct HostBrowser {
     serving: StdMutex<()>,
     /// Set once by `shut_down`: no start after it (`ensure_running`).
     shutting_down: AtomicBool,
+    /// `PORTS_HANDOVER`, but for tests.
+    pub(crate) handover: Duration,
     idle_stop: Duration,
 }
 
@@ -213,6 +224,7 @@ impl HostBrowser {
             serving: StdMutex::new(()),
             shutting_down: AtomicBool::new(false),
             idle_stop,
+            handover: PORTS_HANDOVER,
         }
     }
 
@@ -378,7 +390,7 @@ impl HostBrowser {
         }
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|error| std::io::Error::other(error.to_string()))?;
-        let (listener, chrome) = self.reserve_ports()?;
+        let (listener, chrome, moved) = self.reserve_ports()?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         let _entered = runtime.enter();
@@ -392,7 +404,13 @@ impl HostBrowser {
             return Ok(self.gate_port().unwrap_or(port));
         }
         let gate = Arc::clone(self);
-        runtime.spawn(async move { gate.accept(listener).await });
+        let handover = if moved { self.handover } else { Duration::ZERO };
+        runtime.spawn(async move {
+            // Connections made meanwhile wait in the backlog; one a stale
+            // runtime made is closed by the time it is accepted.
+            tokio::time::sleep(handover).await;
+            gate.accept(listener).await;
+        });
         let reaper = Arc::downgrade(self);
         runtime.spawn(async move {
             loop {
@@ -414,7 +432,10 @@ impl HostBrowser {
     /// The gate's listener and Chrome's port: the ones the last host process
     /// recorded, when both are free, so the backend's record stays true;
     /// otherwise two new ones.
-    fn reserve_ports(&self) -> std::io::Result<(std::net::TcpListener, u16)> {
+    /// The gate's listener and Chrome's port: the recorded pair while both are
+    /// free, else a new one -- and whether it is new, which the backend's
+    /// runtimes do not refuse yet.
+    fn reserve_ports(&self) -> std::io::Result<(std::net::TcpListener, u16, bool)> {
         let listen = |port| std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port));
         let previous = std::fs::read(self.ports_file())
             .ok()
@@ -424,11 +445,11 @@ impl HostBrowser {
             && let Ok(listener) = listen(ports.gate)
             && listen(ports.chrome).is_ok()
         {
-            return Ok((listener, ports.chrome));
+            return Ok((listener, ports.chrome, false));
         }
         let listener = listen(0)?;
         let chrome = listen(0)?.local_addr()?.port();
-        Ok((listener, chrome))
+        Ok((listener, chrome, true))
     }
 
     fn ports_file(&self) -> PathBuf {
