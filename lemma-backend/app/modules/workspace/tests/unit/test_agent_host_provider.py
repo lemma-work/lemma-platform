@@ -52,6 +52,7 @@ from app.modules.workspace.domain.host_execution import (
 from app.modules.workspace.domain.sandbox import SandboxKind
 from app.modules.workspace.providers import naming
 from app.modules.workspace.providers.agent_host import (
+    MacNotConnected,
     AgentHostSandboxProvider,
     HostOpRefused,
 )
@@ -68,7 +69,6 @@ from app.modules.workspace.providers.base import (
     ProviderCapability,
     ProviderCreateSpec,
     ProviderInstance,
-    ProviderRejected,
 )
 
 ROOT = "/Users/owner/lemma/c/2026-09-25/abc12345"
@@ -252,7 +252,7 @@ async def test_a_host_that_answers_no_folder_is_refused(
     provider, transport, sandbox_id, conversation_id
 ):
     transport.answers["workspace.open"] = {"root": "relative"}
-    with pytest.raises(ProviderRejected, match="which folder"):
+    with pytest.raises(SandboxRejected, match="which folder"):
         await provider.open_workspace(
             sandbox_id,
             host_id=uuid4(),
@@ -966,7 +966,7 @@ async def test_lemmas_own_listeners_are_never_reached_through_a_sandbox(
         ("timeout", SandboxOperationAmbiguous),
         ("link_lost", SandboxOperationAmbiguous),
         ("link_unavailable", SandboxUnavailable),
-        ("host_offline", SandboxRejected),
+        ("host_offline", MacNotConnected),
         ("invalid_request", SandboxRejected),
         ("io_error", SandboxRejected),
         ("something_new", SandboxRejected),

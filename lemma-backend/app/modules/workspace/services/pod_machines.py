@@ -32,6 +32,7 @@ from app.modules.workspace.domain.machine import (
     MachineTemplate,
     validate_machine_name,
 )
+from app.modules.workspace.domain.linux_sandbox import LinuxSandboxOff
 from app.modules.workspace.domain.machine_access import CallerKind, MachineCaller
 from app.modules.workspace.domain.machine_errors import (
     MachineConflict,
@@ -98,6 +99,12 @@ async def create_pod_machine(
 ) -> Machine:
     _enabled()
     await require_in_pod(uow, pod_id, user_id, manage=True)
+    # A pod machine lives in the Linux sandbox: made while it is off, it is a
+    # row every later use refuses.
+    from app.modules.workspace.services.linux_sandbox import linux_sandbox_off
+
+    if linux_sandbox_off():
+        raise LinuxSandboxOff()
     try:
         validate_machine_name(name)
     except ValueError as exc:

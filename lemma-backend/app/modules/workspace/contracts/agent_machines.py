@@ -105,8 +105,12 @@ async def resolve_agent_machine(
         await uow.commit()
     machine = resolved.machine
     # Here, before a slot is taken or a preview minted: every machine tool and
-    # every command on a named machine resolves through this.
-    refuse_without_linux_sandbox(machine.id)
+    # every command on a named machine resolves through this. Not My machine
+    # while it is this Mac: its id is the VM's, but it runs on the Mac.
+    from app.modules.workspace.services.my_machine import is_my_machine_on_this_mac
+
+    if not is_my_machine_on_this_mac(machine):
+        refuse_without_linux_sandbox(machine.id)
     if machine.kind is MachineKind.DEFAULT or run_id is None:
         return AgentMachine(machine=machine, run_workdir=None)
     return AgentMachine(machine=machine, run_workdir=run_workdir(agent_name, run_id))
@@ -325,7 +329,6 @@ async def sync_files(
     user_id: UUID,
     cwd: str,
 ) -> tuple[list[str], int]:
-    import posixpath
 
     from app.core.api.dependencies import get_uow_factory
     from app.modules.workspace.domain.machine_errors import MachineConflict
@@ -333,17 +336,12 @@ async def sync_files(
         sync_from_pod,
         sync_to_pod,
     )
-    from sandbox_runtime.paths import is_inside_home, is_protected
+    from app.modules.workspace.services.machine_roots import roots_of
+    from sandbox_runtime.paths import is_protected
 
-    absolute = posixpath.normpath(
-        machine_path
-        if machine_path.startswith("/")
-        else posixpath.join(cwd, machine_path)
-    )
-    if not is_inside_home(absolute):
-        raise MachineConflict(
-            "Sync files inside the machine's home.", code="MACHINE_PATH_OUTSIDE_HOME"
-        )
+    from app.modules.workspace.services.machine_roots import sync_path
+
+    absolute = sync_path(await roots_of(machine.machine), machine_path, cwd=cwd)
     if direction == "from_pod":
         if is_protected(absolute):
             raise MachineConflict(

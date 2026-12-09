@@ -352,3 +352,59 @@ def test_the_vm_off_check_and_routing_agree_on_every_fabric(vm_off):
         on_mac = routing.for_sandbox(sandbox_id) is not default
         assert on_mac == (fabric_of(sandbox_id) is not SandboxFabric.DEFAULT)
         assert not (on_mac and in_absent_linux_sandbox(sandbox_id))
+
+
+async def test_the_idle_sweep_releases_a_mac_sandbox_whose_agent_host_is_gone():
+    """Probed every tick and answered "not connected", these counted as busy
+    forever: fifty of them filled the batch and nothing behind them was
+    released. Nothing runs on a Mac whose Agent Host is gone."""
+    from app.modules.workspace.domain.host_execution import host_sandbox_id
+    from app.modules.workspace.domain.sandbox import SandboxDesiredState
+    from app.modules.workspace.providers.agent_host import (
+        HOST_OFFLINE,
+        HostOpRefused,
+        sandbox_error,
+    )
+    from app.modules.workspace.services import sandbox_sweeper
+
+    on_mac = _Row(id=host_sandbox_id(uuid4()))
+    behind = _Row(id=uuid4())
+    desired: dict[UUID, SandboxDesiredState] = {}
+    released: list[UUID] = []
+
+    class _Repository:
+        def __init__(self, uow) -> None:
+            pass
+
+        async def list_idle(self, *, idle_before, limit):
+            return [on_mac, behind]
+
+        async def current_instance(self, sandbox_id):
+            return None
+
+        async def set_desired_state(self, sandbox_id, state):
+            desired[sandbox_id] = state
+
+    class _Uow:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def commit(self) -> None:
+            pass
+
+    async def release(sandbox) -> None:
+        if sandbox.id == on_mac.id:
+            raise sandbox_error(HostOpRefused(HOST_OFFLINE, "gone"), method="x")
+        released.append(sandbox.id)
+
+    sweeper = sandbox_sweeper.SandboxSweeper(
+        service=None, uow_factory=_Uow, release=release, repository=_Repository
+    )
+
+    await sweeper.release_idle(idle_after_seconds=60)
+
+    assert desired == {on_mac.id: SandboxDesiredState.RELEASED}
+    assert released == [behind.id]

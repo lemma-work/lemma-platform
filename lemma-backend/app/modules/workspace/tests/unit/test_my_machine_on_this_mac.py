@@ -622,3 +622,23 @@ async def test_with_no_browser_on_the_mac_logins_say_so(vm_off):
     with pytest.raises(LinuxSandboxOff) as refused:
         await service._relay(OWNER, start=False)
     assert str(refused.value) == NO_BROWSER_WITHOUT_LINUX_SANDBOX
+
+
+def test_the_agent_syncs_files_from_its_folder_on_this_mac():
+    """`sync_files` checked paths against the sandbox's `/home/user`, so a
+    run's own files on the Mac were refused as outside the machine."""
+    from app.modules.workspace.services.machine_roots import sync_path
+
+    mac = MachineRoots(home=MAC_ROOT, workspace=MAC_ROOT, on_this_mac=True)
+    run = f"{MAC_ROOT}/c/2026-12-09/chat"
+
+    assert sync_path(mac, "out/report.pdf", cwd=run) == f"{run}/out/report.pdf"
+    assert sync_path(mac, f"{run}/a.txt", cwd=MAC_ROOT) == f"{run}/a.txt"
+    for outside in (
+        "/Users/ada/.ssh/id_ed25519",
+        "../../../../../.ssh/id",
+        "/etc/hosts",
+    ):
+        with pytest.raises(MachineConflict) as refused:
+            sync_path(mac, outside, cwd=run)
+        assert refused.value.code == "MACHINE_PATH_OUTSIDE_HOME"

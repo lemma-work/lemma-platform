@@ -170,9 +170,20 @@ _SENTENCES = {
 }
 
 
+class MacNotConnected(SandboxRejected):
+    """This Mac's Agent Host is not connected: nothing ran, and nothing runs.
+
+    Its own type because the idle sweep must tell it from a failed probe. A
+    failed probe is no evidence a sandbox is idle; an absent host is -- the
+    Agent Host stops every command runner when its link drops.
+    """
+
+
 def sandbox_error(exc: HostOpRefused, *, method: str) -> Exception:
     """The ``sandbox_runtime`` error an op refusal means, worded for an agent."""
     message = _SENTENCES.get(exc.kind) or exc.message or f"{method} failed"
+    if exc.kind == HOST_OFFLINE:
+        return MacNotConnected(message)
     if exc.kind == "not_found":
         return SandboxPathNotFound(message)
     if exc.kind == "process_not_found":
@@ -241,7 +252,9 @@ class AgentHostSandboxProvider(AgentHostOpsMixin, AgentHostPythonMixin):
         )
         root = result.get("root")
         if not isinstance(root, str) or not root.startswith("/"):
-            raise ProviderRejected("the Mac did not say which folder it opened")
+            # A SandboxError, as every other refusal here: a run choosing this Mac
+            # falls back on it, where a bare RuntimeError failed the run outright.
+            raise SandboxRejected("the Mac did not say which folder it opened")
         return root
 
     async def _reopen(

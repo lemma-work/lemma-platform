@@ -110,12 +110,16 @@ jobs:
       # First, before any job publishes anything: the nightly runtime assets
       # go to a prerelease in `manifest`, which ran before the share jobs ever
       # asked whether CI had passed on this commit.
+      # Waits, as the nightly cron does: the cron checks one commit and then
+      # dispatches by branch, so a merge during its wait lands here with CI
+      # still running, and refusing at once skipped the night.
       - name: Refuse to build a nightly from a commit CI has not passed
         if: github.event_name == 'workflow_dispatch' && inputs.share && !inputs.publish
         uses: ./.github/actions/require-ci-passed
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           sha: ${{ github.sha }}
+          wait-minutes: "75"
       - name: Verify protected evidence
         if: github.event_name == 'push' || inputs.publish
         uses: ./.github/actions/require-backend-protected-e2e
@@ -1938,10 +1942,13 @@ jobs:
           THUMBPRINT: ${{ steps.windows-signing.outputs.thumbprint }}
         run: Remove-Item "Cert:\CurrentUser\My\$env:THUMBPRINT" -Force -ErrorAction SilentlyContinue
 
+  # Main only. A branch's share run still gets its own prerelease with the
+  # DMG and installer to hand to a tester, but every installed nightly follows
+  # this feed, and a branch build's higher run number would win it.
   publish-nightly-update:
     name: Publish the complete nightly update feed
     timeout-minutes: 15
-    if: github.event_name == 'workflow_dispatch' && inputs.share && !inputs.publish
+    if: github.event_name == 'workflow_dispatch' && inputs.share && !inputs.publish && github.ref == 'refs/heads/main'
     needs: [share-desktop-dmg, share-desktop-exe]
     runs-on: ubuntu-latest
     concurrency:

@@ -41,6 +41,8 @@ from app.modules.workspace.providers.base import (
 )
 from sandbox_runtime.errors import SandboxError
 
+from app.modules.workspace.providers.agent_host import MacNotConnected
+
 logger = get_logger(__name__)
 
 # How many unattributed provider ids to name in the aggregated report. Enough to
@@ -152,6 +154,14 @@ class SandboxSweeper:
                     sandbox_id=str(sandbox.id),
                     idle_after_seconds=idle_after_seconds,
                 )
+            except MacNotConnected:
+                # Nothing runs on a Mac whose Agent Host is gone. Asked again
+                # every tick instead, these filled the batch and starved the
+                # sandboxes behind them, as the VM's did with the VM off.
+                await record_released(
+                    self._uow_factory, sandbox.id, repository=self._repository
+                )
+                continue
             except ProviderBusy:
                 # Took work after the busy check: answered, and running, so
                 # never given up on -- the next sweep asks again.
@@ -244,6 +254,8 @@ class SandboxSweeper:
             processes = await self._provider.list_processes(
                 instance, deadline_at=deadline_at
             )
+        except MacNotConnected:
+            raise  # an answer, not a failed probe: `release_idle` decides
         except (
             SandboxError,
             ProviderFailed,

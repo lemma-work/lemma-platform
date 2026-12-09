@@ -74,4 +74,23 @@ def fixed_roots(machine: Machine) -> MachineRoots:
     return MachineRoots(home=machine.home, workspace=f"{machine.home}/lemma")
 
 
-__all__ = ["SANDBOX_ROOTS", "MachineRoots", "fixed_roots", "roots_of"]
+def sync_path(roots: MachineRoots, machine_path: str, *, cwd: str) -> str:
+    """Where a sync names, checked against the machine's own folders as the
+    files route reads them: `~/lemma` on this Mac, where a run's files are,
+    not the sandbox's `/home/user`."""
+    from app.modules.workspace.domain.machine_errors import MachineConflict
+
+    absolute = roots.absolute(
+        machine_path
+        if machine_path.startswith(("/", "~"))
+        else posixpath.join(cwd, machine_path)
+    )
+    if not roots.contains(absolute):
+        raise MachineConflict(
+            f"Sync files inside the machine's home ({roots.home}).",
+            code="MACHINE_PATH_OUTSIDE_HOME",
+        )
+    return absolute
+
+
+__all__ = ["SANDBOX_ROOTS", "MachineRoots", "fixed_roots", "roots_of", "sync_path"]
