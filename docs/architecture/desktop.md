@@ -143,10 +143,28 @@ share a file) and hashes the copy. A digest that matches the record is as
 trusted as a verified download; anything else -- a changed file, an extra one,
 a link, a copy that fails -- discards the copy, says why in the install log,
 and downloads the archive as if nothing had been installed. Repair
-(`reinstall_from_manifest`) reuses nothing. A release installed before these
+(`reinstall`) reuses nothing. A release installed before these
 records existed has none, so an update from it downloads everything, as
 before. Because a copy is independent, `prune_retired_releases` and rollback to
 `previousRuntime` are unaffected.
+
+### The guest runtime waits for the Linux sandbox on macOS
+
+A Mac runs everything natively unless the Linux sandbox is on, so its install
+(`install_runtime`) leaves the guest runtime out: `managed-runtime/` is created
+empty, because locald refuses to start without the folder, and
+`.lemma-runtime-contents.json` records the host pack alone. That is about a
+third of the first download. Turning the sandbox on in Settings › This Mac
+(`set_linux_sandbox`) runs `install_guest` first: it downloads the guest into
+the installed release's staging folder, validates it, renames it over the empty
+`managed-runtime/`, and adds it to the contents record. An install made while
+the sandbox is already on (`linux-sandbox.json` or
+`LEMMA_LOCALD_LINUX_SANDBOX`) fetches it up front, as every other platform
+does. Update size estimates count the guest only when it is wanted.
+
+A macOS host pack also ships one Node, at `backend/tools/node/bin/node`, where
+sandboxed host commands may read it; locald starts the frontend on that binary
+(`host-pack-layout.json` lists it as a "frontend Node.js" candidate).
 
 The update dialog's runtime size comes from the feed. Feeds carry each
 archive's digest and size (`lemma.runtime_artifacts`) beside the whole-release

@@ -514,3 +514,38 @@ fn a_pack_without_the_function_runtime_names_none_of_its_paths() {
     assert!(env.get("WORKSPACE_HOST_FUNCTION_PYTHON").is_none());
     assert!(env.get("FUNCTION_BUILDER_EXECUTABLE").is_none());
 }
+
+/// A macOS pack ships one Node, under `backend/tools`, where sandboxed host
+/// commands can read it; the frontend is started on that same binary. Not on
+/// Windows, whose pack keeps `frontend/node/node.exe` and spells paths with
+/// backslashes.
+#[cfg(not(windows))]
+#[test]
+fn starts_the_frontend_on_the_tools_node_when_the_pack_ships_only_that() {
+    let root = tempdir().unwrap();
+    let pack = root.path().join("pack");
+    fs::create_dir_all(&pack).unwrap();
+    fixture(&pack);
+    fs::remove_dir_all(pack.join("frontend/node")).unwrap();
+    let shared = pack.join("backend/tools/node/bin/node");
+    fs::create_dir_all(shared.parent().unwrap()).unwrap();
+    fs::write(&shared, b"fixture").unwrap();
+    let paths = LocalPaths::new(root.path().join("locald"));
+    paths.ensure().unwrap();
+    let output = prepare(
+        &paths,
+        &pack,
+        ManagedManifestMaterial {
+            postgres_password: "a".repeat(64),
+            redis_password: "b".repeat(64),
+            bridge_executable: PathBuf::from("/signed/lemma-runtime"),
+        },
+        &mut Vec::new(),
+    )
+    .unwrap();
+    let rendered = fs::read_to_string(output).unwrap();
+    assert!(
+        rendered.contains("backend/tools/node/bin/node"),
+        "the frontend should run on the tools' Node: {rendered}"
+    );
+}

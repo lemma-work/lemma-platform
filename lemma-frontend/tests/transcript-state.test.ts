@@ -36,3 +36,13 @@ test("a coding agent's failure is said as what happened, with where to look", ()
     assert.deepEqual(runFailure("Allowance exhausted"), { text: "Allowance exhausted", codingAgents: false });
     assert.deepEqual(runFailure(null), { text: "That run failed.", codingAgents: false });
 });
+
+test("a signed-out coding agent says how to sign in and where to check again", () => {
+    const failure = runFailure("Claude Code is installed on this computer but not signed in. Sign in to it in a terminal, then press Re-check. Lemma runs it with your credentials and never sees them.");
+    assert.equal(failure.codingAgents, true);
+    assert.match(failure.text, /`claude auth login`/);
+    assert.match(failure.text, /Check again/);
+    assert.doesNotMatch(failure.text, /Re-check/);
+    /* An agent this app has no command for still gets told what to do. */
+    assert.match(runFailure("Gemini CLI is installed on this computer but not signed in.").text, /Sign in to Gemini CLI in Terminal/);
+});

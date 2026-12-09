@@ -7,6 +7,7 @@ use zip::write::SimpleFileOptions;
 
 mod download;
 mod extract;
+mod guest;
 mod install;
 mod installed;
 mod layout;

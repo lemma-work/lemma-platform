@@ -372,20 +372,30 @@ pub(crate) struct LemmaUpdateMetadata {
 }
 
 impl LemmaUpdateMetadata {
-    /// What the update's first launch will actually download here.
+    /// What the update's first launch will actually download here; the guest
+    /// runtime only `with_guest` (`runtime_setup::guest_runtime_wanted`).
     ///
     /// Counted from the archives the installed releases cannot supply, so an
     /// update whose guest runtime did not change is announced at the size of
     /// its host pack. Falls back to the feed's whole-release figure when the
     /// feed does not itemise.
-    pub(crate) fn runtime_bytes_to_download(&self, install_root: &Path) -> Option<u64> {
+    pub(crate) fn runtime_bytes_to_download(
+        &self,
+        install_root: &Path,
+        with_guest: bool,
+    ) -> Option<u64> {
         if self.runtime_artifacts.is_empty() {
             return self.runtime_download_bytes;
         }
-        Some(artifact_install::bytes_to_download(
-            install_root,
-            &self.runtime_artifacts,
-        ))
+        let wanted: Vec<_> = self
+            .runtime_artifacts
+            .iter()
+            .filter(|(component, _, _)| {
+                with_guest || *component != artifact_install::Component::Guest
+            })
+            .cloned()
+            .collect();
+        Some(artifact_install::bytes_to_download(install_root, &wanted))
     }
 
     /// Whether this update leaves the installation's data usable.

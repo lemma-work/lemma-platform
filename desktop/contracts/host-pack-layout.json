@@ -68,7 +68,8 @@
       "what": "frontend Node.js",
       "candidates": [
         "frontend/node/bin/node",
-        "frontend/node/node.exe"
+        "frontend/node/node.exe",
+        "backend/tools/node/bin/node"
       ],
       "producer_writes": null
     },

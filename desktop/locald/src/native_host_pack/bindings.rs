@@ -39,7 +39,13 @@ pub(crate) fn packaged_bindings(root: &Path) -> io::Result<Bindings> {
     let node = required_file(
         root,
         "frontend Node.js",
-        &["frontend/node/bin/node", "frontend/node/node.exe"],
+        // One Node on macOS, under `backend/tools` where sandboxed host
+        // commands can read it; the frontend runs on that same binary.
+        &[
+            "frontend/node/bin/node",
+            "frontend/node/node.exe",
+            "backend/tools/node/bin/node",
+        ],
     )?;
     let frontend_launcher = required_file(
         root,

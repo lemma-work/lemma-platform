@@ -2,6 +2,7 @@
 
 import { openSettings } from "@/desktop/open-settings";
 import { SetUpAiModelLink } from "@/desktop/set-up-on-this-mac";
+import { UseAgentOffer } from "@/desktop/use-agent-offer";
 import { useThisMacAvailability } from "@/desktop/this-mac-settings";
 import { KeyIcon } from "@/ui/icons";
 
@@ -11,8 +12,16 @@ import { KeyIcon } from "@/ui/icons";
  *  the installation's own model, which every teammate then falls back to.
  *  Everywhere else it is Settings → Models, where an organization adds a
  *  provider. Settings decides for itself whether this reader may change it. */
-export function AddModelAction() {
-    if (useThisMacAvailability() === "shown") return <SetUpAiModelLink compact={false} />;
+export function AddModelAction({ podId, conversationId }: { podId?: string; conversationId?: string | null } = {}) {
+    if (useThisMacAvailability() === "shown") {
+        /* A coding agent already ready here first: one press, no key. */
+        return (
+            <>
+                {podId && <UseAgentOffer podId={podId} conversationId={conversationId} />}
+                <SetUpAiModelLink compact={false} />
+            </>
+        );
+    }
     return <OpenModelsAction />;
 }
 

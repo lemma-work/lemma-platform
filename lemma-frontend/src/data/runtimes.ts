@@ -207,6 +207,13 @@ export function agentLogo(harness: string): string {
 }
 
 /** The command that signs in to an agent, when this app knows it. */
+/** The sign-in command for an agent named the way the Agent Host names it
+ *  in a failure ("Claude Code"), when this app knows it. */
+export function agentSignInCommandByName(name: string): string {
+    const wanted = name.trim().toLowerCase();
+    return Object.values(AGENTS).find((one) => one.label.toLowerCase() === wanted)?.signIn ?? "";
+}
+
 export function agentSignInCommand(harness: string): string {
     return AGENTS[harness]?.signIn ?? "";
 }

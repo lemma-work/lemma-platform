@@ -22,6 +22,7 @@ import { useThisComputer } from "@/desktop/this-computer";
 import { ThisMacModelSuggestions } from "@/desktop/this-mac-models";
 import { LOCAL_SERVERS, LOCAL_SERVER_KEY, detectLocalServers, friendlyError, thisMac } from "@/desktop/this-mac";
 import { useThisMacAvailability } from "@/desktop/this-mac-settings";
+import { existingAgentRuntime } from "@/desktop/agent-as-ai";
 import {
     asksAboutImages,
     canBeOrganizationDefault,
@@ -431,17 +432,44 @@ function AddAgent({
     const [settings, setSettings] = useState<AgentSettings>({ model: "", selections: {} });
     const [shared, setShared] = useState(false);
     const [error, setError] = useState("");
+    /* A Lemma with no AI of its own falls back to a model provider -- the
+       system's or an organization-wide key -- and never to a coding agent,
+       shared or not. With none of those here, an agent added only to the
+       list answers nothing, so it is made the AI of every Lemma that names
+       none: the one-option case, chosen for the person. */
+    const runtimes = useQuery({ queryKey: ["runtimes", orgId], queryFn: () => source.listRuntimes(orgId), staleTime: 30_000 });
+    const nothingElse = runtimes.isSuccess && !fallbackExists(runtimes.data);
 
     const add = useMutation({
-        mutationFn: () => source.addLocalAgent(orgId, agent.id, {
-            name: name.trim(),
-            model: settings.model,
-            selections: agentSettingsChanges({ model: "", selections: {} }, settings).config_selections ?? {},
-            shared,
-        }),
-        onSuccess: () => { onAdded(); onClose(); },
+        mutationFn: async () => {
+            await source.addLocalAgent(orgId, agent.id, {
+                name: name.trim(),
+                model: settings.model,
+                selections: agentSettingsChanges({ model: "", selections: {} }, settings).config_selections ?? {},
+                shared,
+            });
+            /* Added from here on, whatever follows: a failure below must not
+               turn Add back on, or pressing it again adds the agent twice. */
+            if (!nothingElse) return 0;
+            try {
+                return await pointUnsetLemmasAt(orgId, agent);
+            } catch {
+                return "all" as const;
+            }
+        },
+        onSuccess: (missed) => {
+            onAdded();
+            if (!missed) {
+                onClose();
+                return;
+            }
+            setAddedButMissed(missed === "all"
+                ? `${name.trim()} was added, but Lemma couldn’t set it as your Lemmas’ AI. Pick it in each Lemma’s settings, or press “Use ${agent.name}” where a chat says it has no model.`
+                : `${name.trim()} was added, but ${missed === 1 ? "one Lemma" : `${missed} Lemmas`} couldn’t be set to use it. Pick it in that Lemma’s settings.`);
+        },
         onError: (problem) => setError(problem instanceof Error ? problem.message : "That could not be added."),
     });
+    const [addedButMissed, setAddedButMissed] = useState("");
 
     return (
         <Modal
@@ -454,9 +482,13 @@ function AddAgent({
                     type="button"
                     className="b b--l b--primary"
                     disabled={add.isPending || !name.trim()}
-                    onClick={() => { setError(""); add.mutate(); }}
+                    onClick={() => {
+                        if (add.isSuccess) { onClose(); return; }
+                        setError("");
+                        add.mutate();
+                    }}
                 >
-                    {add.isPending ? "Adding…" : "Add"}
+                    {add.isPending ? "Adding…" : add.isSuccess ? "Done" : "Add"}
                 </button>
             </>}
         >
@@ -473,12 +505,44 @@ function AddAgent({
                         {/* The one setting here that hands your machine to
                             other people, so it is off until it is read. */}
                         <em>Runs on {computer.name}, signed in as you, with your files in reach.</em>
+
                     </span>
                 </label>
                 {error && <Problem>{error}</Problem>}
+                {addedButMissed && <Problem>{addedButMissed}</Problem>}
             </div>
         </Modal>
     );
+}
+
+/** Whether a Lemma with no AI of its own has something to fall back to: a
+ *  live model provider of the system's or the whole organization's. */
+function fallbackExists(runtimes: readonly Runtime[]): boolean {
+    return runtimes.some((one) => !one.archived && one.kind === "key" && (one.scope === "org" || one.scope === "system"));
+}
+
+/** Point every Lemma that names no AI at the agent just added.
+ *
+ *  Only when nothing in the organization can answer for them, so it never
+ *  overrides a choice. A Lemma this person may not change keeps what it
+ *  has; the count of those is returned. */
+async function pointUnsetLemmasAt(orgId: string, agent: Pick<LocalAgent, "id" | "name">): Promise<number> {
+    const runtimes = await source.listRuntimes(orgId);
+    /* Asked again of the list read after the agent was added: a provider
+       somebody added meanwhile answers these Lemmas already, and a pin here
+       would outrank it for good. */
+    if (fallbackExists(runtimes)) return 0;
+    const added = existingAgentRuntime(runtimes, agent);
+    if (!added) return 0;
+    const pods = await source.listPods(orgId);
+    const results = await Promise.allSettled(pods.map(async (pod) => {
+        if (await source.getPodRuntime(pod.id)) return;
+        await source.setPodRuntime(pod.id, { runtimeId: added.id, model: "" });
+    }));
+    /* Not thrown: the agent is added either way, and a second press of Add
+       would add it twice. A Lemma left out still offers "Use …" on its own
+       "no model" failure. */
+    return results.filter((one) => one.status === "rejected").length;
 }
 
 /** What a Test found: the route answered with these models, or it did not. */
