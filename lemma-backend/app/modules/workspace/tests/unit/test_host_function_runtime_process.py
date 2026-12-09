@@ -565,7 +565,17 @@ async def test_a_late_busy_answer_never_hides_a_drain_that_went_unanswered(
             await _first(listed)
             busy = release()
             # The runtime has answered the first drain busy before the run ends.
-            await wire.first_answered.wait()
+            # Raced against the drain itself, and bounded: a drain that fails
+            # before answering would otherwise hold this until pytest's timeout.
+            answered = asyncio.create_task(wire.first_answered.wait())
+            await asyncio.wait(
+                {answered, busy}, timeout=30, return_when=asyncio.FIRST_COMPLETED
+            )
+            if not wire.first_answered.is_set():
+                answered.cancel()
+                if busy.done():
+                    busy.result()
+                pytest.fail("the first drain was never answered")
         finally:
             finished.touch()
         assert (await run)["status"] == "completed"
