@@ -53,6 +53,7 @@ from app.modules.workspace.domain.sandbox import SandboxKind
 from app.modules.workspace.providers import naming
 from app.modules.workspace.providers.base import (
     ProcessDescriptor,
+    ProviderBusy,
     ProviderCapability,
     ProviderCreateSpec,
     ProviderFailed,
@@ -201,7 +202,7 @@ class HostFunctionProvider:
         if runtime is None:
             return
         if runtime.running and not await self._drain(runtime, deadline_at):
-            raise ProviderNotReady("the function runtime took new work; it stays")
+            raise ProviderBusy("the function runtime took new work; it stays")
         self._runtimes.pop(instance.name, None)
         await self._stop(runtime)
 

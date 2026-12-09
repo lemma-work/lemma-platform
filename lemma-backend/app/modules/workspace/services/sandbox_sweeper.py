@@ -28,6 +28,7 @@ from app.modules.workspace.domain.sandbox import (
 from app.modules.workspace.infrastructure.sandbox_repository import SandboxRepository
 from app.modules.workspace.process_output import has_stopped
 from app.modules.workspace.providers.base import (
+    ProviderBusy,
     ProviderFailed,
     ProviderGone,
     ProviderNotReady,
@@ -132,6 +133,10 @@ class SandboxSweeper:
                     sandbox_id=str(sandbox.id),
                     idle_after_seconds=idle_after_seconds,
                 )
+            except ProviderBusy:
+                # Took work after the busy check: answered, and running, so
+                # never given up on -- the next sweep asks again.
+                continue
             except Exception as exc:
                 if await self._give_up_on(
                     sandbox, idle_after_seconds=idle_after_seconds, error=exc

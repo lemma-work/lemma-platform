@@ -281,6 +281,14 @@ class ProviderNotReady(RuntimeError):
         self.retry_after_ms = retry_after_ms
 
 
+class ProviderBusy(ProviderNotReady):
+    """Reachable, and refused an idle release because it took work.
+
+    Not "unreachable": the idle sweep must never record such a sandbox as
+    released, however long ago it was last leased -- it is running.
+    """
+
+
 class ProviderFailed(RuntimeError):
     """The object exists and cannot become usable."""
 
