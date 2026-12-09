@@ -11,7 +11,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator, ParamSpec, Protocol
+from typing import Any, Iterator, ParamSpec, Protocol, cast
 from uuid import UUID
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -89,6 +89,7 @@ from lemma_pod_bundle.normalize import (
     _sanitize_agent_payload_for_import,
     _sanitize_app_payload_for_import,
     _sanitize_function_payload_for_import,
+    _sanitize_schedule_payload_for_import,
     _sanitize_table_payload_for_import,
     _split_resource_permissions_payload,
     _strip_keys,
@@ -96,6 +97,7 @@ from lemma_pod_bundle.normalize import (
     _surface_platform_from_payload,
     _validate_function_payload,
     _validate_machine_payload,
+    functions_open_to_contacts,
     referenced_connector_slugs,
     reserved_column_message,
     reserved_column_refusal,
@@ -115,6 +117,7 @@ from lemma_pod_bundle.apply_fields import (
     SCHEDULE_APPLY_FIELDS,
     SURFACE_APPLY_FIELDS,
     is_past_one_time_schedule,
+    names_an_account,
     without_time_schedule_filter,
 )
 
@@ -640,7 +643,9 @@ def _build_variable_applier(
                 # app's name. Never an account's: that is the exporting org's.
                 replacements[token] = str(default)
         if replacements:
-            payload = substitute_placeholders(payload, replacements)
+            payload = cast(
+                "dict[str, Any]", substitute_placeholders(payload, replacements)
+            )
         return _strip_unresolved_placeholders(payload) if strip_unresolved else payload
 
     return apply
@@ -1783,7 +1788,8 @@ def _build_import_plan(
         could_not_ask
         + grant_advisories
         + _collect_grant_advisories(source_dir, created_names=created_names)
-        + _code_grant_advisories(source_dir, created=created_names["functions"]),
+        + _code_grant_advisories(source_dir, created=created_names["functions"])
+        + functions_open_to_contacts(source_dir),
     )
 
 
@@ -1996,6 +2002,7 @@ def _validate_payload_fields(
         "agents": _sanitize_agent_payload_for_import,
         "functions": _sanitize_function_payload_for_import,
         "apps": _sanitize_app_payload_for_import,
+        "schedules": _sanitize_schedule_payload_for_import,
     }
     sanitize = sanitizers.get(resource_type)
     if sanitize is not None:
@@ -2504,7 +2511,7 @@ def _change_existing_columns(
     go, they did not, and an ``updated:`` line alone read as though they had.
     """
     columns = sorted(set(diff.options_to_add) | set(diff.foreign_keys_to_drop))
-    if columns:
+    for column_name in columns:
         # Imported only when a column changes: the model is newer than the
         # route-less SDKs this CLI still imports beside, and an import that
         # needs it on such an SDK was refused at its plan
@@ -2512,7 +2519,7 @@ def _change_existing_columns(
         from lemma_sdk.openapi_client.models.update_column_request import (
             UpdateColumnRequest,
         )
-    for column_name in columns:
+
         change: dict[str, Any] = {}
         if column_name in diff.options_to_add:
             change["options"] = diff.options_to_add[column_name]
@@ -2650,6 +2657,7 @@ def _schedule_update_fields(payload: dict[str, Any]) -> dict[str, Any]:
             "workflow_name",
             "filter_instruction",
             "filter_output_schema",
+            "include_outside_rows",
             "is_active",
             "visibility",
         )
@@ -2668,7 +2676,7 @@ def _deprecated_schedule_account(
     cannot listen, so it is left out (``None``) and said so rather than failing
     the import; the server's importer does the same.
     """
-    if "account_id" not in raw or payload.get("pod_connector"):
+    if not names_an_account(raw) or payload.get("pod_connector"):
         return payload, None
     account = payload.get("account_id")
     if not account:
@@ -2699,7 +2707,7 @@ def _deprecated_surface_account(
     runs on the platform's own bot. The server's importer translates it the
     same way and says the same thing, so the two importers agree.
     """
-    if "account_id" not in raw or payload.get("pod_connector"):
+    if not names_an_account(raw) or payload.get("pod_connector"):
         return None
     if not _is_uuid(payload.get("account_id")):
         return (

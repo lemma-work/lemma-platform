@@ -39,9 +39,36 @@ SCHEDULE_APPLY_FIELDS = frozenset(
         "connector_trigger_id",
         "filter_instruction",
         "filter_output_schema",
+        # A DATASTORE schedule that also fires on rows people outside the pod
+        # add. Both create requests take it; neither importer used to send it,
+        # so an imported schedule silently stopped seeing those rows.
+        "include_outside_rows",
         "visibility",
     }
 )
+
+#: What a schedule *is*, as a bundle carries it: the create fields, and
+#: whether it is on (applied by a follow-up update). Everything else the API
+#: returns is how one pod's copy has been getting on -- when it next fires, why
+#: it was paused, whether it is still hearing from its server -- and is left
+#: behind. An allow-list, because the deny-list it replaced drifted twice:
+#: each new runtime field was exported, and then refused by name on import.
+SCHEDULE_BUNDLE_FIELDS = SCHEDULE_APPLY_FIELDS | {"is_active"}
+
+
+def names_an_account(payload: Mapping[str, Any]) -> bool:
+    """Whether a schedule or surface manifest names a connected account.
+
+    Only a bundle written before pod connectors does, with an id or a
+    ``${var}`` for one -- which may have been resolved to nothing, and still
+    names an account the importer chose not to give. ``"account_id": null``
+    names nothing: the API returns the deprecated field as null on every
+    schedule, and an exporter that copied it through wrote it into every
+    schedule it exported. Read as an account, it left every one of them out
+    on import.
+    """
+    return payload.get("account_id") is not None
+
 
 #: What a bundled pod connector says, and all it says (``connectors/<slug>/
 #: <slug>.json``). ``connector`` is the catalog connector (``gmail``), never an

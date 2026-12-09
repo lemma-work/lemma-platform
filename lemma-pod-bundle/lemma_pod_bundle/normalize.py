@@ -11,7 +11,9 @@ from typing import Any
 from .apply_fields import (
     GRANT_HOLDER_DIRS,
     MACHINE_APPLY_FIELDS,
+    SCHEDULE_BUNDLE_FIELDS,
     BundleConnector,
+    names_an_account,
     read_bundle_connector,
     without_time_schedule_filter,
 )
@@ -260,17 +262,61 @@ _FUNCTION_SERVER_FIELDS = frozenset(
 )
 
 
+#: Whether contacts -- people outside the pod -- may start a function. It is a
+#: definition field the API returns but neither function request takes: it is
+#: set by its own call, by an editor who checked what strangers may reach. So a
+#: bundle says it (``true`` only) and an importer reports it, never applies it.
+CONTACTS_INVOKE_FIELD = "contacts_invoke"
+
+
 def _normalize_function_payload(function: dict[str, Any]) -> dict[str, Any]:
     payload = _strip_keys(function, set(_FUNCTION_SERVER_FIELDS))
     # Written only when a function is kept from the assistant, so a bundle of
     # ordinary functions reads as before.
     if payload.get("assistant_invoke", True) is not False:
         payload.pop("assistant_invoke", None)
+    # Written only when it is open, for the same reason. Exported as `false`
+    # on every function, it was refused on import as a field the API has not.
+    if payload.get(CONTACTS_INVOKE_FIELD) is not True:
+        payload.pop(CONTACTS_INVOKE_FIELD, None)
     return payload
 
 
 def _sanitize_function_payload_for_import(payload: dict[str, Any]) -> dict[str, Any]:
-    return _strip_keys(payload, set(_FUNCTION_SERVER_FIELDS))
+    return _strip_keys(payload, set(_FUNCTION_SERVER_FIELDS) | {CONTACTS_INVOKE_FIELD})
+
+
+def functions_open_to_contacts(bundle_root: Path) -> list[str]:
+    """One note per bundled function that was open to contacts where it came
+    from, saying it is not open here and how to open it.
+
+    Both importers say this, in these words, rather than opening it: letting
+    strangers start a function is a pod's own decision, made by an editor who
+    can see what the function reaches, not something a bundle decides.
+    """
+    notes: list[str] = []
+    functions_root = bundle_root / "functions"
+    if not functions_root.is_dir():
+        return notes
+    for resource_dir in sorted(p for p in functions_root.iterdir() if p.is_dir()):
+        manifest = resource_dir / f"{resource_dir.name}.json"
+        if not manifest.is_file():
+            continue
+        try:
+            payload = load_resource_payload(
+                resource_dir, resource_dir.name, resource_type="functions"
+            )
+        except ValueError, OSError:
+            continue  # unreadable manifests are reported by validation
+        if payload.get(CONTACTS_INVOKE_FIELD) is True:
+            notes.append(
+                f"Function '{resource_dir.name}' was open to contacts where it "
+                "came from; it is not open here. Open it once you have checked "
+                "what it reaches: `PUT /pods/{pod}/functions/"
+                f'{resource_dir.name}/contacts` with {{"contacts_invoke": true}} '
+                "(SDK `functions.set_contacts_invoke`)."
+            )
+    return notes
 
 
 # Server-owned fields on an agent, stripped on BOTH sides for the reason
@@ -402,43 +448,28 @@ def _normalize_workflow_payload(workflow: dict[str, Any]) -> dict[str, Any]:
 def _normalize_schedule_payload(schedule: dict[str, Any]) -> dict[str, Any]:
     """A schedule as a definition, with where-it-ran-last left behind.
 
-    The list below drifted from the API: it strips `last_run_at`/`next_run_at`
-    and not the fields that replaced them, so export wrote seven pieces of
-    runtime state that import rejects by name -- "Unrecognized field(s) on
-    schedule". A bundle this code produced could not be imported by it, and the
-    only way through was editing the JSON by hand.
-
     The rule is what a schedule *is*, not how a particular installation's copy
-    of it has been getting on: when it last fired, what it returned, how many
-    times it has failed, and whether failures have paused it all belong to the
-    pod it ran in, never to the pod it is being copied into.
+    of it has been getting on: when it last fired, when it next will, what it
+    returned, how many times it has failed, why it was paused, and whether it is
+    still hearing from its server all belong to the pod it ran in, never to the
+    pod it is being copied into. So it keeps ``SCHEDULE_BUNDLE_FIELDS`` and
+    nothing else. The deny-list this replaced drifted from the API twice, and
+    each time export wrote runtime state that import refused by name.
 
-    `provider_trigger_id` and `installation_id` belong to the same category and
-    hide one level deeper, inside `config`.
+    ``account_id`` is kept only when it names one: the API returns the
+    deprecated field as null on every schedule, and a null copied through made
+    both importers leave every exported schedule out (``names_an_account``). A
+    real one still reaches ``_assert_no_account_ids``, which fails the export.
+
+    `provider_trigger_id` and `installation_id` belong to the same category as
+    the runtime state and hide one level deeper, inside `config`.
     """
-    stripped = _strip_keys(
-        schedule,
-        {
-            "id",
-            "pod_id",
-            "user_id",
-            "created_at",
-            "updated_at",
-            "last_run_at",
-            "next_run_at",
-            "agent_id",
-            "workflow_id",
-            "allowed_actions",
-            # Runtime state, added after this list was written.
-            "consecutive_failures",
-            "is_internal",
-            "last_error",
-            "last_fire_status",
-            "last_fired_at",
-            "last_run_id",
-            "paused_by_failures",
-        },
-    )
+    stripped = {
+        key: value
+        for key, value in schedule.items()
+        if key in SCHEDULE_BUNDLE_FIELDS
+        or (key == "account_id" and names_an_account(schedule))
+    }
     # Both of these name something the *source* organization owns, and an
     # imported schedule that kept either would answer to that organization's
     # events rather than the importer's.
@@ -460,6 +491,43 @@ def _normalize_schedule_payload(schedule: dict[str, Any]) -> dict[str, Any]:
     # A filter on a time schedule was never asked and is refused on import.
     stripped, _ = without_time_schedule_filter(stripped)
     return stripped
+
+
+#: What the API returns about a schedule's life in its pod, which exporters
+#: before ``SCHEDULE_BUNDLE_FIELDS`` copied into bundles. Stripped on import so
+#: those bundles still apply rather than being refused field by field.
+_SCHEDULE_SERVER_FIELDS = frozenset(
+    {
+        "id",
+        "pod_id",
+        "user_id",
+        "created_at",
+        "updated_at",
+        "agent_id",
+        "workflow_id",
+        "allowed_actions",
+        "last_run_at",
+        "next_run_at",
+        "consecutive_failures",
+        "is_internal",
+        "last_error",
+        "last_fire_status",
+        "last_fired_at",
+        "last_run_id",
+        "paused_by_failures",
+        "paused_reason",
+        "next_fire_at",
+        "next_fire_at_local",
+        "listening",
+    }
+)
+
+
+def _sanitize_schedule_payload_for_import(payload: dict[str, Any]) -> dict[str, Any]:
+    sanitized = _strip_keys(payload, set(_SCHEDULE_SERVER_FIELDS))
+    if "account_id" in sanitized and not names_an_account(sanitized):
+        sanitized.pop("account_id")
+    return sanitized
 
 
 def _normalize_pod_connector_payload(connector: dict[str, Any]) -> dict[str, Any]:
@@ -592,6 +660,24 @@ def _normalize_surface_payload(surface: dict[str, Any]) -> dict[str, Any]:
         if language:
             whatsapp_entry["language"] = language
         behavior_config["whatsapp"] = whatsapp_entry
+    # The rest of what a surface says about itself, each written only when it
+    # is not the default, so a bundle of ordinary surfaces reads as before.
+    # Left out, an imported surface quietly answered people outside the pod
+    # its source refused, or refused contacts its source answered.
+    send_policy = config.get("send_policy") or {}
+    if send_policy.get("allow_send") is True:
+        behavior_config["send_policy"] = {"allow_send": True}
+    slack_app = str((config.get("slack") or {}).get("app_name") or "").strip()
+    if slack_app:
+        behavior_config["slack"] = {"app_name": slack_app}
+    groups = config.get("groups") or {}
+    if groups.get("answers_outsiders") is False:
+        behavior_config["groups"] = {"answers_outsiders": False}
+    # Whom it answers travels; who looks after those conversations is a member
+    # of the source pod, and becomes whoever imports it (the server's default).
+    answer = str((config.get("contacts") or {}).get("answer") or "off").lower()
+    if answer != "off":
+        behavior_config["contacts"] = {"answer": answer}
 
     status = str(surface.get("status") or "").upper()
     # Prefer the surface's own pod-unique name so several surfaces of the same

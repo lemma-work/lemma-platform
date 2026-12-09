@@ -13,6 +13,7 @@ from uuid import UUID
 from lemma_pod_bundle.apply_fields import (
     SCHEDULE_APPLY_FIELDS,
     is_past_one_time_schedule,
+    names_an_account,
     without_time_schedule_filter,
 )
 
@@ -42,6 +43,7 @@ async def apply_schedule(
     from app.modules.schedule.contracts.provisioning import (
         create_schedule,
         get_schedule_by_name,
+        pause_schedule,
     )
 
     payload, dropped_filter = without_time_schedule_filter(load("schedules", step.name))
@@ -59,7 +61,7 @@ async def apply_schedule(
             "was not imported."
         )
         return
-    if "account_id" in payload and not payload.get("pod_connector"):
+    if names_an_account(payload) and not payload.get("pod_connector"):
         # A bundle exported before pod connectors. The account, if the
         # importer gave one, becomes the pod connector serving it to them;
         # without one the schedule cannot listen, and is left out and said so
@@ -104,7 +106,13 @@ async def apply_schedule(
     # is created, exactly as for one made by hand.
     fields["pod_connector_slug"] = fields.pop("pod_connector", None)
     entity = ScheduleCreateEntity(user_id=user_id, pod_id=pod_id, **fields)
-    await create_schedule(uow, entity, ctx=ctx)
+    schedule = await create_schedule(uow, entity, ctx=ctx)
+    if payload.get("is_active") is False:
+        # Paused where it came from, so paused here: it is created first (the
+        # create request takes no is_active) and stopped at once, as the CLI's
+        # own import does. Created live, it would fire in a pod whose owner
+        # had turned it off.
+        await pause_schedule(uow, schedule.id, ctx=ctx)
     created.add(StepKind.SCHEDULE, step.name)
 
 

@@ -12,7 +12,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from lemma_pod_bundle.apply_fields import SURFACE_APPLY_FIELDS
+from lemma_pod_bundle.apply_fields import SURFACE_APPLY_FIELDS, names_an_account
 
 from app.core.authorization.context import Context
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -221,7 +221,7 @@ async def _without_deprecated_account(
     that. It used to be dropped here without a word, while lemma-cli's import
     of the same bundle warned.
     """
-    if "account_id" not in payload or payload.get("pod_connector"):
+    if not names_an_account(payload) or payload.get("pod_connector"):
         return payload
     account_id = _as_uuid(payload.get("account_id"))
     if account_id is None:

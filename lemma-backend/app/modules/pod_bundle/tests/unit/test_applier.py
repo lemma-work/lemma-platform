@@ -995,19 +995,50 @@ async def test_workflow_apply_creates_when_absent(tmp_path, monkeypatch):
 class FakeScheduleOperations:
     def __init__(self):
         self.created = []
+        self.paused = []
 
     async def get_schedule_by_name(self, uow, *, pod_id, name, ctx=None):
         return None
 
     async def create_schedule(self, uow, schedule, *, ctx=None):
         self.created.append(schedule)
+        return SimpleNamespace(id=uuid4(), name=schedule.name)
+
+    async def pause_schedule(self, uow, schedule_id, *, ctx=None):
+        self.paused.append(schedule_id)
 
     def patch(self, monkeypatch) -> "FakeScheduleOperations":
         monkeypatch.setattr(
             f"{_SCHEDULES}.get_schedule_by_name", self.get_schedule_by_name
         )
         monkeypatch.setattr(f"{_SCHEDULES}.create_schedule", self.create_schedule)
+        monkeypatch.setattr(f"{_SCHEDULES}.pause_schedule", self.pause_schedule)
         return self
+
+
+@pytest.mark.parametrize(("is_active", "paused"), [(False, 1), (True, 0), (None, 0)])
+async def test_a_paused_schedule_is_imported_paused(
+    tmp_path, monkeypatch, is_active, paused
+):
+    """The create request takes no is_active, so a schedule the bundle carries
+    paused was created live and fired in the new pod; the CLI's import paused
+    it again, the server's did not."""
+    root = tmp_path / "bundle"
+    manifest = {
+        "name": "nightly",
+        "schedule_type": "TIME",
+        "workflow_name": "score_flow",
+        "config": {"cron": "0 2 * * *"},
+    }
+    if is_active is not None:
+        manifest["is_active"] = is_active
+    _write(root / "schedules" / "nightly" / "nightly.json", manifest)
+    fake = FakeScheduleOperations().patch(monkeypatch)
+
+    await _grant_applier(root).apply_step(_step(StepKind.SCHEDULE, "nightly"))
+
+    assert len(fake.created) == 1
+    assert len(fake.paused) == paused
 
 
 async def test_schedule_apply_maps_manifest_to_entity(tmp_path, monkeypatch):
@@ -1180,6 +1211,64 @@ async def test_schedule_apply_round_trips_a_pod_default_target(tmp_path, monkeyp
     entity = fake.created[0]
     assert entity.agent_name == "POD_DEFAULT"
     assert entity.instruction == "Check the overnight queue."
+
+
+async def test_an_exported_schedule_imports_rather_than_being_left_out(
+    tmp_path, monkeypatch
+):
+    """Exported from the API's own response, imported by the real applier.
+
+    The response carries the deprecated `account_id` as null. The exporter
+    copied it through, and the applier read any `account_id` key as a schedule
+    from before pod connectors with no account given -- so every schedule an
+    export wrote was left out of its import, with a warning about an account
+    nobody had named. It also dropped `include_outside_rows`.
+    """
+    from datetime import UTC, datetime
+
+    from app.modules.schedule.contracts import ScheduleResponse
+    from lemma_pod_bundle.normalize import _normalize_schedule_payload
+
+    now = datetime.now(UTC)
+    response = ScheduleResponse.model_validate(
+        {
+            "id": uuid4(),
+            "pod_id": uuid4(),
+            "user_id": uuid4(),
+            "name": "new_leads",
+            "schedule_type": "DATASTORE",
+            "agent_id": uuid4(),
+            "agent_name": "triage",
+            "workflow_id": None,
+            "config": {"table_name": "leads", "operations": ["INSERT"]},
+            "instruction": "Triage the new lead.",
+            "connector_trigger_id": None,
+            "filter_instruction": None,
+            "filter_output_schema": None,
+            "include_outside_rows": True,
+            "visibility": "POD",
+            "is_active": True,
+            "is_internal": False,
+            "created_at": now,
+            "updated_at": now,
+            "next_fire_at": now,
+        }
+    )
+    root = tmp_path / "bundle"
+    _write(
+        root / "schedules" / "new_leads" / "new_leads.json",
+        _normalize_schedule_payload(response.model_dump(mode="json")),
+    )
+    fake = FakeScheduleOperations().patch(monkeypatch)
+    warnings: list[str] = []
+
+    await _applier(root, warnings=warnings).apply_step(
+        _step(StepKind.SCHEDULE, "new_leads")
+    )
+
+    assert warnings == []
+    assert len(fake.created) == 1
+    assert fake.created[0].include_outside_rows is True
 
 
 # --- surfaces (connectors) ---------------------------------------------------
@@ -1515,6 +1604,84 @@ async def test_a_whatsapp_reengage_template_survives_export_and_import(
     assert imported.whatsapp.template() == ReengageTemplate(
         name="lemma_reengage", language="pt_BR"
     )
+
+
+async def test_whom_a_surface_answers_survives_export_and_import(tmp_path, monkeypatch):
+    """Exported by the real exporter, imported by the real applier.
+
+    The normaliser dropped `groups` and `send_policy`, so a bot that answered
+    only the pod's members in its groups came back answering everyone there,
+    and one allowed to message members first came back unable to.
+    """
+    from types import SimpleNamespace
+
+    from app.modules.agent_surfaces.contracts import SurfaceCreateRequest
+    from app.modules.agent_surfaces.domain.entities import (
+        AgentSurfaceEntity,
+        SurfaceConfig,
+        SurfaceGroupPolicy,
+        SurfacePlatform,
+        SurfaceSendPolicy,
+    )
+    from app.modules.agent_surfaces.domain.surface_config import (
+        ContactAnswer,
+        SurfaceContactPolicy,
+    )
+    from app.modules.pod_bundle.infrastructure.exporter_surfaces import (
+        export_surfaces,
+    )
+    from lemma_pod_bundle import load_resource_payload
+    from lemma_pod_bundle.apply_fields import SURFACE_APPLY_FIELDS
+
+    exported = AgentSurfaceEntity.create(
+        pod_id=uuid4(),
+        surface_type=SurfacePlatform.TELEGRAM,
+        name="desk",
+        agent_id=uuid4(),
+        config=SurfaceConfig(
+            groups=SurfaceGroupPolicy(answers_outsiders=False),
+            send_policy=SurfaceSendPolicy(allow_send=True),
+            contacts=SurfaceContactPolicy(
+                answer=ContactAnswer.KNOWN, looked_after_by=uuid4()
+            ),
+        ),
+    )
+
+    async def _list(uow, *, pod_id):
+        return [exported]
+
+    monkeypatch.setattr(f"{_SURFACES}.list_surfaces", _list)
+    root = tmp_path / "bundle"
+    warnings: list[str] = []
+    await export_surfaces(root, SimpleNamespace(session=object()), uuid4(), warnings)
+    assert warnings == []
+
+    # Whom it answers in private chats travels; who looks after them does not.
+    payload = load_resource_payload(root / "surfaces" / "desk", "desk")
+    request = SurfaceCreateRequest.model_validate(
+        {
+            "platform": payload["platform"],
+            "name": payload["name"],
+            **{k: v for k, v in payload.items() if k in SURFACE_APPLY_FIELDS},
+        }
+    )
+    assert request.config.contacts.answer is ContactAnswer.KNOWN
+    assert request.config.contacts.looked_after_by is None
+
+    # The rest lands on the imported surface. Contacts are left out here only
+    # because turning them on asks the database who may look after them.
+    contacts = payload["config"].pop("contacts")
+    assert contacts == {"answer": "known"}
+    (root / "surfaces" / "desk" / "desk.json").write_text(json.dumps(payload))
+    surface_fake = FakeSurfaceService()
+    _patch_surface_operations(monkeypatch, surface_fake)
+    _patch_agent_lookup(monkeypatch)
+    await _applier(root).apply_step(_step(StepKind.SURFACE, "desk"))
+
+    assert surface_fake.created is not None
+    imported = surface_fake.created["config"]
+    assert imported.groups.answers_outsiders is False
+    assert imported.send_policy.allow_send is True
 
 
 def _patch_resend_minting(monkeypatch, surface_fake, *, pod_name="Acme"):

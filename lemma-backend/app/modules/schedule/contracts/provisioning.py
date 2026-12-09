@@ -1,6 +1,6 @@
 """What another module does to a pod's schedules when it builds one.
 
-Three operations, not `ScheduleService`. `get_schedule_by_name` is the one that
+Four operations, not `ScheduleService`. `get_schedule_by_name` is the one that
 had no name before: the service has no get-by-name at all, so every caller
 asking "does this pod already have this schedule" wrote the same filtered list
 and read the first page's first row. That is a schedule-shaped question, so it
@@ -17,7 +17,11 @@ from uuid import UUID
 
 from app.core.authorization.context import Context
 from app.modules.schedule.api.dependencies import get_schedule_service
-from app.modules.schedule.domain.schedule import ScheduleCreateEntity, ScheduleEntity
+from app.modules.schedule.domain.schedule import (
+    ScheduleCreateEntity,
+    ScheduleEntity,
+    ScheduleUpdateEntity,
+)
 
 
 async def list_schedules(uow, *, pod_id: UUID, ctx: Context) -> list[ScheduleEntity]:
@@ -45,4 +49,17 @@ async def create_schedule(
     return await get_schedule_service(uow).create_schedule(schedule, ctx)
 
 
-__all__ = ["create_schedule", "get_schedule_by_name", "list_schedules"]
+async def pause_schedule(uow, schedule_id: UUID, *, ctx: Context) -> None:
+    """Stop a schedule firing, keeping it and its provider registration: what a
+    bundle that carried a paused schedule asks of the one it creates."""
+    await get_schedule_service(uow).update_schedule(
+        schedule_id, ScheduleUpdateEntity(is_active=False), ctx
+    )
+
+
+__all__ = [
+    "create_schedule",
+    "get_schedule_by_name",
+    "list_schedules",
+    "pause_schedule",
+]
