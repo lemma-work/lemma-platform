@@ -13,17 +13,12 @@ its own, fed by Chrome rather than by a framebuffer:
 - **Input** is RFB's fixed vocabulary -- pointer, key, cut text -- turned into
   CDP `Input.*` calls here. The viewer never speaks CDP, so nothing it sends
   can become `Runtime.evaluate`; in `view` mode its input is dropped.
-- **Paste** is the pane's own: it sends the text, then Ctrl+V. The text is
-  typed with `Input.insertText` on that Ctrl+V, because a headless Chrome has
-  no clipboard of its own to paste from. Plain RFB cut text is Latin-1, so
-  this server offers the Extended Clipboard pseudo-encoding, which noVNC uses
-  for UTF-8 -- an emoji or a line of Cyrillic arrives whole. noVNC announces
-  such a paste and sends the text only when asked, which can be after its
-  Ctrl+V; a Ctrl+V that arrives first waits for the text.
-- **Coordinates** are mapped through the frame the viewer is looking at --
-  the last one sent, not the newest received -- so a click made just before
-  a resize still lands where it was aimed. A frame's own metadata says how
-  many CSS pixels it covers, so a HiDPI frame maps 1:1 too.
+- **Paste** is the pane's own: the text, then Ctrl+V, typed with
+  `Input.insertText` (headless Chrome has no clipboard). Extended Clipboard
+  carries it as UTF-8; noVNC may send it after its Ctrl+V, which then waits.
+- **The pointer** is a plain arrow (`rfb_cursor`): Chrome reports no shape.
+- **Coordinates** map through the frame the viewer last got (not the newest),
+  so a click just before a resize lands where aimed; HiDPI maps 1:1.
 - **Which tab**: the one Chrome shows (`cdp.front_page`), checked every
   second; the screencast moves with it, and brings a hidden one forward.
 
@@ -46,6 +41,10 @@ import time
 from app.core.log.log import get_logger
 from app.core.request_context import create_inherited_task
 from app.modules.workspace.services.host_browser import keys
+from app.modules.workspace.services.host_browser.rfb_cursor import (
+    CURSOR,
+    arrow_cursor_update,
+)
 from app.modules.workspace.services.host_browser.clipboard import (
     CLIP_NOTIFY,
     CLIP_PROVIDE,
@@ -401,6 +400,8 @@ class RfbBridge:
                 encodings = struct.unpack(f">{count}i", raw)
                 self._tight = _TIGHT in encodings
                 self._desktop_size = _DESKTOP_SIZE in encodings
+                if CURSOR in encodings:  # or the pointer vanishes over the pane
+                    await self._send(arrow_cursor_update())
                 if EXTENDED_CLIPBOARD in encodings and not self._extended_clipboard:
                     self._extended_clipboard = True
                     await self._send(clipboard_caps())

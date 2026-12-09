@@ -930,3 +930,25 @@ async def test_the_toolbar_and_the_window_act_on_the_page_chrome_shows():
         assert chrome.params_of("Browser.getWindowForTarget") == [{"targetId": "T1"}]
         shown = await relay.ensure_browser()
         assert shown["target_id"] == "T1"
+
+
+async def test_a_viewer_that_draws_cursors_is_sent_an_arrow():
+    """noVNC hides the person's pointer over the picture and draws the shape
+    the server sends; with none sent, the pointer vanished over the pane."""
+    from app.modules.workspace.services.host_browser.rfb_cursor import CURSOR
+
+    async with FakeChrome() as chrome:
+        cdp, viewer, bridge, _size = await _connect_viewer(
+            chrome, CONTROL, encodings=(7, -223, CURSOR)
+        )
+        kind, rects = struct.unpack(">BxH", await viewer.wait_for(4))
+        x, y, width, height, encoding = struct.unpack(
+            ">HHHHi", await viewer.wait_for(12)
+        )
+        assert (kind, rects, encoding) == (0, 1, CURSOR)
+        assert (x, y) == (0, 0), "the hotspot is the arrow's tip"
+        body = await viewer.wait_for(width * height * 4 + (width + 7) // 8 * height)
+        mask = body[width * height * 4 :]
+        assert mask[0] & 0x80, "the tip is drawn"
+        assert any(mask), "an arrow, not an empty cursor"
+        await _close(cdp, viewer, bridge)
