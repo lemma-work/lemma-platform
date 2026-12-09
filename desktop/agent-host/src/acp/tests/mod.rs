@@ -8,6 +8,7 @@ mod claude_settings_tests;
 mod configuration_plan;
 mod lost_session;
 mod object_id_tests;
+mod permission_mode_tests;
 mod run_environment_tests;
 mod scoped_mcp_approval_tests;
 mod session;

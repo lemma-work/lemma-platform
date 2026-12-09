@@ -193,22 +193,7 @@ pub(crate) fn plan_configuration(
     model_name: Option<&str>,
     selections: &JsonMap,
 ) -> Result<ConfigurationPlan, String> {
-    let policy_resets = options
-        .iter()
-        .filter(|option| {
-            option
-                .metadata
-                .get("hostPolicyDefaultOverride")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-        })
-        .map(|option| {
-            Ok(ConfigWrite {
-                option_id: option.id.clone(),
-                value: session_config_value(&option.id, &option.current_value)?,
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+    let policy_resets = plan_policy_resets(options)?;
     let model = match model_name {
         None => ModelChoice::Unrequested,
         Some(model_name) => options
@@ -234,6 +219,26 @@ pub(crate) fn plan_configuration(
         requested: selections.clone(),
         adapter_key: String::new(),
     })
+}
+
+/// A write for each policy option the host moved off the agent's value.
+pub(crate) fn plan_policy_resets(options: &[ConfigOption]) -> Result<Vec<ConfigWrite>, String> {
+    options
+        .iter()
+        .filter(|option| {
+            option
+                .metadata
+                .get("hostPolicyDefaultOverride")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        })
+        .map(|option| {
+            Ok(ConfigWrite {
+                option_id: option.id.clone(),
+                value: session_config_value(&option.id, &option.current_value)?,
+            })
+        })
+        .collect()
 }
 
 /// Each requested selection as a write, or -- when this agent does not offer
@@ -337,6 +342,13 @@ pub(crate) async fn configure_session(
                 .filter_map(|option| convert_config_option(&plan.adapter_key, option))
                 .collect();
             if !now.is_empty() {
+                // A model switch can move the mode too: Claude Code leaves
+                // `auto` for `acceptEdits` on a model that cannot run `auto`.
+                // That is a value this host refuses, so it is reset again here
+                // rather than left as the mode the turn runs in.
+                for write in plan_policy_resets(&now).map_err(invalid)? {
+                    set_option(connection, &session.session_id, write).await?;
+                }
                 (selections, skipped) = plan_selections(&now, &plan.requested).map_err(invalid)?;
             }
         }

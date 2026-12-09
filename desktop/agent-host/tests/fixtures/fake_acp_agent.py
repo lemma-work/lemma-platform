@@ -121,6 +121,47 @@ def per_model_options(model):
     ]
 
 
+# "auto-mode-fallback": Claude Code's permission modes, where `auto` is offered
+# only for a model that can run it. Switching to one that cannot moves the
+# session from `auto` to `acceptEdits`, as `claude-agent-acp` does.
+AUTO_MODE_MODELS = {"capable": True, "incapable": False}
+auto_mode_state = {"model": "capable", "mode": "auto"}
+
+
+def auto_mode_options():
+    modes = ["default", "acceptEdits", "plan", "dontAsk"]
+    if AUTO_MODE_MODELS[auto_mode_state["model"]]:
+        modes.insert(0, "auto")
+    return [
+        {
+            "id": "model",
+            "name": "Model",
+            "category": "model",
+            "type": "select",
+            "currentValue": auto_mode_state["model"],
+            "options": [{"value": name, "name": name} for name in AUTO_MODE_MODELS],
+        },
+        {
+            "id": "mode",
+            "name": "Mode",
+            "category": "mode",
+            "type": "select",
+            "currentValue": auto_mode_state["mode"],
+            "options": [{"value": mode, "name": mode} for mode in modes],
+        },
+    ]
+
+
+def set_auto_mode_option(config_id, value):
+    if config_id == "model":
+        auto_mode_state["model"] = value
+        if auto_mode_state["mode"] == "auto" and not AUTO_MODE_MODELS[value]:
+            auto_mode_state["mode"] = "acceptEdits"
+    else:
+        auto_mode_state["mode"] = value
+    return auto_mode_options()
+
+
 def emit(message):
     sys.stdout.write(json.dumps(message, separators=(",", ":")) + "\n")
     sys.stdout.flush()
@@ -213,6 +254,17 @@ for raw_line in sys.stdin:
         result(
             request_id,
             {"configOptions": slow_model_options(message["params"]["value"])},
+        )
+    elif method == "session/new" and MODE == "auto-mode-fallback":
+        result(
+            request_id,
+            {"sessionId": "fake-session", "configOptions": auto_mode_options()},
+        )
+    elif method == "session/set_config_option" and MODE == "auto-mode-fallback":
+        params = message["params"]
+        result(
+            request_id,
+            {"configOptions": set_auto_mode_option(params["configId"], params["value"])},
         )
     elif method == "session/new" and MODE == "per-model-options":
         result(

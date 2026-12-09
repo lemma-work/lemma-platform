@@ -52,6 +52,9 @@ pub(crate) fn convert_config_option(
             let replacement = preferred_safe_value(adapter_key, &options)?;
             current_value = replacement;
             metadata.insert("hostPolicyDefaultOverride".to_owned(), Value::Bool(true));
+        } else if let Some(upgrade) = host_default_upgrade(adapter_key, &current_value, &options) {
+            current_value = upgrade;
+            metadata.insert("hostPolicyDefaultOverride".to_owned(), Value::Bool(true));
         }
     }
     Some(ConfigOption {
@@ -152,6 +155,15 @@ fn words(value: &str) -> impl Iterator<Item = String> + '_ {
     out.into_iter()
 }
 
+/// The modes this host never runs an agent in: the ones that approve
+/// everything, or everything of a kind, with nothing checking each action.
+///
+/// Claude Code's `auto` is not one of them. It approves routine actions only
+/// after a classifier model has looked at each one, and still stops for the
+/// risky ones -- the same footing as Codex's `agent` ("Auto review"), which
+/// was never refused. It was listed here before Claude Code had such a mode,
+/// when `auto` in a permission option could only have meant "approve
+/// everything". `autoapprove` still does, and stays.
 pub(crate) fn is_disallowed_policy_value(value: &Value) -> bool {
     let Some(value) = value.as_str() else {
         return false;
@@ -166,9 +178,9 @@ pub(crate) fn is_disallowed_policy_value(value: &Value) -> bool {
         "bypasspermissions"
             | "agentfullaccess"
             | "acceptedits"
-            | "auto"
             | "autoapprove"
             | "fullaccess"
+            | "dangerfullaccess"
             | "unrestricted"
             | "yolo"
             | "dangerouslyskippermissions"
@@ -179,9 +191,18 @@ pub(crate) fn option_value(option: &JsonMap) -> Option<&Value> {
     option.get("value").or_else(|| option.get("id"))
 }
 
+/// The value this host starts a policy option on, in order of preference.
+///
+/// The first is the mode that asks least while still checking each action:
+/// Claude Code's `auto` (a classifier approves routine actions and stops
+/// risky ones) and Codex's `agent` ("Auto review": only actions it judges
+/// unsafe are asked about). OpenCode (`build`, `plan`) and Cursor (`agent`,
+/// `plan`, `ask`) have no such mode over ACP; their own permission settings
+/// decide what asks. Claude Code offers `auto` only for a model that
+/// supports it, so `default` stays next in line.
 pub(crate) fn preferred_safe_value(adapter_key: &str, options: &[JsonMap]) -> Option<Value> {
     let preferences: &[&str] = match adapter_key {
-        "claude-code" => &["default", "plan"],
+        "claude-code" => &["auto", "default", "plan"],
         "codex" => &["agent", "plan", "read-only"],
         "opencode" => &["build", "plan"],
         "cursor" => &["default", "agent", "plan", "ask"],
@@ -197,6 +218,31 @@ pub(crate) fn preferred_safe_value(adapter_key: &str, options: &[JsonMap]) -> Op
                 .cloned()
         })
         .or_else(|| options.iter().find_map(option_value).cloned())
+}
+
+/// The host's preferred mode, when an agent reports its own stock prompting
+/// mode and offers the preferred one too.
+///
+/// Claude Code reports `default` ("Manual") when the person's settings name
+/// it, when an older `claude-agent-acp` starts there, and when a resumed
+/// conversation last ran in it -- which every conversation Lemma ran before
+/// `auto` was allowed did. Left there, nearly every command asks. A mode the
+/// profile selects is written after this, so choosing Manual in Lemma still
+/// gets Manual; any other mode the agent reports (`plan`, `dontAsk`) was
+/// someone's choice and is kept.
+fn host_default_upgrade(adapter_key: &str, current: &Value, options: &[JsonMap]) -> Option<Value> {
+    let (stock, preferred) = match adapter_key {
+        "claude-code" => ("default", "auto"),
+        _ => return None,
+    };
+    if current.as_str() != Some(stock) {
+        return None;
+    }
+    options
+        .iter()
+        .filter_map(option_value)
+        .find(|value| value.as_str() == Some(preferred))
+        .cloned()
 }
 
 /// Say which model was asked for, and what the harness has instead.

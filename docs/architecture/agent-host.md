@@ -649,6 +649,32 @@ tells the agent to use Lemma's:
   would widen it. Nothing else of the block does: `defaultMode` could be
   `bypassPermissions`, and `additionalDirectories`, hooks and MCP servers
   change what the agent can reach rather than whether it asks.
+- **The permission mode a session starts in.** Any option whose id or
+  category names a mode, permission, approval or sandbox is policy-bearing
+  (`acp/options.rs`). Its values that approve with nothing checking each
+  action are removed before the option is published and refused again at
+  dispatch: `bypassPermissions`, `acceptEdits`, `fullAccess`,
+  `autoapprove`, `yolo`, `unrestricted`, and Codex's `agent-full-access` /
+  `danger-full-access`. What is left, the host starts on the mode that asks
+  least while still checking:
+
+  | Harness | Starts on | Then | Why |
+  |---|---|---|---|
+  | Claude Code | `auto` | `default` (Manual), `plan` | `auto` has a classifier model approve routine actions and stop risky ones. `claude-agent-acp` offers it only for a model that supports it (not Haiku); without it the session starts on Manual. |
+  | Codex | `agent` ("Auto review") | `plan`, `read-only` | Codex asks only about actions its reviewer judges unsafe, inside the workspace-write sandbox. |
+  | OpenCode | `build` | `plan` | No auto mode over ACP; `opencode.json`'s `permission` decides what asks. |
+  | Cursor | `default` / `agent` | `plan`, `ask` | No auto mode over ACP; Cursor's own CLI settings decide what asks. |
+
+  The host writes its choice only when the agent reports a refused value, or
+  -- Claude Code only -- Manual while `auto` is on offer: the person's own
+  `defaultMode`, an older adapter's start, and every conversation resumed from
+  before `auto` was allowed all report Manual. Any other mode the agent
+  reports (`plan`, `dontAsk`) was someone's choice and stays. A mode the
+  profile selects is written after the host's, so choosing Manual in Lemma
+  gets Manual. A model switch can move the mode (Claude Code leaves `auto` for
+  `acceptEdits` on a model that cannot run it), so the check runs again on
+  the options the agent reports after the model is set, before the profile's
+  selections.
 
 `desktop/agent-host/tests/acp_session_options_e2e.rs` holds the driver to
 delivering each of these, against a scripted agent that records what it is
