@@ -194,8 +194,8 @@ for anyone who can call it:
   browser's two ports, read from the Agent Host's `browser/ports.json` at each
   launch -- the gate does not serve until they are written there -- are
   refused on every address and for bind (`REFUSED_PORT_n`). A runtime
-  launched before those ports moved is stopped, whether or not it is asked
-  for, within a second and its stop graces; a gate on new ports serves
+  launched before those ports moved is killed, whether or not it is asked
+  for, within a second or so; a gate on new ports serves
   nothing, Chrome included, until that handover has passed.
   Outbound connections to Unix-domain sockets are refused, except DNS's.
 

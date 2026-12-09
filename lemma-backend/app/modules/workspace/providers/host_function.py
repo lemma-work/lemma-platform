@@ -24,7 +24,6 @@ import asyncio
 import os
 import secrets
 import shutil
-import signal
 import socket
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -69,23 +68,21 @@ from app.modules.workspace.providers.host_function_pod_folder import (
     _log_tail,
     _prepare_pod_root,
 )
+from app.modules.workspace.providers.host_function_stop import stop_process_group
 from app.modules.workspace.providers.lemma_listeners import watch_function_runtimes
 
 logger = get_logger(__name__)
 
 #: How often running runtimes are checked against the browser's ports. The
 #: Agent Host keeps a gate on new ports from serving for `PORTS_HANDOVER`
-#: (10 s, `host_browser/mod.rs`), which counts on this, plus the stop and
-#: kill graces below, ending a stale runtime first: raise that with these.
+#: (10 s, `host_browser/mod.rs`), which counts on this, plus the kill grace
+#: (`host_function_stop`) -- stale runtimes are killed at once, all together
+#: -- ending every stale runtime first: raise that with these.
 PORTS_POLL_SECONDS = 1.0
 
 #: The header the runtime requires on every call but its readiness probe
 #: (``sandbox_runtime.function.server.RUNTIME_TOKEN_HEADER``).
 RUNTIME_TOKEN_HEADER = "X-Lemma-Runtime-Token"
-#: How long a runtime gets to stop by itself -- its lifespan stops every
-#: worker -- before its process group is signalled.
-_STOP_GRACE_SECONDS = 5.0
-_KILL_GRACE_SECONDS = 2.0
 
 
 @dataclass(slots=True)
@@ -446,7 +443,9 @@ class HostFunctionProvider:
             epoch=runtime.epoch,
         )
         self._runtimes.pop(runtime.name, None)
-        await self._stop(runtime)
+        # Killed, not asked to wind down: the Agent Host holds a gate on new
+        # ports back for `PORTS_HANDOVER`, which this has to finish inside.
+        await self._stop(runtime, graceful=False)
         return True
 
     def _watch_ports(self) -> None:
@@ -468,18 +467,27 @@ class HostFunctionProvider:
     async def _stop_runtimes_whose_ports_moved(self) -> None:
         while self._runtimes:
             await asyncio.sleep(self._ports_poll_seconds)
-            for runtime in list(self._runtimes.values()):
-                try:
-                    async with self._lock(runtime.sandbox_id):
-                        if self._runtimes.get(runtime.name) is runtime:
-                            await self._stop_if_ports_moved(runtime)
-                except OSError, ValueError:
-                    # A ports file mid-write, or a stop the kernel refused:
-                    # checked again next round; inspect and create check too.
-                    logger.exception(
-                        "workspace.host_function.ports_check_failed",
-                        sandbox_id=str(runtime.sandbox_id),
-                    )
+            # All at once: one after another, a few slow stops would add up
+            # past the Agent Host's handover.
+            await asyncio.gather(
+                *(
+                    self._stop_this_one_if_ports_moved(runtime)
+                    for runtime in list(self._runtimes.values())
+                )
+            )
+
+    async def _stop_this_one_if_ports_moved(self, runtime: _Runtime) -> None:
+        try:
+            async with self._lock(runtime.sandbox_id):
+                if self._runtimes.get(runtime.name) is runtime:
+                    await self._stop_if_ports_moved(runtime)
+        except OSError, ValueError:
+            # A ports file mid-write, or a stop the kernel refused: checked
+            # again next round; inspect and create check too.
+            logger.exception(
+                "workspace.host_function.ports_check_failed",
+                sandbox_id=str(runtime.sandbox_id),
+            )
 
     async def _start(self, spec: ProviderCreateSpec) -> _Runtime:
         if self._config.confinement == "seatbelt" and not os.path.exists(SANDBOX_EXEC):
@@ -538,25 +546,14 @@ class HostFunctionProvider:
             refused_ports=launch.refused_ports,
         )
 
-    async def _stop(self, runtime: _Runtime) -> None:
+    async def _stop(self, runtime: _Runtime, *, graceful: bool = True) -> None:
+        """Stop ``runtime``'s process group: its stdin closed and a grace to
+        finish, then ``SIGTERM``, then ``SIGKILL`` -- or, not ``graceful``,
+        ``SIGKILL`` at once."""
         if self._observe is not None:
             await self._observe("stop", runtime.sandbox_id)
-        process = runtime.process
-        if process.returncode is None and process.stdin is not None:
-            process.stdin.close()
-        if await _exited_within(process, _STOP_GRACE_SECONDS):
-            return
-        for sig in (signal.SIGTERM, signal.SIGKILL):
-            try:
-                os.killpg(process.pid, sig)
-            except ProcessLookupError:
-                return
-            if await _exited_within(process, _KILL_GRACE_SECONDS):
-                return
-        logger.warning(
-            "workspace.host_function.runtime_not_stopped",
-            sandbox_id=str(runtime.sandbox_id),
-            pid=process.pid,
+        await stop_process_group(
+            runtime.process, sandbox_id=runtime.sandbox_id, graceful=graceful
         )
 
     async def _fail_exited(self, runtime: _Runtime) -> NoReturn:
@@ -580,13 +577,3 @@ class HostFunctionProvider:
             running=runtime.running,
             profile_digest=runtime.profile_digest,
         )
-
-
-async def _exited_within(process: asyncio.subprocess.Process, seconds: float) -> bool:
-    if process.returncode is not None:
-        return True
-    try:
-        await asyncio.wait_for(process.wait(), timeout=seconds)
-    except TimeoutError:
-        return False
-    return True

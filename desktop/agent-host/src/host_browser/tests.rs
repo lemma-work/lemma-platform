@@ -729,15 +729,17 @@ while True:
     let abandon = Arc::new(AtomicBool::new(false));
     let flag = Arc::clone(&abandon);
     let watched = pid_file.clone();
+    let flagged = Arc::new(std::sync::Mutex::new(None::<std::time::Instant>));
+    let flagged_at = Arc::clone(&flagged);
     tokio::spawn(async move {
         // Once it is listening, so the probe is the thing waiting.
         while !watched.is_file() {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         tokio::time::sleep(Duration::from_millis(200)).await;
+        *flagged_at.lock().unwrap() = Some(std::time::Instant::now());
         flag.store(true, Ordering::SeqCst);
     });
-    let began = std::time::Instant::now();
     let error = chrome::start(
         &stalled,
         &folder.path().join("profile"),
@@ -748,14 +750,14 @@ while True:
     .await
     .err()
     .expect("a start the host abandons fails");
-    let flagged_after = began.elapsed();
+    let flagged_after = flagged.lock().unwrap().expect("the flag was set").elapsed();
     assert!(
         format!("{error:#}").contains("stopping before it finished starting"),
         "{error:#}"
     );
     assert!(
-        flagged_after < Duration::from_secs(3),
-        "gave up in {flagged_after:?}: a stalled probe or a SIGTERM grace held it"
+        flagged_after < Duration::from_secs(1),
+        "gave up {flagged_after:?} after the flag: a stalled probe or a SIGTERM grace held it"
     );
     let pid: i32 = std::fs::read_to_string(&pid_file)
         .unwrap()

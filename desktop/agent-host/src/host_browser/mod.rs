@@ -69,8 +69,8 @@ const REAP_EVERY: Duration = Duration::from_secs(30);
 /// How long a gate on ports other than the recorded ones waits before it
 /// serves. A function runtime the backend started before refuses only the
 /// ports it was launched with; the backend notices a new record within a
-/// second (`PORTS_POLL_SECONDS` in `providers/host_function.py`) and stops
-/// such a runtime within its stop and kill graces (5 s and 2 s there). Nothing
+/// second (`PORTS_POLL_SECONDS` in `providers/host_function.py`) and kills
+/// every such runtime at once, together, within its kill grace (2 s). Nothing
 /// on the new ports -- the gate, then Chrome, which starts only through it --
 /// answers before that is done.
 pub const PORTS_HANDOVER: Duration = Duration::from_secs(10);

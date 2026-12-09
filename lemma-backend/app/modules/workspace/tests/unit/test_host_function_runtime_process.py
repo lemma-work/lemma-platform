@@ -17,7 +17,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -25,6 +25,7 @@ import pytest
 from sandbox_runtime.function.runner import HOST_GRACEFUL_SHUTDOWN_SECONDS
 from sandbox_runtime.function.runtime_models import LINUX_RUNTIME_ABI
 
+from app.modules.workspace.domain.host_functions import host_function_sandbox_id
 from app.modules.workspace.domain.sandbox import SandboxKind
 from app.modules.workspace.process_output import has_stopped
 from app.modules.workspace.providers.base import ProcessDescriptor, ProviderNotReady
@@ -430,6 +431,42 @@ async def test_a_runtime_launched_before_the_browsers_ports_moved_is_not_reused(
         await provider.create(spec_for(runtime.sandbox_id, epoch=1))
         assert not second.running
         assert provider._runtimes[name].refused_ports == {9555}
+
+
+@_SEATBELT
+@pytest.mark.local_host
+async def test_every_runtime_whose_ports_moved_is_stopped_together(
+    runtime_root: Path,
+) -> None:
+    """Stale runtimes are stopped all at once, not one after another: slow
+    stops must not add up past the Agent Host's handover on the new ports."""
+    browser = {"ports": frozenset({9333, 9334})}
+    slow_stop = 1.0
+
+    async def observe(event: str, sandbox_id: UUID) -> None:
+        if event == "stop":
+            await asyncio.sleep(slow_stop)
+
+    async with started_runtime(
+        runtime_root,
+        confinement="seatbelt",
+        refused_ports=lambda: browser["ports"],
+        observe=observe,
+        ports_poll_seconds=0.05,
+    ) as runtime:
+        provider = runtime.provider
+        other = host_function_sandbox_id(uuid4())
+        await provider.create(spec_for(other, epoch=1))
+        stale = list(provider._runtimes.values())
+        assert len(stale) == 2
+
+        browser["ports"] = frozenset({9333, 9444})
+        moved_at = asyncio.get_running_loop().time()
+        while any(runtime.running for runtime in stale):
+            assert asyncio.get_running_loop().time() - moved_at < 2 * slow_stop, (
+                "stopped one after another"
+            )
+            await asyncio.sleep(0.02)
 
 
 @_SEATBELT
