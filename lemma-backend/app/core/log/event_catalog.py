@@ -1359,6 +1359,7 @@ EVENT_CATALOG: dict[str, EventSpec] = {
     'workspace.host_browser.screencast_failed.degraded': EventSpec('warning', frozenset({'target'})),
     'workspace.host_function.runtime_exited': EventSpec('warning', frozenset({'exit_code', 'sandbox_id'})),
     'workspace.host_function.runtime_not_stopped': EventSpec('warning', frozenset({'pid', 'sandbox_id'})),
+    'workspace.host_function.runtime_ports_moved': EventSpec('info', frozenset({'epoch', 'sandbox_id'})),
     'workspace.host_function.runtime_started': EventSpec('info', frozenset({'confinement', 'epoch', 'pid', 'sandbox_id'})),
     'workspace.host_workspace.opened': EventSpec('info', frozenset({'bound_folder', 'host_id', 'sandbox_id'})),
     'workspace.local_sandbox_client.adopted_sandbox_not_serving': EventSpec('warning', frozenset({'error_type', 'kind', 'sandbox_id'})),

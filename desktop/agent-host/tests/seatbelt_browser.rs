@@ -56,7 +56,7 @@ fn sandbox(chrome_port: u16) -> Sandbox {
 impl Sandbox {
     fn run(&self, script: &str) -> Output {
         Command::new(SANDBOX_EXEC)
-            .args(self.confinement.sandbox_arguments())
+            .args(self.confinement.sandbox_arguments().unwrap())
             .args(["/bin/bash", "-c", script])
             .current_dir(&self.confinement.root)
             .env("HOME", &self.confinement.home)

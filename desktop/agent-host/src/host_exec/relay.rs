@@ -98,7 +98,7 @@ impl Launcher for ProcessLauncher {
         let mut command = if self.sandboxed {
             let mut command = tokio::process::Command::new(super::seatbelt::SANDBOX_EXEC);
             command
-                .args(spec.confinement.sandbox_arguments())
+                .args(spec.confinement.sandbox_arguments()?)
                 .arg(&self.executable);
             command
         } else {

@@ -44,7 +44,7 @@ mod tests;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -147,6 +147,10 @@ pub struct HostBrowser {
     connections: AtomicUsize,
     last_used: StdMutex<Instant>,
     ports: OnceLock<Ports>,
+    /// Held while `serve_gate` reserves, records and publishes `ports`.
+    serving: StdMutex<()>,
+    /// Set once by `shut_down`: no start after it (`ensure_running`).
+    shutting_down: AtomicBool,
     idle_stop: Duration,
 }
 
@@ -206,6 +210,8 @@ impl HostBrowser {
             connections: AtomicUsize::new(0),
             last_used: StdMutex::new(Instant::now()),
             ports: OnceLock::new(),
+            serving: StdMutex::new(()),
+            shutting_down: AtomicBool::new(false),
             idle_stop,
         }
     }
@@ -243,8 +249,18 @@ impl HostBrowser {
             .get(data_root)
             .cloned();
         if let Some(browser) = browser {
-            browser.stop().await;
+            browser.shut_down().await;
         }
+    }
+
+    /// Stops the browser for good: the host is exiting. Unlike `stop`, no
+    /// later connection starts it again -- one arriving while the workers
+    /// wind down would otherwise start a Chrome nothing is left to stop.
+    pub async fn shut_down(&self) {
+        // Set before `stop` takes the lock: a start already holding it
+        // finishes and is stopped here; one after it sees the flag.
+        self.shutting_down.store(true, Ordering::SeqCst);
+        self.stop().await;
     }
 
     /// The gate's port, once it listens.
@@ -348,6 +364,16 @@ impl HostBrowser {
         if let Some(port) = self.gate_port() {
             return Ok(port);
         }
+        // One caller at a time from here, so exactly one pair is reserved,
+        // recorded and published: a caller that lost a race must not write
+        // its own pair over the one that serves.
+        let _serving = self
+            .serving
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(port) = self.gate_port() {
+            return Ok(port);
+        }
         let runtime = tokio::runtime::Handle::try_current()
             .map_err(|error| std::io::Error::other(error.to_string()))?;
         let (listener, chrome) = self.reserve_ports()?;
@@ -355,11 +381,14 @@ impl HostBrowser {
         let port = listener.local_addr()?.port();
         let _entered = runtime.enter();
         let listener = tokio::net::TcpListener::from_std(listener)?;
+        // On disk before it is published: the backend refuses what it runs
+        // here Chrome's port from this record, so a gate whose ports it does
+        // not know must not serve. A failure drops the listener and its port.
+        self.record_ports(Ports { gate: port, chrome })?;
         if self.ports.set(Ports { gate: port, chrome }).is_err() {
-            // Another caller won the race; its gate serves.
+            // Unreachable while `serving` is held; the published gate serves.
             return Ok(self.gate_port().unwrap_or(port));
         }
-        self.record_ports(Ports { gate: port, chrome });
         let gate = Arc::clone(self);
         runtime.spawn(async move { gate.accept(listener).await });
         let reaper = Arc::downgrade(self);
@@ -404,21 +433,21 @@ impl HostBrowser {
         self.profile.with_file_name(PORTS_FILE)
     }
 
-    fn record_ports(&self, ports: Ports) {
+    fn record_ports(&self, ports: Ports) -> std::io::Result<()> {
         let file = self.ports_file();
-        let written = serde_json::to_vec(&ports)
-            .map_err(std::io::Error::other)
-            .and_then(|bytes| {
-                if let Some(folder) = file.parent() {
-                    std::fs::create_dir_all(folder)?;
-                }
-                let partial = file.with_extension("json.partial");
-                std::fs::write(&partial, bytes)?;
-                std::fs::rename(&partial, &file)
-            });
-        if let Err(error) = written {
-            tracing::warn!(%error, "could not record the browser's ports for the backend");
+        let bytes = serde_json::to_vec(&ports).map_err(std::io::Error::other)?;
+        if let Some(folder) = file.parent() {
+            std::fs::create_dir_all(folder)?;
         }
+        let partial = file.with_extension("json.partial");
+        std::fs::write(&partial, bytes)?;
+        std::fs::rename(&partial, &file).map_err(|error| {
+            let _ = std::fs::remove_file(&partial);
+            std::io::Error::new(
+                error.kind(),
+                format!("could not record the browser's ports for the backend: {error}"),
+            )
+        })
     }
 
     async fn accept(self: Arc<Self>, listener: tokio::net::TcpListener) {
@@ -473,6 +502,10 @@ impl HostBrowser {
     /// When Chrome cannot be downloaded or started.
     pub async fn ensure_running(&self) -> anyhow::Result<u16> {
         let mut running = self.running.lock().await;
+        anyhow::ensure!(
+            !self.shutting_down.load(Ordering::SeqCst),
+            "the agent's browser is shutting down with Agent Host"
+        );
         if let Some(current) = running.as_mut() {
             if current.is_alive().await {
                 return Ok(current.port);

@@ -114,6 +114,27 @@ pub fn make_beneath(base: &Path, folder: &Path) -> anyhow::Result<PathBuf> {
     builder.create(base)?;
     let real_base = std::fs::canonicalize(base)?;
     let mut path = real_base.clone();
+    // Unix makes each folder relative to the descriptor of the one above it,
+    // never by path: a command that swaps an ancestor for a link between two
+    // steps cannot steer a later step outside `base`, so nothing is made
+    // through a link before the check below would reject the result.
+    #[cfg(unix)]
+    {
+        let start = rustix::fs::open(
+            &real_base,
+            rustix::fs::OFlags::DIRECTORY
+                | rustix::fs::OFlags::RDONLY
+                | rustix::fs::OFlags::CLOEXEC,
+            rustix::fs::Mode::empty(),
+        )
+        .map_err(std::io::Error::from)?;
+        make_chain(
+            start,
+            relative.components().map(std::path::Component::as_os_str),
+        )?;
+        path.push(relative);
+    }
+    #[cfg(not(unix))]
     for part in relative.components() {
         path.push(part);
         directory(&path)?;
@@ -125,6 +146,40 @@ pub fn make_beneath(base: &Path, folder: &Path) -> anyhow::Result<PathBuf> {
         folder.display()
     );
     Ok(real)
+}
+
+/// Make each of `parts` in turn beneath the folder `start` is open on: each
+/// made relative to its parent's descriptor and opened without following a
+/// link, so a link in place of any of them is refused rather than walked
+/// through, however the paths above it change meanwhile.
+#[cfg(unix)]
+fn make_chain<'a>(
+    start: std::os::fd::OwnedFd,
+    parts: impl IntoIterator<Item = &'a std::ffi::OsStr>,
+) -> anyhow::Result<()> {
+    use rustix::fs::{Mode, OFlags};
+
+    let mut parent = start;
+    for part in parts {
+        match rustix::fs::mkdirat(&parent, part, Mode::RWXU) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => (),
+            Err(error) => return Err(std::io::Error::from(error).into()),
+        }
+        parent = rustix::fs::openat(
+            &parent,
+            part,
+            OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::RDONLY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|error| {
+            anyhow::anyhow!(
+                "conversation directory cannot contain symbolic links or files: {}: {}",
+                Path::new(part).display(),
+                std::io::Error::from(error)
+            )
+        })?;
+    }
+    Ok(())
 }
 
 fn directory(path: &Path) -> anyhow::Result<()> {
@@ -547,5 +602,36 @@ mod tests {
         assert!(make_beneath(&base, &base.join("c/2026-12-09/s")).is_err());
         assert!(!home.join("s").exists());
         assert!(make_beneath(&base, &base.join("c/../x")).is_err());
+    }
+
+    /// An ancestor swapped for a link after the walk has passed it does not
+    /// steer the rest of the walk: it carries on in the folder it opened.
+    #[cfg(unix)]
+    #[test]
+    fn a_swapped_ancestor_does_not_steer_the_folders_made_after_it() {
+        use rustix::fs::{Mode, OFlags};
+        use std::ffi::OsStr;
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(temp.path()).unwrap();
+        let base = home.join("lemma");
+        std::fs::create_dir_all(base.join("c")).unwrap();
+        let opened = rustix::fs::open(
+            base.join("c"),
+            OFlags::DIRECTORY | OFlags::RDONLY,
+            Mode::empty(),
+        )
+        .unwrap();
+        // A command moves `c` aside and puts a link to the home folder there.
+        std::fs::rename(base.join("c"), base.join("moved")).unwrap();
+        std::os::unix::fs::symlink(&home, base.join("c")).unwrap();
+        make_chain(opened, [OsStr::new("d"), OsStr::new("s")]).unwrap();
+        assert!(base.join("moved/d/s").is_dir());
+        assert!(!home.join("d").exists());
+        // And a link met in the walk itself is refused, not followed.
+        let opened =
+            rustix::fs::open(&base, OFlags::DIRECTORY | OFlags::RDONLY, Mode::empty()).unwrap();
+        assert!(make_chain(opened, [OsStr::new("c"), OsStr::new("d")]).is_err());
+        assert!(!home.join("d").exists());
     }
 }
