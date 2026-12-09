@@ -44,11 +44,11 @@ What is different about this browser:
   the change: never repeat it, through the flow or the page. `outcome_unknown`
   means it may have: check the site for the change before doing anything
   again. A run reports the step that failed, not the writes before it: when
-  a flow with several writes fails (`auth_expired` or a 4xx included), check
-  the site for each earlier write and redo only what is not there. Fall back
-  to the UI wholesale only when nothing could have been applied: a read that
-  failed, or a failure at the flow's first write (a 4xx other than 408,
-  which is `outcome_unknown`).
+  a flow fails after any write was sent (`auth_expired`, a 4xx or a failed
+  read included), check the site for each earlier write and redo only what
+  is not there. Fall back to the UI wholesale only when nothing could have
+  been applied: a failure before the flow's first write, or that first
+  write rejected with a 4xx other than 408 (`outcome_unknown`).
 - **Sites stay signed in**, across your run and across conversations, the way
   they do in the browser on their desk. If one is not, `browser_sign_in` asks
   them; you never type a password. Never save session state to a file
