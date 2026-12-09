@@ -171,3 +171,47 @@ fn a_model_called_default_is_not_upgraded_to_auto() {
     assert_eq!(converted.current_value, json!("default"));
     assert!(!overridden(&converted));
 }
+
+/// What the agent reports is what is checked: a mode at `acceptEdits` is
+/// refused even when `auto` was the value written, and the values offered in
+/// its place leave out every refused one.
+#[test]
+fn a_mode_reported_at_accept_edits_is_refused_with_the_allowed_values() {
+    let refused = refused_policy_option("claude-code", &[mode("acceptEdits", &CLAUDE_WITH_AUTO)])
+        .expect("acceptEdits is refused");
+    assert_eq!(refused.option_id, "mode");
+    assert_eq!(refused.current, Value::from("acceptEdits"));
+    let allowed: Vec<&str> = refused
+        .allowed
+        .iter()
+        .filter_map(option_value)
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(allowed, ["auto", "default", "plan", "dontAsk"]);
+}
+
+/// A mode this host allows is left alone, `auto` included.
+#[test]
+fn an_allowed_mode_is_not_refused() {
+    for current in ["auto", "default", "plan"] {
+        assert!(
+            refused_policy_option("claude-code", &[mode(current, &CLAUDE_WITHOUT_AUTO)]).is_none(),
+            "{current} is allowed"
+        );
+    }
+}
+
+/// A policy option that offers nothing this host allows is still refused,
+/// with nothing to move it to, so the turn is refused rather than run there.
+#[test]
+fn a_mode_with_no_allowed_value_is_refused_with_nothing_to_move_to() {
+    let refused = refused_policy_option(
+        "claude-code",
+        &[mode(
+            "bypassPermissions",
+            &["acceptEdits", "bypassPermissions"],
+        )],
+    )
+    .expect("bypassPermissions is refused");
+    assert!(refused.allowed.is_empty());
+}

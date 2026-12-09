@@ -161,14 +161,49 @@ async fn a_session_in_auto_mode_is_left_in_it() {
 }
 
 /// Claude Code leaves `auto` for `acceptEdits` on a model that cannot run
-/// `auto`. The host does not run a turn in `acceptEdits`, so it resets the
-/// mode again after the model switch, to the next mode it prefers.
+/// `auto`, and keeps `auto` on its list there. The host's reset after the
+/// switch writes `auto`, which lands on `acceptEdits` again with a success;
+/// the host reads the mode that is in effect and moves on to Manual.
 #[tokio::test]
 async fn a_model_that_cannot_run_auto_lands_on_manual_not_accept_edits() {
     assert_eq!(
         writes_for("incapable", JsonMap::new()).await,
         [
             ("model".to_owned(), "incapable".to_owned()),
+            ("mode".to_owned(), "auto".to_owned()),
+            ("mode".to_owned(), "default".to_owned()),
+        ]
+    );
+}
+
+/// A profile that chose `auto` does not get `acceptEdits` on a model that
+/// cannot run `auto`: the selection lands there, and the host moves on.
+#[tokio::test]
+async fn a_profile_that_chose_auto_on_a_model_without_it_lands_on_manual() {
+    let mut selections = JsonMap::new();
+    selections.insert("mode".to_owned(), Value::from("auto"));
+    assert_eq!(
+        writes_for("incapable", selections).await,
+        [
+            ("model".to_owned(), "incapable".to_owned()),
+            ("mode".to_owned(), "auto".to_owned()),
+            ("mode".to_owned(), "auto".to_owned()),
+            ("mode".to_owned(), "default".to_owned()),
+        ]
+    );
+}
+
+/// A mode that stays put is not checked again: Manual chosen on a model
+/// without `auto` is written once, after the reset.
+#[tokio::test]
+async fn a_profile_that_chose_manual_on_a_model_without_auto_gets_manual() {
+    let mut selections = JsonMap::new();
+    selections.insert("mode".to_owned(), Value::from("default"));
+    assert_eq!(
+        writes_for("incapable", selections).await,
+        [
+            ("model".to_owned(), "incapable".to_owned()),
+            ("mode".to_owned(), "auto".to_owned()),
             ("mode".to_owned(), "default".to_owned()),
         ]
     );

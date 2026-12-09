@@ -68,6 +68,58 @@ pub(crate) fn convert_config_option(
     })
 }
 
+/// A policy option an agent reports at a value this host refuses.
+pub(crate) struct RefusedPolicyOption {
+    pub(crate) option_id: String,
+    /// The value the agent reports, as it reports it.
+    pub(crate) current: Value,
+    /// The values this host allows for the option instead.
+    pub(crate) allowed: Vec<JsonMap>,
+}
+
+/// The first policy option the agent reports at a value this host refuses.
+///
+/// Read from what the agent says, not from what was written to it: a write
+/// can be answered with success and a different value.
+pub(crate) fn refused_policy_option(
+    adapter_key: &str,
+    options: &[SessionConfigOption],
+) -> Option<RefusedPolicyOption> {
+    options.iter().find_map(|option| {
+        let raw = serde_json::to_value(option).ok()?;
+        let current = raw.get("currentValue")?;
+        if !is_disallowed_policy_value(current) {
+            return None;
+        }
+        let converted = convert_config_option(adapter_key, option);
+        let (option_id, allowed) = match converted {
+            Some(converted) if converted.metadata.contains_key("policy") => {
+                (converted.id, converted.options)
+            }
+            Some(_) => return None,
+            // `convert_config_option` gives up on a policy option that offers
+            // nothing this host allows; it is still refused, with nothing to
+            // move it to.
+            None => {
+                let option_id = raw.get("id")?.as_str()?.to_owned();
+                let category = raw
+                    .get("category")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&option_id);
+                if !is_policy_bearing_option(&option_id, category) {
+                    return None;
+                }
+                (option_id, Vec::new())
+            }
+        };
+        Some(RefusedPolicyOption {
+            option_id,
+            current: current.clone(),
+            allowed,
+        })
+    })
+}
+
 /// A select option's choices as one flat list.
 ///
 /// ACP lets an agent group its choices (`[{group, name, options: [...]}]`) as

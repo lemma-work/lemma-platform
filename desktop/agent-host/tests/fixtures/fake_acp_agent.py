@@ -121,17 +121,16 @@ def per_model_options(model):
     ]
 
 
-# "auto-mode-fallback": Claude Code's permission modes, where `auto` is offered
-# only for a model that can run it. Switching to one that cannot moves the
-# session from `auto` to `acceptEdits`, as `claude-agent-acp` does.
+# "auto-mode-fallback": Claude Code's permission modes as `claude-agent-acp`
+# 0.115 handles them. The modes are fixed when the session opens, so `auto`
+# stays on the list after a switch to a model that cannot run it. Switching to
+# such a model moves the session from `auto` to `acceptEdits`, and selecting
+# `auto` on it lands on `acceptEdits` too -- reported as a success.
 AUTO_MODE_MODELS = {"capable": True, "incapable": False}
 auto_mode_state = {"model": "capable", "mode": "auto"}
 
 
 def auto_mode_options():
-    modes = ["default", "acceptEdits", "plan", "dontAsk"]
-    if AUTO_MODE_MODELS[auto_mode_state["model"]]:
-        modes.insert(0, "auto")
     return [
         {
             "id": "model",
@@ -147,7 +146,10 @@ def auto_mode_options():
             "category": "mode",
             "type": "select",
             "currentValue": auto_mode_state["mode"],
-            "options": [{"value": mode, "name": mode} for mode in modes],
+            "options": [
+                {"value": mode, "name": mode}
+                for mode in ["auto", "default", "acceptEdits", "plan", "dontAsk"]
+            ],
         },
     ]
 
@@ -155,10 +157,12 @@ def auto_mode_options():
 def set_auto_mode_option(config_id, value):
     if config_id == "model":
         auto_mode_state["model"] = value
-        if auto_mode_state["mode"] == "auto" and not AUTO_MODE_MODELS[value]:
-            auto_mode_state["mode"] = "acceptEdits"
+        mode = auto_mode_state["mode"]
     else:
-        auto_mode_state["mode"] = value
+        mode = value
+    if mode == "auto" and not AUTO_MODE_MODELS[auto_mode_state["model"]]:
+        mode = "acceptEdits"
+    auto_mode_state["mode"] = mode
     return auto_mode_options()
 
 

@@ -674,7 +674,12 @@ tells the agent to use Lemma's:
   gets Manual. A model switch can move the mode (Claude Code leaves `auto` for
   `acceptEdits` on a model that cannot run it), so the check runs again on
   the options the agent reports after the model is set, before the profile's
-  selections.
+  selections. A write can also succeed and land elsewhere: Claude Code keeps
+  `auto` on its list for such a model and answers a write of `auto` by moving
+  to `acceptEdits`. So after the last write the host reads the mode the agent
+  reports. While that mode is refused, the host tries the next value it
+  prefers that it has not yet written. If none sticks, the turn is refused
+  rather than run in that mode.
 
 `desktop/agent-host/tests/acp_session_options_e2e.rs` holds the driver to
 delivering each of these, against a scripted agent that records what it is

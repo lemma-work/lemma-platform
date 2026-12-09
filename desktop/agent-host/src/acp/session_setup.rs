@@ -4,6 +4,8 @@
 
 use agent_client_protocol::v1::schema::SessionId;
 
+use super::options::{option_value, preferred_safe_value, refused_policy_option};
+
 use super::{
     AcpCallbacks, AcpRunOutcome, Agent, CancelNotification, ConfigOption, ConnectionTo,
     ContentBlock, Duration, EventType, JsonMap, LoadSessionRequest, McpServer, NewSessionRequest,
@@ -144,6 +146,7 @@ pub(crate) fn effective_options(
 }
 
 /// One `session/set_config_option` a run will send.
+#[derive(Clone)]
 pub(crate) struct ConfigWrite {
     pub(crate) option_id: String,
     pub(crate) value: SessionConfigOptionValue,
@@ -319,8 +322,14 @@ pub(crate) async fn configure_session(
     plan: ConfigurationPlan,
     callbacks: &dyn AcpCallbacks,
 ) -> Result<(), AcpError> {
+    let mut applied = Applied {
+        latest: session.config_options.clone(),
+        written: Vec::new(),
+    };
     for write in plan.policy_resets {
-        set_option(connection, &session.session_id, write).await?;
+        applied
+            .write(connection, &session.session_id, write)
+            .await?;
     }
     // Said to Lemma as well as to the agent. The prompt note tells the agent
     // it is missing the conversation; this is what lets a person see why the
@@ -334,7 +343,9 @@ pub(crate) async fn configure_session(
     match plan.model {
         ModelChoice::Unrequested => {}
         ModelChoice::Set(write) => {
-            let after = set_option(connection, &session.session_id, write).await?;
+            let after = applied
+                .write(connection, &session.session_id, write)
+                .await?;
             // The options a model offers are that model's: plan again against
             // what the agent reports now, not what it offered before.
             let now: Vec<ConfigOption> = after
@@ -347,7 +358,9 @@ pub(crate) async fn configure_session(
                 // That is a value this host refuses, so it is reset again here
                 // rather than left as the mode the turn runs in.
                 for write in plan_policy_resets(&now).map_err(invalid)? {
-                    set_option(connection, &session.session_id, write).await?;
+                    applied
+                        .write(connection, &session.session_id, write)
+                        .await?;
                 }
                 (selections, skipped) = plan_selections(&now, &plan.requested).map_err(invalid)?;
             }
@@ -362,9 +375,93 @@ pub(crate) async fn configure_session(
             .map_err(internal)?;
     }
     for write in selections {
-        set_option(connection, &session.session_id, write).await?;
+        applied
+            .write(connection, &session.session_id, write)
+            .await?;
     }
-    Ok(())
+    applied
+        .settle_policy(connection, &session.session_id, &plan.adapter_key)
+        .await
+}
+
+/// The writes a run has sent, and what the agent reported after the last one.
+struct Applied {
+    /// `None` once a write was answered with no options: the agent then
+    /// says nothing about where its settings stand.
+    latest: Option<Vec<SessionConfigOption>>,
+    written: Vec<ConfigWrite>,
+}
+
+impl Applied {
+    async fn write(
+        &mut self,
+        connection: &ConnectionTo<Agent>,
+        session_id: &SessionId,
+        write: ConfigWrite,
+    ) -> Result<Vec<SessionConfigOption>, AcpError> {
+        self.written.push(write.clone());
+        let after = set_option(connection, session_id, write).await?;
+        self.latest = (!after.is_empty()).then(|| after.clone());
+        Ok(after)
+    }
+
+    /// Keep the turn out of a mode this host refuses, whatever was written.
+    ///
+    /// A write can succeed and still land somewhere else. Claude Code keeps
+    /// `auto` on its list for a model that cannot run it, and answers a write
+    /// of `auto` there by moving to `acceptEdits` -- with a success. So the
+    /// mode the agent reports after the last write is checked, and while it
+    /// is one this host refuses, the next value it prefers that has not
+    /// already been written is tried. If none stays put, the turn is refused
+    /// rather than run in that mode.
+    async fn settle_policy(
+        &mut self,
+        connection: &ConnectionTo<Agent>,
+        session_id: &SessionId,
+        adapter_key: &str,
+    ) -> Result<(), AcpError> {
+        loop {
+            let Some(options) = self.latest.as_deref() else {
+                return Ok(());
+            };
+            let Some(refused) = refused_policy_option(adapter_key, options) else {
+                return Ok(());
+            };
+            let untried: Vec<JsonMap> = refused
+                .allowed
+                .into_iter()
+                .filter(|choice| {
+                    option_value(choice)
+                        .and_then(|value| session_config_value(&refused.option_id, value).ok())
+                        .is_some_and(|value| {
+                            !self.written.iter().any(|write| {
+                                write.option_id == refused.option_id && write.value == value
+                            })
+                        })
+                })
+                .collect();
+            let next = (!untried.is_empty())
+                .then(|| preferred_safe_value(adapter_key, &untried))
+                .flatten();
+            let Some(next) = next else {
+                return Err(invalid(format!(
+                    "the agent left {} at {}, which Lemma does not run a turn in, \
+                     and no value it offers for it stays put",
+                    refused.option_id, refused.current
+                )));
+            };
+            let value = session_config_value(&refused.option_id, &next).map_err(invalid)?;
+            self.write(
+                connection,
+                session_id,
+                ConfigWrite {
+                    option_id: refused.option_id,
+                    value,
+                },
+            )
+            .await?;
+        }
+    }
 }
 
 /// One configuration write, bounded by `SET_OPTION_DEADLINE`. Answers with
