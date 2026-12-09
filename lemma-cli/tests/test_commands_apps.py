@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+from pathlib import Path
 from types import SimpleNamespace
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -198,7 +199,12 @@ def test_apps_open_never_puts_the_token_in_argv(monkeypatch):
     calls: list[dict] = []
 
     def fake_run(command, **kwargs):
-        calls.append({"command": command, "input": kwargs.get("input", "")})
+        config = ""
+        if "--config" in command:
+            config = Path(command[command.index("--config") + 1]).read_text()
+        calls.append(
+            {"command": command, "input": kwargs.get("input", ""), "config": config}
+        )
         return SimpleNamespace(returncode=0, stdout="[]", stderr="")
 
     monkeypatch.setattr(
@@ -224,9 +230,93 @@ def test_apps_open_never_puts_the_token_in_argv(monkeypatch):
     assert calls, "agent-browser was never invoked"
     for call in calls:
         assert secret not in " ".join(call["command"]), call["command"]
-    # It still reaches the browser -- over stdin, where the process table
+    # It still reaches the browser -- as localStorage over stdin, and as the
+    # API header through a private config file -- where the process table
     # cannot see it.
     assert any(secret in call["input"] for call in calls)
+    assert any(secret in call["config"] for call in calls)
+
+
+def test_apps_open_sends_no_global_option_inside_a_batch_item(monkeypatch, tmp_path):
+    """agent-browser 0.42+ rejects a global option such as `--headers` inside a
+    batch item, which broke `lemma apps open` on every new machine."""
+    calls: list[dict] = []
+    monkeypatch.setenv("HOME", str(tmp_path))
+    (tmp_path / ".agent-browser").mkdir()
+    (tmp_path / ".agent-browser" / "config.json").write_text('{"headed": true}')
+
+    def fake_run(command, **kwargs):
+        calls.append({"command": command, "items": json.loads(kwargs["input"])})
+        return SimpleNamespace(returncode=0, stdout="[]", stderr="")
+
+    monkeypatch.setattr(
+        apps.shutil, "which", lambda _name: "/usr/local/bin/agent-browser"
+    )
+    monkeypatch.setattr(apps.subprocess, "run", fake_run)
+    monkeypatch.setattr(apps, "resolve_token", lambda *a, **k: "tok")
+    monkeypatch.setattr(
+        apps, "resolve_base_url", lambda *a, **k: "https://api.example.com"
+    )
+    monkeypatch.setattr(
+        apps, "resolve_auth_url", lambda *a, **k: "https://auth.example.com"
+    )
+    client, _ = _make_client_and_captured()
+    _patch(monkeypatch, client)
+
+    result = runner.invoke(
+        app, ["--pod", "pod-1", "apps", "open", "--url", "https://app.example.com"]
+    )
+
+    assert result.exit_code == 0, result.output
+    for call in calls:
+        for item in call["items"]:
+            assert "--headers" not in item, item
+    first = calls[0]["command"]
+    assert first[:2] == ["agent-browser", "--config"] and first[3:] == [
+        "batch",
+        "--bail",
+    ]
+    # The temporary config is gone once the call returns.
+    assert not Path(first[2]).exists()
+
+
+def test_apps_open_keeps_the_sandbox_browser_config(monkeypatch, tmp_path):
+    """`--config` replaces `$AGENT_BROWSER_CONFIG`, which in a workspace holds
+    the proxy, profile and Chrome the sandbox's browser needs."""
+    sandbox = tmp_path / "config.json"
+    sandbox.write_text('{"proxy": "http://proxy:3128", "profile": "/home/user/p"}')
+    monkeypatch.setenv("AGENT_BROWSER_CONFIG", str(sandbox))
+    seen: list[dict] = []
+
+    def fake_run(command, **kwargs):
+        if "--config" in command:
+            seen.append(
+                json.loads(Path(command[command.index("--config") + 1]).read_text())
+            )
+        return SimpleNamespace(returncode=0, stdout="[]", stderr="")
+
+    monkeypatch.setattr(
+        apps.shutil, "which", lambda _name: "/usr/local/bin/agent-browser"
+    )
+    monkeypatch.setattr(apps.subprocess, "run", fake_run)
+    monkeypatch.setattr(apps, "resolve_token", lambda *a, **k: "tok")
+    monkeypatch.setattr(
+        apps, "resolve_base_url", lambda *a, **k: "https://api.example.com"
+    )
+    monkeypatch.setattr(
+        apps, "resolve_auth_url", lambda *a, **k: "https://auth.example.com"
+    )
+    client, _ = _make_client_and_captured()
+    _patch(monkeypatch, client)
+
+    result = runner.invoke(
+        app, ["--pod", "pod-1", "apps", "open", "--url", "https://app.example.com"]
+    )
+
+    assert result.exit_code == 0, result.output
+    assert seen and seen[0]["proxy"] == "http://proxy:3128"
+    assert seen[0]["profile"] == "/home/user/p"
+    assert json.loads(seen[0]["headers"]) == {"Authorization": "Bearer tok"}
 
 
 _POD_UUID = "01a02962-89c2-72be-a2d8-9c6966f24104"
