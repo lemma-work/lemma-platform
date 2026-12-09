@@ -1,7 +1,8 @@
 # Functions on the host on Desktop
 
-**Status:** macOS on Apple Silicon, local deployments. The default there; the
-Linux sandbox (the VM) remains the opt-in. Everywhere else the default
+**Status:** macOS on Apple Silicon, local deployments. The default there,
+and on Desktop the only target for now: nothing yet selects the Linux sandbox
+for functions (§2). Everywhere else the default
 (`FUNCTION_RUNTIME_TARGET=auto`) runs functions in the deployment's sandbox
 fabric unchanged; an explicit `host` selects the host on any platform.
 
