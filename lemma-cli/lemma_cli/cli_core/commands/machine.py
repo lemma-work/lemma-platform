@@ -140,18 +140,21 @@ def _check_pod_flag(ref: str, pod: str | None) -> None:
         )
 
 
-def _wire_ref(client: Lemma, cli_state: CliState, ref: str, pod: str | None) -> str:
-    """The ref as an API path wants it.
+def _wire_ref(cli_state: CliState, ref: str, pod: str | None) -> str:
+    """The ref as an API path wants it, naming its pod.
 
-    A pod's machine resolves through `_resolved` -- the same path as
-    create/update/delete/grants -- so the pod in the wire ref is the ref's
-    own, then --pod's, then the selected pod's. Any other ref (``me``, an
-    id) names no pod and passes through.
+    The pod is the ref's own, then --pod's, then the selected pod's. A pod
+    given by name goes to the API as written: the API looks the name up
+    across every pod the caller belongs to, in any organization, which a
+    client-side lookup in the selected organization would not. Any other ref
+    (``me``, an id) names no pod and passes through.
     """
     if not ref.startswith("pod:"):
         return ref
-    pod_id, name = _resolved(client, cli_state, ref, pod)
-    return f"pod:{pod_id}:{name}"
+    from ..context import selected_pod
+
+    named, name = split_pod_ref(ref)
+    return f"pod:{named or selected_pod(cli_state, pod)}:{name}"
 
 
 @app.command(
@@ -527,7 +530,7 @@ def exec_command(
 
     def call(client: Lemma, _state: CliState) -> dict[str, object]:
         stream = client.machines.exec(
-            _wire_ref(client, _state, ref, pod),
+            _wire_ref(_state, ref, pod),
             line,
             cwd=cwd,
             env=environment or None,
@@ -589,7 +592,7 @@ def shell(
     def call(client: Lemma, _state: CliState) -> int:
         from ..machine_shell import run_shell
 
-        return run_shell(client, _wire_ref(client, _state, ref, pod), command)
+        return run_shell(client, _wire_ref(_state, ref, pod), command)
 
     code = run_with_client(ctx, call)
     raise typer.Exit(code=code if isinstance(code, int) else 1)
@@ -609,7 +612,7 @@ def list_processes(
     state = state_from_ctx(ctx)
 
     def call(client: Lemma, _state: CliState) -> object:
-        return client.machines.processes.list(_wire_ref(client, _state, ref, pod))
+        return client.machines.processes.list(_wire_ref(_state, ref, pod))
 
     result = run_with_client(ctx, call)
     if result is not None:
@@ -632,7 +635,7 @@ def kill_process(
     confirm_destructive(f"Stop process {process_id} on {ref}?", yes)
 
     def call(client: Lemma, _state: CliState) -> bool:
-        client.machines.processes.kill(_wire_ref(client, _state, ref, pod), process_id)
+        client.machines.processes.kill(_wire_ref(_state, ref, pod), process_id)
         return True
 
     result = run_with_client(ctx, call)

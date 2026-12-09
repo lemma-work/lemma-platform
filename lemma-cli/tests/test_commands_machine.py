@@ -4,7 +4,6 @@ import json
 import os
 import re
 import sys
-import time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -334,9 +333,6 @@ def test_shell_resolves_the_ref_like_exec(patch_run, monkeypatch) -> None:
         assert (ref, line) == (f"pod:{POD_A}:bay-1", "bash -l")
         assert kwargs["via"] == "socket"
     finally:
-        # run_shell's `finally` set its done event; give the keyboard thread
-        # its 0.1s poll to leave select() before the pty closes under it.
-        time.sleep(0.2)
         stdin.close()
         stdout.close()
         os.close(slave_fd)
@@ -580,27 +576,28 @@ def test_an_exec_only_option_after_a_double_dash_is_the_commands(
     ]
 
 
-def test_exec_pod_names_the_pod_a_bare_pod_ref_means(runner, patch_run) -> None:
-    named = "33333333-3333-3333-3333-333333333333"
+def test_a_pod_named_by_name_goes_to_the_api_as_written(
+    runner, patch_run, pod_state
+) -> None:
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(patch_run, _state_with_pod(POD_B), machines)
+    _patch(patch_run, pod_state, machines)
 
-    bare = runner.invoke(app, ["machine", "exec", "--pod", POD_A, "pod:builder", "ls"])
-    whole = runner.invoke(
-        app, ["machine", "exec", "--pod", POD_A, f"pod:{named}:builder", "ls"]
+    bare = runner.invoke(app, ["machine", "exec", "--pod", "web", "pod:builder", "ls"])
+    named = runner.invoke(
+        app, ["machine", "exec", "--pod", "web", "pod:api:builder", "ls"]
     )
 
     assert bare.exit_code == 0, bare.stderr
-    assert whole.exit_code == 0, whole.stderr
+    assert named.exit_code == 0, named.stderr
     assert [call[1][0] for call in machines.calls] == [
-        f"pod:{POD_A}:builder",
-        f"pod:{named}:builder",
+        "pod:web:builder",
+        "pod:api:builder",
     ]
 
 
-def test_exec_asks_for_further_app_permissions(runner, patch_run) -> None:
+def test_exec_asks_for_further_app_permissions(runner, patch_run, pod_state) -> None:
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(patch_run, _state_with_pod(POD_B), machines)
+    _patch(patch_run, pod_state, machines)
 
     result = runner.invoke(
         app,
