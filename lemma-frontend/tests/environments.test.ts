@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-    cleanupScopes, computeLabel, groupMachines, inputMessage, isFinished, parseStreamMessage, pathRef,
+    canResetHome, cleanupScopes, computeLabel, groupMachines, inputMessage, isFinished, parseStreamMessage, pathRef,
     machineSizeLabel, previewLive, processStreamUrl, resetLines, resizeMessage, sizeLabel, totalFreed, usageSummary,
     validMachineName, type Machine, type MachineCapabilities,
 } from "../src/computer/environments.ts";
@@ -158,4 +158,9 @@ test("a revoked or expired preview is not live", () => {
 test("My machine while it is this Mac shows no size: the one it carries is the VM's", () => {
     assert.equal(machineSizeLabel(machine({ fabric: "agent_host", size: "1x2" })), null);
     assert.equal(machineSizeLabel(machine({ fabric: "lemma_local", size: "1x2" })), "1 vCPU · 2 GB");
+});
+
+test("My machine while it is this Mac offers no Reset home: its home is the person's own folder", () => {
+    assert.equal(canResetHome(machine({ fabric: "agent_host" })), false);
+    assert.equal(canResetHome(machine({ fabric: "lemma_local" })), true);
 });

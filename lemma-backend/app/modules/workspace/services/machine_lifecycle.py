@@ -47,6 +47,11 @@ from app.modules.workspace.services.linux_sandbox import (
     refuse_without_linux_sandbox,
 )
 from app.modules.workspace.services.machine_processes import MachineProcesses
+from app.modules.workspace.services.my_machine import (
+    NOT_ON_THIS_MAC,
+    is_my_machine_on_this_mac,
+    refuse_on_this_mac,
+)
 from app.modules.workspace.services.machine_shell import (
     DISK_USED,
     run_on_machine,
@@ -191,6 +196,7 @@ class MachineLifecycle:
         await close_sessions(self._uow_factory, machine.id)
 
     async def restart(self, machine: Machine, *, acting_user: UUID) -> None:
+        refuse_on_this_mac(machine, "restart")
         refuse_without_linux_sandbox(machine.id)
         await self.release(machine, acting_user=acting_user)
         await self._service().ensure(machine.id)
@@ -207,6 +213,15 @@ class MachineLifecycle:
     ) -> list[ScopeOutcome]:
         """``run_id`` limits ``processes`` to one run's: an agent's reset
         never stops another run's build."""
+        if is_my_machine_on_this_mac(machine):
+            if "home" in scopes:
+                refuse_on_this_mac(machine, "reset the home of")
+            return [
+                await self._reset_scope(machine, scope, acting_user, run_id=run_id)
+                if scope == "processes"
+                else ScopeOutcome(scope, detail=NOT_ON_THIS_MAC)
+                for scope in scopes
+            ]
         refuse_without_linux_sandbox(machine.id)
         if "home" in scopes:
             if not confirm:

@@ -50,6 +50,7 @@ from app.modules.workspace.domain.host_execution import (
     HOST_EXECUTION_PROVIDER,
     HostFolder,
     HostTarget,
+    my_mac_open_params,
     workspace_open_params,
 )
 from app.modules.workspace.domain.sandbox import SandboxKind
@@ -246,6 +247,14 @@ class AgentHostSandboxProvider(AgentHostOpsMixin, AgentHostPythonMixin):
     async def _reopen(
         self, sandbox_id: UUID, target: HostTarget, *, deadline_at: datetime
     ) -> str:
+        if target.conversation_id is None:
+            # My machine's own sandbox: the Mac's whole root, no conversation.
+            return await self._open(
+                sandbox_id,
+                host_id=target.host_id,
+                params=my_mac_open_params(lemma_cli=self._lemma_cli),
+                deadline_at=deadline_at,
+            )
         folder = await self._targets.folder(target.conversation_id)
         params = workspace_open_params(
             target.conversation_id,

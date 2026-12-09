@@ -199,7 +199,7 @@ output then says where something was dropped (`process_output`).
 
 | `method` | `params` | `result` |
 |---|---|---|
-| `workspace.open` | `conversation_id` (uuid \| null), `root_hint` (host folder \| null), `slug` \| null, `date` (`yyyy-mm-dd`) \| null, `grants` `[path]` (≤ 8), `lemma_cli` (folder \| absent; §6) | `root` (host absolute path), `home`, `platform` |
+| `workspace.open` | `conversation_id` (uuid \| null), `root_hint` (host folder \| null), `slug` \| null, `date` (`yyyy-mm-dd`) \| null, `grants` `[path]` (≤ 8), `lemma_cli` (folder \| absent; §6), `machine` (bool, default false; below) | `root` (host absolute path), `home`, `platform` |
 | `workspace.close` | — | `{}` |
 | `process.start` | `operation_id`, `shell_command` \| `argv`, `cwd`, `environment` `[{name,value}]`, `tty` `{rows,cols}` \| null, `output_limit_bytes`, `initial_input` (b64) \| null | `process_id` |
 | `process.read` | `process_id`, `after_sequence`, `wait_ms` (≤ 30 000), `max_bytes` (≤ 1 MiB; Lemma sends 256 KiB) | `chunks` `[{sequence, stream: stdout\|stderr\|pty, data}]`, `next_sequence`, `truncated_before_sequence`, `state` (`running`\|`exited`\|`killed`), `exit_code` |
@@ -346,6 +346,15 @@ folder included -- is claimed for this paired workspace as it opens, and one
 another paired workspace owns is refused (`permission_denied`) rather than
 shared. Any other `root_hint` is ignored in favour of the default root,
 which `workspace.open`'s `root` reports; any other grant is dropped.
+
+`machine: true` opens the root base itself, `~/lemma`, with no grants and
+nothing claimed: My machine while the Linux sandbox is off, whose Terminal,
+Files and Processes tabs see every conversation's folder. Lemma sends it only
+for the person's own host sandbox (`my_mac_sandbox_id`), never for a
+conversation's. It runs under the same profile as any other workspace; the
+relay makes the directory registry before starting it, and the profile keeps
+the registry's folder read-only (`REGISTRY`), so a command there cannot
+rewrite which workspace owns which folder.
 
 A path in a file op must resolve, after following symlinks, inside the root,
 `$TMPDIR`, or a folder the user granted; otherwise `outside_workspace`. This

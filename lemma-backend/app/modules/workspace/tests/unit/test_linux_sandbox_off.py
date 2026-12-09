@@ -19,7 +19,10 @@ from app.modules.workspace.api.controllers.machine_failures import (
     machine_call_failed,
 )
 from app.modules.workspace.config import workspace_settings
-from app.modules.workspace.domain.host_execution import host_sandbox_id
+from app.modules.workspace.domain.host_execution import (
+    host_sandbox_id,
+    my_mac_sandbox_id,
+)
 from app.modules.workspace.domain.linux_sandbox import (
     LINUX_SANDBOX_OFF,
     NO_BROWSER_WITHOUT_LINUX_SANDBOX,
@@ -110,16 +113,33 @@ async def test_a_raw_provider_refusal_on_inspect_becomes_a_sandbox_error():
         await inspect_or_refuse(provider, "w-x", _deadline())
 
 
-class _NoUow:
-    """A unit of work that must not be opened: nothing may be recorded."""
+class _ReadOnlyUow:
+    """A unit of work that may be read -- the ensure asks whether the id is
+    My machine, which this Mac would answer for -- and must not be written."""
 
     def __call__(self):
+        return self
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc) -> None:
+        return None
+
+    @property
+    def session(self):
+        return self
+
+    async def get(self, _model, _key):
+        return None
+
+    async def commit(self) -> None:
         raise AssertionError("a refusal must come before anything is written")
 
 
 async def test_ensure_and_destroy_refuse_before_anything_is_written(vm_off):
     provider = _Provider()
-    service = SandboxService(provider=provider, uow_factory=_NoUow())
+    service = SandboxService(provider=provider, uow_factory=_ReadOnlyUow())
     sandbox_id = uuid4()
 
     with pytest.raises(LinuxSandboxOff):
@@ -311,7 +331,7 @@ def test_the_vm_off_check_and_routing_agree_on_every_fabric(vm_off):
     default, host = object(), object()
     routing = HostRoutingProvider.__new__(HostRoutingProvider)
     routing.default, routing.host = default, host
-    for sandbox_id in (uuid4(), host_sandbox_id(uuid4())):
+    for sandbox_id in (uuid4(), host_sandbox_id(uuid4()), my_mac_sandbox_id(uuid4())):
         on_mac = routing.for_sandbox(sandbox_id) is not default
         assert on_mac == (fabric_of(sandbox_id) is not SandboxFabric.DEFAULT)
         assert not (on_mac and in_absent_linux_sandbox(sandbox_id))

@@ -12,7 +12,7 @@ import { groupSites, loginNote, saidSoFor } from "./logins";
 import type { WebLogin } from "./queries";
 import {
     cleanupScopes, computeLabel, groupMachines, isFinished, LINK_TTLS, previewLive, resetLines, SCOPE_WORDS,
-    machineSizeLabel, sizeLabel, STATUS_WORD, totalFreed, usageSummary, validMachineName,
+    canResetHome, machineSizeLabel, sizeLabel, STATUS_WORD, totalFreed, usageSummary, validMachineName,
     type Machine, type MachinePolicy, type MachineTemplate, type ResetResult, type ResetScope,
 } from "./environments";
 import {
@@ -301,7 +301,7 @@ export function CleanUp({ machine, podId }: { machine: Machine; podId: string })
             {open === "menu" && (
                 <div className="envmenu envmenu--right" role="menu" onKeyDown={(event) => { if (event.key === "Escape") setOpen(null); }}>
                     <button role="menuitem" onClick={() => setOpen("clean")}>Free up space…</button>
-                    <button role="menuitem" className="envmenu__danger" onClick={() => setOpen("home")}>Reset home…</button>
+                    {canResetHome(machine) && <button role="menuitem" className="envmenu__danger" onClick={() => setOpen("home")}>Reset home…</button>}
                 </div>
             )}
             {open === "clean" && <CleanDialog machine={machine} podId={podId} onClose={() => setOpen(null)} />}

@@ -18,6 +18,8 @@
 ;;   GRANT_0..GRANT_7      optional further folders the owner granted; writable
 ;;   GIT_0..GIT_8          the `.git` folders of ROOT and the grants that
 ;;                         existed when the exec-server started; kept as they are
+;;   REGISTRY              optional: the directory registry inside ROOT, when
+;;                         ROOT is the whole root base; kept as it is
 ;;   RESOLVED_0..RESOLVED_15  where a credential path below really is, when it
 ;;                         is a symbolic link; denied like the path itself
 ;; And, for the agent's browser (optional; see the network section):
@@ -217,6 +219,11 @@
 (if (param "GIT_6") (keep-repository (param "GIT_6")))
 (if (param "GIT_7") (keep-repository (param "GIT_7")))
 (if (param "GIT_8") (keep-repository (param "GIT_8")))
+
+;; The host's record of which paired workspace owns which folder under
+;; ~/lemma, when the root is ~/lemma itself (a person's own machine rather
+;; than one conversation's folder). Readable; never rewritten from here.
+(if (param "REGISTRY") (deny file-write* (subpath (param "REGISTRY"))))
 
 ;; ---------------------------------------------------------------- credentials
 

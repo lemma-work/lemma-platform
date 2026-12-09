@@ -124,6 +124,9 @@ impl Confinement {
         for (index, resolved) in resolved_credentials(&self.home).iter().enumerate() {
             define(&format!("RESOLVED_{index}"), resolved);
         }
+        if let Some(registry) = registry_inside(&self.root) {
+            define("REGISTRY", &registry);
+        }
         if let Some(cli) = &self.lemma_cli {
             define("LEMMA_CLI", cli);
         }
@@ -244,6 +247,19 @@ pub fn lemma_cli_root(raw: &str, home: &Path) -> Option<PathBuf> {
     (!denied || excepted).then_some(root)
 }
 
+/// The conversation directory registry, when the root holds it: a root that
+/// is the whole root base (`OpenParams::machine`). Which folder each paired
+/// workspace owns is the host's record, not a command's to rewrite, so the
+/// profile keeps it read-only there. Read from the disk when the exec-server
+/// starts, as `existing_repositories` is; the relay makes the registry before
+/// it starts one on the root base.
+fn registry_inside(root: &Path) -> Option<PathBuf> {
+    let folder = crate::conversation_directory::registry_folder(root);
+    std::fs::symlink_metadata(folder.join("directories.sqlite3"))
+        .is_ok_and(|metadata| metadata.is_file())
+        .then_some(folder)
+}
+
 /// The `.git` of the root and of each grant, where one exists now.
 ///
 /// Read when an exec-server starts, not when a workspace is chosen, so a
@@ -319,6 +335,40 @@ pub fn cache_environment(cache: &Path) -> Vec<(&'static str, PathBuf)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_registry_is_kept_only_where_the_root_holds_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().to_path_buf();
+        let confinement = |root: &Path| Confinement {
+            root: root.to_path_buf(),
+            home: "/h".into(),
+            tmp: "/t".into(),
+            user_tmp: "/u".into(),
+            cache: "/c".into(),
+            grants: Vec::new(),
+            lemma_cli: None,
+            browser: None,
+        };
+        let defines = |confinement: Confinement| -> Vec<String> {
+            confinement
+                .sandbox_arguments()
+                .iter()
+                .filter_map(|argument| argument.to_str().map(str::to_owned))
+                .filter(|argument| argument.starts_with("REGISTRY="))
+                .collect()
+        };
+        // A conversation's folder, even one with a `.lemma` of its own.
+        std::fs::create_dir_all(root.join(".lemma")).unwrap();
+        assert!(defines(confinement(&root)).is_empty());
+        // The root base, which holds the host's registry.
+        crate::conversation_directory::ensure_registry(&root).unwrap();
+        assert_eq!(
+            defines(confinement(&root)),
+            vec![format!("REGISTRY={}", root.join(".lemma").display())]
+        );
+        assert!(PROFILE.contains("(param \"REGISTRY\")"));
+    }
 
     #[test]
     fn every_grant_the_profile_can_express_is_passed_and_no_more() {

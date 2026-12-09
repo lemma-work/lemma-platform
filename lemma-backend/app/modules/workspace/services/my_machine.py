@@ -99,7 +99,29 @@ def as_this_mac(machine: Machine, mac: ThisMac) -> Machine:
 
 
 def is_my_machine_on_this_mac(machine: Machine) -> bool:
-    return machine.kind is MachineKind.DEFAULT and my_machine_is_this_mac()
+    return my_machine_is_this_mac() and machine.kind is MachineKind.DEFAULT
+
+
+#: What a cleanup scope that only means something in the Linux sandbox -- its
+#: run directories, caches, Docker, the VM browser's session -- answers on
+#: this Mac. Lemma does not delete what is on a person's own computer.
+NOT_ON_THIS_MAC = "nothing to do on this Mac"
+
+
+def refuse_on_this_mac(machine: Machine, doing: str) -> None:
+    """Refuse what would restart or wipe the person's own computer.
+
+    Never passed on to the VM either: My machine's disk there is kept for
+    when the Linux sandbox is turned back on, and is not what was asked."""
+    if not is_my_machine_on_this_mac(machine):
+        return
+    from app.modules.workspace.domain.machine_errors import MachineConflict
+
+    raise MachineConflict(
+        f"My machine is this Mac right now, and Lemma does not {doing} your own "
+        "computer. To stop what is running on it, use Clean up › Processes.",
+        code="MACHINE_IS_THIS_MAC",
+    )
 
 
 async def present(
@@ -114,6 +136,7 @@ async def present(
 
 
 __all__ = [
+    "NOT_ON_THIS_MAC",
     "THIS_MAC_DISPLAY_NAME",
     "THIS_MAC_NOT_CONNECTED",
     "ThisMac",
@@ -121,5 +144,6 @@ __all__ = [
     "is_my_machine_on_this_mac",
     "my_machine_is_this_mac",
     "present",
+    "refuse_on_this_mac",
     "this_mac_for",
 ]

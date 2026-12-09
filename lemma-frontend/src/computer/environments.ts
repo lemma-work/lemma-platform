@@ -122,6 +122,12 @@ export function machineSizeLabel(machine: Pick<Machine, "fabric" | "size">): str
     return sizeLabel(machine.size);
 }
 
+/** Whether Clean up offers Reset home: not while My machine is this Mac
+ *  (`agent_host`), whose home is the person's own folder, never replaced. */
+export function canResetHome(machine: Pick<Machine, "fabric">): boolean {
+    return machine.fabric !== "agent_host";
+}
+
 /** `2x4` as a person reads it. Anything else is shown as sent. */
 export function sizeLabel(size: string): string {
     const match = /^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$/.exec(size);

@@ -812,6 +812,32 @@ impl ExecRelay {
     }
 
     fn launch_spec(&self, workspace: &str, params: &OpenParams) -> Result<LaunchSpec, OpFailure> {
+        let (root, grants) = if params.machine {
+            (self.machine_root()?, Vec::new())
+        } else {
+            self.conversation_root(workspace, params)?
+        };
+        self.confined_to(workspace, params, root, grants)
+    }
+
+    /// The person's own machine: the root base itself. Nothing under it is
+    /// claimed for this workspace -- every conversation's folder stays the
+    /// workspace's that owns it -- and the directory registry inside it is
+    /// made now, so the profile keeps it read-only (`seatbelt::REGISTRY`)
+    /// rather than a command making one first.
+    fn machine_root(&self) -> Result<PathBuf, OpFailure> {
+        let base = &self.paths.root_base;
+        crate::conversation_directory::ensure_registry(base)
+            .map_err(|error| OpFailure::new(kind::PERMISSION_DENIED, format!("{error:#}")))?;
+        std::fs::canonicalize(base).map_err(|error| OpFailure::io(&error, base))
+    }
+
+    /// One conversation's folder (§5) and the folders granted beside it.
+    fn conversation_root(
+        &self,
+        workspace: &str,
+        params: &OpenParams,
+    ) -> Result<(PathBuf, Vec<PathBuf>), OpFailure> {
         let bound = self.bound_folders(params.conversation_id);
         let paths = &self.paths;
         let hinted = params.root_hint.as_deref().and_then(|hint| {
@@ -870,6 +896,18 @@ impl ExecRelay {
                 "a workspace may be granted at most {MAX_GRANTS} folders"
             )));
         }
+        Ok((root, grants))
+    }
+
+    /// The confinement one exec-server runs under, for `root` and `grants`.
+    fn confined_to(
+        &self,
+        workspace: &str,
+        params: &OpenParams,
+        root: PathBuf,
+        grants: Vec<PathBuf>,
+    ) -> Result<LaunchSpec, OpFailure> {
+        let paths = &self.paths;
         let canonical =
             |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let (cache, tmp) = prepare_cache(&paths.cache, workspace)

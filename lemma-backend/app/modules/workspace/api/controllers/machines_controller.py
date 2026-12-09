@@ -304,7 +304,9 @@ async def _fresh(
         machine = await MachineRepository(uow).get(machine_id)
     if machine is None:
         raise MachineNotFound(str(machine_id))
-    return machine_response(machine, access)
+    from app.modules.workspace.services.my_machine import present
+
+    return machine_response(await present(machine), access)
 
 
 # --- policy --------------------------------------------------------------------

@@ -66,6 +66,7 @@ from app.modules.workspace.services.sandbox_addressing import (
 )
 from app.modules.workspace.services.host_loopback_policy import no_host_loopback
 from app.modules.workspace.services.linux_sandbox import refuse_without_linux_sandbox
+from app.modules.workspace.services.my_machine_sandbox import answering, to_ensure
 from app.modules.workspace.services.sandbox_describe import inspect_or_refuse
 from app.modules.workspace.services.sandbox_create_spec import provider_create_spec
 from app.modules.workspace.services.sandbox_sizing import machine_size_for
@@ -159,7 +160,7 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
         dying externally mid-window, is one every caller already carries: it can
         happen between any ensure and the call it guards.
         """
-        refuse_without_linux_sandbox(sandbox_id)  # Before any row is written.
+        sandbox_id = await to_ensure(sandbox_id, self._uow_factory)
         key = (id(asyncio.get_running_loop()), sandbox_id)
         cached = self._recent.get(key)
         if cached is not None:
@@ -194,7 +195,7 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
         out server-side, and another replica's sweep is invisible here. So the
         operation that discovers the sandbox is gone says so.
         """
-        for key in [key for key in self._recent if key[1] == sandbox_id]:
+        for key in [key for key in self._recent if key[1] in answering(sandbox_id)]:
             self._recent.pop(key, None)
 
     async def _ensure_once(self, sandbox_id: UUID) -> SandboxHandle:

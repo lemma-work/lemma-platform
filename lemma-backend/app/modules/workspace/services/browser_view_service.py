@@ -103,8 +103,12 @@ async def machine_row(service, key: UUID):
 class BrowserViewService:
     """One machine's browser, reachable from the API."""
 
-    def __init__(self, workspace: WorkspaceSandboxService | None = None) -> None:
+    def __init__(
+        self, workspace: WorkspaceSandboxService | None = None, *, placement=None
+    ) -> None:
         self._workspace = workspace or WorkspaceSandboxService()
+        #: ``host_browser_for``: which browser is this person's.
+        self._placement = placement or host_browser_for
 
     async def close(self) -> None:
         await self._workspace.close()
@@ -173,7 +177,7 @@ class BrowserViewService:
 
         # The one seam (`host_browser.placement`): on Desktop the browser is
         # the Mac's unless the Linux sandbox has it.
-        host = await host_browser_for(user_id)
+        host = await self._placement(user_id)
         if host is not None:
             # Imported here: the CDP client and the RFB server load only on
             # an install whose browser is the Mac's.

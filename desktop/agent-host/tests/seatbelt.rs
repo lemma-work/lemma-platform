@@ -597,3 +597,66 @@ async fn the_cli_lemma_names_is_first_on_path_under_the_profile() {
 
     op(&relay, "workspace.close", json!({})).await.unwrap();
 }
+
+/// My machine while the Linux sandbox is off: the root is `~/lemma` itself,
+/// every conversation's folder writable under it, under the same profile as
+/// a conversation's -- and the directory registry inside it is the host's,
+/// never rewritten by a command.
+#[tokio::test]
+async fn the_whole_root_base_opens_confined_with_its_registry_kept() {
+    let sandbox = sandbox();
+    let data = sandbox.home.join("agent-host-data");
+    std::fs::create_dir_all(&data).unwrap();
+    let relay = ExecRelay::new(
+        Arc::new(ProcessLauncher {
+            executable: PathBuf::from(env!("CARGO_BIN_EXE_lemma-agent-host")),
+            data_root: data,
+            sandboxed: true,
+        }),
+        RelayPaths {
+            root_base: sandbox.home.join("lemma"),
+            home: sandbox.home.clone(),
+            tmp: sandbox.confinement.user_tmp.clone(),
+            cache: sandbox.confinement.cache.clone(),
+            folders: sandbox.home.join("no-folders.json"),
+            roots: sandbox.home.join("agent-host-data/conversation-roots.json"),
+            target: uuid::Uuid::from_u128(1),
+            bundled_cli: Vec::new(),
+        },
+        None,
+    );
+    relay.set_enabled(true);
+    let opened = op(
+        &relay,
+        "workspace.open",
+        json!({ "machine": true, "grants": [] }),
+    )
+    .await
+    .unwrap();
+    let base = std::fs::canonicalize(sandbox.home.join("lemma")).unwrap();
+    assert_eq!(opened["root"], json!(base));
+
+    // A conversation's folder is part of it.
+    let (code, output) = run_to_exit(
+        &relay,
+        "touch c/2026-09-25/seatbelt/from-the-terminal && mkdir -p notes && echo ok",
+    )
+    .await;
+    assert_eq!(code, 0, "{output}");
+    assert!(sandbox.root.join("from-the-terminal").is_file());
+
+    // The registry the relay made before starting it stays the host's.
+    assert!(base.join(".lemma/directories.sqlite3").is_file());
+    let (code, output) = run_to_exit(&relay, "echo x >> .lemma/directories.sqlite3").await;
+    assert_ne!(code, 0, "{output}");
+    assert!(output.contains("Operation not permitted"), "{output}");
+
+    // Still nothing beside it, and still no credentials.
+    let (code, _) = run_to_exit(&relay, "touch ../outside").await;
+    assert_ne!(code, 0);
+    let (code, output) = run_to_exit(&relay, "cat ~/.ssh/id_ed25519").await;
+    assert_ne!(code, 0);
+    assert!(!output.contains("PRIVATE KEY"));
+
+    op(&relay, "workspace.close", json!({})).await.unwrap();
+}
