@@ -11,9 +11,14 @@ from __future__ import annotations
 
 # Providers whose addresses identify a person, never an organization. An org
 # claiming one of these would auto-join strangers who happen to share a mail
-# host, so ``EMAIL_DOMAIN`` is refused for all of them.
+# host, so ``EMAIL_DOMAIN`` is refused for all of them. The stand-in a Mac's
+# owner is given before they share a real address is one more: it names a
+# person, and every installation's owner has it. Written out rather than
+# imported (it is `MAC_OWNER_EMAIL_DOMAIN` in `app/core/email/undeliverable.py`)
+# because the frontend's copy is checked against the literals here.
 PUBLIC_EMAIL_PROVIDER_DOMAINS = frozenset(
     {
+        "this-mac.example.com",
         "126.com",
         "163.com",
         "aol.com",

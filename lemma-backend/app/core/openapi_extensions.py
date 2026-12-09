@@ -63,9 +63,33 @@ OVERRIDES: dict[str, dict[str, Any]] = {
     "outcome.clear": {"invalidates": ["outcome", "pod"]},
     # Makes a pod and opens a conversation in it.
     "pod.start": {"invalidates": ["pod", "agent.conversation"]},
+    # Mints a token on GitHub and stores nothing in Lemma: no cached query
+    # is stale afterwards.
+    "pod.connector.git_credential.create": {"invalidates": []},
     # A delete that answers with what it did: which organizations went with
     # the account and which it left.
     "user.current.delete": {"result": "entity"},
+    # Answers a message, not the installation. Clears the routing key on the
+    # organization's accounts that named it and switches off its schedules
+    # routing on it.
+    "connector.github_installation.release": {
+        "result": "void",
+        "invalidates": [
+            "connector.github_installation",
+            "connector.account",
+            "schedule",
+        ],
+    },
+    # The same, done by a GitHub admin of the installation to whichever
+    # organization holds it.
+    "connector.github_installation.revoke_holder": {
+        "result": "void",
+        "invalidates": [
+            "connector.github_installation",
+            "connector.account",
+            "schedule",
+        ],
+    },
 }
 
 

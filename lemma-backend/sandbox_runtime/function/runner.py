@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -21,12 +22,18 @@ from .runtime_models import TerminalReport
 from .trace_context import inject_trace_context
 
 
-_CACHE_ROOT = Path(
-    os.environ.get(
-        "LEMMA_FUNCTION_CACHE_ROOT",
-        "/tmp/.lemma-function-cache",
-    )
-)
+def _default_cache_root() -> Path:
+    configured = os.environ.get("LEMMA_FUNCTION_CACHE_ROOT")
+    if configured:
+        return Path(configured)
+    # Not under /tmp. The E2B template boots systemd, whose tmpfiles cleaner
+    # deletes anything in /tmp unread for ten days. A function served by a
+    # warm worker reads its source once, so the source aged out while the
+    # entry's markers -- read on every run -- did not.
+    return Path.home() / ".cache" / "lemma-function-cache"
+
+
+_CACHE_ROOT = _default_cache_root()
 _MAX_ARTIFACT_BYTES = 256 * 1024 * 1024
 #: What the artifact cache may hold before the least recently used revisions
 #: go. A paused-and-resumed sandbox kept every revision it ever ran.
@@ -41,6 +48,9 @@ _CACHE_MIN_IDLE_SECONDS = 300.0
 #: How stale an entry's last-used stamp may get before a hit refreshes it.
 _CACHE_TOUCH_INTERVAL_SECONDS = 60.0
 _CACHE_SIZE_FILE = ".bytes"
+#: Every file the artifact unpacked to, so an entry missing one is refetched
+#: instead of failing each new worker that tries to load it.
+_CACHE_FILES_FILE = ".files"
 _CALLBACK_GRACE_SECONDS = 60
 # Per attempt, and long on purpose. The backend redacts up to megabytes of logs
 # and writes the run before it answers, which takes seconds under load. The
@@ -182,13 +192,27 @@ def _cached_artifact_root(digest: str) -> Path | None:
             target.is_dir()
             and manifest.is_file()
             and ready.read_text(encoding="utf-8") == digest
+            and _entry_is_complete(target)
         )
-    except OSError:
+    except OSError, ValueError:
         return None
     if not valid:
         return None
     _touch(ready)
     return target
+
+
+def _entry_is_complete(entry: Path) -> bool:
+    """Whether every file the artifact unpacked is still on disk.
+
+    An entry without the list predates it and cannot be proven whole, so it
+    is unpacked again once.
+    """
+
+    names = json.loads((entry / _CACHE_FILES_FILE).read_text(encoding="utf-8"))
+    if not isinstance(names, list):
+        return False
+    return all(isinstance(name, str) and (entry / name).is_file() for name in names)
 
 
 def _touch(ready: Path) -> None:
@@ -319,8 +343,14 @@ def _artifact_root(data: bytes, digest: str) -> Path:
                     raise ValueError("function artifact member exceeds the limit")
             archive.extractall(temporary)
             unpacked_bytes = sum(member.file_size for member in archive.infolist())
+            unpacked_files = [
+                member.filename for member in archive.infolist() if not member.is_dir()
+            ]
         archive_path.unlink()
         (temporary / _CACHE_SIZE_FILE).write_text(str(unpacked_bytes), encoding="utf-8")
+        (temporary / _CACHE_FILES_FILE).write_text(
+            json.dumps(unpacked_files), encoding="utf-8"
+        )
         (temporary / ".ready").write_text(digest, encoding="utf-8")
         try:
             os.replace(temporary, target)

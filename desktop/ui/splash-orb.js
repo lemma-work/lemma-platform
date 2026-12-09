@@ -89,9 +89,13 @@ void main() {
 
 const container = document.getElementById("orb");
 const prefersReducedMotion = matchMedia("(prefers-reduced-motion: reduce)").matches;
+// The screens now draw Lemma's bars, as the workspace's way in does, and the
+// stylesheet hides the orb. Hidden, it would still fetch three.js and keep a
+// rendering loop running for nobody -- so it is drawn only where it shows.
+const shown = Boolean(container) && getComputedStyle(container).display !== "none";
 // Freezing shader time still redraws every frame, including on software GPUs.
 // Reduced motion must avoid the rendering loop and its graphics context.
-if (!prefersReducedMotion) {
+if (!prefersReducedMotion && shown) {
   try {
     const THREE = await import("./vendor/three.module.min.js");
     const scene = new THREE.Scene();

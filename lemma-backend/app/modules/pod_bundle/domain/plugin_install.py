@@ -32,6 +32,7 @@ from app.modules.pod_bundle.domain.state import (
     ImportState,
     ImportStatus,
     StepKind,
+    StepStatus,
     VariableSpec,
 )
 
@@ -177,6 +178,43 @@ def installed_app(state: ImportState) -> str | None:
     )
 
 
+def failure_reason(state: ImportState) -> str:
+    """Why a bundle of an install stopped, for the person who picked it.
+
+    Said from the failed step, in the install's words: what broke, what
+    stayed, and that trying again -- from wherever the app is shown, which
+    retries the same import -- continues from that step.
+    """
+    failed = next(
+        (
+            step
+            for step in (state.plan.steps if state.plan else ())
+            if step.status is StepStatus.FAILED
+        ),
+        None,
+    )
+    if failed is not None and failed.error:
+        what = failed.kind.value.lower().replace("_", " ")
+        cause = failed.error.strip().rstrip(".")
+        # Steps commit one at a time and nothing rolls them back, so say what
+        # stayed: the person is looking at a half-added app otherwise.
+        applied = len(state.committed_steps)
+        kept = (
+            f"{applied} of {len(state.plan.steps) if state.plan else applied} "
+            "parts already added stay in place and were not undone. "
+            if applied
+            else ""
+        )
+        return (
+            f"It stopped setting up its {what} '{failed.name}': {cause}. "
+            f"{kept}Trying this import again continues from step "
+            f"'{failed.name}'."
+        )
+    if state.error:
+        return state.error.strip()
+    return "It stopped before it was set up. Trying this import again continues it."
+
+
 def _listed(names: Sequence[str]) -> str:
     if len(names) < 2:
         return "".join(names)
@@ -204,7 +242,7 @@ def settled_note(states: Sequence[ImportState]) -> str:
                 f"{name} didn't go in. {state.install.asks} Finish it on its own page."
             )
         elif outcome is PluginInstallState.FAILED:
-            lines.append(f"{name} didn't finish. {state.error or ''}".rstrip())
+            lines.append(f"{name} didn't finish. {failure_reason(state)}")
     return "\n".join(lines)
 
 
@@ -213,6 +251,7 @@ __all__ = [
     "PluginInstallState",
     "PageDefaults",
     "bundle_name",
+    "failure_reason",
     "installed_app",
     "outcome_of",
     "page_defaults",

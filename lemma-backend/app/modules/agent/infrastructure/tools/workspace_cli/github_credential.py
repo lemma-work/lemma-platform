@@ -8,6 +8,10 @@ bridge and a conversation opened in a repository have always used for it.
 
 from __future__ import annotations
 
+from app.modules.connectors.contracts.git_app_credentials import (
+    AppGitHelper,
+    MintAppGit,
+)
 from app.modules.connectors.contracts.git_credentials import (
     GITHUB_POD_CONNECTOR_SLUG as _POD_CONNECTOR_SLUG,
     GitCredential as _GithubCredential,
@@ -18,6 +22,8 @@ from app.modules.connectors.contracts.git_credentials import (
 
 __all__ = [
     "GithubRefusal",
+    "AppGitHelper",
+    "MintAppGit",
     "_GithubCredential",
     "_POD_CONNECTOR_SLUG",
     "_ResolveConnector",

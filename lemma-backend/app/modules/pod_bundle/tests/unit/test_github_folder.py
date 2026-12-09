@@ -183,6 +183,14 @@ class _Fetcher:
         self.asked.append({"owner": owner, "repo": repo, "ref": ref})
         return self.archive
 
+    async def fetch_folder(
+        self, *, owner: str, repo: str, path: str, ref: str | None = None
+    ):
+        # The real fetch returns a zipball holding only the folder; a whole
+        # repository's zipball narrows to the same thing.
+        self.asked.append({"owner": owner, "repo": repo, "ref": ref, "path": path})
+        return self.archive
+
 
 def _github_import(path: str | None) -> ImportState:
     return ImportState(
@@ -207,7 +215,9 @@ async def test_an_import_naming_a_folder_stages_only_that_folder():
     )
 
     assert _names(staged) == {"pod.json"}
-    assert fetcher.asked == [{"owner": "acme", "repo": "plugins", "ref": "main"}]
+    assert fetcher.asked == [
+        {"owner": "acme", "repo": "plugins", "ref": "main", "path": "install/crm"}
+    ]
 
 
 async def test_an_import_naming_no_folder_stages_the_repository_as_fetched():

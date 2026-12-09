@@ -2,10 +2,10 @@ import test, { afterEach } from "node:test";
 import assert from "node:assert/strict";
 import {
     CREDENTIAL_FORMS, LOCAL_SERVER_KEY, STARTING_PATIENCE_MS, addToWorkspace, healthDetail, stuckStarting, sharingPhaseWords, updateProblem, alreadyInWorkspace, channelLine, credentialFormForChannel,
-    detectLocalServers, enablePayload, formConfigured, friendlyError, healthLine, hostExecutionConsequence,
+    detectLocalServers, enablePayload, formConfigured, friendlyError, healthLine, hostExecutionConsequence, isConfigConflict,
     hostExecutionError, hostExecutionRow, hostExecutionSwitch, joinPolicyCopy,
     oauthFormForConnector, onLocalWorkspaceOrigin, operatorProvider, postgresMajorChangeMessage, readSnapshot,
-    asOneChange, sandboxWording, sectionPayloads, sharingBusy, thisMac, thisMacAvailability, thisMacReachable, updateOffer,
+    asOneChange, linuxSandboxWording, readLinuxSandbox, sandboxWording, sectionPayloads, sharingBusy, thisMac, thisMacAvailability, thisMacReachable, updateOffer,
     type AppUpdateStatus, type ThisMacSnapshot,
 } from "../src/desktop/this-mac.ts";
 import { requestedFocus, requestedSection } from "../src/desktop/open-settings.ts";
@@ -142,6 +142,10 @@ test("a refusal from the shell is said as something a person can act on", () => 
     assert.match(friendlyError(new Error("Command local_sharing not allowed by ACL")), /own window on this computer/);
     assert.match(friendlyError("control endpoint unavailable: No such file"), /background service/);
     assert.equal(friendlyError(new Error("Error: the hostname is taken")), "the hostname is taken");
+    /* A save refused for a stale revision is told apart, so a screen can read
+       the settings again rather than send the same revision twice. */
+    assert.equal(isConfigConflict(new Error("config-conflict: expected revision 7")), true);
+    assert.equal(isConfigConflict(new Error("the hostname is taken")), false);
 });
 
 /* ── overview ──────────────────────────────────────────────────────── */
@@ -164,7 +168,7 @@ test("the overview says health, version and whether it is current in one line", 
 
 test("the sandbox download is offered only where it would do something", () => {
     for (const offered of ["not-prepared", "failed"]) assert.equal(sandboxWording(offered, "this Mac").offer, true, offered);
-    for (const quiet of ["ready", "downloading", "unsupported", undefined]) assert.equal(sandboxWording(quiet, "this Mac").offer, false, String(quiet));
+    for (const quiet of ["ready", "downloading", "unsupported", "off", undefined]) assert.equal(sandboxWording(quiet, "this Mac").offer, false, String(quiet));
     assert.match(sandboxWording("ready", "this PC").text, /this PC/);
     assert.equal(sandboxWording("downloading", "this Mac", "120 of 700 MB").text, "Downloading… 120 of 700 MB");
 });
@@ -445,7 +449,9 @@ test("the host-execution switch reflects the Agent Host and is off-limits where 
     const on = hostExecutionRow({ host_execution: { enabled: true, available: true } });
     assert.deepEqual(on, { checked: true, blocked: null, consequence: hostExecutionConsequence() });
     assert.match(on.consequence, /inside a sandbox/);
-    assert.match(on.consequence, /Everything else still runs in the VM/);
+    assert.match(on.consequence, /Everything else still runs in the Linux sandbox/);
+    // With the VM not running there is no "everything else" to name.
+    assert.doesNotMatch(hostExecutionConsequence("this Mac", false), /Linux sandbox|VM/);
     assert.equal(hostExecutionRow({ host_execution: { enabled: false, available: true } }).checked, false);
     // Not macOS: disabled, with the reason, whatever the setting says.
     const unavailable = hostExecutionRow({ host_execution: { enabled: true, available: false } });
@@ -496,6 +502,59 @@ test("turning host execution on sends one boolean to one shell command", async (
     assert.deepEqual(calls, [
         { command: "set_host_execution", args: { enabled: true } },
         { command: "set_host_execution", args: { enabled: false } },
+    ]);
+});
+
+/* ── the Linux sandbox ─────────────────────────────────────────────── */
+
+test("the snapshot carries the Linux sandbox, and an older daemon's has none", () => {
+    assert.deepEqual(snapshot({ linux_sandbox: { enabled: false, native: true, vm_running: false } }).linux_sandbox,
+        { enabled: false, native: true, vm_running: false });
+    assert.equal(snapshot().linux_sandbox, null);
+    assert.equal(readLinuxSandbox("on"), null);
+});
+
+test("the Linux sandbox switch says what each side means, and when a restart is owed", () => {
+    const off = linuxSandboxWording({ enabled: false, native: true, vm_running: false }, "this Mac");
+    assert.match(off.consequence, /run on this Mac in macOS’s sandbox/);
+    assert.equal(off.pending, null);
+    const on = linuxSandboxWording({ enabled: true, native: true, vm_running: true });
+    assert.match(on.consequence, /Linux VM/);
+    assert.match(on.consequence, /memory and disk/);
+    assert.equal(on.pending, null);
+    // Changed, not yet applied: either way round.
+    assert.match(linuxSandboxWording({ enabled: true, native: true, vm_running: false }).pending ?? "", /Restart/);
+    assert.match(linuxSandboxWording({ enabled: false, native: true, vm_running: true }).pending ?? "", /Restart/);
+});
+
+test("with the VM off, host execution is on and cannot be turned off, and says why", () => {
+    const status = { host_execution: { enabled: false, available: true }, targets: [{ local: true }] };
+    const forced = hostExecutionSwitch(status, { linuxSandbox: { enabled: false, native: true, vm_running: false } });
+    assert.equal(forced.checked, true);
+    assert.match(forced.blocked ?? "", /Linux sandbox is off/);
+    // The VM running, or an install that always needs it: the switch is the owner's.
+    for (const linuxSandbox of [{ enabled: true, native: true, vm_running: true }, { enabled: true, native: false, vm_running: false }, null]) {
+        assert.equal(hostExecutionSwitch(status, { linuxSandbox }).blocked, null);
+    }
+    // A computer that cannot confine commands still says that instead.
+    const elsewhere = hostExecutionSwitch({ host_execution: { enabled: false, available: false } },
+        { linuxSandbox: { enabled: false, native: true, vm_running: false } });
+    assert.match(elsewhere.blocked ?? "", /macOS/);
+});
+
+test("locald's refusal to turn host execution off is said in its own words", () => {
+    const refusal = new Error("agent-host-operation-failed: Agents' commands run on this Mac while the Linux sandbox is off; there is nowhere else for them to run. Turn on the Linux sandbox in Settings \u203a This Mac first.");
+    assert.equal(hostExecutionError(refusal),
+        "Agents' commands run on this Mac while the Linux sandbox is off; there is nowhere else for them to run. Turn on the Linux sandbox in Settings \u203a This Mac first.");
+});
+
+test("the Linux sandbox switch and its restart are one shell command each", async () => {
+    const calls = page({ shell: () => ({ enabled: true, native: true, vm_running: false }) });
+    await thisMac.setLinuxSandbox(true);
+    await thisMac.restart();
+    assert.deepEqual(calls, [
+        { command: "set_linux_sandbox", args: { enabled: true } },
+        { command: "restart_local_stack", args: undefined },
     ]);
 });
 

@@ -1,5 +1,6 @@
 import type { UserProfileRequest, UserResponse } from "lemma-sdk";
 import { currentZoneName } from "@/data/time-zone";
+import { nameFromEmail } from "@/auth/stand-in";
 
 /** Editing the person behind the work, here rather than somewhere else.
  *
@@ -150,6 +151,5 @@ export function timezones(): string[] {
 export function displayName(user: UserResponse | null | undefined, fallback = "Your profile"): string {
     const full = [text(user?.first_name), text(user?.last_name)].filter(Boolean).join(" ");
     if (full) return full;
-    const email = text(user?.email);
-    return email ? email.split("@")[0] : fallback;
+    return nameFromEmail(text(user?.email)) || fallback;
 }

@@ -11287,6 +11287,41 @@
           "$schema": "http://json-schema.org/draft-07/schema#",
           "description": "GitHub's own webhook payload for this event, delivered unchanged."
         }
+      },
+      {
+        "name": "github_deployment_status",
+        "event_type": "deployment_status",
+        "description": "Triggered when a deployment's status changes: queued, in progress, succeeded, failed, errored or inactive -- for a deployment made by GitHub Actions, another App, or anyone else with access. Lets an agent check a release once it is live, or look into a deployment that failed.",
+        "config_schema": {
+          "type": "object",
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "properties": {
+            "repository_id": {
+              "type": "integer",
+              "title": "Repository",
+              "description": "Limit to one repository, by its numeric id. Left empty, the schedule fires for every repository the App is installed on. The id rather than the name because a repository can be renamed or transferred, and a schedule that stops firing when someone renames a repo is a bug nobody connects to the rename."
+            },
+            "actions": {
+              "type": "array",
+              "title": "Actions",
+              "description": "Which actions to fire on. GitHub sends only `created`: every new state of a deployment is a new status.",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "created"
+                ]
+              },
+              "default": [
+                "created"
+              ]
+            }
+          }
+        },
+        "payload_schema": {
+          "type": "object",
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "description": "GitHub's own webhook payload for this event, delivered unchanged."
+        }
       }
     ],
     "static_operations": [

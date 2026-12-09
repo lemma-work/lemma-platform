@@ -159,10 +159,12 @@ fn host_processes_use_private_guest_services_without_published_infra_ports() {
         last_clock_error: Mutex::new(None),
         sandbox_images: Mutex::new(SandboxImageStatus::default()),
         prepared_images: root.path().join("sandbox-images.json"),
-        pending_auth: Mutex::new(None),
         pending_images: Mutex::new(None),
         cancellation: lemma_desktop_process::Cancellation::default(),
         host_loopback: HostLoopbackState::default(),
+        native: None,
+        vm_active: AtomicBool::new(false),
+        linux_sandbox: root.path().join("linux-sandbox.json"),
         status: Mutex::new(Some(ManagedRuntimeStatus {
             endpoint_host: Some("192.168.64.10".into()),
             host_gateway: "192.168.64.1".into(),
@@ -175,13 +177,14 @@ fn host_processes_use_private_guest_services_without_published_infra_ports() {
     };
 
     let environment = controller.backend_environment().unwrap();
-    let (database, auth) = if cfg!(target_os = "macos") {
-        ("@127.0.0.1:55432/lemma", "http://127.0.0.1:53567")
+    let database = if cfg!(target_os = "macos") {
+        "@127.0.0.1:55432/lemma"
     } else {
-        ("@192.168.64.10:5432/lemma", "http://192.168.64.10:3567")
+        "@192.168.64.10:5432/lemma"
     };
     assert!(environment["DATABASE_URL"].contains(database));
-    assert_eq!(environment["SUPERTOKENS_CORE_URL"], auth);
+    // The backend answers the auth core API itself; the guest runs none.
+    assert!(!environment.contains_key("SUPERTOKENS_CORE_URL"));
     assert!(Path::new(&environment["LEMMA_GUEST_CAPABILITY_FILE"])
         .ends_with("local/run/guest-control/guest.capability"));
     assert!(Path::new(&environment["LEMMA_GUEST_CONTROL_SOCKET"]).ends_with("local/run/guest.sock"));

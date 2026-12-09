@@ -4,7 +4,7 @@
 repository here -- and returns at once. The work is then run in-process to the
 end (``run_until_idle``) without a single status read in between: what is
 installed is what the server did on its own. Real Postgres and the real API;
-GitHub is a local server that hands out one repository's zipball.
+GitHub is a local server that hands out one repository's folders.
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from app.core.infrastructure.work import WorkClass
 from app.core.infrastructure.work.testing import run_until_idle
 from app.modules.pod_bundle.config import pod_bundle_settings
 from app.modules.pod_bundle.tests.e2e.bundle_e2e_helpers import new_pod
+from app.modules.pod_bundle.tests.e2e.github_stub import GithubFolderStub
 from app.modules.pod_bundle.tests.e2e.bundle_work_support import (
     COLUMNS,
     rows,
@@ -88,37 +89,33 @@ def _repository(tmp_path: Path) -> bytes:
 
 @pytest.fixture
 def served(tmp_path, monkeypatch) -> Iterator[list[str]]:
-    """Serve the repository's zipball, for any repository, from a local
-    server the import's GitHub API base points at; record each fetch."""
-    archive = _repository(tmp_path)
-    fetched: list[str] = []
+    """Serve the repository's folders, for any repository, from a local server
+    the import's GitHub API and raw bases point at; record each folder fetch."""
+    stub = GithubFolderStub(_repository(tmp_path))
 
-    class Zipball(BaseHTTPRequestHandler):
+    class Github(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802 - the stdlib's name
-            if "/zipball" not in self.path:
+            if not stub.serve(self):
                 self.send_response(404)
                 self.end_headers()
-                return
-            fetched.append(self.path.split("/zipball")[0].removeprefix("/repos/"))
-            self.send_response(200)
-            self.send_header("Content-Type", "application/zip")
-            self.send_header("Content-Length", str(len(archive)))
-            self.end_headers()
-            self.wfile.write(archive)
 
         def log_message(self, *args):
             return
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Zipball)
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Github)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    port = server.server_address[1]
+    monkeypatch.setattr(
+        pod_bundle_settings, "pod_bundle_github_api_base", f"http://127.0.0.1:{port}"
+    )
     monkeypatch.setattr(
         pod_bundle_settings,
-        "pod_bundle_github_api_base",
-        f"http://127.0.0.1:{server.server_address[1]}",
+        "pod_bundle_github_raw_base",
+        f"http://127.0.0.1:{port}/raw",
     )
     try:
-        yield fetched
+        yield stub.repositories
     finally:
         server.shutdown()
         server.server_close()

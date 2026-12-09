@@ -13,6 +13,9 @@ from app.modules.datastore.domain.datastore_entities import (
     DatastoreDataType,
 )
 from app.modules.datastore.domain.errors import DatastoreValidationError
+from app.modules.datastore.domain.numbered_columns import sequence_backed
+from app.modules.datastore.domain.reserved_columns import reserved_column_names
+from app.modules.datastore.domain.row_security import CONTACT_COLUMN
 from app.modules.datastore.services.record_size_policy import configured_size_errors
 from app.modules.datastore.services.table_context import TableContext
 from app.modules.datastore.services.value_converter import ValueConverter
@@ -42,18 +45,6 @@ _PK_AUTO_TYPES = {
 _SYSTEM_OVERRIDABLE_COLUMNS = {"created_at", "updated_at"}
 
 
-def sequence_backed(column: ColumnSchema) -> bool:
-    """Whether the column is a database sequence (``SERIAL``) underneath.
-
-    A SERIAL column, or an auto INTEGER, which the schema manager also creates
-    as SERIAL. A value written into one by hand is kept, and the sequence is
-    moved past it before the write (``record_sequences.advance_serials``).
-    """
-    return column.type == DatastoreDataType.SERIAL or (
-        column.type == DatastoreDataType.INTEGER and column.auto
-    )
-
-
 class RecordValidator:
     """Validates record payloads against a table's column schema."""
 
@@ -75,6 +66,37 @@ class RecordValidator:
                 and self.allows_creation_override(column)
             )
         }
+
+    def unknown_columns(
+        self, data: dict[str, Any]
+    ) -> tuple[list[str], list[dict[str, object]]]:
+        """A finding for every key the table has no column for.
+
+        Checked before the database sees the row: Postgres names an unknown
+        column in an INSERT as ``column "x" of relation "t" does not exist``,
+        which used to come back as the table not existing.
+        """
+        ctx = self.ctx
+        known = {column.name for column in ctx.columns} | {ctx.primary_key_column}
+        known |= reserved_column_names(enable_rls=ctx.enable_rls)
+        if ctx.contact_owned:
+            known.add(CONTACT_COLUMN)
+        unknown = [key for key in data if key not in known]
+        if not unknown:
+            return [], []
+        columns = sorted(column.name for column in ctx.columns if not column.system)
+        listed = ", ".join(columns) or "none"
+        return (
+            [
+                f"No column '{key}' on table '{ctx.table_name}'; "
+                f"its columns are: {listed}"
+                for key in unknown
+            ],
+            [
+                {"field": key, "reason": "unknown_column", "known_columns": columns}
+                for key in unknown
+            ],
+        )
 
     @staticmethod
     def _can_auto_generate_primary_key(pk_col: ColumnSchema) -> bool:
@@ -123,8 +145,7 @@ class RecordValidator:
         different things depending on which way a row is written.
         """
         ctx = self.ctx
-        errors: list[str] = []
-        error_details: list[dict[str, Any]] = []
+        errors, error_details = self.unknown_columns(data)
 
         for key, value in data.items():
             column = ctx.get_column(key)
@@ -173,8 +194,7 @@ class RecordValidator:
         :class:`DatastoreValidationError`.
         """
         ctx = self.ctx
-        errors: list[str] = []
-        details: list[dict[str, Any]] = []
+        errors, details = self.unknown_columns(data)
         column_map = {col.name: col for col in ctx.columns}
         pk_col = ctx.get_primary_key_schema() if is_creation else None
         pk_auto_capable = (

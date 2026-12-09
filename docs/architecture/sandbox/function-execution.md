@@ -96,7 +96,12 @@ function ID and revision are known, the backend mints a normal delegated functio
 token for the acting user and asks the pod's resident function runtime to inspect
 that exact artifact.
 
-The runtime checks its artifact cache before downloading. On a miss it calls:
+The runtime checks its artifact cache before downloading. A cached revision
+counts only while every file it unpacked is still on disk: a long-lived sandbox
+can lose files it has not read in weeks, and an entry missing one is fetched
+again rather than failing every worker that loads it. On E2B the cache lives
+under the runtime user's home, out of reach of the template's ten-day `/tmp`
+cleanup; container providers set `LEMMA_FUNCTION_CACHE_ROOT`. On a miss it calls:
 
 ```http
 GET /internal/function-runtime/functions/{function_id}/artifacts/{revision_hash}

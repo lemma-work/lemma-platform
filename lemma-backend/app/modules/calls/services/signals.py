@@ -7,6 +7,8 @@ from uuid import UUID
 
 from pydantic import JsonValue
 
+from app.modules.calls.domain.board import TaskState
+
 
 @dataclass(frozen=True, slots=True)
 class Relay:
@@ -69,4 +71,20 @@ class RunStarted:
     agent_run_id: str
 
 
-type AgentSignal = Relay | Shown | Working | Failed | Finished | RunStarted
+@dataclass(frozen=True, slots=True)
+class TaskUpdate:
+    """A task the team was given -- one of the call's worker conversations --
+    started working, finished or failed. ``label`` names it when the call
+    learns what it is; ``report`` is its last written words, or why it
+    failed."""
+
+    conversation_id: UUID
+    state: TaskState
+    label: str | None = None
+    report: str | None = None
+    #: Read back by a connection that took the call over: put on the board,
+    #: never reported again.
+    restored: bool = False
+
+
+type AgentSignal = Relay | Shown | Working | Failed | Finished | RunStarted | TaskUpdate

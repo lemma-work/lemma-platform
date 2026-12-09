@@ -157,6 +157,19 @@ def schema_access_statements(schema_name: str) -> tuple[str, ...]:
     )
 
 
+def grants_lock_statement(schema_name: str) -> str:
+    """Serialise the transactions that change a pod schema's table privileges.
+
+    Two transactions granting or revoking on the same table at once fail with
+    "tuple concurrently updated" -- Postgres rewrites the table's catalog row
+    and does not queue the second writer. Every transaction that grants or
+    withholds on a pod's tables runs this first; the lock ends with it.
+    """
+    if not POD_SCHEMA_RE.fullmatch(schema_name):
+        raise ValueError(f"not a pod schema: {schema_name!r}")
+    return f"SELECT pg_advisory_xact_lock(hashtext('lemma.grants:{schema_name}'))"
+
+
 def withhold_statement(schema_name: str) -> str:
     """Revoke the schema's role from the change log's tables, where they exist.
 
@@ -401,6 +414,7 @@ class QueryRoleGrants:
 
         async def grant() -> None:
             async with self._engine.begin() as conn:
+                await conn.execute(text(grants_lock_statement(schema_name)))
                 for statement in schema_access_statements(schema_name):
                     await conn.execute(text(statement))
                 await conn.execute(

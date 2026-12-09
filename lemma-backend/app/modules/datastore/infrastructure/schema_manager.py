@@ -11,6 +11,7 @@ from app.modules.datastore.domain.datastore_entities import (
     validate_computed_expression,
 )
 from app.modules.datastore.domain.errors import DatastoreValidationError
+from app.modules.datastore.domain.numbered_columns import sequence_backed
 from app.modules.datastore.infrastructure.session import (
     close_datastore_engine,
     get_datastore_engine,
@@ -135,6 +136,30 @@ class SchemaManager:
         options_sql = ", ".join(quote_sql_literal(option) for option in column.options)
         return f' CHECK ("{column.name}" IN ({options_sql}))'
 
+    def _column_definition(self, schema_name: str, column: ColumnSchema) -> str:
+        """One stored column's DDL, the same for a new table and an added column.
+
+        A sequence-backed column is bare ``SERIAL``: PostgreSQL makes it NOT
+        NULL with its own DEFAULT, so a NULL clause contradicts it and a
+        DEFAULT would replace the sequence.
+        """
+        if sequence_backed(column):
+            col_def = f'"{column.name}" SERIAL'
+        elif column.auto and column.type in {
+            DatastoreDataType.UUID,
+            DatastoreDataType.USER,
+        }:
+            col_def = f'"{column.name}" UUID NOT NULL DEFAULT gen_random_uuid()'
+        else:
+            col_def = f'"{column.name}" {self._get_postgres_type(column)}'
+            col_def += " NOT NULL" if column.required else " NULL"
+            if column.default is not None:
+                col_def += f" DEFAULT {quote_sql_literal(column.default)}"
+        if column.unique:
+            col_def += " UNIQUE"
+        col_def += self._enum_check_clause(column)
+        return col_def + self._build_foreign_key_clause(schema_name, column)
+
     def _build_foreign_key_clause(self, schema_name: str, column: ColumnSchema) -> str:
         if column.foreign_key is None:
             return ""
@@ -223,9 +248,7 @@ class SchemaManager:
         if pk_col:
             self._sanitize_identifier(pk_col.name)
             col_type = (
-                "SERIAL"
-                if (pk_col.type == DatastoreDataType.INTEGER and pk_col.auto)
-                else self._get_postgres_type(pk_col)
+                "SERIAL" if sequence_backed(pk_col) else self._get_postgres_type(pk_col)
             )
 
             col_def = f'"{pk_col.name}" {col_type} PRIMARY KEY'
@@ -267,31 +290,7 @@ class SchemaManager:
                 continue
 
             self._sanitize_identifier(col.name)
-            col_type = self._get_postgres_type(col)
-            col_def = f'"{col.name}" {col_type}'
-
-            if col.auto and col.type == DatastoreDataType.INTEGER:
-                col_def = f'"{col.name}" SERIAL'
-            elif col.auto and col.type in {
-                DatastoreDataType.UUID,
-                DatastoreDataType.USER,
-            }:
-                col_def = f'"{col.name}" UUID NOT NULL DEFAULT gen_random_uuid()'
-
-            if not col.required and not col.auto:
-                col_def += " NULL"
-            elif not col.auto:
-                col_def += " NOT NULL"
-
-            if col.default is not None and not col.auto:
-                col_def += f" DEFAULT {quote_sql_literal(col.default)}"
-
-            if col.unique:
-                col_def += " UNIQUE"
-            col_def += self._enum_check_clause(col)
-            col_def += self._build_foreign_key_clause(schema_name, col)
-
-            column_defs.append(col_def)
+            column_defs.append(self._column_definition(schema_name, col))
 
         create_table_sql = (
             f'CREATE TABLE "{schema_name}"."{table_name}" ({", ".join(column_defs)})'
@@ -380,23 +379,7 @@ class SchemaManager:
             col_type = self._get_postgres_type_for_computed(column)
             col_def = f'"{column.name}" {col_type} GENERATED ALWAYS AS ({column.expression}) STORED'
         else:
-            if column.auto and column.type == DatastoreDataType.INTEGER:
-                col_def = f'"{column.name}" SERIAL'
-            elif column.auto and column.type in {
-                DatastoreDataType.UUID,
-                DatastoreDataType.USER,
-            }:
-                col_def = f'"{column.name}" UUID NOT NULL DEFAULT gen_random_uuid()'
-            else:
-                col_type = self._get_postgres_type(column)
-                col_def = f'"{column.name}" {col_type}'
-                col_def += " NOT NULL" if column.required else " NULL"
-                if column.default is not None:
-                    col_def += f" DEFAULT {quote_sql_literal(column.default)}"
-            if column.unique:
-                col_def += " UNIQUE"
-            col_def += self._enum_check_clause(column)
-            col_def += self._build_foreign_key_clause(schema_name, column)
+            col_def = self._column_definition(schema_name, column)
 
         try:
             async with self._engine.begin() as conn:

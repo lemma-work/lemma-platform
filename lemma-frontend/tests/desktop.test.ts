@@ -646,6 +646,14 @@ test("a sandbox that was already warm says nothing", () => {
     assert.equal(shouldKeepPolling("downloading"), true);
 });
 
+test("a Linux sandbox that is off is an ending, and says nothing", () => {
+    assert.equal(readSandboxImageStatus({ state: "off", detail: "" }).state, "off");
+    assert.equal(shouldKeepPolling("off"), false);
+    assert.equal(sandboxImageNotice(null, { state: "off", detail: "" }).kind, "none");
+    // Even straight after a download, turning the VM off is not "ready" or "failed".
+    assert.equal(sandboxImageNotice("downloading", { state: "off", detail: "" }).kind, "none");
+});
+
 test("a sandbox download says how far it has got, once it can measure it", () => {
     const measured = sandboxImageNotice("downloading", { state: "downloading", detail: "", doneMb: 120, totalMb: 700 });
     assert.equal(measured.kind, "downloading");

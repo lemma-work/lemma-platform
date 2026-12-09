@@ -24,6 +24,7 @@ from app.modules.datastore.domain.errors import (
     DatastoreValidationError,
 )
 from app.modules.datastore.domain.ports import DatastoreSchemaPort
+from app.modules.datastore.domain.reserved_columns import refuse_reserved_columns
 from app.modules.datastore.domain.row_security import CONTACT_COLUMN
 from app.modules.datastore.infrastructure.contact_rows import set_contact_owned
 
@@ -165,6 +166,10 @@ async def apply_row_policies(
 async def _set_per_user(
     schema: DatastoreSchemaPort, table: DatastoreTableEntity, enable: bool
 ) -> None:
+    # Refused before the DDL: turning RLS on makes `user_id` the row owner, so
+    # a declared `user_id` of the table's own would be taken over.
+    declared = [column.name for column in table.columns if not column.system]
+    refuse_reserved_columns(table.table_name, declared, enable_rls=enable)
     try:
         await schema.set_table_rls(table.pod_id, table.table_name, enable)
     except DatastoreDomainError:
@@ -180,4 +185,5 @@ async def _set_per_user(
         table.primary_key_column,
         [column for column in table.columns if not column.system],
         enable_rls=enable,
+        table_name=table.table_name,
     )

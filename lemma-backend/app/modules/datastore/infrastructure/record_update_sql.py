@@ -16,7 +16,7 @@ import json
 from typing import Any
 from uuid import UUID
 
-from app.modules.datastore.domain.datastore_entities import SYSTEM_COLUMNS
+from app.modules.datastore.domain.reserved_columns import is_platform_column
 from app.modules.datastore.infrastructure.record_bulk_sql import (
     chunk_rows,
     column_arrays,
@@ -43,7 +43,8 @@ def build_assignments(
     mutable_data = {
         key: value
         for key, value in converted_data.items()
-        if key not in SYSTEM_COLUMNS and key != ctx.primary_key_column
+        if not is_platform_column(key, enable_rls=ctx.enable_rls)
+        and key != ctx.primary_key_column
     }
     if not mutable_data:
         return mutable_data, [], {}

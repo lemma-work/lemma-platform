@@ -3,7 +3,8 @@
 Installed in front of httpx's network transport, so the code under test runs
 whole -- the OAuth exchange (authlib's client is an ``httpx.AsyncClient``),
 `/user/installations`, the per-installation check, `/user` and
-`/user/memberships/orgs/{org}` -- and only the network is stood in for.
+`/user/memberships/orgs/{org}`, and an installation token's
+`/orgs/{org}/memberships/{login}` -- and only the network is stood in for.
 Anything not addressed to GitHub goes through untouched, the in-process API
 client included.
 
@@ -46,6 +47,9 @@ class FakeGitHub:
     before_token_request: Callable[[dict[str, list[str]]], Awaitable[None]] | None = (
         None
     )
+    #: Awaited before each REST call (api.github.com) is answered: what a test
+    #: uses to make GitHub slow.
+    before_api_request: Callable[[str], Awaitable[None]] | None = None
     _next_id: int = 1000
 
     def person(self, code: str, **kwargs: Any) -> str:
@@ -59,9 +63,16 @@ class FakeGitHub:
         return token
 
     def install(
-        self, installation_id: str, *, on: str, account_type: str = "Organization"
+        self,
+        installation_id: str,
+        *,
+        on: str,
+        account_type: str = "Organization",
+        members: bool = True,
     ) -> None:
-        """The App installed on GitHub account ``on`` (a login)."""
+        """The App installed on GitHub account ``on`` (a login). ``members``:
+        whether the installation granted the App Members: read, without which
+        GitHub will not say who a GitHub organization's admins are."""
         owner = next((u for u in self.users.values() if u.login == on), None)
         self.installations[installation_id] = {
             "id": int(installation_id),
@@ -71,6 +82,8 @@ class FakeGitHub:
                 "id": owner.id if owner and account_type == "User" else 9_000_000,
             },
             "repository_selection": "selected",
+            "permissions": {"metadata": "read", "contents": "write"}
+            | ({"members": "read"} if members else {}),
         }
 
     def refreshable(self, refresh_token: str, *, code: str) -> None:
@@ -117,6 +130,8 @@ class FakeGitHub:
             code = (form.get("code") or [""])[0]
             token = {"access_token": f"gho_{code}", "token_type": "bearer"}
             return 200, {**token, "scope": ""}
+        if authorization.startswith("Bearer ghs_"):
+            return self._as_installation(path)
         user = self.users.get(authorization.removeprefix("Bearer "))
         if user is None:
             return 401, {}
@@ -141,6 +156,31 @@ class FakeGitHub:
                 return 200, {"role": "member", "state": "active"}
         return 404, {}
 
+    def _as_installation(self, path: str) -> tuple[int, dict[str, Any]]:
+        """What an installation token (``ghs_...``) is answered: a GitHub
+        organization's membership of one login, only when the installation
+        on that organization granted the App Members: read."""
+        parts = path.strip("/").split("/")
+        if len(parts) != 4 or parts[0] != "orgs" or parts[2] != "memberships":
+            return 404, {}
+        organization, login = parts[1], parts[3]
+        installation = next(
+            (
+                one
+                for one in self.installations.values()
+                if one["account"]["login"] == organization
+            ),
+            None,
+        )
+        if installation is None or "members" not in installation["permissions"]:
+            return 403, {"message": "Resource not accessible by integration"}
+        user = next((one for one in self.users.values() if one.login == login), None)
+        if user is not None and organization in user.admin_of:
+            return 200, {"role": "admin", "state": "active"}
+        if user is not None and organization in user.member_of:
+            return 200, {"role": "member", "state": "active"}
+        return 404, {}
+
 
 def _stand_in_front(monkeypatch: Any, library: Any, fake: FakeGitHub) -> None:
     real = library.AsyncHTTPTransport.handle_async_request
@@ -151,6 +191,8 @@ def _stand_in_front(monkeypatch: Any, library: Any, fake: FakeGitHub) -> None:
         body = await request.aread()
         if request.url.host == "github.com" and fake.before_token_request:
             await fake.before_token_request(parse_qs(body.decode()))
+        if request.url.host != "github.com" and fake.before_api_request:
+            await fake.before_api_request(request.url.path)
         status, payload = fake.answer(
             method=request.method,
             host=request.url.host,

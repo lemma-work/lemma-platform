@@ -6,8 +6,12 @@ from typing import Literal, TypedDict
 from ..openapi_client.api.pod_bundle import (
     pod_bundle_installed_get,
     pod_bundle_installed_list,
+    pod_bundle_installed_parts_claim,
     pod_bundle_installed_parts_record,
     pod_bundle_installed_uninstall,
+)
+from ..openapi_client.models.claim_install_parts_request import (
+    ClaimInstallPartsRequest,
 )
 from ..openapi_client.models.installed_bundle_list_response import (
     InstalledBundleListResponse,
@@ -46,7 +50,8 @@ class PodBundleInstalls(BoundResource):
 
     A bundle is installed under its key, ``lemma_pod_bundle.installs.bundle_key``
     of its ``pod.json``. A server import records what it brought by itself; a
-    client-side import records with :meth:`record_parts`. :meth:`uninstall`
+    client-side import records with :meth:`record_parts`. :meth:`claim_parts`
+    says a part recorded as the pod's own is the bundle's. :meth:`uninstall`
     removes what the bundle made and nobody has changed since.
     """
 
@@ -82,6 +87,25 @@ class PodBundleInstalls(BoundResource):
                 "forget": [dict(p) for p in forget],
             },
             body_model=RecordInstallPartsRequest,
+        )
+
+    def claim_parts(
+        self,
+        bundle_key: str,
+        parts: Sequence[PartRef] = (),
+        *,
+        all_adopted: bool = False,
+    ) -> InstalledBundleResponse:
+        """Record ``parts`` -- or, ``all_adopted``, every part the install
+        records as adopted -- as made by the bundle, so an upgrade rewrites
+        them and sets their access and an uninstall removes them. Refused for
+        a part the pod lacks, or one another installed bundle made."""
+        return self._call(
+            pod_bundle_installed_parts_claim,
+            self._pod_uuid(),
+            bundle_key,
+            body={"parts": [dict(p) for p in parts], "all_adopted": all_adopted},
+            body_model=ClaimInstallPartsRequest,
         )
 
     def uninstall(

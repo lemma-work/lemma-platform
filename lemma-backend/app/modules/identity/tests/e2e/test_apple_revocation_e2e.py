@@ -44,7 +44,7 @@ from app.modules.identity.infrastructure.supertokens_auth.override_thirdparty im
     override_thirdparty_functions,
 )
 
-pytestmark = [pytest.mark.e2e, pytest.mark.asyncio]
+pytestmark = [pytest.mark.e2e, pytest.mark.asyncio, pytest.mark.supertokens_core]
 
 
 @pytest.fixture

@@ -10,10 +10,16 @@ from __future__ import annotations
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
+from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, TypeAdapter
 
 #: The most parts one line may carry.
 MAX_PARTS = 20
+
+
+def _upper_kind(value: object) -> object:
+    """``member`` is ``MEMBER``: a client writing the kind in lower case means
+    the same person, not a 422."""
+    return value.upper() if isinstance(value, str) else value
 
 
 class MentionPart(BaseModel):
@@ -22,7 +28,7 @@ class MentionPart(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     type: Literal["mention"]
-    kind: Literal["MEMBER", "CONTACT", "AGENT"]
+    kind: Annotated[Literal["MEMBER", "CONTACT", "AGENT"], BeforeValidator(_upper_kind)]
     id: UUID
     #: The name as it appeared, for a reader who cannot resolve the id.
     name: str | None = Field(default=None, max_length=255)

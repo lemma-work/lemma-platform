@@ -106,6 +106,10 @@ class Permissions:
     #: ``channel.write`` holds this through ``IMPLIED_PERMISSIONS``; holding
     #: this never satisfies ``channel.write``.
     CHANNEL_NOTIFY_SELF: ClassVar[str] = "channel.notify_self"
+    #: Tell one named member something, in their own channel: what a workload
+    #: is granted (on the pod, ``/``) to reach anyone in the pod one line at a
+    #: time without ``channel.write``. Held through ``channel.write``.
+    CHANNEL_NOTIFY_MEMBER: ClassVar[str] = "channel.notify_member"
     #: Post in one group channel, granted on that channel: how a named agent
     #: or function writes where a team reads, without ``channel.write`` (every
     #: member, every group). ``channel.write`` holds it through
@@ -375,6 +379,12 @@ PERMISSION_DEFINITIONS: tuple[PermissionDefinition, ...] = (
         PermissionScope.POD,
         "pod",
         "Tell the person it runs as something, in their own channel",
+    ),
+    PermissionDefinition(
+        Permissions.CHANNEL_NOTIFY_MEMBER,
+        PermissionScope.POD,
+        "pod",
+        "Tell one member of the pod something, in their own channel",
     ),
     PermissionDefinition(
         Permissions.CHANNEL_POST,

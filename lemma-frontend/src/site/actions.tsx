@@ -10,6 +10,7 @@ import { source as data } from "@/data";
 import { afterNewOrganization, newOrganizationLink } from "@/auth/redirects";
 import type { ActionProps } from "./action-host";
 import { captureEvent } from "@/site/analytics/client";
+import { isStandInEmail } from "@/auth/stand-in";
 export function Actions(props: ActionProps) {
     const session = useSession();
     /* Read before the session, which a deletion has just ended: the page it
@@ -87,7 +88,7 @@ function DeleteSignedInAccount() {
         );
     return (
         <>
-            <h2>Delete {me.data.email}</h2>
+            <h2>{isStandInEmail(me.data.email) ? "Delete your account" : <>Delete {me.data.email}</>}</h2>
             <DeleteAccountForm email={me.data.email} />
         </>
     );

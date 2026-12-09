@@ -73,9 +73,11 @@ The virtualization entitlement is what makes this Mac-only and signature-bound:
 
 ```bash
 swift build -c release --package-path desktop/local-runtime/macos-vz
+# Where SwiftPM put it; the layout differs between Swift versions.
+LEMMA_VZ="$(swift build -c release --package-path desktop/local-runtime/macos-vz --show-bin-path)/lemma-vz"
 codesign --force --sign "<your Apple Development identity>" --options runtime \
   --entitlements desktop/local-runtime/macos-vz/lemma-vz.entitlements.plist \
-  desktop/local-runtime/macos-vz/.build/arm64-apple-macosx/release/lemma-vz
+  "$LEMMA_VZ"
 ```
 
 ## 3. Prepare the runtime state and the trusted control share
@@ -102,7 +104,7 @@ fresh to work around a mount or repair failure.
 ## 4. Boot
 
 ```bash
-desktop/local-runtime/macos-vz/.build/arm64-apple-macosx/release/lemma-vz serve \
+"$LEMMA_VZ" serve \
   --release /tmp/lemma-desktop-runtime/extracted/macos-aarch64 \
   --runtime /tmp/lemma-vz-state \
   --control-socket /tmp/lemma-vz-state/control.sock \

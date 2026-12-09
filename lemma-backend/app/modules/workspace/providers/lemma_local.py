@@ -79,6 +79,13 @@ from app.modules.workspace.providers.runtime_errors import (
 _RUNTIME_URL_TTL_SECONDS = 5.0
 
 
+#: What a sandbox request answers on a Desktop running with no VM.
+LINUX_SANDBOX_OFF = (
+    "This needs the Linux sandbox, which is off on this computer. Turn it on in "
+    "Settings > This computer and restart Lemma."
+)
+
+
 class LemmaLocalSandboxProvider(LemmaLocalOpsMixin):
     name = "lemma_local"
     # The guest binds a workspace's disk to its sandbox id, so the sandbox is
@@ -155,6 +162,8 @@ class LemmaLocalSandboxProvider(LemmaLocalOpsMixin):
     # ------------------------------------------------------------------
 
     async def create(self, spec: ProviderCreateSpec) -> ProviderInstance:
+        if not self._config.vm_enabled:
+            raise ProviderRejected(LINUX_SANDBOX_OFF)
         profile = profile_for(spec.kind)
         image = spec.image or profile.image
         if "@sha256:" not in image:
@@ -409,6 +418,8 @@ class LemmaLocalSandboxProvider(LemmaLocalOpsMixin):
     async def list_objects(
         self, *, deadline_at: datetime
     ) -> tuple[ProviderObject, ...]:
+        if not self._config.vm_enabled:
+            return ()
         try:
             listing = await call_bridge(
                 self._executable,

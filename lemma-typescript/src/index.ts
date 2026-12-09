@@ -9,6 +9,8 @@ export {
   resolveSafeRedirectUri,
   setTestingToken,
 } from "./auth.js";
+export { DEV_TOKEN_PATH, devTokenSource } from "./dev-token.js";
+export type { DevTokenSourceOptions } from "./dev-token.js";
 export type {
   AuthState,
   AuthListener,

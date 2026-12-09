@@ -1055,6 +1055,12 @@ CASCADE_TALKER_REASONING_EFFORT=none
 # Empty: the agent's own. Their turns are many and short, so a fast one fits.
 CALL_COORDINATOR_MODEL=
 
+# What stands between the voice and the work, when a call's start frame names
+# none: `agent` (a yes/no gate, then one coordinator agent that delegates) or
+# `decision` (decisions route each turn to a task and judge each report; uses
+# the DECISION_* provider for every turn).
+CALL_COORDINATOR=agent
+
 CALL_MAX_MINUTES=60
 CALLS_PER_USER=2
 CALL_QUIET_WINDOW_MS=700

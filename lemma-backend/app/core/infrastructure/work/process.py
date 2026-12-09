@@ -121,10 +121,13 @@ def _monitors(service_name: str, *, embedded: bool) -> list[asyncio.Task[None]]:
             worker_liveness_loop(get_redis()), name="worker-liveness"
         )
     ]
-    if embedded:
-        # The API process already runs its own loop watchdog and sampler.
-        return tasks
-    return [
+    # One watchdog and one sampler per process, and under an embedded worker
+    # these are the ones: the API skips its own when `embedded_worker` is set
+    # (`app/app.py`). This used to return early here too -- each side deferring
+    # to the other -- so nothing in the process wrote the heartbeat file that
+    # `/health/ready` reads for an embedded worker, and readiness judged
+    # whatever stale file sat at the shared default path.
+    monitors = [
         *tasks,
         # Refreshes the heartbeat file the k8s probe reads, so a wedged loop
         # gets the process restarted rather than hanging silently.
@@ -138,8 +141,12 @@ def _monitors(service_name: str, *, embedded: bool) -> list[asyncio.Task[None]]:
         create_background_task(
             memory_sampler(service_name=service_name), name="worker-memory-sampler"
         ),
-        create_background_task(_heartbeat_log(), name="worker-heartbeat"),
     ]
+    if not embedded:
+        monitors.append(
+            create_background_task(_heartbeat_log(), name="worker-heartbeat")
+        )
+    return monitors
 
 
 @asynccontextmanager
