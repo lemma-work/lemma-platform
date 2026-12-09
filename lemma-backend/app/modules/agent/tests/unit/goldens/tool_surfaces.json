@@ -1,8 +1,8 @@
 {
  "agent_host_mcp": {
   "call_coordinator": [
-   "tool:lemma_exec_command@01b8f5f94e27",
-   "tool:lemma_manage_process@0f1edfa31d99",
+   "tool:lemma_exec_command@0c49c3f30b46",
+   "tool:lemma_manage_process@8cc8e6174545",
    "tool:lemma_execute_python@a12ebe7e5b83",
    "tool:lemma_list_machines@e75118ea5fda",
    "tool:lemma_expose_port@b0f56de5fcff",
@@ -14,7 +14,7 @@
    "tool:lemma_pod_write_record@4ccca50397e0",
    "tool:lemma_pod_query@22b68626d365",
    "tool:lemma_pod_list_files@1e94d6409de3",
-   "tool:lemma_pod_read_file@009348f5405a",
+   "tool:lemma_pod_read_file@68960ef1ad36",
    "tool:lemma_pod_write_file@7d6fb6ad4211",
    "tool:lemma_pod_edit_file@716e113400e0",
    "tool:lemma_pod_view_document_pages@e97decaf468d",
@@ -52,7 +52,7 @@
    "tool:lemma_pod_get_records@db1c8817ce5b",
    "tool:lemma_pod_query@22b68626d365",
    "tool:lemma_pod_list_files@1e94d6409de3",
-   "tool:lemma_pod_read_file@009348f5405a",
+   "tool:lemma_pod_read_file@68960ef1ad36",
    "tool:lemma_pod_view_document_pages@e97decaf468d",
    "tool:lemma_pod_get_file_url@29e96288df4c",
    "tool:lemma_pod_search_files@88e1d4df5cdb",
@@ -63,8 +63,8 @@
    "tool:lemma_fill_form@d6c1b4d0beb7"
   ],
   "named_agent_chat": [
-   "tool:lemma_exec_command@01b8f5f94e27",
-   "tool:lemma_manage_process@0f1edfa31d99",
+   "tool:lemma_exec_command@0c49c3f30b46",
+   "tool:lemma_manage_process@8cc8e6174545",
    "tool:lemma_execute_python@a12ebe7e5b83",
    "tool:lemma_list_machines@e75118ea5fda",
    "tool:lemma_expose_port@b0f56de5fcff",
@@ -103,7 +103,7 @@
    "tool:lemma_pod_write_record@4ccca50397e0",
    "tool:lemma_pod_query@22b68626d365",
    "tool:lemma_pod_list_files@1e94d6409de3",
-   "tool:lemma_pod_read_file@009348f5405a",
+   "tool:lemma_pod_read_file@68960ef1ad36",
    "tool:lemma_pod_write_file@7d6fb6ad4211",
    "tool:lemma_pod_edit_file@716e113400e0",
    "tool:lemma_pod_view_document_pages@e97decaf468d",
@@ -148,7 +148,7 @@
    "tool:lemma_pod_write_record@4ccca50397e0",
    "tool:lemma_pod_query@22b68626d365",
    "tool:lemma_pod_list_files@1e94d6409de3",
-   "tool:lemma_pod_read_file@009348f5405a",
+   "tool:lemma_pod_read_file@68960ef1ad36",
    "tool:lemma_pod_write_file@7d6fb6ad4211",
    "tool:lemma_pod_edit_file@716e113400e0",
    "tool:lemma_pod_view_document_pages@e97decaf468d",
@@ -164,8 +164,8 @@
    "tool:lemma_answer_question@ef3a9a70e33d"
   ],
   "pod_default_chat": [
-   "tool:lemma_exec_command@01b8f5f94e27",
-   "tool:lemma_manage_process@0f1edfa31d99",
+   "tool:lemma_exec_command@0c49c3f30b46",
+   "tool:lemma_manage_process@8cc8e6174545",
    "tool:lemma_execute_python@a12ebe7e5b83",
    "tool:lemma_list_machines@e75118ea5fda",
    "tool:lemma_expose_port@b0f56de5fcff",
@@ -177,7 +177,7 @@
    "tool:lemma_pod_write_record@4ccca50397e0",
    "tool:lemma_pod_query@22b68626d365",
    "tool:lemma_pod_list_files@1e94d6409de3",
-   "tool:lemma_pod_read_file@009348f5405a",
+   "tool:lemma_pod_read_file@68960ef1ad36",
    "tool:lemma_pod_write_file@7d6fb6ad4211",
    "tool:lemma_pod_edit_file@716e113400e0",
    "tool:lemma_pod_view_document_pages@e97decaf468d",
@@ -211,8 +211,8 @@
    "tool:lemma_answer_question@ef3a9a70e33d"
   ],
   "pod_default_task": [
-   "tool:lemma_exec_command@01b8f5f94e27",
-   "tool:lemma_manage_process@0f1edfa31d99",
+   "tool:lemma_exec_command@0c49c3f30b46",
+   "tool:lemma_manage_process@8cc8e6174545",
    "tool:lemma_execute_python@a12ebe7e5b83",
    "tool:lemma_list_machines@e75118ea5fda",
    "tool:lemma_expose_port@b0f56de5fcff",
@@ -224,7 +224,7 @@
    "tool:lemma_pod_write_record@4ccca50397e0",
    "tool:lemma_pod_query@22b68626d365",
    "tool:lemma_pod_list_files@1e94d6409de3",
-   "tool:lemma_pod_read_file@009348f5405a",
+   "tool:lemma_pod_read_file@68960ef1ad36",
    "tool:lemma_pod_write_file@7d6fb6ad4211",
    "tool:lemma_pod_edit_file@716e113400e0",
    "tool:lemma_pod_view_document_pages@e97decaf468d",
@@ -258,8 +258,8 @@
    "tool:lemma_answer_question@ef3a9a70e33d"
   ],
   "sub_agent_child": [
-   "tool:lemma_exec_command@01b8f5f94e27",
-   "tool:lemma_manage_process@0f1edfa31d99",
+   "tool:lemma_exec_command@0c49c3f30b46",
+   "tool:lemma_manage_process@8cc8e6174545",
    "tool:lemma_execute_python@a12ebe7e5b83",
    "tool:lemma_list_machines@e75118ea5fda",
    "tool:lemma_expose_port@b0f56de5fcff",
@@ -287,7 +287,7 @@
    "tool:lemma_pod_write_record@4ccca50397e0",
    "tool:lemma_pod_query@22b68626d365",
    "tool:lemma_pod_list_files@1e94d6409de3",
-   "tool:lemma_pod_read_file@009348f5405a",
+   "tool:lemma_pod_read_file@68960ef1ad36",
    "tool:lemma_pod_write_file@7d6fb6ad4211",
    "tool:lemma_pod_edit_file@716e113400e0",
    "tool:lemma_pod_view_document_pages@e97decaf468d",
@@ -302,15 +302,15 @@
  "in_process": {
   "call_coordinator": {
    "function_tools": [
-    "tool:exec_command@88a3dbb85de6",
-    "tool:manage_process@ea0ac32406c6",
+    "tool:exec_command@a6efc6748b67",
+    "tool:manage_process@ee02e2e9b2b1",
     "tool:execute_python@283430dec3bb",
     "tool:pod_tables@7a32f8bd156d",
     "tool:pod_get_records@7b85220a35dc",
     "tool:pod_write_record@a05ecf8fad89",
     "tool:pod_query@9653d4202120",
     "tool:pod_list_files@084aee840b62",
-    "tool:pod_read_file@ad8041e09b3d",
+    "tool:pod_read_file@768caf6d3aa0",
     "tool:pod_write_file@2f7e5daed73a",
     "tool:pod_edit_file@4b6f4344824c",
     "tool:pod_view_document_pages@1b31305cb8b9",
@@ -404,7 +404,7 @@
     "tool:pod_get_records@7b85220a35dc",
     "tool:pod_query@9653d4202120",
     "tool:pod_list_files@084aee840b62",
-    "tool:pod_read_file@ad8041e09b3d",
+    "tool:pod_read_file@768caf6d3aa0",
     "tool:pod_view_document_pages@1b31305cb8b9",
     "tool:pod_get_file_url@083e67503752",
     "tool:pod_search_files@d5372b9bc6ac",
@@ -434,8 +434,8 @@
   },
   "named_agent_chat": {
    "function_tools": [
-    "tool:exec_command@88a3dbb85de6",
-    "tool:manage_process@ea0ac32406c6",
+    "tool:exec_command@a6efc6748b67",
+    "tool:manage_process@ee02e2e9b2b1",
     "tool:execute_python@283430dec3bb",
     "tool:list_machines@ec2dcdbe5340",
     "tool:expose_port@ec4c93847afc",
@@ -474,7 +474,7 @@
     "tool:pod_write_record@a05ecf8fad89",
     "tool:pod_query@9653d4202120",
     "tool:pod_list_files@084aee840b62",
-    "tool:pod_read_file@ad8041e09b3d",
+    "tool:pod_read_file@768caf6d3aa0",
     "tool:pod_write_file@2f7e5daed73a",
     "tool:pod_edit_file@4b6f4344824c",
     "tool:pod_view_document_pages@1b31305cb8b9",
@@ -544,8 +544,8 @@
   },
   "named_agent_task_on_slack_on_the_mac": {
    "function_tools": [
-    "tool:exec_command@88a3dbb85de6",
-    "tool:manage_process@ea0ac32406c6",
+    "tool:exec_command@a6efc6748b67",
+    "tool:manage_process@ee02e2e9b2b1",
     "tool:execute_python@283430dec3bb",
     "tool:list_machines@ec2dcdbe5340",
     "tool:expose_port@ec4c93847afc",
@@ -579,7 +579,7 @@
     "tool:pod_write_record@a05ecf8fad89",
     "tool:pod_query@9653d4202120",
     "tool:pod_list_files@084aee840b62",
-    "tool:pod_read_file@ad8041e09b3d",
+    "tool:pod_read_file@768caf6d3aa0",
     "tool:pod_write_file@2f7e5daed73a",
     "tool:pod_edit_file@4b6f4344824c",
     "tool:pod_view_document_pages@1b31305cb8b9",
@@ -650,15 +650,15 @@
   },
   "pod_default_chat": {
    "function_tools": [
-    "tool:exec_command@88a3dbb85de6",
-    "tool:manage_process@ea0ac32406c6",
+    "tool:exec_command@a6efc6748b67",
+    "tool:manage_process@ee02e2e9b2b1",
     "tool:execute_python@283430dec3bb",
     "tool:pod_tables@7a32f8bd156d",
     "tool:pod_get_records@7b85220a35dc",
     "tool:pod_write_record@a05ecf8fad89",
     "tool:pod_query@9653d4202120",
     "tool:pod_list_files@084aee840b62",
-    "tool:pod_read_file@ad8041e09b3d",
+    "tool:pod_read_file@768caf6d3aa0",
     "tool:pod_write_file@2f7e5daed73a",
     "tool:pod_edit_file@4b6f4344824c",
     "tool:pod_view_document_pages@1b31305cb8b9",
@@ -748,15 +748,15 @@
   },
   "pod_default_task": {
    "function_tools": [
-    "tool:exec_command@88a3dbb85de6",
-    "tool:manage_process@ea0ac32406c6",
+    "tool:exec_command@a6efc6748b67",
+    "tool:manage_process@ee02e2e9b2b1",
     "tool:execute_python@283430dec3bb",
     "tool:pod_tables@7a32f8bd156d",
     "tool:pod_get_records@7b85220a35dc",
     "tool:pod_write_record@a05ecf8fad89",
     "tool:pod_query@9653d4202120",
     "tool:pod_list_files@084aee840b62",
-    "tool:pod_read_file@ad8041e09b3d",
+    "tool:pod_read_file@768caf6d3aa0",
     "tool:pod_write_file@2f7e5daed73a",
     "tool:pod_edit_file@4b6f4344824c",
     "tool:pod_view_document_pages@1b31305cb8b9",
@@ -846,8 +846,8 @@
   },
   "sub_agent_child": {
    "function_tools": [
-    "tool:exec_command@88a3dbb85de6",
-    "tool:manage_process@ea0ac32406c6",
+    "tool:exec_command@a6efc6748b67",
+    "tool:manage_process@ee02e2e9b2b1",
     "tool:execute_python@283430dec3bb",
     "tool:list_machines@ec2dcdbe5340",
     "tool:expose_port@ec4c93847afc",
@@ -886,7 +886,7 @@
     "tool:pod_write_record@a05ecf8fad89",
     "tool:pod_query@9653d4202120",
     "tool:pod_list_files@084aee840b62",
-    "tool:pod_read_file@ad8041e09b3d",
+    "tool:pod_read_file@768caf6d3aa0",
     "tool:pod_write_file@2f7e5daed73a",
     "tool:pod_edit_file@4b6f4344824c",
     "tool:pod_view_document_pages@1b31305cb8b9",
@@ -960,7 +960,7 @@
    "tool:lemma_pod_write_record@581ac8b66daa",
    "tool:lemma_pod_query@3c7bc3d5474f",
    "tool:lemma_pod_list_files@d70a30b6b1df",
-   "tool:lemma_pod_read_file@65a2b7f5091f",
+   "tool:lemma_pod_read_file@9df9678582a1",
    "tool:lemma_pod_write_file@b2e1334b1935",
    "tool:lemma_pod_edit_file@f5a1263f06eb",
    "tool:lemma_pod_view_document_pages@87770afbfb66",
@@ -972,7 +972,7 @@
    "tool:lemma_pod_get_records@8b67fb8c32a2",
    "tool:lemma_pod_query@3c7bc3d5474f",
    "tool:lemma_pod_list_files@d70a30b6b1df",
-   "tool:lemma_pod_read_file@65a2b7f5091f",
+   "tool:lemma_pod_read_file@9df9678582a1",
    "tool:lemma_pod_view_document_pages@87770afbfb66",
    "tool:lemma_pod_get_file_url@bc399995e411",
    "tool:lemma_pod_search_files@73310cf285c4"
@@ -2272,7 +2272,7 @@
    "unless_tool_kind": null,
    "with_native": null
   },
-  "tool:exec_command@88a3dbb85de6": {
+  "tool:exec_command@a6efc6748b67": {
    "defer_loading": false,
    "description": "Run a shell command on your machine, in this conversation's directory.\n\nUse it for repo inspection, builds, tests, file edits, and `lemma` CLI calls\n(pod credentials are pre-injected). `localhost` is the machine, not the\nLemma backend. Name `machine` to run on another one you may use (see\n`list_machines`); on a pod machine each run gets its own directory.\n\nDefault (`tty=false`) returns after a short wait; a command still running\nreturns a `process_id` instead of blocking. `tty=true` starts a real terminal\nfor interactive commands. Either way, drive the process afterwards with\n`manage_process` \u2014 send input or read new output with `action=\"input\"`, stop\nit with `action=\"kill\"`, and use `action=\"list\"` to find processes started\nearlier. To wait for one to finish, use `wait_for`.\n\nLong commands (installs, builds, test suites) are normal and supported. When\none outlives the wait window you get `completed: false` plus a `process_id`,\nand the command carries on running \u2014 nothing was cancelled and no output is\nlost. Hand that id to `wait_for` and stop:\n\n    exec_command(cmd=\"npm ci && npm run build\")\n    -> completed: false, process_id: \"abc\"\n    wait_for(reason=\"the build\", process_id=\"abc\")\n    -> woke_because: \"TARGET_FINISHED\", exit_code: 0\n\nA dev server a preview points at should outlive your run: start it with\n`service=\"web\"` (any name). It is not stopped when the run ends, and it\ncomes back after the machine sleeps.\n\n`wait_for` ends your turn and gives you a new one when the process exits, so\na ten-minute build costs one model call rather than twenty. Use\n`manage_process` to send input to a process, to stop one, or to look at a\nrunning one \u2014 not to wait for it.\n\nNever re-run a command because it did not finish \u2014 that starts a second\nbuild alongside the first. If you lose a `process_id`, `action=\"list\"`\nrecovers it.",
    "include_return_schema": null,
@@ -2318,7 +2318,7 @@
       "description": "Which machine to run on: `me`, `pod:<name>` for one of the pod's machines, or one from `list_machines`. Omit for your usual one."
      },
      "max_output_tokens": {
-      "default": 10000,
+      "default": 25000,
       "description": "Truncate stdout/stderr past this many tokens.",
       "type": "integer"
      },
@@ -3839,7 +3839,7 @@
    },
    "name": "lemma_display_resource"
   },
-  "tool:lemma_exec_command@01b8f5f94e27": {
+  "tool:lemma_exec_command@0c49c3f30b46": {
    "description": "Run a shell command on your machine, in this conversation's directory.\n\nUse it for repo inspection, builds, tests, file edits, and `lemma` CLI calls\n(pod credentials are pre-injected). `localhost` is the machine, not the\nLemma backend. Name `machine` to run on another one you may use (see\n`list_machines`); on a pod machine each run gets its own directory.\n\nDefault (`tty=false`) returns after a short wait; a command still running\nreturns a `process_id` instead of blocking. `tty=true` starts a real terminal\nfor interactive commands. Either way, drive the process afterwards with\n`manage_process` \u2014 send input or read new output with `action=\"input\"`, stop\nit with `action=\"kill\"`, and use `action=\"list\"` to find processes started\nearlier. To wait for one to finish, use `wait_for`.\n\nLong commands (installs, builds, test suites) are normal and supported. When\none outlives the wait window you get `completed: false` plus a `process_id`,\nand the command carries on running \u2014 nothing was cancelled and no output is\nlost. Hand that id to `wait_for` and stop:\n\n    exec_command(cmd=\"npm ci && npm run build\")\n    -> completed: false, process_id: \"abc\"\n    wait_for(reason=\"the build\", process_id=\"abc\")\n    -> woke_because: \"TARGET_FINISHED\", exit_code: 0\n\nA dev server a preview points at should outlive your run: start it with\n`service=\"web\"` (any name). It is not stopped when the run ends, and it\ncomes back after the machine sleeps.\n\n`wait_for` ends your turn and gives you a new one when the process exits, so\na ten-minute build costs one model call rather than twenty. Use\n`manage_process` to send input to a process, to stop one, or to look at a\nrunning one \u2014 not to wait for it.\n\nNever re-run a command because it did not finish \u2014 that starts a second\nbuild alongside the first. If you lose a `process_id`, `action=\"list\"`\nrecovers it.",
    "input_schema": {
     "properties": {
@@ -3879,7 +3879,7 @@
       "description": "Which machine to run on: `me`, `pod:<name>` for one of the pod's machines, or one from `list_machines`. Omit for your usual one."
      },
      "max_output_tokens": {
-      "default": 10000,
+      "default": 25000,
       "description": "Truncate stdout/stderr past this many tokens.",
       "type": "integer"
      },
@@ -4511,7 +4511,7 @@
    },
    "name": "lemma_load_skill"
   },
-  "tool:lemma_manage_process@0f1edfa31d99": {
+  "tool:lemma_manage_process@8cc8e6174545": {
    "description": "Drive a process started by `exec_command`.\n\n`input` sends characters to a running process, or polls its output when\n`chars` is omitted. `kill` stops it. `list` shows tracked processes on the\nmachine (`machine` picks another). `resize` changes an interactive\nterminal's `cols`/`rows`. All but `list` need `process_id`.",
    "input_schema": {
     "description": "Drive a process started by `exec_command` (interactive or long-running).",
@@ -4570,7 +4570,7 @@
       "description": "For 'list': which machine. Other actions find the process's own."
      },
      "max_output_tokens": {
-      "default": 10000,
+      "default": 25000,
       "description": "Truncate returned output past this many tokens.",
       "type": "integer"
      },
@@ -5247,13 +5247,13 @@
    "name": "lemma_pod_query",
    "title": "Query tables with SQL"
   },
-  "tool:lemma_pod_read_file@009348f5405a": {
+  "tool:lemma_pod_read_file@68960ef1ad36": {
    "description": "Read a file's text.\n\nA file that has text of its own -- markdown, plain text, HTML, CSV, code,\nemail -- is returned exactly as it is. A file that has none, because it is a\nbinary document like a PDF or a DOCX, is returned as the markdown it was\nconverted into at upload.\n\nUse ``pod_view_document_pages`` to *see* pages rather than read them.",
    "input_schema": {
     "properties": {
      "max_chars": {
-      "default": 50000,
-      "maximum": 50000,
+      "default": 100000,
+      "maximum": 100000,
       "minimum": 1,
       "type": "integer"
      },
@@ -5300,7 +5300,7 @@
    },
    "name": "lemma_pod_read_file"
   },
-  "tool:lemma_pod_read_file@65a2b7f5091f": {
+  "tool:lemma_pod_read_file@9df9678582a1": {
    "annotations": {
     "destructive_hint": false,
     "idempotent_hint": true,
@@ -5312,8 +5312,8 @@
    "input_schema": {
     "properties": {
      "max_chars": {
-      "default": 50000,
-      "maximum": 50000,
+      "default": 100000,
+      "maximum": 100000,
       "minimum": 1,
       "type": "integer"
      },
@@ -7183,7 +7183,7 @@
    "unless_tool_kind": null,
    "with_native": null
   },
-  "tool:manage_process@ea0ac32406c6": {
+  "tool:manage_process@ee02e2e9b2b1": {
    "defer_loading": false,
    "description": "Drive a process started by `exec_command`.\n\n`input` sends characters to a running process, or polls its output when\n`chars` is omitted. `kill` stops it. `list` shows tracked processes on the\nmachine (`machine` picks another). `resize` changes an interactive\nterminal's `cols`/`rows`. All but `list` need `process_id`.",
    "include_return_schema": null,
@@ -7248,7 +7248,7 @@
       "description": "For 'list': which machine. Other actions find the process's own."
      },
      "max_output_tokens": {
-      "default": 10000,
+      "default": 25000,
       "description": "Truncate returned output past this many tokens.",
       "type": "integer"
      },
@@ -7657,9 +7657,9 @@
    "unless_tool_kind": null,
    "with_native": null
   },
-  "tool:pod_read_file@9e730a478f24": {
+  "tool:pod_read_file@768caf6d3aa0": {
    "defer_loading": false,
-   "description": "Read a memory file's text.",
+   "description": "Read a file's text.\n\nA file that has text of its own -- markdown, plain text, HTML, CSV, code,\nemail -- is returned exactly as it is. A file that has none, because it is a\nbinary document like a PDF or a DOCX, is returned as the markdown it was\nconverted into at upload.\n\nUse ``pod_view_document_pages`` to *see* pages rather than read them.",
    "include_return_schema": null,
    "kind": "function",
    "metadata": null,
@@ -7668,8 +7668,8 @@
    "parameters_json_schema": {
     "properties": {
      "max_chars": {
-      "default": 50000,
-      "maximum": 50000,
+      "default": 100000,
+      "maximum": 100000,
       "minimum": 1,
       "type": "integer"
      },
@@ -7720,9 +7720,9 @@
    "unless_tool_kind": null,
    "with_native": null
   },
-  "tool:pod_read_file@ad8041e09b3d": {
+  "tool:pod_read_file@e7d60e80d261": {
    "defer_loading": false,
-   "description": "Read a file's text.\n\nA file that has text of its own -- markdown, plain text, HTML, CSV, code,\nemail -- is returned exactly as it is. A file that has none, because it is a\nbinary document like a PDF or a DOCX, is returned as the markdown it was\nconverted into at upload.\n\nUse ``pod_view_document_pages`` to *see* pages rather than read them.",
+   "description": "Read a memory file's text.",
    "include_return_schema": null,
    "kind": "function",
    "metadata": null,
@@ -7731,8 +7731,8 @@
    "parameters_json_schema": {
     "properties": {
      "max_chars": {
-      "default": 50000,
-      "maximum": 50000,
+      "default": 100000,
+      "maximum": 100000,
       "minimum": 1,
       "type": "integer"
      },
@@ -9758,7 +9758,7 @@
   "memory_pass": {
    "function_tools": [
     "tool:pod_search_files@822dae3550aa",
-    "tool:pod_read_file@9e730a478f24",
+    "tool:pod_read_file@e7d60e80d261",
     "tool:pod_write_file@d90eb0a7a15d"
    ],
    "instructions": null,
