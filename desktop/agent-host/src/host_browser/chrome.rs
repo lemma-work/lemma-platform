@@ -164,11 +164,16 @@ impl Running {
 /// When `port` is taken by anything else: Chrome would start without its
 /// debugging endpoint, or a squatter would stand in for it. Never moved to
 /// another port, which the sandbox would not deny.
+///
+/// `abandon` set while it waits for Chrome to answer -- the host shutting
+/// down -- stops and reaps the starting Chrome rather than waiting out
+/// `START_TIMEOUT` with it running in a process group of its own.
 pub async fn start(
     executable: &Path,
     profile: &Path,
     major: &str,
     port: u16,
+    abandon: &std::sync::atomic::AtomicBool,
 ) -> anyhow::Result<Running> {
     create_private_dir(profile)
         .with_context(|| format!("could not create {}", profile.display()))?;
@@ -237,6 +242,15 @@ pub async fn start(
                 port,
                 child: Some(child),
             });
+        }
+        if abandon.load(std::sync::atomic::Ordering::SeqCst) {
+            Running {
+                port,
+                child: Some(child),
+            }
+            .stop()
+            .await;
+            bail!("the agent's browser was stopping before it finished starting");
         }
         if tokio::time::Instant::now() >= deadline {
             let _ = child.kill().await;

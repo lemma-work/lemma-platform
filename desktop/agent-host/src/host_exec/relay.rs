@@ -868,19 +868,24 @@ impl ExecRelay {
             // any other root: a command that swapped the folder for a link to
             // the home folder does not get the home folder as its next root.
             let root = default_root(&paths.root_base, params, workspace)?;
-            crate::conversation_directory::make_beneath(&paths.root_base, &root)
-                .ok()
-                .and_then(|made| admissible(&made, &paths.root_base, &paths.home, &bound))
-                .ok_or_else(|| {
-                    OpFailure::new(
-                        kind::PERMISSION_DENIED,
-                        format!(
-                            "{} is not a folder this conversation's workspace can use: \
-                             something in its path is a link or not a folder",
-                            root.display()
-                        ),
-                    )
-                })?
+            let refused = || {
+                OpFailure::new(
+                    kind::PERMISSION_DENIED,
+                    format!(
+                        "{} is not a folder this conversation's workspace can use: \
+                         something in its path is a link or not a folder",
+                        root.display()
+                    ),
+                )
+            };
+            // A full disk or a denied mkdir says so; only a link or a
+            // non-folder in the way is this refusal.
+            let made = crate::conversation_directory::make_beneath(&paths.root_base, &root)
+                .map_err(|error| match error.downcast_ref::<std::io::Error>() {
+                    Some(io) if !in_the_way(io) => OpFailure::io(io, &root),
+                    _ => refused(),
+                })?;
+            admissible(&made, &paths.root_base, &paths.home, &bound).ok_or_else(refused)?
         };
         // A folder under the root base is this workspace's from now on, and
         // one another paired workspace owns is refused rather than shared.
@@ -1218,5 +1223,38 @@ impl Launcher for InProcessLauncher {
             stdout: Box::new(host_reader),
             guard: Box::new(AbortOnDrop(task)),
         })
+    }
+}
+
+/// Whether making a folder failed because something already in its path is
+/// a link or not a folder -- what the root rules refuse -- rather than the
+/// filesystem failing (a full disk, a denied mkdir).
+fn in_the_way(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    // ELOOP: a link where `O_NOFOLLOW` met it (no stable `ErrorKind` yet).
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(rustix::io::Errno::LOOP.raw_os_error()) {
+        return true;
+    }
+    matches!(
+        error.kind(),
+        ErrorKind::NotADirectory | ErrorKind::AlreadyExists
+    )
+}
+
+#[cfg(test)]
+mod in_the_way_tests {
+    use super::in_the_way;
+    use std::io::{Error, ErrorKind};
+
+    #[test]
+    fn a_full_disk_is_not_called_a_link_in_the_way() {
+        assert!(!in_the_way(&Error::from(ErrorKind::StorageFull)));
+        assert!(!in_the_way(&Error::from(ErrorKind::PermissionDenied)));
+        assert!(in_the_way(&Error::from(ErrorKind::NotADirectory)));
+        #[cfg(unix)]
+        assert!(in_the_way(&Error::from_raw_os_error(
+            rustix::io::Errno::LOOP.raw_os_error()
+        )));
     }
 }

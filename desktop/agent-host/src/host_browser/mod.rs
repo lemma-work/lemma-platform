@@ -257,8 +257,10 @@ impl HostBrowser {
     /// later connection starts it again -- one arriving while the workers
     /// wind down would otherwise start a Chrome nothing is left to stop.
     pub async fn shut_down(&self) {
-        // Set before `stop` takes the lock: a start already holding it
-        // finishes and is stopped here; one after it sees the flag.
+        // Set before `stop` takes the lock: a start already holding it gives
+        // up on the Chrome it is waiting for, stopping and reaping it, so
+        // the lock comes free well inside locald's grace; one after it sees
+        // the flag.
         self.shutting_down.store(true, Ordering::SeqCst);
         self.stop().await;
     }
@@ -525,6 +527,7 @@ impl HostBrowser {
             &self.profile,
             self.installer.pin().major(),
             wanted,
+            &self.shutting_down,
         )
         .await?;
         let port = started.port;

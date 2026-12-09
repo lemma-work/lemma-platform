@@ -434,6 +434,47 @@ async def test_a_runtime_launched_before_the_browsers_ports_moved_is_not_reused(
 
 @_SEATBELT
 @pytest.mark.local_host
+async def test_a_replacement_waits_for_the_runtime_whose_ports_moved_to_exit(
+    runtime_root: Path,
+) -> None:
+    """``inspect`` stops a runtime whose ports moved under the lock ``create``
+    takes: a ``create`` arriving mid-stop waits, so the old runtime -- which
+    refuses only the old ports -- has exited before its replacement starts."""
+    browser = {"ports": frozenset({9333, 9334})}
+    tracked: dict[str, object] = {}
+    old_running_at_replacement: list[bool] = []
+
+    async def observe(event: str, sandbox_id: UUID) -> None:
+        first = tracked.get("first")
+        if first is None:
+            return
+        if event == "stop" and "create" not in tracked:
+            tracked["create"] = asyncio.create_task(
+                provider.create(spec_for(sandbox_id, epoch=1))
+            )
+            await asyncio.sleep(0.05)
+        if event == "start":
+            old_running_at_replacement.append(first.running)
+
+    async with started_runtime(
+        runtime_root,
+        confinement="seatbelt",
+        refused_ports=lambda: browser["ports"],
+        observe=observe,
+        ports_poll_seconds=3600,
+    ) as runtime:
+        provider = runtime.provider
+        tracked["first"] = provider._runtimes[runtime.instance.name]
+        browser["ports"] = frozenset({9333, 9444})
+        assert (
+            await provider.inspect(runtime.instance.name, deadline_at=_soon()) is None
+        )
+        await tracked["create"]
+        assert old_running_at_replacement == [False]
+
+
+@_SEATBELT
+@pytest.mark.local_host
 async def test_a_runtime_nobody_asks_about_is_stopped_when_the_ports_move(
     runtime_root: Path,
 ) -> None:

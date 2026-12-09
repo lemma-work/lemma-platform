@@ -391,10 +391,16 @@ async fn a_debugging_port_somebody_else_holds_fails_the_start() {
     };
     let squatter = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = squatter.local_addr().unwrap().port();
-    let error = chrome::start(&fake, &folder.path().join("profile"), "1", port)
-        .await
-        .err()
-        .expect("a taken port is refused");
+    let error = chrome::start(
+        &fake,
+        &folder.path().join("profile"),
+        "1",
+        port,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .await
+    .err()
+    .expect("a taken port is refused");
     assert!(
         format!("{error:#}").contains(&format!("debugging port {port}")),
         "{error:#}"
@@ -459,12 +465,28 @@ async fn a_browser_left_running_on_the_profile_is_adopted() {
     };
     let profile = folder.path().join("profile");
     let port = free_port();
-    let left = chrome::start(&fake, &profile, "1", port).await.unwrap();
+    let left = chrome::start(
+        &fake,
+        &profile,
+        "1",
+        port,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .await
+    .unwrap();
     assert_eq!(left.port, port);
 
     // As if the host that started it were gone: its handle is not consulted,
     // only the profile and the port it left behind.
-    let adopted = chrome::start(&fake, &profile, "1", port).await.unwrap();
+    let adopted = chrome::start(
+        &fake,
+        &profile,
+        "1",
+        port,
+        &std::sync::atomic::AtomicBool::new(false),
+    )
+    .await
+    .unwrap();
     assert_eq!(adopted.port, port);
     assert_eq!(starts(folder.path()), 1, "no second browser on the profile");
     drop(adopted);
@@ -659,4 +681,42 @@ async fn opening_a_workspace_waits_for_agent_browser_and_says_why_it_cannot() {
         "{reason}"
     );
     assert!(!broken.commands.as_ref().unwrap().is_installed());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_start_still_waiting_for_chrome_gives_up_when_the_host_shuts_down() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let folder = tempfile::tempdir().unwrap();
+    // A Chrome that never answers on its debugging port.
+    let silent = folder.path().join("silent-chrome");
+    std::fs::write(&silent, "#!/bin/sh\nexec sleep 60\n").unwrap();
+    std::fs::set_permissions(&silent, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let abandon = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&abandon);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        flag.store(true, Ordering::SeqCst);
+    });
+    let began = std::time::Instant::now();
+    let error = chrome::start(
+        &silent,
+        &folder.path().join("profile"),
+        "1",
+        free_port(),
+        &abandon,
+    )
+    .await
+    .err()
+    .expect("a start the host abandons fails");
+    assert!(
+        format!("{error:#}").contains("stopping before it finished starting"),
+        "{error:#}"
+    );
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "gave up in {:?}, not after the start timeout",
+        began.elapsed()
+    );
 }

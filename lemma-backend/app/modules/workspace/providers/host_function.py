@@ -209,9 +209,17 @@ class HostFunctionProvider:
             # the next ensure starts a new one.
             self._runtimes.pop(name, None)
             return None
-        if await self._stop_if_ports_moved(runtime):
-            # Reported gone, so the next ensure starts one with today's ports.
-            return None
+        # Under the lock `create` takes, so a replacement cannot start until
+        # this one has exited: two runtimes for one sandbox, the old refusing
+        # only the old ports, would overlap for the stop's whole grace period.
+        async with self._lock(runtime.sandbox_id):
+            replaced = self._runtimes.get(name) is not runtime
+            if not replaced and await self._stop_if_ports_moved(runtime):
+                # Reported gone, so the next ensure starts one with today's ports.
+                return None
+        if replaced:
+            # Replaced while waiting for the lock: the answer is the new one's.
+            return await self.inspect(name, deadline_at=deadline_at)
         if runtime.drain_unknown and await self._drain(runtime, deadline_at):
             # A release whose drain went unanswered: the runtime may be turning
             # every run away. Asked again -- draining is idempotent and safe --
