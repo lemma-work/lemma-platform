@@ -41,9 +41,13 @@ async def start_service(
         start_agent_service,
     )
 
+    from app.modules.agent.infrastructure.tools.workspace_cli.run_machine import (
+        names_my_machine,
+    )
+
     host = getattr(ctx, "host_workspace", None)
-    on_host = (
-        host is not None and not request.machine and not getattr(ctx, "machine", None)
+    on_host = host is not None and names_my_machine(
+        request.machine or getattr(ctx, "machine", None)
     )
     principal = workspace_principal(ctx)
     process_id = await (start or start_agent_service)(

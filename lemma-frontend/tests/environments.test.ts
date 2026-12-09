@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
     cleanupScopes, computeLabel, groupMachines, inputMessage, isFinished, parseStreamMessage, pathRef,
-    previewLive, processStreamUrl, resetLines, resizeMessage, sizeLabel, totalFreed, usageSummary,
+    machineSizeLabel, previewLive, processStreamUrl, resetLines, resizeMessage, sizeLabel, totalFreed, usageSummary,
     validMachineName, type Machine, type MachineCapabilities,
 } from "../src/computer/environments.ts";
 
@@ -153,4 +153,9 @@ test("a revoked or expired preview is not live", () => {
     assert.ok(!previewLive({ ...base, revoked_at: "2026-10-22T11:00:00Z" }, now));
     assert.ok(!previewLive({ ...base, expires_at: "2026-10-22T11:59:59Z" }, now));
     assert.ok(previewLive({ ...base, expires_at: "2026-10-22T13:00:00Z" }, now));
+});
+
+test("My machine while it is this Mac shows no size: the one it carries is the VM's", () => {
+    assert.equal(machineSizeLabel(machine({ fabric: "agent_host", size: "1x2" })), null);
+    assert.equal(machineSizeLabel(machine({ fabric: "lemma_local", size: "1x2" })), "1 vCPU · 2 GB");
 });

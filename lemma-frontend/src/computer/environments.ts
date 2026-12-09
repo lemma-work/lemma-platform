@@ -114,6 +114,14 @@ export function groupMachines(machines: readonly Machine[]): Rail {
     };
 }
 
+/** The size to show for a machine, or null when it has none of its own: My
+ *  machine while it is this Mac (`agent_host`) runs on the Mac, and the size
+ *  the server still carries is the Linux sandbox's, kept for when it is on. */
+export function machineSizeLabel(machine: Pick<Machine, "fabric" | "size">): string | null {
+    if (machine.fabric === "agent_host") return null;
+    return sizeLabel(machine.size);
+}
+
 /** `2x4` as a person reads it. Anything else is shown as sent. */
 export function sizeLabel(size: string): string {
     const match = /^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$/.exec(size);

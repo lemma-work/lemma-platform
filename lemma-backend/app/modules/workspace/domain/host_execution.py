@@ -34,6 +34,9 @@ HOST_EXECUTION_PROVIDER = "agent_host"
 #: The first six bytes of every host sandbox id.
 _TAG = b"lmhost"
 
+#: What every host sandbox's slug starts with; the conversation's hex follows.
+HOST_SANDBOX_SLUG_PREFIX = "host-"
+
 
 def host_sandbox_id(conversation_id: UUID) -> UUID:
     """The host sandbox a conversation executes in. Deterministic."""
@@ -50,16 +53,15 @@ def is_host_sandbox_id(sandbox_id: UUID) -> bool:
 
 def host_sandbox_slug(conversation_id: UUID) -> str:
     """The row's slug, unique per owner, so the row is found as well as made."""
-    return f"host-{conversation_id.hex}"
+    return f"{HOST_SANDBOX_SLUG_PREFIX}{conversation_id.hex}"
 
 
 def conversation_of_host_sandbox_slug(slug: str) -> UUID | None:
     """The conversation a host sandbox row serves, read back from its slug."""
-    prefix = "host-"
-    if not slug.startswith(prefix):
+    if not slug.startswith(HOST_SANDBOX_SLUG_PREFIX):
         return None
     try:
-        return UUID(hex=slug[len(prefix) :])
+        return UUID(hex=slug[len(HOST_SANDBOX_SLUG_PREFIX) :])
     except ValueError:
         return None
 

@@ -23,7 +23,7 @@ import re
 from dataclasses import dataclass
 from uuid import UUID
 
-from app.modules.workspace.domain.machine import Machine, MachineKind
+from app.modules.workspace.domain.machine import Machine, MachineFabric, MachineKind
 from app.modules.workspace.domain.machine_access import (
     CallerKind,
     MachineAccess,
@@ -207,10 +207,12 @@ async def machines_for_agent(
         await uow.commit()
     usual_ref = (usual or "me").strip()
     summaries: list[dict[str, object]] = []
+    from app.modules.workspace.services.my_machine import present
+
     for resolved in visible:
         if resolved.access < MachineAccess.USE:
             continue
-        machine = resolved.machine
+        machine = await present(resolved.machine)
         ref = (
             machine.ref
             if machine.kind is not MachineKind.POD
@@ -221,18 +223,28 @@ async def machines_for_agent(
                 "ref": ref,
                 "name": machine.display_name,
                 "kind": machine.kind.value,
-                "size": machine.size.label,
-                "template": machine.template.value,
-                "status": (
-                    "unavailable: the Linux sandbox is off"
-                    if in_absent_linux_sandbox(machine.id)
-                    else machine.status.value
+                "size": (
+                    "this Mac"
+                    if machine.fabric is MachineFabric.AGENT_HOST
+                    else machine.size.label
                 ),
+                "template": machine.template.value,
+                "status": _agent_status(machine),
                 "docker": machine.capabilities.docker,
                 "yours": ref == usual_ref or str(machine.id) == usual_ref,
             }
         )
     return summaries
+
+
+def _agent_status(machine: Machine) -> str:
+    """My machine while it is this Mac is never in the absent VM: it answers
+    for itself. A pod machine lives in the VM, and is off with it."""
+    if machine.fabric is not MachineFabric.AGENT_HOST and in_absent_linux_sandbox(
+        machine.id
+    ):
+        return "unavailable: the Linux sandbox is off"
+    return machine.status.value
 
 
 async def expose_port(

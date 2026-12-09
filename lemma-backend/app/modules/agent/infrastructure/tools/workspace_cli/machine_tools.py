@@ -17,6 +17,7 @@ from app.modules.agent.domain.context import ToolContext
 from app.modules.agent.infrastructure.tools.responses import TOOL_COMMENT_DESC
 from app.modules.agent.infrastructure.tools.tool_errors import safe_described_error
 from app.modules.agent.infrastructure.tools.workspace_cli.run_machine import (
+    names_my_machine,
     resolve_run_machine,
 )
 from app.modules.agent.domain.outsiders import refuse_owner_workspace
@@ -176,15 +177,12 @@ async def expose_port_internal(
 
     try:
         refuse_owner_workspace(ctx)
-        if not request.machine and not getattr(ctx, "machine", None):
+        mine = names_my_machine(request.machine or getattr(ctx, "machine", None))
+        if mine:
             # A coding agent's server is in its folder on the Mac.
             ctx = await on_the_mac(ctx)
         host = getattr(ctx, "host_workspace", None)
-        if (
-            host is not None
-            and not request.machine
-            and not getattr(ctx, "machine", None)
-        ):
+        if host is not None and mine:
             # The run's commands are on the user's Mac, so the server is too.
             url, expires_at = await expose_host_port(
                 host.sandbox_id,
