@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -21,13 +22,35 @@ from .runtime_models import TerminalReport
 from .trace_context import inject_trace_context
 
 
-_CACHE_ROOT = Path(
-    os.environ.get(
-        "LEMMA_FUNCTION_CACHE_ROOT",
-        "/tmp/.lemma-function-cache",
-    )
-)
+def _default_cache_root() -> Path:
+    configured = os.environ.get("LEMMA_FUNCTION_CACHE_ROOT")
+    if configured:
+        return Path(configured)
+    # Not under /tmp. The E2B template boots systemd, whose tmpfiles cleaner
+    # deletes anything in /tmp unread for ten days. A function served by a
+    # warm worker reads its source once, so the source aged out while the
+    # entry's markers -- read on every run -- did not.
+    return Path.home() / ".cache" / "lemma-function-cache"
+
+
+_CACHE_ROOT = _default_cache_root()
 _MAX_ARTIFACT_BYTES = 256 * 1024 * 1024
+#: What the artifact cache may hold before the least recently used revisions
+#: go. A paused-and-resumed sandbox kept every revision it ever ran.
+_CACHE_MAX_BYTES = int(
+    os.environ.get("LEMMA_FUNCTION_CACHE_MAX_BYTES", str(2 * 1024 * 1024 * 1024))
+)
+#: Evict past this share of the disk in use, whatever the byte budget says.
+_CACHE_DISK_HIGH_WATER = 0.8
+#: A revision used this recently is never evicted, so one resolved by a run
+#: that has not yet started its worker is not deleted under it.
+_CACHE_MIN_IDLE_SECONDS = 300.0
+#: How stale an entry's last-used stamp may get before a hit refreshes it.
+_CACHE_TOUCH_INTERVAL_SECONDS = 60.0
+_CACHE_SIZE_FILE = ".bytes"
+#: Every file the artifact unpacked to, so an entry missing one is refetched
+#: instead of failing each new worker that tries to load it.
+_CACHE_FILES_FILE = ".files"
 _CALLBACK_GRACE_SECONDS = 60
 # Per attempt, and long on purpose. The backend redacts up to megabytes of logs
 # and writes the run before it answers, which takes seconds under load. The
@@ -169,10 +192,108 @@ def _cached_artifact_root(digest: str) -> Path | None:
             target.is_dir()
             and manifest.is_file()
             and ready.read_text(encoding="utf-8") == digest
+            and _entry_is_complete(target)
         )
-    except OSError:
+    except OSError, ValueError:
         return None
-    return target if valid else None
+    if not valid:
+        return None
+    _touch(ready)
+    return target
+
+
+def _entry_is_complete(entry: Path) -> bool:
+    """Whether every file the artifact unpacked is still on disk.
+
+    An entry without the list predates it and cannot be proven whole, so it
+    is unpacked again once.
+    """
+
+    names = json.loads((entry / _CACHE_FILES_FILE).read_text(encoding="utf-8"))
+    if not isinstance(names, list):
+        return False
+    return all(isinstance(name, str) and (entry / name).is_file() for name in names)
+
+
+def _touch(ready: Path) -> None:
+    """Record a use, at most once a minute: eviction is least recently used."""
+
+    try:
+        if time.time() - ready.stat().st_mtime >= _CACHE_TOUCH_INTERVAL_SECONDS:
+            os.utime(ready)
+    except OSError:
+        pass
+
+
+def _entry_bytes(entry: Path) -> int:
+    recorded = entry / _CACHE_SIZE_FILE
+    try:
+        return int(recorded.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        pass
+    total = 0
+    for path in entry.rglob("*"):
+        try:
+            if path.is_file() and not path.is_symlink():
+                total += path.stat().st_size
+        except OSError:
+            continue
+    try:
+        recorded.write_text(str(total), encoding="utf-8")
+    except OSError:
+        pass
+    return total
+
+
+def _disk_used_fraction(path: Path) -> float:
+    usage = shutil.disk_usage(path)
+    return usage.used / usage.total if usage.total else 0.0
+
+
+def evict_artifact_cache(
+    *,
+    keep: frozenset[Path],
+    root: Path | None = None,
+    max_bytes: int | None = None,
+    disk_high_water: float = _CACHE_DISK_HIGH_WATER,
+    min_idle_seconds: float = _CACHE_MIN_IDLE_SECONDS,
+) -> tuple[str, ...]:
+    """Remove least recently used revisions until the cache fits.
+
+    ``keep`` are revisions a live worker pool can still start from; they and
+    anything used within ``min_idle_seconds`` stay whatever the budget. Returns
+    the digests removed.
+    """
+
+    cache = root or _CACHE_ROOT
+    budget = _CACHE_MAX_BYTES if max_bytes is None else max_bytes
+    if not cache.is_dir():
+        return ()
+    entries: list[tuple[float, Path, int]] = []
+    for entry in cache.iterdir():
+        ready = entry / ".ready"
+        try:
+            if entry.name.startswith(".") or not ready.is_file():
+                continue
+            used_at = ready.stat().st_mtime
+        except OSError:
+            continue
+        entries.append((used_at, entry, _entry_bytes(entry)))
+    total = sum(size for _, _, size in entries)
+    protected = {path.resolve() for path in keep}
+    now = time.time()
+    removed: list[str] = []
+    for used_at, entry, size in sorted(entries, key=lambda item: item[0]):
+        if total <= budget and _disk_used_fraction(cache) <= disk_high_water:
+            break
+        if entry.resolve() in protected or now - used_at < min_idle_seconds:
+            continue
+        shutil.rmtree(entry, ignore_errors=True)
+        if entry.exists():
+            continue
+        total -= size
+        removed.append(entry.name)
+    return tuple(removed)
 
 
 @asynccontextmanager
@@ -221,7 +342,15 @@ def _artifact_root(data: bytes, digest: str) -> Path:
                 if member.file_size > _MAX_ARTIFACT_BYTES:
                     raise ValueError("function artifact member exceeds the limit")
             archive.extractall(temporary)
+            unpacked_bytes = sum(member.file_size for member in archive.infolist())
+            unpacked_files = [
+                member.filename for member in archive.infolist() if not member.is_dir()
+            ]
         archive_path.unlink()
+        (temporary / _CACHE_SIZE_FILE).write_text(str(unpacked_bytes), encoding="utf-8")
+        (temporary / _CACHE_FILES_FILE).write_text(
+            json.dumps(unpacked_files), encoding="utf-8"
+        )
         (temporary / ".ready").write_text(digest, encoding="utf-8")
         try:
             os.replace(temporary, target)

@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+from typing import NotRequired, TypedDict
 
 import pytest
 
@@ -58,7 +59,7 @@ BOUND_ORG = "0199a1f6-0000-7000-8000-000000000001"
 async def _bound(_payload):
     """Every installation here is bound to one organization; the lookup itself
     reads Postgres and is covered end to end."""
-    return BOUND_ORG
+    return frozenset({BOUND_ORG})
 
 
 @pytest.fixture(autouse=True)
@@ -76,13 +77,13 @@ def _secret(monkeypatch):
 
 class TestVerification:
     async def test_a_signed_delivery_is_accepted(self):
-        verified = await GitHubWebhookSource(bound_organization=_bound).verify(
+        verified = await GitHubWebhookSource(bound_organizations=_bound).verify(
             _delivery(_pull_request(), event="pull_request")
         )
         assert verified.payload["number"] == 42
 
     async def test_an_unsigned_or_wrongly_signed_delivery_is_refused(self):
-        source = GitHubWebhookSource(bound_organization=_bound)
+        source = GitHubWebhookSource(bound_organizations=_bound)
         with pytest.raises(WebhookNotVerified):
             await source.verify(
                 _delivery(_pull_request(), event="pull_request", secret="wrong")
@@ -102,7 +103,7 @@ class TestVerification:
             headers=delivery.headers,
         )
         with pytest.raises(WebhookNotVerified):
-            await GitHubWebhookSource(bound_organization=_bound).verify(tampered)
+            await GitHubWebhookSource(bound_organizations=_bound).verify(tampered)
 
     async def test_no_configured_secret_refuses_rather_than_accepts(self, monkeypatch):
         """Unconfigured is not the same as unauthenticated.
@@ -114,7 +115,7 @@ class TestVerification:
             connector_settings, "connector_github_app_webhook_secret", None
         )
         with pytest.raises(WebhookNotVerified):
-            await GitHubWebhookSource(bound_organization=_bound).verify(
+            await GitHubWebhookSource(bound_organizations=_bound).verify(
                 _delivery(_pull_request(), event="pull_request")
             )
 
@@ -130,7 +131,7 @@ class TestVerification:
             SECRET,
             raising=False,
         )
-        verified = await GitHubWebhookSource(bound_organization=_bound).verify(
+        verified = await GitHubWebhookSource(bound_organizations=_bound).verify(
             _delivery(_pull_request(), event="pull_request", secret=SECRET)
         )
         assert verified.payload["action"] == "opened"
@@ -138,7 +139,7 @@ class TestVerification:
 
 class TestRouting:
     async def _normalized(self, payload: dict, event: str):
-        source = GitHubWebhookSource(bound_organization=_bound)
+        source = GitHubWebhookSource(bound_organizations=_bound)
         return source.normalize(await source.verify(_delivery(payload, event=event)))
 
     async def test_the_routing_key_is_tenant_scoped(self):
@@ -191,7 +192,7 @@ class TestSourceEventId:
     """
 
     async def test_a_redelivery_collapses_onto_the_first_attempt(self):
-        source = GitHubWebhookSource(bound_organization=_bound)
+        source = GitHubWebhookSource(bound_organizations=_bound)
         payload = _pull_request()
         first = _delivery(payload, event="pull_request")
         second = WebhookDelivery(
@@ -456,7 +457,7 @@ NEW_EVENTS = {
 
 
 async def _normalize(payload: dict, event: str, *, delivery_id: str | None = None):
-    source = GitHubWebhookSource(bound_organization=_bound)
+    source = GitHubWebhookSource(bound_organizations=_bound)
     delivery = _delivery(payload, event=event)
     if delivery_id is not None:
         delivery = WebhookDelivery(
@@ -657,21 +658,35 @@ async def test_a_check_runs_pull_request_from_a_fork_binds_no_branch():
 
 
 class TestInstallationBinding:
-    """Audit H4: an installation belongs to one Lemma organization."""
+    """Audit H4: an installation belongs to the Lemma organizations that each
+    proved it."""
 
     async def test_a_delivery_is_scoped_to_its_installations_organization(self):
-        source = GitHubWebhookSource(bound_organization=_bound)
+        source = GitHubWebhookSource(bound_organizations=_bound)
         normalized = source.normalize(
             await source.verify(_delivery(_pull_request(), event="pull_request"))
         )
         assert normalized is not None
-        assert normalized.organization_id == BOUND_ORG
+        assert normalized.organization_ids == frozenset({BOUND_ORG})
+
+    async def test_a_delivery_is_scoped_to_every_organization_bound(self):
+        other = "0199a1f6-0000-7000-8000-000000000002"
+
+        async def _both(_payload):
+            return frozenset({BOUND_ORG, other})
+
+        source = GitHubWebhookSource(bound_organizations=_both)
+        normalized = source.normalize(
+            await source.verify(_delivery(_pull_request(), event="pull_request"))
+        )
+        assert normalized is not None
+        assert normalized.organization_ids == frozenset({BOUND_ORG, other})
 
     async def test_an_unbound_installations_delivery_routes_nowhere(self):
         async def _unbound(_payload):
-            return None
+            return frozenset()
 
-        source = GitHubWebhookSource(bound_organization=_unbound)
+        source = GitHubWebhookSource(bound_organizations=_unbound)
         verified = await source.verify(_delivery(_pull_request(), event="pull_request"))
         assert source.normalize(verified) is None
 
@@ -749,3 +764,129 @@ class TestSourceEventIdRejectsIncompletePayloads:
         self, event, payload
     ):
         assert source_event_id(event, "1", 2, payload) is None
+
+
+class _AlertPackage(TypedDict):
+    ecosystem: str
+    name: str
+
+
+class _AlertDependency(TypedDict):
+    package: _AlertPackage
+    manifest_path: str
+
+
+class _AlertAdvisory(TypedDict):
+    ghsa_id: str
+
+
+class _Alert(TypedDict):
+    # Not required: the missing-identity test takes each of these away.
+    number: NotRequired[int]
+    updated_at: NotRequired[str]
+    state: str
+    dependency: _AlertDependency
+    security_advisory: _AlertAdvisory
+
+
+class _Owner(TypedDict):
+    login: str
+
+
+class _Repository(TypedDict):
+    id: int
+    name: str
+    owner: _Owner
+    default_branch: str
+
+
+class _Installation(TypedDict):
+    id: int
+
+
+class DependabotAlertDelivery(TypedDict):
+    """The fields of GitHub's `dependabot_alert` payload these tests read."""
+
+    action: str
+    alert: _Alert
+    repository: _Repository
+    installation: _Installation
+
+
+def _dependabot_alert(
+    action: str = "created", *, updated_at: str = "2026-11-24T09:00:00Z"
+) -> DependabotAlertDelivery:
+    return {
+        "action": action,
+        "alert": {
+            "number": 7,
+            "state": "open",
+            "updated_at": updated_at,
+            "dependency": {
+                "package": {"ecosystem": "npm", "name": "left-pad"},
+                "manifest_path": "package-lock.json",
+            },
+            "security_advisory": {"ghsa_id": "GHSA-xxxx-xxxx-xxxx"},
+        },
+        "repository": {
+            "id": 1296269,
+            "name": "api",
+            "owner": {"login": "octo"},
+            "default_branch": "main",
+        },
+        "installation": {"id": 158040062},
+    }
+
+
+class TestDependabotAlerts:
+    """An alert is a repository becoming exposed; the agent that wakes on it
+    is there to bump the dependency in the repository's default branch."""
+
+    def _id(self, payload: DependabotAlertDelivery) -> str | None:
+        return source_event_id("dependabot_alert", "1", 2, dict(payload))
+
+    async def test_an_alert_routes_on_its_own_tenant_scoped_key(self):
+        normalized = await _normalize(dict(_dependabot_alert()), "dependabot_alert")
+        assert normalized is not None
+        assert normalized.match == {
+            "source": "github",
+            "installation_id": "158040062",
+            "event": "dependabot_alert",
+        }
+
+    async def test_the_agent_wakes_in_the_repository_on_its_default_branch(self):
+        """No `ref`: a clone lands on the default branch, which is where the
+        vulnerable manifest is and where a fix branches from."""
+        normalized = await _normalize(dict(_dependabot_alert()), "dependabot_alert")
+        assert normalized.context == {"repo": {"owner": "octo", "repo": "api"}}
+
+    async def test_only_the_declared_alert_actions_match(self):
+        normalized = await _normalize(
+            dict(_dependabot_alert("dismissed")), "dependabot_alert"
+        )
+        assert normalized.refine is not None
+        assert not normalized.refine({"actions": ["created", "reintroduced"]})
+        assert normalized.refine({"actions": ["dismissed"]})
+
+    def test_a_redelivery_is_the_same_event(self):
+        assert self._id(_dependabot_alert()) == self._id(_dependabot_alert())
+
+    def test_raising_and_dismissing_one_alert_are_two_events(self):
+        assert self._id(_dependabot_alert("created")) != self._id(
+            _dependabot_alert("dismissed")
+        )
+
+    def test_an_alert_dismissed_twice_is_two_events(self):
+        """Dismissed, reopened, dismissed again: the second dismissal names a
+        later instant, so it is not swallowed as a redelivery of the first."""
+        assert self._id(_dependabot_alert("dismissed")) != self._id(
+            _dependabot_alert("dismissed", updated_at="2026-11-25T09:00:00Z")
+        )
+
+    def test_an_alert_without_its_number_or_timestamp_has_no_stable_id(self):
+        no_number = _dependabot_alert()
+        no_number["alert"].pop("number")
+        no_time = _dependabot_alert()
+        no_time["alert"].pop("updated_at")
+        assert self._id(no_number) is None
+        assert self._id(no_time) is None

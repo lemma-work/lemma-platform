@@ -25,6 +25,10 @@ from app.modules.datastore.domain.errors import (
     DatastoreInfrastructureError,
     DatastoreValidationError,
 )
+from app.modules.datastore.domain.numbered_columns import (
+    is_numbered_index,
+    numbered_index_name,
+)
 
 
 def _short_db_message(raw: str) -> str:
@@ -95,35 +99,135 @@ _CONNECTION_MARKERS = (
 )
 
 
+def _unique_violation(
+    raw: str, lower: str, table_name: str | None, columns: list[ColumnSchema] | None
+) -> tuple[str, dict[str, object] | None, type]:
+    m = re.search(r'unique constraint "([^"]+)"', lower)
+    constraint = m.group(1) if m else None
+    if constraint and is_numbered_index(constraint):
+        return _numbered_duplicate(raw, constraint, table_name, columns)
+    col_name = _extract_column_from_constraint(constraint or "", table_name)
+    detail_match = re.search(r"Key \(([^)]+)\)=", raw)
+    if detail_match:
+        col_name = col_name or detail_match.group(1).strip()
+    if col_name:
+        return (
+            f"A record with this '{col_name}' already exists.",
+            {"field": col_name},
+            DatastoreConflictError,
+        )
+    return (
+        "A record with these values already exists.",
+        None,
+        DatastoreConflictError,
+    )
+
+
+def _numbered_duplicate(
+    raw: str,
+    constraint: str,
+    table_name: str | None,
+    columns: list[ColumnSchema] | None,
+) -> tuple[str, dict[str, object], type]:
+    """A number written by hand that another row in its scope already has.
+
+    A validation error, not a conflict: the request asked for a number that is
+    not free, and asking again with the same one can never succeed. The value
+    itself is not echoed.
+    """
+    col_name = next(
+        (
+            col.name
+            for col in columns or []
+            if col.sequence is not None
+            and table_name is not None
+            and numbered_index_name(table_name, col.name).lower() == constraint
+        ),
+        None,
+    )
+    if col_name is None:
+        keys = re.search(r"Key \(([^)]+)\)=", raw)
+        col_name = keys.group(1).split(",")[-1].strip() if keys else None
+    field = col_name or "number"
+    return (
+        (
+            f"Column '{field}' is numbered and another record already has this "
+            "number. Leave it out to be given the next free one."
+        ),
+        {"errors": [{"field": field, "reason": "sequence_duplicate"}]},
+        DatastoreValidationError,
+    )
+
+
 def _is_connection_error(lower: str) -> bool:
     return any(marker in lower for marker in _CONNECTION_MARKERS)
 
 
+#: SQLSTATEs of an unknown column and an unknown table (or other relation).
+_UNDEFINED_COLUMN = "42703"
+_UNDEFINED_TABLE = "42P01"
+_UNKNOWN_COLUMN_RE = re.compile(
+    r'column "([^"]+)"(?: of relation "([^"]+)")? does not exist'
+)
+
+
+def _sqlstate(orig: object) -> str | None:
+    """The driver's SQLSTATE, under either name asyncpg and its adapter use."""
+    code = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    return code if isinstance(code, str) else None
+
+
+def _unknown_column(
+    match: re.Match[str] | None,
+    table_name: str | None,
+    columns: list[ColumnSchema] | None,
+) -> tuple[str, dict[str, object] | None, type]:
+    """Name the column, the table it is missing from, and the table's columns."""
+    column = match.group(1) if match else "?"
+    table = table_name or (match.group(2) if match else None)
+    known = sorted(c.name for c in columns or [] if not c.system)
+    hint = f"; its columns are: {', '.join(known)}" if known else ""
+    message = (
+        f"Table '{table}' has no column '{column}'{hint}."
+        if table
+        else f"Column '{column}' does not exist."
+    )
+    details: dict[str, object] = {"field": column, "reason": "unknown_column"}
+    if known:
+        details["known_columns"] = known
+    return message, details, DatastoreValidationError
+
+
 def _undefined_identifier_error(
-    raw: str, lower: str, table_name: str | None
+    orig: object,
+    raw: str,
+    lower: str,
+    table_name: str | None,
+    columns: list[ColumnSchema] | None,
 ) -> tuple[str, dict[str, Any] | None, type] | None:
     """Clean message for an unknown column/table, or ``None`` if not that error.
 
-    Postgres phrases these as ``column "x" does not exist`` / ``relation "y"
-    does not exist``. Without a dedicated branch they fell to the fallback and
-    leaked the ``<class 'asyncpg…'>`` prefix.
+    Postgres phrases an unknown column in an INSERT as ``column "x" of relation
+    "t" does not exist``: the relation is named there only to say whose column
+    is missing. Matching ``relation "t" does not exist`` first read that as the
+    table being gone, so a write naming one unknown column was told its table
+    did not exist. The SQLSTATE decides when the driver gives one (42703 is a
+    column, 42P01 a table); the wording decides only when it does not.
     """
-    if "does not exist" not in lower or not ("column" in lower or "relation" in lower):
+    code = _sqlstate(orig)
+    if code not in {_UNDEFINED_COLUMN, _UNDEFINED_TABLE} and (
+        "does not exist" not in lower or not ("column" in lower or "relation" in lower)
+    ):
         return None
-    col_m = re.search(r'column "([^"]+)" does not exist', raw)
-    if col_m:
-        col_name = col_m.group(1)
-        suffix = f" on table '{table_name}'." if table_name else "."
-        return (
-            f"Column '{col_name}' does not exist{suffix}",
-            {"field": col_name},
-            DatastoreValidationError,
-        )
+    col_m = _UNKNOWN_COLUMN_RE.search(raw)
+    if code == _UNDEFINED_COLUMN or (col_m and code != _UNDEFINED_TABLE):
+        return _unknown_column(col_m, table_name, columns)
     rel_m = re.search(r'relation "([^"]+)" does not exist', raw)
-    if rel_m:
+    if rel_m or code == _UNDEFINED_TABLE:
+        relation = rel_m.group(1) if rel_m else table_name
         return (
-            f"Table or relation '{rel_m.group(1)}' does not exist.",
-            {"relation": rel_m.group(1)},
+            f"Table or relation '{relation}' does not exist.",
+            {"relation": relation},
             DatastoreValidationError,
         )
     return None
@@ -249,23 +353,7 @@ def parse_db_error(
 
     # --- Unique / duplicate key -----------------------------------------------
     if "duplicate key value" in lower or "unique constraint" in lower:
-        m = re.search(r'unique constraint "([^"]+)"', lower)
-        constraint = m.group(1) if m else None
-        col_name = _extract_column_from_constraint(constraint or "", table_name)
-        detail_match = re.search(r"Key \(([^)]+)\)=", raw)
-        if detail_match:
-            col_name = col_name or detail_match.group(1).strip()
-        if col_name:
-            return (
-                f"A record with this '{col_name}' already exists.",
-                {"field": col_name},
-                DatastoreConflictError,
-            )
-        return (
-            "A record with these values already exists.",
-            None,
-            DatastoreConflictError,
-        )
+        return _unique_violation(raw, lower, table_name, columns)
 
     # --- Invalid input syntax (type mismatch) ---------------------------------
     if "invalid input syntax" in lower:
@@ -307,7 +395,7 @@ def parse_db_error(
         )
 
     # --- Undefined column / table (unknown identifier in the query) -----------
-    undefined = _undefined_identifier_error(raw, lower, table_name)
+    undefined = _undefined_identifier_error(orig, raw, lower, table_name, columns)
     if undefined is not None:
         return undefined
 

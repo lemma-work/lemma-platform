@@ -88,7 +88,13 @@ _READABLE_RELKINDS = "('r', 'p', 'v', 'm', 'f')"
 #: revoke: the log carries every write's row, including rows a per-user policy
 #: hides, and has no policy of its own. Named here rather than imported because
 #: the change log imports this module; a unit test holds the two together.
-WITHHELD_TABLES = ("reserved_changes", "reserved_change_subscribers")
+#: The numbered columns' counters (``record_sequences``) are withheld too: their
+#: scopes are row values, and they have no policy either.
+WITHHELD_TABLES = (
+    "reserved_changes",
+    "reserved_change_subscribers",
+    "reserved_sequences",
+)
 
 # "_" and a pod uuid's 32 hex digits: the part of a role name that must survive.
 _POD_SUFFIX_BYTES = 33
@@ -149,6 +155,19 @@ def schema_access_statements(schema_name: str) -> tuple[str, ...]:
             f'IN SCHEMA "{schema_name}" GRANT SELECT ON TABLES TO "{role}"'
         ),
     )
+
+
+def grants_lock_statement(schema_name: str) -> str:
+    """Serialise the transactions that change a pod schema's table privileges.
+
+    Two transactions granting or revoking on the same table at once fail with
+    "tuple concurrently updated" -- Postgres rewrites the table's catalog row
+    and does not queue the second writer. Every transaction that grants or
+    withholds on a pod's tables runs this first; the lock ends with it.
+    """
+    if not POD_SCHEMA_RE.fullmatch(schema_name):
+        raise ValueError(f"not a pod schema: {schema_name!r}")
+    return f"SELECT pg_advisory_xact_lock(hashtext('lemma.grants:{schema_name}'))"
 
 
 def withhold_statement(schema_name: str) -> str:
@@ -395,6 +414,7 @@ class QueryRoleGrants:
 
         async def grant() -> None:
             async with self._engine.begin() as conn:
+                await conn.execute(text(grants_lock_statement(schema_name)))
                 for statement in schema_access_statements(schema_name):
                     await conn.execute(text(statement))
                 await conn.execute(

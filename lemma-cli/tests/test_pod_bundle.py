@@ -698,7 +698,7 @@ def test_import_pod_bundle_accepts_resource_collection_dir(tmp_path: Path):
                         "resource_name": "slack",
                         "permission_ids": ["connector.use"],
                     }
-                ]
+                ],
             },
         )
     ]
@@ -795,7 +795,7 @@ def test_import_pod_bundle_agent_update_strips_name_and_clears_absent_schemas(
                         "resource_name": "customers_table",
                         "permission_ids": ["datastore.table.read"],
                     }
-                ]
+                ],
             },
         )
     ]
@@ -1454,7 +1454,10 @@ def test_import_pod_files_updates_existing_folder_metadata_on_conflict(tmp_path:
     ]
 
 
-def test_import_pod_bundle_function_update_strips_config(tmp_path: Path):
+def test_import_pod_bundle_function_update_sends_config(tmp_path: Path):
+    """A function's config is the bundle's settings for it, sent on update as
+    on create. It used to be stripped from updates alone, so a re-import kept
+    the old config and still said "updated"."""
     (tmp_path / "pod.json").write_text(
         json.dumps({"name": "demo", "format_version": 1}),
         encoding="utf-8",
@@ -1478,7 +1481,7 @@ def test_import_pod_bundle_function_update_strips_config(tmp_path: Path):
                 "name": "sync_demo_products",
                 "description": "Sync test",
                 "type": "JOB",
-                "config": {"api_key": "should-not-be-sent"},
+                "config": {"default_status": "submitted"},
                 "code": {"$file": "code.py"},
                 "permissions": {
                     "grants": [
@@ -1509,6 +1512,7 @@ def test_import_pod_bundle_function_update_strips_config(tmp_path: Path):
         ),
         functions=SimpleNamespace(
             list=lambda pod_id, limit=1000: {"items": [{"name": "sync_demo_products"}]},
+            get=lambda pod_id, name: {"name": name, "description": "Sync test"},
             # _FlatPodProxy routes `.update(name, request)` to `update_graph(pod_id, name, **request.to_dict())`
             update_graph=lambda pod_id, function_name, **payload: (
                 update_payloads.append((pod_id, function_name, payload))
@@ -1533,9 +1537,10 @@ def test_import_pod_bundle_function_update_strips_config(tmp_path: Path):
 
     assert result["ok"] is True
     assert len(update_payloads) == 1
+    # The description already matches the live function, so it is not sent.
     assert update_payloads[0][2] == {
-        "description": "Sync test",
         "type": "JOB",
+        "config": {"default_status": "submitted"},
         "code": (
             "#input_type_name: SyncInput\n"
             "#output_type_name: SyncOutput\n"
@@ -1561,7 +1566,7 @@ def test_import_pod_bundle_function_update_strips_config(tmp_path: Path):
                             "datastore.record.write",
                         ],
                     }
-                ]
+                ],
             },
         )
     ]
@@ -1675,7 +1680,7 @@ def test_import_pod_bundle_dry_run_flags_declared_system_column(tmp_path: Path):
 
     assert result["ok"] is False
     assert any(
-        "system-managed" in err["message"] and "user_id" in err["message"]
+        "reserved for the row owner" in err["message"] and "user_id" in err["message"]
         for err in result["errors"]
     )
 
@@ -1697,6 +1702,22 @@ def test_import_pod_bundle_allows_user_id_without_rls(tmp_path: Path):
     )
 
     assert result["ok"] is True
+
+
+def test_import_pod_bundle_creates_user_id_without_rls(tmp_path: Path):
+    # The import used to drop it as the row owner: the table was made without
+    # the column and every write naming it failed afterwards.
+    _reserved_column_bundle(tmp_path, enable_rls=False)
+    created: list[dict[str, object]] = []
+    client = _no_resources_client()
+    client.tables.create = lambda pod_id, payload: (
+        created.append(_plain(payload)) or {"name": _plain(payload)["name"]}
+    )
+
+    result = import_pod_bundle(client, pod_id="pod_123", source_dir=tmp_path)
+
+    assert result["ok"] is True
+    assert [c["name"] for c in created[0]["columns"]] == ["user_id", "status"]
 
 
 def test_import_pod_bundle_dry_run_reports_validation_errors(tmp_path: Path):
@@ -3174,10 +3195,19 @@ def test_export_contents_manifest_roundtrip(tmp_path: Path):
 
 
 def test_validate_grant_references_flags_dangling_grants(tmp_path: Path):
+    """Folders and documents have visibility of their own, so one hidden from
+    the importer is not missing from the pod: that is an advisory. A machine
+    has no such visibility, so one missing from its listing is missing."""
     from lemma_cli.cli_app.pod_bundle import _validate_grant_references
 
     agent_dir = tmp_path / "agents" / "triage"
     agent_dir.mkdir(parents=True)
+    grants = [
+        ("datastore_table", "issues", "datastore.table.read"),
+        ("folder", "/docs/missing", "folder.read"),
+        ("document", "/docs/guide.md", "document.read"),
+        ("machine", "builder", "machine.use"),
+    ]
     (agent_dir / "triage.json").write_text(
         json.dumps(
             {
@@ -3185,15 +3215,11 @@ def test_validate_grant_references_flags_dangling_grants(tmp_path: Path):
                 "permissions": {
                     "grants": [
                         {
-                            "resource_type": "datastore_table",
-                            "resource_name": "issues",
-                            "permission_ids": ["datastore.table.read"],
-                        },
-                        {
-                            "resource_type": "folder",
-                            "resource_name": "/docs/missing",
-                            "permission_ids": ["folder.read"],
-                        },
+                            "resource_type": rtype,
+                            "resource_name": name,
+                            "permission_ids": [permission],
+                        }
+                        for rtype, name, permission in grants
                     ]
                 },
             }
@@ -3202,32 +3228,97 @@ def test_validate_grant_references_flags_dangling_grants(tmp_path: Path):
     )
 
     known = {"datastore_table": {"issues"}, "function": set(), "agent": set()}
+    no_machines = SimpleNamespace(
+        machines=SimpleNamespace(list=lambda **_: {"machines": []})
+    )
 
+    def check(folders: set[str], documents: set[str]) -> tuple[list, list[str]]:
+        issues: list = []
+        advisories: list[str] = []
+        _validate_grant_references(
+            tmp_path,
+            issues,
+            advisories=advisories,
+            client=no_machines,
+            pod_sdk=SimpleNamespace(pod_id="pod_1"),
+            known=known,
+            valid_folder_keys=folders,
+            valid_document_keys=documents,
+        )
+        return [issue.message for issue in issues], advisories
+
+    errors, advisories = check(set(), set())
+    assert len(errors) == 1 and "machine 'builder'" in errors[0]
+    assert any("/docs/missing" in a for a in advisories)
+    assert any("/docs/guide.md" in a for a in advisories)
+    assert not any("'issues'" in a for a in advisories + errors)
+
+    # A document grant is checked against files, a folder grant against folders.
+    _, advisories = check({"docs/missing"}, {"docs/guide.md"})
+    assert advisories == []
+
+
+def test_a_grant_on_a_table_or_workload_nobody_can_see_refuses_the_plan(
+    tmp_path: Path,
+):
+    """Refused before anything is written, as the server's import refuses it:
+    a table, function, agent or workflow the importer cannot see is either
+    missing or not theirs to grant, and the permissions step -- the import's
+    last -- would fail. No grant waits for a table made later; one this bundle
+    brings, or the pod has, passes."""
+    from lemma_cli.cli_app.pod_bundle import _validate_grant_references
+
+    (tmp_path / "tables" / "bundled").mkdir(parents=True)
+    (tmp_path / "tables" / "bundled" / "bundled.json").write_text(
+        '{"name": "bundled"}', encoding="utf-8"
+    )
+    agent_dir = tmp_path / "agents" / "triage"
+    agent_dir.mkdir(parents=True)
+    grants = [
+        ("datastore_table", "ghost", "datastore.table.read"),
+        ("datastore_table", "bundled", "datastore.table.read"),
+        ("datastore_table", "present", "datastore.table.read"),
+        ("function", "nowhere", "function.execute"),
+        ("workflow", "${flow}", "workflow.execute"),
+    ]
+    (agent_dir / "triage.json").write_text(
+        json.dumps(
+            {
+                "name": "triage",
+                "permissions": {
+                    "grants": [
+                        {
+                            "resource_type": rtype,
+                            "resource_name": name,
+                            "permission_ids": [permission],
+                        }
+                        for rtype, name, permission in grants
+                    ]
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
     issues: list = []
+    advisories: list[str] = []
     _validate_grant_references(
         tmp_path,
         issues,
+        advisories=advisories,
         client=SimpleNamespace(),
-        pod_sdk=SimpleNamespace(),
-        known=known,
+        pod_sdk=SimpleNamespace(pod_id="pod_1"),
+        known={"datastore_table": {"present"}, "function": set(), "agent": set()},
         valid_folder_keys=set(),
+        valid_document_keys=set(),
     )
-    msgs = [i.message for i in issues]
-    # The dangling folder grant is flagged; the valid table grant is not.
-    assert any("/docs/missing" in m and "folder" in m for m in msgs)
-    assert not any("issues" in m for m in msgs)
 
-    # Once the folder is present (created by the bundle or the pod), it passes.
-    ok: list = []
-    _validate_grant_references(
-        tmp_path,
-        ok,
-        client=SimpleNamespace(),
-        pod_sdk=SimpleNamespace(),
-        known=known,
-        valid_folder_keys={"docs/missing"},
-    )
-    assert ok == []
+    errors = [issue.message for issue in issues]
+    assert len(errors) == 2, errors
+    [table, function] = sorted(errors)
+    assert "unknown datastore_table 'ghost'" in table
+    assert "install that bundle first" in table
+    assert "unknown function 'nowhere'" in function
+    assert advisories == []
 
 
 def _export_fake_client(*, tables, rows_by_table):
@@ -4524,3 +4615,191 @@ def test_a_bundled_machine_without_a_template_fails_the_plan(tmp_path: Path):
 
     assert result["ok"] is False
     assert any("template" in error["message"] for error in result["errors"])
+
+
+def test_a_table_whose_only_difference_is_kept_options_says_so(tmp_path: Path):
+    """The bundle dropped an option; the import kept it (rows may hold it). That
+    is not an update, and the summary used to say `updated:` all the same."""
+    (tmp_path / "pod.json").write_text(json.dumps({"name": "Deals"}), "utf-8")
+    resource_dir = tmp_path / "tables" / "deals"
+    resource_dir.mkdir(parents=True)
+    (resource_dir / "deals.json").write_text(
+        json.dumps(
+            {
+                "name": "deals",
+                "columns": [{"name": "stage", "type": "ENUM", "options": ["lead"]}],
+            }
+        ),
+        encoding="utf-8",
+    )
+    client = _bare_pod_client()
+    client.tables = SimpleNamespace(
+        list=lambda pod_id, limit=1000: {"items": [{"name": "deals"}]},
+        get=lambda pod_id, name: {
+            "name": name,
+            "columns": [{"name": "stage", "type": "ENUM", "options": ["lead", "lost"]}],
+            "config": {},
+            "enable_rls": False,
+        },
+        update=lambda pod_id, name, payload: {"name": name},
+    )
+
+    result = import_pod_bundle(client, pod_id="pod_1", source_dir=tmp_path)
+
+    assert result["summary"]["tables"] == ["options-kept:deals.stage (lost)"]
+    assert result["bundle_key"] == "deals"
+    assert result["parts"] == [
+        {"kind": "TABLE", "name": "deals", "origin": "adopted", "resource_id": None}
+    ]
+
+
+def _function_bundle(root: Path, code: str) -> None:
+    (root / "pod.json").write_text(json.dumps({"name": "Ops"}), "utf-8")
+    function_dir = root / "functions" / "triage"
+    function_dir.mkdir(parents=True)
+    (function_dir / "code.py").write_text(code, encoding="utf-8")
+    (function_dir / "triage.json").write_text(
+        json.dumps({"name": "triage", "code": {"$file": "code.py"}}),
+        encoding="utf-8",
+    )
+
+
+_TRIAGE = (
+    "#input_type_name: In\n#output_type_name: Out\n#function_name: triage\n\n"
+    "from pydantic import BaseModel\n\nclass In(BaseModel):\n    pass\n\n"
+    "class Out(BaseModel):\n    pass\n"
+)
+
+
+def _function_pod(live_code: str, sent: list[dict], **live_fields):
+    client = _bare_pod_client()
+    live = {
+        "id": "fn-1",
+        "name": "triage",
+        "code": live_code,
+        "revision_hash": "h1",
+        **live_fields,
+    }
+
+    def update_graph(pod_id, name, **payload):
+        sent.append(payload)
+        return {**live, **payload, "revision_hash": "h2"}
+
+    client.functions = SimpleNamespace(
+        list=lambda pod_id, limit=1000: {"items": [{"name": "triage"}]},
+        get=lambda pod_id, name: dict(live),
+        update_graph=update_graph,
+        revisions=lambda pod_id, name, limit=50: {
+            "items": [
+                {"revision_hash": "h2", "revision_number": 7, "is_live": True},
+                {"revision_hash": "h1", "revision_number": 6, "is_live": False},
+            ]
+        },
+    )
+    return client
+
+
+def test_a_function_whose_code_changed_reports_its_new_revision(tmp_path: Path):
+    _function_bundle(tmp_path, _TRIAGE)
+    sent: list[dict] = []
+
+    result = import_pod_bundle(
+        _function_pod("old code", sent), pod_id="pod_1", source_dir=tmp_path
+    )
+
+    assert result["summary"]["functions"] == ["updated:triage (r7)"]
+    # Made against the revision read: a save in between is a 409, not lost.
+    assert sent == [{"code": _TRIAGE, "expected_revision_hash": "h1"}]
+    # The pod's own function, rewritten, is still not the bundle's to delete.
+    assert result["parts"] == [
+        {
+            "kind": "FUNCTION",
+            "name": "triage",
+            "origin": "adopted",
+            "resource_id": "fn-1",
+        }
+    ]
+
+
+def test_a_function_config_tuned_in_the_pod_is_named_before_it_is_overwritten(
+    tmp_path: Path, capsys
+):
+    _function_bundle(tmp_path, _TRIAGE)
+    manifest = tmp_path / "functions" / "triage" / "triage.json"
+    manifest.write_text(
+        json.dumps(
+            {"name": "triage", "code": {"$file": "code.py"}, "config": {"limit": 5}}
+        ),
+        encoding="utf-8",
+    )
+    sent: list[dict] = []
+
+    import_pod_bundle(
+        _function_pod(_TRIAGE, sent, config={"limit": 50}),
+        pod_id="pod_1",
+        source_dir=tmp_path,
+    )
+
+    assert sent == [{"config": {"limit": 5}, "expected_revision_hash": "h1"}]
+    assert "config in the pod that differs" in _console_text(capsys)
+
+
+def test_a_function_already_at_the_bundles_code_is_unchanged(tmp_path: Path):
+    _function_bundle(tmp_path, _TRIAGE)
+    sent: list[dict] = []
+
+    result = import_pod_bundle(
+        _function_pod(_TRIAGE, sent), pod_id="pod_1", source_dir=tmp_path
+    )
+
+    assert result["summary"]["functions"] == ["unchanged:triage"]
+    assert sent == [], "identical code is not rebuilt"
+    assert result["parts"][0]["origin"] == "adopted"
+
+
+def test_inline_code_beside_a_code_py_is_refused(tmp_path: Path):
+    """Only the inline string was read, so the code.py an author edited was
+    dead and the import deployed the old code."""
+    function_dir = tmp_path / "functions" / "triage"
+    function_dir.mkdir(parents=True)
+    (function_dir / "code.py").write_text(_TRIAGE, encoding="utf-8")
+    (function_dir / "triage.json").write_text(
+        json.dumps({"name": "triage", "code": "print('stale')"}), encoding="utf-8"
+    )
+
+    result = import_pod_bundle(
+        _bare_pod_client(), pod_id="pod_1", source_dir=tmp_path, dry_run=True
+    )
+
+    assert result["ok"] is False
+    messages = " ".join(error["message"] for error in result["errors"])
+    assert 'inline "code" and code.py' in messages
+
+
+def test_the_import_plan_names_a_table_the_code_uses_without_a_grant(
+    tmp_path: Path,
+):
+    function_dir = tmp_path / "functions" / "triage"
+    function_dir.mkdir(parents=True)
+    (function_dir / "code.py").write_text(
+        _TRIAGE + "\ndef run(pod):\n    return pod.table('tickets').list()\n",
+        encoding="utf-8",
+    )
+    (function_dir / "triage.json").write_text(
+        json.dumps(
+            {
+                "name": "triage",
+                "code": {"$file": "code.py"},
+                "permissions": {"grants": []},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    result = import_pod_bundle(
+        _bare_pod_client(), pod_id="pod_1", source_dir=tmp_path, dry_run=True
+    )
+
+    found = [a for a in result["advisories"] if "'tickets'" in a]
+    assert len(found) == 1
+    assert f"lemma functions grant --root {tmp_path} triage tickets:read" in found[0]

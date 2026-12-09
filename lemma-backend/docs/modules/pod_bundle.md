@@ -33,6 +33,13 @@ running job and ends a queued one in its own transaction. An item that goes
 dead (attempts, lease losses, the 30-minute cap) ends its job FAILED, or
 CANCELLED if it was cancelling, in the dead transaction.
 
+## Installed bundles
+
+| Table | Meaning |
+| --- | --- |
+| `pod_bundle_installs` | One row per bundle installed in a pod, keyed by the bundle's `pod.json` name as a slug (`lemma_pod_bundle.installs.bundle_key`), with its version, digest and installer. A table rather than the import job's snapshot, which is deleted with the job: upgrade and uninstall need to know what a bundle brought for as long as it is installed |
+| `pod_bundle_install_parts` | One row per part a bundle created (`created`) or found already there (`adopted`), with the part's content fingerprint when recorded. Upgrade removes a part the new version dropped, and uninstall removes a part, only when the bundle created it, it is still the same resource (not one made again under its name), its fingerprint is unchanged -- checked again right before the removal runs -- and no other install records it. A part the pod already had stays `adopted` however an import rewrote it. A table's fingerprint covers its columns and row-level security, visibility and contact ownership; it is deleted only on request, otherwise kept with its rows. An upgrade that stops at a failed step still records what it did, keeping the parts it did not remove |
+
 ## Job state
 
 | Job | Typical states |
@@ -79,7 +86,9 @@ narrows the archive to that folder before staging it
 the same extraction checks. A folder that is not there fails the job
 `GITHUB_PATH_NOT_FOUND` (404), and one with no `pod.json` of its own
 `GITHUB_PATH_NOT_A_BUNDLE` (422), both before anything is planned and neither
-retried. The recipe records `path` beside `repo_url`, so the source is named in
+retried. Only the folder is downloaded (`infrastructure/github_tree.py`), so the
+archive ceiling is the folder's total, and a file in it stored with Git LFS
+fails the job `GITHUB_LFS_UNSUPPORTED` (422) rather than installing its pointer. The recipe records `path` beside `repo_url`, so the source is named in
 full.
 
 Every non-app apply step opens its own authorization/UoW scope and commits

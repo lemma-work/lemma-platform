@@ -26,6 +26,10 @@ pub const SANDBOX_IMAGES_UNSUPPORTED: &str = "unsupported";
 /// makes sense, because it is the only one where a fetch is both possible and
 /// not already happening.
 pub const SANDBOX_IMAGES_NOT_PREPARED: &str = "not-prepared";
+/// The Linux sandbox is off, so there is no VM to hold the image and nothing
+/// to fetch. Terminal. Agents run on this Mac; turning the sandbox on restarts
+/// the stack, and its first start with the VM fetches as a first start does.
+pub const SANDBOX_IMAGES_OFF: &str = "off";
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -167,6 +171,12 @@ impl ManagedRuntimeController {
         self: &Arc<Self>,
         report: impl Fn(&SandboxImageStatus) + Send + 'static,
     ) {
+        if !self.vm_active() {
+            // Asked for from Settings with the sandbox off: there is no guest
+            // to fetch into, and a request to one failed every time.
+            report(&self.note_sandbox_images_not_prepared());
+            return;
+        }
         let mut pending = self
             .pending_images
             .lock()
@@ -256,6 +266,11 @@ impl ManagedRuntimeController {
         if current.state == SANDBOX_IMAGES_DOWNLOADING || current.state == SANDBOX_IMAGES_READY {
             return current.clone();
         }
+        if !self.vm_active() {
+            let status = SandboxImageStatus::new(SANDBOX_IMAGES_OFF, "");
+            *current = status.clone();
+            return status;
+        }
         // Fetched for this release on an earlier start: Settings should not
         // offer to download what is already here. If the guest has lost it
         // since, `sandbox.ensure` fetches it on first use, as for anyone.
@@ -305,6 +320,11 @@ impl ManagedRuntimeController {
     /// image reused across releases, the workspace image's reference usually
     /// has not moved and the fetch finds it already there.
     pub fn claim_unasked_sandbox_image_fetch(&self) -> bool {
+        // Not claimed while the sandbox is off, so the first start that boots
+        // the VM still fetches.
+        if !self.vm_active() {
+            return false;
+        }
         let pinned = self.pinned_sandbox_images();
         if pinned.workspace.is_none() && pinned.function.is_none() {
             return false;

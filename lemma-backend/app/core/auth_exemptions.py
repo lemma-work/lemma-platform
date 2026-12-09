@@ -98,10 +98,14 @@ SELF_AUTHENTICATED: tuple[str, ...] = (
 #: match a route there.
 ROUTED_OUTSIDE_THIS_APP = frozenset({"/billing/payment", "/billing/webhooks"})
 
-#: Desktop sign-in: request creation and verifier exchange only. The
+#: Desktop sign-in: request creation, verifier exchange, and the Mac owner's
+#: completion, which authenticates itself with the installation's owner key
+#: (`identity/services/mac_owner.py`) and is a 404 without it. The
 #: similarly-named `.../{request_id}/complete` must receive the browser's
 #: session, which is why these are exact paths and not a prefix.
-_DESKTOP_SIGN_IN = frozenset({"/auth/desktop/requests", "/auth/desktop/session"})
+_DESKTOP_SIGN_IN = frozenset(
+    {"/auth/desktop/requests", "/auth/desktop/session", "/auth/desktop/owner"}
+)
 
 #: Sign-in steps that run before there is a session, exact and by method, plus
 #: the email provider's bounce reports (signed with the provider's secret).
@@ -147,12 +151,6 @@ SELF_AUTHENTICATED_WEBSOCKETS: tuple[str, ...] = ("/workspace/browser/view",)
 LEGACY_ALIASES: dict[str, date] = {
     # Tool results saved the token-less widget URL into conversation history.
     "/widgets/serve": date(2026, 12, 15),
-    # Short file links live at most seven days.
-    "/s": date(2026, 11, 30),
-    # Port grants are minted per preview and expire within the hour. Machines
-    # moved the public path to `/public/machine-ports`; `/public/workspace-ports`
-    # is served beside it until the same day (`port_proxy_controller`).
-    "/workspace-ports": date(2026, 11, 30),
 }
 
 

@@ -23,6 +23,7 @@ if TYPE_CHECKING:
         store_final_answer as store_final_answer,
     )
     from app.modules.agent.agent_host.control.host_execution import (
+        host_browser_for as host_browser_for,
         host_execution_host_id as host_execution_host_id,
         host_for_host_sandbox as host_for_host_sandbox,
         is_paired_to_any_of as is_paired_to_any_of,
@@ -33,10 +34,14 @@ if TYPE_CHECKING:
         recorded_host_workspace as recorded_host_workspace,
     )
     from app.modules.agent.agent_host.control.native_commands import (
+        settle_browser_on_the_mac as settle_browser_on_the_mac,
         settle_native_commands as settle_native_commands,
     )
     from app.modules.agent.agent_host.control.ops import (
         AgentHostOpClient as AgentHostOpClient,
+    )
+    from app.modules.agent.agent_host.control.run_records import (
+        ran_on_a_mac as ran_on_a_mac,
     )
     from app.modules.agent.agent_host.control.recovery import (
         cancel_abandoned_host_runs as cancel_abandoned_host_runs,
@@ -87,17 +92,20 @@ _EXPORTS: dict[str, str] = {
     "poke_host": "control.channels",
     "AgentHostDispatchRepository": "control.dispatch_repository",
     "store_final_answer": "control.final_answer",
+    "host_browser_for": "control.host_execution",
     "host_execution_host_id": "control.host_execution",
     "host_for_host_sandbox": "control.host_execution",
     "is_paired_to_any_of": "control.host_execution",
     "choose_host_workspace": "control.host_execution_selection",
     "host_folder_for": "control.host_execution_selection",
     "recorded_host_workspace": "control.host_execution_selection",
+    "settle_browser_on_the_mac": "control.native_commands",
     "settle_native_commands": "control.native_commands",
     "AgentHostOpClient": "control.ops",
     "cancel_abandoned_host_runs": "control.recovery",
     "cleanup_retained_state": "control.recovery",
     "reconcile_expired_leases": "control.recovery",
+    "ran_on_a_mac": "control.run_records",
     "AgentHostRepository": "control.repository",
     "routers": "controllers",
     "AgentHostHarnessResponse": "controllers.schemas",

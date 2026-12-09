@@ -42,7 +42,9 @@ def test_no_base_domain_disables_routing(monkeypatch):
     assert app_slug_from_host("my-app.apps.lemma.localhost:8711") == (None, None)
 
 
-async def _drive(path, *, host=b"my-app.apps.lemma.localhost:8711", extra_headers=None):
+async def _drive(
+    path, *, host=b"my-app.apps.lemma.localhost:8711", extra_headers=None, kind="http"
+):
     """Run the middleware for a request and return the downstream scope."""
     seen = {}
 
@@ -52,7 +54,7 @@ async def _drive(path, *, host=b"my-app.apps.lemma.localhost:8711", extra_header
     middleware = AppHostRoutingMiddleware(downstream)
     headers = [(b"host", host), *(extra_headers or [])]
     scope = {
-        "type": "http",
+        "type": kind,
         "path": path,
         # utf-8, as uvicorn builds it -- `scope["path"]` is a decoded str and
         # `raw_path` its bytes.
@@ -80,10 +82,9 @@ async def test_global_public_routes_pass_through_on_app_host():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("path", ["/public/s/abc123", "/s/abc123"])
-async def test_short_file_links_pass_through_on_app_host(path):
-    """An app showing a shared image by its short link: the new path, and the
-    old one while its alias lives."""
+async def test_short_file_links_pass_through_on_app_host():
+    """An app showing a shared image by its short link."""
+    path = "/public/s/abc123"
     scope = await _drive(path)
     assert scope["path"] == path
     assert all(key != b"x-app-public-slug" for key, _ in scope["headers"])
@@ -294,3 +295,37 @@ async def test_an_apps_own_public_apps_path_is_still_its_own():
     scope = await _drive("/public/apps/assets/app.js")
     assert scope["path"] == "/public/apps/public/apps/assets/app.js"
     assert (b"x-app-public-slug", b"my-app") in scope["headers"]
+
+
+@pytest.mark.asyncio
+async def test_an_apps_live_socket_reaches_the_api_through_its_own_origin():
+    # Passed through untouched, `/_lemma/pods/<id>/live` matched no route and
+    # the handshake was refused with a 403: an app's live updates never
+    # connected on Desktop or `make dev`.
+    scope = await _drive("/_lemma/pods/p1/live", kind="websocket")
+    assert scope["path"] == "/pods/p1/live"
+    assert scope["raw_path"] == b"/pods/p1/live"
+    assert (b"x-app-public-slug", b"my-app") not in scope["headers"]
+
+
+@pytest.mark.asyncio
+async def test_a_socket_is_left_alone_off_an_app_host_or_with_the_door_shut(
+    monkeypatch,
+):
+    scope = await _drive(
+        "/_lemma/pods/p1/live", host=b"api.lemma.localhost:8711", kind="websocket"
+    )
+    assert scope["path"] == "/_lemma/pods/p1/live"
+    monkeypatch.setattr(settings, "app_api_via_app_origin", False)
+    scope = await _drive("/_lemma/pods/p1/live", kind="websocket")
+    assert scope["path"] == "/_lemma/pods/p1/live"
+
+
+@pytest.mark.asyncio
+async def test_a_socket_cannot_smuggle_the_slug_header():
+    scope = await _drive(
+        "/pods/p1/live",
+        kind="websocket",
+        extra_headers=[(b"x-app-public-slug", b"other")],
+    )
+    assert all(key != b"x-app-public-slug" for key, _ in scope["headers"])

@@ -279,6 +279,14 @@ async def test_display_resource_slack_routes_pod_resource_catalog_to_deep_links(
     )
 
     await _known_slack_sender(db_session, user_id=fixed_test_user["id"])
+    # display_resource(FILE) refuses a path with nothing behind it.
+    await _seed_pod_file(
+        db_session,
+        user_id=fixed_test_user["id"],
+        pod_id=pod_id,
+        name="quarterly.pdf",
+        content=b"%PDF-1.4 quarterly",
+    )
     long_query = "SELECT * FROM incidents WHERE summary ILIKE '%outage%' " + (
         "AND resolved_at IS NULL " * 12
     )
@@ -303,6 +311,12 @@ async def test_display_resource_slack_routes_pod_resource_catalog_to_deep_links(
             type="FILE",
             path="/private/tmp/report.pdf",
             tool_call_id="tool-invalid-private-file",
+        ),
+        # A pod path with nothing behind it: the screenshot never uploaded.
+        script_display_resource(
+            type="FILE",
+            path="/me/reports/never-uploaded.png",
+            tool_call_id="tool-invalid-missing-file",
         ),
         script_display_resource(type="WIDGET", tool_call_id="tool-invalid-widget"),
         script_display_resource(
@@ -357,10 +371,12 @@ async def test_display_resource_slack_routes_pod_resource_catalog_to_deep_links(
         ),
         script_display_resource(type="SCHEDULE", tool_call_id="tool-schedules"),
         script_display_resource(type="FILE", tool_call_id="tool-files"),
+        # Written loosely on purpose: surfaces forgive the slashes and the
+        # ``/pod`` prefix, and the tool's check that the file exists does too.
         script_display_resource(
             type="FILE",
-            path=r"/pod//reports\quarterly.pdf",
-            tool_call_id="tool-missing-file",
+            path=r"/pod//me/reports\quarterly.pdf",
+            tool_call_id="tool-loose-file-path",
         ),
     ]
     context = await process_ingress_and_run_scripted(
@@ -438,7 +454,7 @@ async def test_display_resource_slack_routes_pod_resource_catalog_to_deep_links(
     assert "incident-response" in rendered
     assert "incident-dashboard" in rendered
     assert "daily-triage" in rendered
-    assert "/file/reports/quarterly.pdf" in rendered
+    assert "/file/me/reports/quarterly.pdf" in rendered
     delivered = await wait_for_slack_text(
         message_store, "The incident catalog is ready."
     )

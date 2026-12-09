@@ -41,6 +41,7 @@ def execution_request(dispatcher: KindDispatcher, resolved: Any):
             input_schema=resolved.input_schema,
             output_schema=resolved.output_schema,
             execution=resolved.execution,
+            access=getattr(resolved, "operation_access", "unknown"),
         ),
         payload=resolved.payload or {},
         credentials=resolved.third_party_credentials,

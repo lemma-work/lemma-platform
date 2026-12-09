@@ -160,7 +160,9 @@ async def test_apply_job_terminalizes_preexisting_cancelling_state(monkeypatch):
     store = _Store(state)
     finalize = AsyncMock()
     monkeypatch.setattr(handlers, "get_pod_bundle_state_store", lambda: store)
-    monkeypatch.setattr(handlers, "_worker_ctx", lambda: object())
+    monkeypatch.setattr(
+        handlers, "_worker_ctx", lambda: SimpleNamespace(uow_factory=None)
+    )
     staging = AsyncMock()
     monkeypatch.setattr(handlers, "BundleStagingStorage", lambda: staging)
     monkeypatch.setattr(handlers, "_finalize_import_cancellation", finalize)
@@ -193,7 +195,9 @@ async def test_fetch_jobs_terminalize_cancellation_control_flow(
     store = _Store(state)
     staging = AsyncMock()
     finalize = AsyncMock()
-    monkeypatch.setattr(handlers, "_worker_ctx", lambda: object())
+    monkeypatch.setattr(
+        handlers, "_worker_ctx", lambda: SimpleNamespace(uow_factory=None)
+    )
     monkeypatch.setattr(handlers, "get_pod_bundle_state_store", lambda: store)
     monkeypatch.setattr(handlers, "BundleStagingStorage", lambda: staging)
     monkeypatch.setattr(
@@ -214,7 +218,9 @@ async def test_plan_job_terminalizes_cancellation_control_flow(monkeypatch):
     store = _Store(state)
     staging = AsyncMock()
     finalize = AsyncMock()
-    monkeypatch.setattr(handlers, "_worker_ctx", lambda: object())
+    monkeypatch.setattr(
+        handlers, "_worker_ctx", lambda: SimpleNamespace(uow_factory=None)
+    )
     monkeypatch.setattr(handlers, "get_pod_bundle_state_store", lambda: store)
     monkeypatch.setattr(handlers, "BundleStagingStorage", lambda: staging)
     monkeypatch.setattr(
@@ -235,7 +241,9 @@ async def test_apply_job_catches_midflight_cancellation(monkeypatch):
     store = _Store(state)
     staging = AsyncMock()
     finalize = AsyncMock()
-    monkeypatch.setattr(handlers, "_worker_ctx", lambda: object())
+    monkeypatch.setattr(
+        handlers, "_worker_ctx", lambda: SimpleNamespace(uow_factory=None)
+    )
     monkeypatch.setattr(handlers, "get_pod_bundle_state_store", lambda: store)
     monkeypatch.setattr(handlers, "BundleStagingStorage", lambda: staging)
     monkeypatch.setattr(
@@ -253,7 +261,7 @@ async def test_apply_job_catches_midflight_cancellation(monkeypatch):
         }
     )
 
-    finalize.assert_awaited_once_with(store, staging, state)
+    finalize.assert_awaited_once_with(store, staging, state, record_in=None)
 
 
 async def test_app_step_cancellation_checkpoints_committed_step_before_terminalizing(
@@ -273,10 +281,11 @@ async def test_app_step_cancellation_checkpoints_committed_step_before_terminali
     finalize = AsyncMock()
     app_runner = SimpleNamespace(run=AsyncMock())
 
+    uow_factory = object()
     monkeypatch.setattr(
         handlers,
         "_worker_ctx",
-        lambda: SimpleNamespace(uow_factory=object()),
+        lambda: SimpleNamespace(uow_factory=uow_factory),
     )
     monkeypatch.setattr(handlers, "get_pod_bundle_state_store", lambda: store)
     monkeypatch.setattr(handlers, "BundleStagingStorage", lambda: staging)
@@ -305,7 +314,7 @@ async def test_app_step_cancellation_checkpoints_committed_step_before_terminali
     app_runner.run.assert_awaited_once()
     assert state.committed_steps == [0]
     assert step.status is StepStatus.DONE
-    finalize.assert_awaited_once_with(store, staging, state)
+    finalize.assert_awaited_once_with(store, staging, state, record_in=uow_factory)
 
 
 @pytest.mark.parametrize(
@@ -323,7 +332,9 @@ async def test_fetch_jobs_skip_missing_and_terminal_state(
     monkeypatch, task, extra_context, state
 ):
     store = _Store(state)
-    monkeypatch.setattr(handlers, "_worker_ctx", lambda: object())
+    monkeypatch.setattr(
+        handlers, "_worker_ctx", lambda: SimpleNamespace(uow_factory=None)
+    )
     monkeypatch.setattr(handlers, "get_pod_bundle_state_store", lambda: store)
     monkeypatch.setattr(handlers, "BundleStagingStorage", AsyncMock)
     import_id = state.import_id if state is not None else uuid4()
@@ -422,7 +433,7 @@ def test_apply_failure_names_what_landed_and_how_to_continue():
 
     assert "2 of 4" in message
     assert "not undone" in message
-    assert "apply this import again" in message.lower()
+    assert "trying this import again continues from step" in message.lower()
     assert step.name in message
 
 

@@ -106,7 +106,8 @@ async def read_workspace_file_bytes(
     Raises ``FileNotFoundError`` when the file is missing; callers translate that
     into a tool-level error.
     """
-    if _on_the_host(deps, path):
+    deps = await _where_its_files_are(deps)
+    if await _on_the_host(deps, path):
         content = await _read_host_file(deps, path)
     else:
         raw = await deps.file_manager.read_file(path)
@@ -124,7 +125,8 @@ async def write_workspace_file_bytes(
     a file made there is one the run's commands and ``view_image`` can find.
     Raises ``FileNotFoundError`` when the folder does not exist.
     """
-    if not _on_the_host(deps, path):
+    deps = await _where_its_files_are(deps)
+    if not await _on_the_host(deps, path):
         await deps.file_manager.write_file(path, content)
         return
     from app.modules.agent.infrastructure.tools.workspace_cli.workspace_cli import (
@@ -141,16 +143,50 @@ async def write_workspace_file_bytes(
             raise FileNotFoundError(path) from exc
 
 
-def _on_the_host(deps: ToolContext, path: str) -> bool:
+async def _where_its_files_are(deps: ToolContext, *, open_mac=None) -> ToolContext:
+    """A coding agent on the Mac keeps its files there, not in the VM.
+
+    The copy that opens its folder drops the agent's own ``machine:``, as the
+    browser's copy does (``host_browser_of_run``): a named machine routes the
+    session to that machine instead, and with the VM off there is none.
+    """
+    if not getattr(deps, "host_runs_native_commands", False):
+        return deps
+    from app.modules.agent.infrastructure.tools.browser.placement import on_the_mac
+
+    on_mac = await (open_mac or on_the_mac)(deps)
+    if on_mac is deps:
+        return deps
+    return on_mac.model_copy(update={"machine": None})
+
+
+async def _on_the_host(deps: ToolContext, path: str, *, place=None) -> bool:
     """On a host-execution run, whether ``path`` names a file on the Mac.
 
-    Such a run has two filesystems: its own folder on the user's Mac, and the
-    VM workspace where the browser saves screenshots. A path under the VM's home
-    (``/home/user/...``) is the VM's; everything else, relative paths included,
-    is the Mac's -- that is where the run's commands wrote it.
+    Such a run has its own folder on the user's Mac, where its commands wrote
+    what they made, relative paths included. Only where this run's browser
+    work goes to the VM is there a second filesystem -- the VM workspace the
+    browser saves screenshots into -- and a path under its home
+    (``/home/user/...``) is the VM's. Asked of the run's actual placement
+    (``host_browser_of_run``), the browser tool's own answer, not of the
+    setting: a Mac whose Agent Host reports no browser sends it to the VM.
+    With the browser on the Mac, or no VM at all, every path is the Mac's.
     """
     if getattr(deps, "host_workspace", None) is None:
         return False
+    from app.modules.agent.infrastructure.tools.browser.placement import (
+        host_browser_of_run,
+    )
+    from app.modules.workspace.contracts.linux_sandbox import linux_sandbox_off
+
+    if linux_sandbox_off():
+        return True
+    # Resolved once at the run's start where it could be; asked now otherwise.
+    browser_on_the_mac = getattr(deps, "browser_on_the_mac", None)
+    if browser_on_the_mac is None:
+        browser_on_the_mac = await (place or host_browser_of_run)(deps) is not None
+    if browser_on_the_mac:
+        return True
     return not any(
         path == root or path.startswith(f"{root}/")
         for root in RUNTIME_FILESYSTEM_ROOTS

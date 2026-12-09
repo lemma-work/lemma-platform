@@ -17,6 +17,11 @@ from app.modules.datastore.domain.errors import (
     DatastoreTableNotFoundError,
     DatastoreValidationError,
 )
+from app.modules.datastore.domain import numbered_columns as numbering
+from app.modules.datastore.domain.reserved_columns import (
+    is_platform_column,
+    refuse_reserved_columns,
+)
 
 RESERVED_TABLE_PREFIX = "reserved_"
 SYSTEM_COLUMNS = {"created_at", "updated_at", "user_id"}
@@ -27,22 +32,8 @@ SYSTEM_COLUMNS = {"created_at", "updated_at", "user_id"}
 # DDL. Only references to existing columns, a whitelist of pure functions and
 # operators, and numeric/string literals are permitted.
 _EXPR_FUNCTION_WHITELIST = frozenset(
-    {
-        "COALESCE",
-        "NULLIF",
-        "GREATEST",
-        "LEAST",
-        "LOWER",
-        "UPPER",
-        "TRIM",
-        "BTRIM",
-        "LENGTH",
-        "ABS",
-        "ROUND",
-        "CEIL",
-        "FLOOR",
-        "CONCAT",
-    }
+    {"COALESCE", "NULLIF", "GREATEST", "LEAST", "LOWER", "UPPER", "TRIM", "BTRIM"}
+    | {"LENGTH", "ABS", "ROUND", "CEIL", "FLOOR", "CONCAT"}
 )
 _EXPR_KEYWORD_WHITELIST = frozenset(
     {"AND", "OR", "NOT", "IS", "NULL", "TRUE", "FALSE", "MOD"}
@@ -155,7 +146,9 @@ class ColumnSchema(BaseModel):
     options: Optional[List[str]] = Field(
         None, description="Allowed options for ENUM columns"
     )
-    auto: bool = Field(False, description="Whether the column is auto-generated")
+    auto: bool = Field(
+        False, description="Whether the column is auto-generated (SERIAL always is)"
+    )
     system: bool = Field(
         False,
         description="Whether the column is system-managed by the backend.",
@@ -163,6 +156,9 @@ class ColumnSchema(BaseModel):
     computed: bool = Field(False, description="Whether this is a computed column")
     expression: Optional[str] = Field(
         None, description="SQL expression for computed columns"
+    )
+    sequence: Optional[numbering.NumberingOptions] = Field(
+        None, description="Number new rows itself (TEXT or INTEGER); see its fields"
     )
 
     @model_validator(mode="after")
@@ -189,6 +185,8 @@ class ColumnSchema(BaseModel):
         elif self.expression:
             raise ValueError("Only computed columns can have expressions")
 
+        numbering.settle_serial(self)
+        numbering.check_numbered_column(self)
         if self.type == DatastoreDataType.ENUM and not self.options:
             raise ValueError("ENUM columns must define options")
 
@@ -240,23 +238,15 @@ def materialize_table_columns(
     columns: list[ColumnSchema],
     *,
     enable_rls: bool,
+    table_name: str,
 ) -> list[ColumnSchema]:
-    """Return the full physical table schema, including implicit/system columns."""
+    """Return the full physical table schema, including implicit/system columns.
+
+    A declared column may not take a reserved name (``reserved_columns``); on a
+    table without RLS, ``user_id`` is not reserved and stays the author's own."""
     materialized = list(columns)
     existing_names = {column.name for column in materialized}
-
-    reserved_system_names = {"created_at", "updated_at"}
-    conflicting_system_names = existing_names & reserved_system_names
-    if conflicting_system_names:
-        raise DatastoreValidationError(
-            "System-managed columns must not be declared explicitly: "
-            + ", ".join(sorted(conflicting_system_names))
-        )
-
-    if enable_rls and "user_id" in existing_names:
-        raise DatastoreValidationError(
-            "System-managed column 'user_id' must not be declared explicitly when RLS is enabled"
-        )
+    refuse_reserved_columns(table_name, existing_names, enable_rls=enable_rls)
 
     if primary_key_column == "id" and "id" not in existing_names:
         materialized.insert(
@@ -429,15 +419,22 @@ class DatastoreTableEntity(AggregateRoot):
             raise DatastoreValidationError(
                 f"System-managed column '{self.primary_key_column}' cannot be the primary key"
             )
+        numbering.check_numbered_scopes(self.columns)
+        numbering.check_serial_defaults(self.columns)
 
     def update_config(self, config: dict[str, Any], *, actor_id: UUID) -> None:
         self.config = config
         self.mark_updated(actor_id)
 
     def add_column(self, column: ColumnSchema, *, actor_id: UUID) -> None:
+        refuse_reserved_columns(
+            self.table_name, [column.name], enable_rls=self.enable_rls
+        )
         if any(c.name == column.name for c in self.columns):
             raise DatastoreConflictError(f"Column '{column.name}' already exists")
 
+        numbering.check_numbered_scopes([*self.columns, column])
+        numbering.check_serial_defaults([column])
         self.columns = [*self.columns, column]
         self.mark_column_added(column.name, actor_id)
 
@@ -445,7 +442,7 @@ class DatastoreTableEntity(AggregateRoot):
         if column_name == self.primary_key_column:
             raise DatastoreValidationError("Primary key column cannot be removed")
 
-        if column_name in SYSTEM_COLUMNS:
+        if is_platform_column(column_name, enable_rls=self.enable_rls):
             raise DatastoreReservedResourceError(
                 f"System column '{column_name}' cannot be removed"
             )
@@ -455,7 +452,10 @@ class DatastoreTableEntity(AggregateRoot):
                 f"Column '{column_name}' not found in table metadata"
             )
 
-        self.columns = [c for c in self.columns if c.name != column_name]
+        numbering.check_scope_removal(self.columns, column_name)
+        remaining = [c for c in self.columns if c.name != column_name]
+        numbering.check_numbered_scopes(remaining)
+        self.columns = remaining
         self.mark_column_removed(column_name, actor_id)
 
     def update_column(self, column: ColumnSchema, *, actor_id: UUID) -> None:

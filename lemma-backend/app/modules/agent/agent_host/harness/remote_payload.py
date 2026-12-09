@@ -155,7 +155,7 @@ async def mcp_payload[DepsT: ToolContext](
     ctx: DepsT,
     options: HarnessOptions,
     workspace_service: WorkspaceSandboxService | None = None,
-    cli_root: Callable[[], str | None] = host_cli_root,
+    cli_root: Callable[[], str | None] | None = None,
 ) -> JsonObject:
     """Build what the host's MCP bridge needs to relay the agent's Lemma tools.
 
@@ -213,7 +213,7 @@ async def mcp_payload[DepsT: ToolContext](
     }
     # This release's own `lemma`, for an agent on the same Mac as this backend:
     # the host puts its `bin/` first on the agent's PATH if it accepts it.
-    cli = cli_root()
+    cli = (cli_root or host_cli_root)()
     if cli is not None:
         payload["lemma_cli"] = cli
     return payload

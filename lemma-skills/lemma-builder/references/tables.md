@@ -30,7 +30,7 @@ Every table automatically gets these, populated by Lemma. **Do not put them in `
 - **`created_at`, `updated_at`** — `DATETIME`, stamped by the backend: `created_at` on insert, `updated_at` on every insert **and** update. They are **not user-writable** — passing them in a create/update payload is ignored or rejected, and you can't model your own (use these for sorting, SLAs, "stale since", activity feeds).
 - **`user_id`** — the row owner (`USER`), added **only when `enable_rls: true`** and auto-filled with the acting user's id on insert; you can't set it, and you can't set it to another user (see RLS below).
 
-Declaring any of them is a hard error — e.g. `System-managed columns must not be declared explicitly: created_at`. Define only your own business columns; Lemma materializes the system ones.
+Declaring a reserved one is a hard error that names the table — e.g. `Column 'user_id' on table 'tasks' is reserved for the row owner on tables with row-level security; rename it, e.g. 'member_user_id'.` `created_at` and `updated_at` are reserved on every table; `user_id` only when `enable_rls: true` — on a table without RLS it is an ordinary column you may declare (e.g. a `USER` column for the member a row is about). Define only your own business columns; Lemma materializes the system ones.
 
 ## RLS vs shared tables
 
@@ -76,8 +76,34 @@ Common names from other databases are accepted and stored as these:
 - `foreign_key`: `{ "references": "other_table.id" }`
 - `max_length` (TEXT / FILE_PATH) — characters, not bytes; independent of the value size limit below
 - `options` — required for ENUM, only valid on ENUM
-- `auto` — backend-generated; supported for INTEGER, SERIAL, UUID, USER
+- `auto` — backend-generated; supported for INTEGER, SERIAL, UUID, USER. A `SERIAL` column is always `auto`, whether or not you say so
 - `computed` + `expression` — SQL-computed column (cannot be required/auto/unique/FK)
+- `sequence` — a numbered column (TEXT or INTEGER) that gives each new row the
+  next number itself: `{ "prefix": "INV-", "pad": 5, "scope_column": null }`
+  makes `INV-00001`, `INV-00002`, … `prefix` and `pad` are TEXT-only; an INTEGER
+  numbered column stores the bare number. `scope_column` numbers each value of
+  another column separately (tickets `1, 2, 3` per project). See below.
+
+### Numbers: SERIAL vs a numbered column
+
+- A `SERIAL` (or `auto` INTEGER) column is a database sequence shared by the
+  whole table. A value written by hand — an explicit id, a bulk import of old
+  rows — is kept, and the sequence moves past it, so the next generated value
+  never collides with it.
+- A numbered column (`sequence`) is for numbers people read: a prefix, padding,
+  per-scope counting. Leave it out of a create and the next number for the
+  row's scope is filled in, in the insert's own transaction (concurrent
+  inserts never share one; a failed insert can leave a gap). Write one by hand
+  — it must be `prefix` + digits — and it is kept and the counter moves past
+  it. The number is fixed once the row exists: an update that changes it is
+  refused, and an upsert that hits an existing row keeps that row's number.
+  Numbers are unique within their scope already: a number written by hand
+  that another row in the scope has is refused (400, `sequence_duplicate`).
+  A bulk import takes its numbers up front, so a failed import leaves a gap.
+- `scope_column` must be a TEXT, ENUM, FILE_PATH, INTEGER, BOOLEAN, UUID or
+  USER column, and cannot be removed while a column is numbered per it. Rows
+  with no value in it share one counter of their own (apart from `""`).
+  Don't add `unique: true` to a scoped numbered column — each scope starts at 1.
 
 ## Sample Schemas
 
@@ -85,7 +111,8 @@ Work items (tickets, leads, incidents, requests):
 
 ```json
 { "name": "tickets", "enable_rls": false, "columns": [
-  { "name": "number", "type": "SERIAL", "auto": true, "unique": true },
+  { "name": "number", "type": "TEXT", "unique": true,
+    "sequence": { "prefix": "TKT-", "pad": 5 } },
   { "name": "title", "type": "TEXT", "required": true, "max_length": 240 },
   { "name": "status", "type": "ENUM", "required": true, "default": "new",
     "options": ["new", "triage", "waiting", "done"] },
@@ -198,5 +225,6 @@ lemma query run "select count(*) from tickets"
 ## See also
 
 - The model → `pod-model.md` · documents/RAG → `files.md`
+- Numbering, member columns and other needs mapped to columns → `modelling-patterns.md` §4
 - A table in an app (live refresh, RLS) → `app-recipes/rls-table.md`
 - Roles & write permissions → `pod-design.md` · operate → the `lemma-user` skill

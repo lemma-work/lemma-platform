@@ -35,6 +35,7 @@ from app.modules.agent.agent_host.domain.host import (
     AgentHostEventType,
     AgentHostHarnessHealth,
     AgentHostRejectionCode,
+    AgentHostRunRepository,
     AgentHostRunSpec,
     AgentHostRunState,
     AgentHostStatus,
@@ -51,6 +52,7 @@ from app.modules.agent.agent_host.domain.link import (
     OP_MAX_DATA_BYTES,
     ControlBody,
     HelloBody,
+    HostBrowserCapability,
     HostExecutionCapability,
     HostFrameType,
     LinkErrorCode,
@@ -234,6 +236,13 @@ def test_the_run_spec_declares_the_fields_the_contract_names() -> None:
         )
 
 
+def test_the_run_repository_declares_the_fields_the_contract_names() -> None:
+    """``repository``'s own shape, which the host reads field by field."""
+    declared = set(_contract()["run_spec"]["repository"]["fields"])
+
+    assert set(AgentHostRunRepository.model_fields) == declared
+
+
 _ENUMS = {
     "run_state": AgentHostRunState,
     "host_status": AgentHostStatus,
@@ -346,6 +355,7 @@ def test_bulk_bytes_bounds_and_routes_are_shared() -> None:
 def test_the_host_execution_capability_rides_on_hello_and_control() -> None:
     capability = CONTRACT["host_execution"]["capability"]
     assert set(HostExecutionCapability.model_fields) == set(capability["keys"])
+    assert set(HostBrowserCapability.model_fields) == set(capability["browser_keys"])
     frames = {"hello": HelloBody, "control": ControlBody}
     for frame in capability["frames"]:
         assert capability["field"] in frames[frame].model_fields, frame

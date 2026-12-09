@@ -71,7 +71,11 @@ RESOURCE_DIR_ALIASES = {
     "file": "files",
     "files": "files",
 }
-SYSTEM_TABLE_COLUMNS = frozenset({"created_at", "updated_at", "user_id"})
+#: The row owner the platform adds to a table with row-level security.
+ROW_OWNER_COLUMN = "user_id"
+#: Names the platform keeps for itself on a table: the timestamps always, and
+#: ``user_id`` only on a table with row-level security (``diff._is_system_table_column``).
+SYSTEM_TABLE_COLUMNS = frozenset({"created_at", "updated_at", ROW_OWNER_COLUMN})
 
 FILES_MANIFEST = ".files.json"
 
@@ -278,13 +282,40 @@ def load_resource_payload(
     )
     if manifest_path is None:
         manifest_path = resource_dir / f"{resource_name}.json"
-    payload = _resolve_file_refs(
-        _read_json(manifest_path),
-        base_dir=resource_dir,
-    )
+    raw = _read_json(manifest_path)
+    if resource_type == "functions":
+        _refuse_two_sources_of_code(raw, resource_dir, manifest_path)
+    payload = _resolve_file_refs(raw, base_dir=resource_dir)
     if "tool_sets" in payload and "toolsets" not in payload:
         payload["toolsets"] = payload.pop("tool_sets")
     return payload
+
+
+#: The sidecar an exported function's code is written to (``extract_large_text``).
+FUNCTION_CODE_FILE = "code.py"
+
+
+def _refuse_two_sources_of_code(
+    raw: object, resource_dir: Path, manifest_path: Path
+) -> None:
+    """Fail when a function carries inline ``code`` *and* a ``code.py``.
+
+    Only the inline string was ever read, so the sidecar beside it was dead --
+    and it is the file an author opens and edits. The import then deployed the
+    old inline code and said "updated". Two sources of one thing is a mistake
+    in the bundle, and the only honest answer is to name both and stop.
+    """
+    if not isinstance(raw, dict) or not isinstance(raw.get("code"), str):
+        return
+    sidecar = resource_dir / FUNCTION_CODE_FILE
+    if sidecar.is_file():
+        raise ValueError(
+            f'{manifest_path.name} has inline "code" and {FUNCTION_CODE_FILE} '
+            f"is beside it; only one can be the function's code. Keep "
+            f'{FUNCTION_CODE_FILE} and set "code": '
+            f'{{"{RAW_FILE_REF_KEY}": "{FUNCTION_CODE_FILE}"}}, or delete '
+            f"{FUNCTION_CODE_FILE}."
+        )
 
 
 def _looks_like_single_resource_dir(path: Path, resource_type: str) -> bool:

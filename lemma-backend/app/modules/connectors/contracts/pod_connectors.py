@@ -18,6 +18,12 @@ Two ways to ask:
 
 Both raise the typed errors in `domain/pod_connector_errors.py`; callers pass
 them on as data rather than translating them.
+
+An APP connector (the organization's GitHub App, nobody's account) has no
+account to give, so both refuse it with ``APP_CONNECTOR_UNSUPPORTED``: a
+surface, the sandbox's git, bundle publishing and the rest need an account.
+Schedules can act as the App, and ask `contracts/app_connectors.py` instead,
+which hands back a ``PodConnectorApp`` for one.
 """
 
 from __future__ import annotations
@@ -31,6 +37,7 @@ from uuid import UUID
 from app.core.authorization.context import Context
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.connectors.domain.account import AccountEntity
+from app.modules.connectors.domain.operation_access import ConnectorAccess
 from app.modules.connectors.domain.pod_connector import (
     PodAccountEntity,
     PodAccountSource,
@@ -40,6 +47,9 @@ from app.modules.connectors.domain.pod_connector import (
     PodConnectorSource,
 )
 from app.modules.connectors.domain.pod_connector_errors import (
+    AppConnectorUnsupportedError,
+    AppInstallationAmbiguousError,
+    AppNotInstalledError,
     ConnectionRequiredError,
     ConnectionRequiresPersonError,
     ConnectorNeedsAccountError,
@@ -135,17 +145,46 @@ async def resolve_pod_connector(
     pod_id: UUID,
     slug: str,
     pod_account_id: UUID | None = None,
+    access: ConnectorAccess = "write",
 ) -> PodConnectorAccount:
     """The account ``slug`` runs as for whoever ``ctx`` is, authorized.
 
     ``pod_account_id`` is a binding's pinned account on a PER_MEMBER
-    connector, used while it is still the acting person's own.
+    connector, used while it is still the acting person's own. ``access``
+    is what the caller will do with it: ``"read"`` needs only
+    ``connector.read``, and the caller must then keep to reading.
     """
     resolver = _resolver(uow)
     connector = await resolver.connector(pod_id, slug)
     return _present(
-        await resolver.resolve(ctx, connector, pod_account_id=pod_account_id)
+        await resolver.resolve(
+            ctx, connector, pod_account_id=pod_account_id, access=access
+        )
     )
+
+
+async def authorize_connector_access(
+    uow: SqlAlchemyUnitOfWork,
+    ctx: Context,
+    *,
+    pod_id: UUID,
+    slug: str,
+    access: ConnectorAccess,
+) -> PodConnectorEntity:
+    """The pod connector ``slug``, once ``ctx`` may ``access`` it.
+
+    ``"read"`` passes on ``connector.read`` (or ``connector.use``, which
+    implies it); ``"write"`` needs ``connector.use``. For a caller about to
+    hand out a credential scoped to that access -- a read-only git token on a
+    machine -- rather than run an operation, which ``resolve`` checks itself.
+    Refused as ``ConnectorUseRefusedError`` (``connector.use`` in its
+    ``permission_ids``); an unknown slug is ``PodConnectorNotFoundError``.
+    Checks nothing about the account: resolve that separately.
+    """
+    resolver = _resolver(uow)
+    connector = await resolver.connector(pod_id, slug)
+    await resolver.require_access(ctx, connector, access)
+    return connector
 
 
 async def ensure_pod_connector_for_installation(
@@ -472,6 +511,11 @@ async def shared_account_ids(
 PodConnectorRefusal = ConnectorDomainError
 
 __all__ = [
+    "AppConnectorUnsupportedError",
+    "ConnectorAccess",
+    "authorize_connector_access",
+    "AppInstallationAmbiguousError",
+    "AppNotInstalledError",
     "ConnectorDomainError",
     "ConnectorUseRefusedError",
     "PodConnectorBinding",

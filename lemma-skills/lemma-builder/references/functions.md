@@ -72,6 +72,17 @@ the code headers:
 poll it). Use `API` for quick request/response and `JOB` for anything that may exceed
 the request timeout.
 
+A caller that cannot hold a request open for the whole run (a browser, a slow API
+function) starts it without waiting: `{"wait": false}` on the run endpoint answers
+202 with the run pending. The SDKs always run this way: `functions.run(name, input)`
+queues the run and reads it back until it finishes (a JOB's too; `timeout=` /
+`timeoutMs` to stop waiting), so no request is held open for the run. To queue
+without waiting, `functions.runs.start(name, input)`, then
+`functions.runs.wait(name, run_id, timeout=...)` (TypeScript: `runs.start` /
+`runs.wait`). `functions.run` and `runs.wait` raise `FunctionRunFailed`
+(TypeScript: `FunctionRunFailedError`) with the run's `error` and `logs` when the
+run finished FAILED or CANCELLED; `lemma functions run` prints both and exits 1.
+
 `code.py` — the contract, in full:
 
 ```python
@@ -112,8 +123,20 @@ Rules:
   `ctx.user_email` and `ctx.user_name` (the **invoking** user — your delegated
   identity; all `None` when a contact's conversation called it, and `user_name` is
   also `None` for a person who gave no name, so greet by email then),
-  `ctx.contact_id` (that contact, else `None`), `ctx.config`, and `ctx.pod` (a ready
-  `Pod` client — see below). In the environment: `LEMMA_USER_NAME`.
+  `ctx.contact_id` (that contact, else `None`), `ctx.config`, `ctx.pod` (a ready
+  `Pod` client — see below), and `ctx.deadline` / `ctx.remaining_seconds()` (when the
+  run is stopped). In the environment: `LEMMA_USER_NAME`, `LEMMA_FUNCTION_DEADLINE`.
+- A few seconds before its deadline a run is cancelled — `CancelledError` in async
+  code, `TimeoutError` in sync code — and fails as timed out with what it printed so
+  far. Check `ctx.remaining_seconds()` in long loops and stop early instead.
+- Each run gets its own `TMPDIR` (also `tempfile.gettempdir()`), deleted when the run
+  ends, and **starts in it**: a relative path such as `open("out.csv", "w")` lands
+  there too. Anything worth keeping goes to pod files or a table.
+- The deadline defaults to 2 minutes for an `API` function and 10 for a `JOB` (a
+  deployment may change both; read `ctx.deadline`). Work longer than that belongs on
+  a pod machine (`ctx.machines`, below).
+- A result is capped at 8 MiB of JSON; past that the run fails saying so. Return a
+  file path or record id for anything large.
 - Keep input/output models small and JSON-serializable. Return ids and compact
   summaries, not big record lists.
 - A function is only runnable once it reaches **`READY`**, which happens when it is
@@ -214,6 +237,7 @@ Response shapes differ by operation:
 | `records.bulk_create / bulk_update / bulk_delete`, `table.bulk_*` | integer affected-row count | use directly |
 | `pod.query(sql)` | `DatastoreQueryResponse` | `.to_dict()["items"]` |
 | `connectors.execute(...)` | `OperationExecutionResponse` | `.to_dict()["result"]` |
+| `connectors.get(slug)` / `connectors.list()` | `PodConnectorResponse` / `PodConnectorListResponse` | `.status`, `.can_use`, `.can_read`; `.items` |
 
 ### Tables and records — full CRUD
 
@@ -365,6 +389,19 @@ with no account on a PER_MEMBER connector gets `CONNECTION_REQUIRED`, and the
 SDK error carries `err.connect_url` — let it surface. The pod connector must be
 granted to the function (`resource_type: "connector"` — see Permissions below).
 
+To look before calling, read the connector with the same grant:
+`pod.connectors.get("gmail")` answers its `status` (`READY`, `NEEDS_ACCOUNT`, …),
+`can_use` (every operation) and `can_read` (only its read-only operations — what a
+`connector.read` grant gives). `pod.connectors.list()` lists the pod's connectors.
+Neither needs access to the rest of the pod, and neither shows a shared account's
+email or name to a function that may not manage the pod's connectors.
+
+```python
+gmail = pod.connectors.get("gmail")
+if not gmail.can_use:
+    raise RuntimeError(f"gmail is {gmail.status}; this function cannot send through it")
+```
+
 ### Workflows, agents, conversations
 
 ```python
@@ -377,16 +414,30 @@ if run.active_wait and run.active_wait.wait_type == "HUMAN":
 run = pod.workflows.create_run("prepare-meeting", about=("meetings_work", rid))
 conv = pod.conversations.create_for_agent("triage-agent", title="Triage")
 pod.conversations.send(str(conv.id), "Classify ticket " + rid)
-# Tell the person this function runs as (needs pod:/:channel.notify_self):
+# Tell the person this function runs as (needs pod:/:notify-self):
 pod.channels.notify_me("Three meetings tomorrow; briefs are ready.")
+# Tell one other member: a pod member id, user id or email (needs pod:/:notify-member):
+sent = pod.channels.notify(to=oncall_user_id, text="INC-0042 is open. Ack it in the app.")
+# Where it was pushed: each delivery's status is PENDING, SENT, FAILED, SKIPPED or DEAD
+pod.channels.notice(oncall_user_id, sent.message_id).deliveries
+# Post in one group channel (needs channel:<channel id>:post); mention kinds are
+# MEMBER, AGENT or CONTACT, in any case:
+pod.channels.post(digest_channel_id, "Today's digest is ready.",
+                  mentions=[{"kind": "MEMBER", "id": lead_user_id}])
 ```
+
+All are said by the pod's agent on the run's person's behalf, share a limit of
+20 a minute per person (a function also has its own 10 notices to members a
+minute), and are refused to a person-less run; see `authorization-model.md`
+("Telling people something") and `modelling-patterns.md` §3.
 
 ### Machines (`ctx.machines`)
 
 A function that needs a real computer — a build, a long script, Docker — runs it
-on a pod machine rather than in its own minimal sandbox. `ctx.machines` acts as
-the run, so it reaches only pod machines the function holds a `machine.use`
-grant on, never a person's own `me`:
+on a pod machine rather than in its own minimal sandbox. `ctx.machines` (the same
+object as `ctx.pod.machines`) acts as the run, so it reaches only pod machines the
+function holds a `machine.use` grant on, never a person's own `me` — a machine
+without that grant reads as not found, and the error says to grant it:
 
 ```python
 result = ctx.machines.run("pod:builder", "npm ci && npm test")
@@ -395,6 +446,28 @@ if result.exit_code != 0:
 ```
 
 Paths on a machine are under `/home/user` (projects in `/home/user/lemma`).
+
+For `git` and `gh` against GitHub, name the pod's GitHub connector; the
+credential is the function's (its person's account, or the organization's
+GitHub App) and is removed when the process ends:
+
+```python
+from lemma_sdk.resources.machines import GitCredentials
+
+ctx.machines.run(
+    "pod:builder",
+    "git clone https://github.com/acme/api && cd api && make test",
+    git_credentials=GitCredentials(connector="github", repositories=["acme/api"]),
+)
+```
+
+`access="read"` (the default) needs a `connector.read` grant; `"write"` needs
+`connector.use` and can also open pull requests. A connector that acts as the
+GitHub App needs `repositories` (one owner); its token lasts an hour, so start
+git work as its own process rather than holding one open. A pod machine takes
+only the App: a connector that runs as a person's account is refused there
+(`GIT_CREDENTIALS_ACCOUNT_ON_POD_MACHINE`), and on the person's own machine it
+always needs `connector.use`.
 
 ### Decisions (classify, route, triage)
 
@@ -687,4 +760,6 @@ lemma functions runs get save_expense <run-id> # logs/error on a failure
 - Documents/RAG the function reads → `files.md` · external apps it calls →
   `connectors.md`
 - Calling a function from an agent → `agents.md` · from a graph → `workflows.md`
+- Running a function on a timer or an event (a schedule cannot target one) →
+  `modelling-patterns.md` §1
 - Operate an existing pod's functions → the `lemma-user` skill

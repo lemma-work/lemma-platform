@@ -19,7 +19,20 @@ exercise.
 The manifest is read once, when the App is created. An App that already exists
 does not pick up an event added to it later: subscribe to the event by hand
 under the App's **Permissions & events**, in every environment, or its trigger
-can be scheduled and never fires.
+can be scheduled and never fires. To see what an environment's App is missing,
+run this with that environment's `CONNECTOR_GITHUB_*` settings loaded — it asks
+`GET /app` once, as the App, and exits 1 naming any trigger event left out:
+
+```bash
+uv run python scripts/check_github_app_events.py
+```
+
+An installation that is missing some is also logged as it is seen:
+`installation` and `installation_repositories` deliveries carry the
+installation's event list, and one short of the catalog's logs
+`connectors.github_app.events_missing.degraded` with the events it lacks. It is
+not checked at boot: a call to GitHub there would make every restart depend on
+GitHub, for a setting that changes only when a person edits the App.
 
 That is half of it. The triggers a schedule can choose come from the connector
 catalog, and a deploy does not reload the catalog: it runs only
@@ -63,15 +76,49 @@ For local work `make dev-public` prints the public API URL to use for both.
 |---|---|
 | `metadata: read` | Mandatory for every App |
 | `contents: write` | Cloning, pushing, branches, and the sandbox's `git` |
+| `workflows: write` | Pushing a commit that touches `.github/workflows/` — GitHub refuses it from an App's token without this, whatever `contents` says, so an agent bumping a repository's dependencies could update everything but its CI's own actions |
 | `pull_requests: write` | Opening, reviewing and merging pull requests; reacting to reviews and review comments |
 | `issues: write` | Issues, comments, labels, assignees |
 | `actions: write` | Runs, re-runs, cancels, `workflow_dispatch` |
-| `checks: read` | Reacting to `check_suite` and `check_run` (`created` and `completed` only — GitHub sends `rerequested` and `requested_action` to Apps with write access) |
-| `deployments: write` | Approving pending deployments |
+| `checks: write` | `checks_create` and `checks_update`, and reacting to `check_suite` and `check_run` — every action, since GitHub sends `rerequested` and `requested_action` only to Apps with write access |
+| `statuses: read` | Reading commit statuses (the checks older CI posts), and narrowing a machine's App token to them (`--git-permission statuses`) |
+| `deployments: write` | Approving pending deployments, and the `deployment_status` event a deployment trigger listens to |
+| `members: read` | Proving a claimant is an admin of the GitHub organization an installation is on (`GET /user/memberships/orgs/{org}`), which binding an installation nobody holds yet requires. Without it GitHub answers 403 "Resource not accessible by integration" and the bind is refused with `GITHUB_INSTALLATION_MISSING_PERMISSION` |
 | `secrets: read`, `actions_variables: read` | Listing only — Lemma never writes either |
+| `vulnerability_alerts: read` | Reading Dependabot alerts (`dependabot_list_alerts_for_repo`, `dependabot_get_alert`), and the `dependabot_alert` event, which GitHub delivers only to an App holding it |
 
 Secrets and variables are deliberately read-only. Nothing in the operation set
 writes one, and an App that cannot write them cannot be made to.
+
+Code scanning and secret scanning alerts have operations in the catalog but no
+permission here (`security_events`, `secret_scanning_alerts`), so those calls
+answer 403. Nothing uses them yet; ask for the permission in the release that
+does.
+
+## Adding a permission to an App that exists
+
+Editing the manifest changes nothing for an App already created from it. In
+every environment, under the App's **Permissions & events**: set the
+permission, tick any event that needs it (`dependabot_alert` appears only once
+**Dependabot alerts** is read), and save. GitHub then asks every organization
+that installed the App to accept the new permissions; until an owner does,
+that installation's tokens work exactly as before and calls needing the new
+permission answer 403. Accepting sends `installation.new_permissions_accepted`.
+A new trigger also needs the catalog imported, as above.
+
+`members: read` is the one whose absence is easy to misread. An organization
+that installed the App before it asked for it cannot have an installation
+bound by anyone: the membership check that proves an admin is refused, so
+every claim fails. The bind says so (`GITHUB_INSTALLATION_MISSING_PERMISSION`,
+with `details.permission: members`) rather than "you are not an admin", and
+the fix is an owner of that GitHub organization accepting the new permissions
+(**Settings → GitHub Apps → Lemma → Review request**), then binding again.
+
+An installation bound before bindings were proven (migration 0063) stays
+unproven until an admin of it binds it again. An APP connector does not act
+on it, and a call naming its owner is refused with `APP_INSTALLATION_UNPROVEN`
+rather than `APP_NOT_INSTALLED`: installing again would not help, binding it
+would.
 
 ## The two tokens, and which acts when
 
@@ -80,7 +127,11 @@ The App issues both kinds and Lemma uses both, on purpose.
 **Installation token** — the App acting as itself, minted per installation and
 valid an hour. This runs an agent's connector operations. A schedule keeps
 working after its author leaves, and a webhook-triggered run has an identity
-even with nobody present.
+even with nobody present. It also runs a function's operation when the function
+asks for it (`act_as: "app"` on the pod execute route): check runs, which GitHub
+takes only from an App, and reviews a team wants from its bot. A function's ask
+is the App or a refusal (`APP_IDENTITY_UNAVAILABLE`), never the person's token
+in its place, and only a function run may ask (`APP_IDENTITY_FUNCTIONS_ONLY`).
 
 **User token** — the person acting as themselves, from the OAuth half of the
 install. This runs the sandbox's `git`/`gh`, pod bundle publish and import, and

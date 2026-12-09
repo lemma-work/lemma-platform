@@ -74,6 +74,9 @@ class StepAction(str, Enum):
     CREATE = "CREATE"
     UPDATE = "UPDATE"
     SKIP = "SKIP"
+    #: An upgrade removing a part the bundle's earlier version installed and
+    #: its new version no longer names (``domain.install_parts``).
+    DELETE = "DELETE"
 
 
 class StepStatus(str, Enum):
@@ -123,6 +126,19 @@ class PlanStep(BaseModel):
 def part_key(kind: StepKind, name: str) -> str:
     """How :attr:`ImportState.created` names one part: ``AGENT:triage``."""
     return f"{kind.value}:{name}"
+
+
+def record_name(step: PlanStep) -> str:
+    """The name an install records this step's part under.
+
+    A surface's step is named by its bundle directory, which the applier
+    loads its manifest by; the surface lives under its resolved name
+    (``detail["surface_name"]``), which is what the CLI records it as too.
+    Every other part is recorded by its step's name."""
+    surface_name = step.detail.get("surface_name")
+    if step.kind is StepKind.SURFACE and isinstance(surface_name, str):
+        return surface_name
+    return step.name
 
 
 #: The steps that create one named part. A FILE step is left out: a file has
@@ -196,6 +212,17 @@ class ImportPlan(BaseModel):
     #: when it owned nothing, its block is invalid (said in ``warnings``), or
     #: the import is a template's, whose start sets it.
     outcome: PlannedOutcome | None = None
+    #: The key this bundle is installed under (``lemma_pod_bundle.installs``);
+    #: ``None`` when it has no name, and nothing is recorded.
+    bundle_key: str | None = None
+    bundle_version: str | None = None
+    #: Whether the pod already has this bundle installed: parts that install
+    #: made and nobody changed are rewritten, and dropped ones removed.
+    upgrade: bool = False
+    #: ``KIND:name`` of each part the earlier version installed and this one
+    #: no longer names that stays in the pod (no DELETE step): forgotten by
+    #: the install once the apply lands, with the reason in ``warnings``.
+    released_parts: list[str] = Field(default_factory=list)
 
     @field_validator("description", mode="before")
     @classmethod
@@ -217,6 +244,15 @@ class ImportPlan(BaseModel):
             f"{step.kind.value.removesuffix('_GRANTS').lower()} '{step.name}': {item}"
             for step in self.steps
             for item in step.detail.get("refused") or []
+        ]
+
+    @property
+    def not_updated(self) -> list[str]:
+        """``KIND:name`` of each part the plan keeps exactly as the pod has it."""
+        return [
+            part_key(step.kind, step.name)
+            for step in self.steps
+            if step.action is StepAction.SKIP and step.kind in CREATING_KINDS
         ]
 
     @property
@@ -354,8 +390,10 @@ class ImportState(_BundleJobState):
         rollback, so a failure part-way through an approved plan leaves the pod
         changed. Telling the person only "Step X failed" leaves them with half a
         pod, no idea that it is half a pod, and no stated way forward -- while
-        re-applying does in fact resume from the failed step rather than
-        duplicating the work already done.
+        trying the import again does in fact resume from the failed step rather
+        than duplicating the work already done. Worded for every surface that
+        shows it (the import page, an app install, the CLI): it names no page
+        or button, only the import.
         """
         applied = len(self.committed_steps)
         total = len(self.plan.steps) if self.plan else 0
@@ -364,24 +402,23 @@ class ImportState(_BundleJobState):
             return f"{head} Nothing was applied to the pod."
         return (
             f"{head} {applied} of {total} steps were already applied to this pod "
-            f"and were not undone; apply this import again to continue from step "
+            f"and were not undone; trying this import again continues from step "
             f"'{step.name}'."
         )
 
     def cancelled_part_way_message(self) -> str:
         """What a person who cancelled mid-apply is told: the steps that
-        landed were not undone, and importing again will not finish them.
+        landed were not undone, and importing the bundle again finishes them.
 
-        A new import keeps everything already there, this one's half-made
-        parts included, and plans its grants and rows only for what it creates.
+        What landed is recorded as the bundle's, and a new import of it takes
+        over the parts this one made (``unfinished_imports``).
         """
         applied = len(self.committed_steps)
         total = len(self.plan.steps) if self.plan else 0
         return (
             f"Cancelled after {applied} of {total} steps had been applied to this "
-            "pod. Those changes were not undone, and importing the bundle again "
-            "adds only what is still missing: to start clean, remove what this "
-            "import created first."
+            "pod. Those changes were not undone; importing the bundle again "
+            "finishes them, and uninstalling it removes what this import made."
         )
 
     def remember_finished_creates(self) -> None:

@@ -1,4 +1,4 @@
-"""A GitHub App installation belongs to the Lemma organization that bound it.
+"""A GitHub App installation belongs to the Lemma organizations that bound it.
 
 Audit H4: one App serves every organization that installs it, and an
 installation used to bind to any Lemma account whose GitHub user could see one
@@ -66,8 +66,8 @@ GITHUB_OAUTH = [
 
 
 def _installation_id() -> str:
-    """One per test: the binding is unique per installation across the
-    worker's database, and tests share it."""
+    """One per test: tests share the worker's database, and an installation's
+    bindings are read across every organization."""
     return str(random.randint(10**9, 2 * 10**9))
 
 
@@ -176,6 +176,22 @@ async def _setup_callback(
     )
 
 
+async def _holders(db_session: AsyncSession, installation_id: str) -> set[UUID]:
+    """Every organization the installation is bound to."""
+    from app.modules.connectors.infrastructure.models.connector_installation import (
+        ConnectorInstallation,
+    )
+
+    db_session.expire_all()
+    rows = await db_session.scalars(
+        select(ConnectorInstallation.organization_id).where(
+            ConnectorInstallation.connector_id == "github",
+            ConnectorInstallation.external_id == installation_id,
+        )
+    )
+    return set(rows.all())
+
+
 async def _accounts_on(db_session: AsyncSession, org_id: str) -> list[Account]:
     db_session.expire_all()
     rows = await db_session.execute(
@@ -211,7 +227,9 @@ async def test_another_org_cannot_adopt_an_installation_through_the_setup_callba
     scenario, db_session, github_sees
 ):
     """Org B's person can see a repository in org A's installation and comes
-    back from GitHub naming it, under a state org B minted itself."""
+    back from GitHub naming it, under a state org B minted itself. Org A
+    holding it is no pass for org B: her sign-in connects, the installation
+    waits on an admin of it, and org B holds nothing."""
     installation_id = _installation_id()
     await _org_a_binds(scenario, db_session, github_sees, installation_id)
 
@@ -227,9 +245,10 @@ async def test_another_org_cannot_adopt_an_installation_through_the_setup_callba
         code="mallory",
     )
 
-    assert adopted.status_code == 409, adopted.text
-    assert adopted.json()["code"] == "GITHUB_INSTALLATION_BOUND_ELSEWHERE"
-    assert [a.external_ref for a in await _accounts_on(db_session, org_b)] == []
+    assert adopted.status_code == 200, adopted.text
+    assert adopted.json()["install_state"] == "PENDING_APPROVAL"
+    assert [a.external_ref for a in await _accounts_on(db_session, org_b)] == [None]
+    assert await _holders(db_session, installation_id) == {UUID(scenario.org_id)}
 
 
 async def test_a_forged_or_another_orgs_state_completes_nothing(
@@ -291,17 +310,24 @@ async def _account_in(
     user_id: str,
     external_ref=None,
     token: str = "gho_mallory",
+    auth_config_id: UUID | None = None,
+    credentials: dict[str, str] | None = None,
+    login: str | None = None,
 ) -> str:
-    install = AuthConfig(
-        organization_id=UUID(org_id),
-        connector_id="github",
-        kind="http",
-        config_source="SYSTEM_DEFAULT",
-        status="ACTIVE",
-        name=f"github-{uuid4().hex[:8]}",
-    )
-    db_session.add(install)
-    await db_session.commit()
+    """An account of ``user_id``'s, on a new install unless one is named.
+    ``login``: the GitHub login the account was connected as."""
+    if auth_config_id is None:
+        install = AuthConfig(
+            organization_id=UUID(org_id),
+            connector_id="github",
+            kind="http",
+            config_source="SYSTEM_DEFAULT",
+            status="ACTIVE",
+            name=f"github-{uuid4().hex[:8]}",
+        )
+        db_session.add(install)
+        await db_session.commit()
+        auth_config_id = install.id
     from app.core.crypto import get_secret_cipher
     from app.modules.connectors.domain.account import AccountEntity
 
@@ -311,11 +337,12 @@ async def _account_in(
         AccountEntity(
             user_id=UUID(user_id),
             organization_id=UUID(org_id),
-            auth_config_id=install.id,
+            auth_config_id=auth_config_id,
             connector_id="github",
             is_default=True,
-            credentials={"access_token": token},
+            credentials=credentials or {"access_token": token},
             external_ref=external_ref,
+            provider_account_id=login,
         )
     )
     await db_session.commit()
@@ -339,10 +366,11 @@ async def test_reconciling_an_account_does_not_adopt_another_orgs_installation(
     )
 
     assert seen.status_code == 200, seen.text
-    assert seen.json()["install_state"] == "INSTALL_REQUIRED", seen.json()
-    assert seen.json()["choices"] == []
+    # Waiting on an admin of it, exactly as if nobody held it.
+    assert seen.json()["install_state"] == "PENDING_APPROVAL", seen.json()
     [account] = await _accounts_on(db_session, org_b)
     assert account.external_ref is None
+    assert await _holders(db_session, installation_id) == {UUID(scenario.org_id)}
 
 
 async def test_binding_by_hand_refuses_another_orgs_installation(
@@ -359,10 +387,11 @@ async def test_binding_by_hand_refuses_another_orgs_installation(
         json={"installation_id": installation_id},
     )
 
-    assert bound.status_code == 409, bound.text
-    assert bound.json()["code"] == "GITHUB_INSTALLATION_BOUND_ELSEWHERE"
+    assert bound.status_code == 403, bound.text
+    assert bound.json()["code"] == "GITHUB_INSTALLATION_NOT_ADMINISTERED"
     [account] = await _accounts_on(db_session, org_b)
     assert account.external_ref is None
+    assert await _holders(db_session, installation_id) == {UUID(scenario.org_id)}
 
 
 async def test_a_legacy_account_naming_another_orgs_installation_mints_nothing(
@@ -545,7 +574,7 @@ async def test_a_delivery_runs_only_schedules_in_the_installations_org(
 
     normalized = await _verified_delivery(installation_id)
     assert normalized is not None
-    assert normalized.organization_id == scenario.org_id
+    assert normalized.organization_ids == frozenset({scenario.org_id})
     await handler.handle_webhook(
         source="github", payload=normalized.payload, normalized=normalized
     )
@@ -809,3 +838,242 @@ async def test_an_organization_reads_back_every_installation_it_holds_and_no_oth
 
     assert await bound_installations(db_session, UUID(org_id)) == (own, organization)
     assert await bound_installations(db_session, UUID(other_org_id)) == (elsewhere,)
+
+
+# -- a token refreshed on the way to a binding is the one that is kept ---------
+
+
+async def _stored_credentials(
+    db_session: AsyncSession, account_id: str
+) -> dict[str, object]:
+    from app.core.crypto import get_secret_cipher
+
+    db_session.expire_all()
+    account = await db_session.get(Account, UUID(account_id))
+    stored = await get_secret_cipher().decrypt_json_async(account.credentials)
+    return dict(stored or {})
+
+
+async def _stale_account_on_org_a(
+    scenario,
+    db_session,
+    github,
+    github_sees,
+    installation_id: str,
+    *,
+    refreshable: bool = True,
+):
+    """Org A holds the installation, and a member of it has a GitHub account
+    whose access token ran out an hour ago: connected, never bound. Its
+    refresh token is one GitHub still honours, unless ``refreshable`` is off."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.modules.test_support.e2e_authz import invite_org_member
+
+    await _org_a_binds(scenario, db_session, github_sees, installation_id)
+    member = await scenario.create_user("h4-stale")
+    await invite_org_member(
+        scenario.owner_client,
+        scenario.async_client,
+        org_id=scenario.org_id,
+        user=member,
+    )
+    install = await db_session.scalar(
+        select(AuthConfig).where(
+            AuthConfig.organization_id == UUID(scenario.org_id),
+            AuthConfig.connector_id == "github",
+        )
+    )
+    if refreshable:
+        github.refreshable("ghr_first", code="mallory")
+    account_id = await _account_in(
+        db_session,
+        org_id=scenario.org_id,
+        user_id=member["id"],
+        auth_config_id=install.id,
+        credentials={
+            "access_token": "gho_expired",
+            "refresh_token": "ghr_first",
+            "expires_at": (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat(),
+        },
+    )
+    return member, account_id
+
+
+async def test_reconciling_keeps_the_token_it_refreshed_on_the_way(
+    scenario, db_session, github, github_sees
+):
+    """Asking GitHub what an account reaches refreshes its token first when
+    that has run out, and then records the installation it found. The record
+    used to be written from the account as it was read before the refresh, so
+    the old token went back over the new one -- and GitHub's refresh tokens
+    work once. The account could never refresh again: every later use of it
+    answered "Unable to refresh connector credentials."."""
+    installation_id = _installation_id()
+    member, account_id = await _stale_account_on_org_a(
+        scenario, db_session, github, github_sees, installation_id
+    )
+
+    seen = await scenario.async_client.get(
+        f"/organizations/{scenario.org_id}/connectors/accounts/{account_id}"
+        "/github/installations",
+        headers=auth_headers(member),
+        params={"refresh": True},
+    )
+
+    assert seen.status_code == 200, seen.text
+    assert seen.json()["install_state"] == "READY", seen.json()
+    stored = await _stored_credentials(db_session, account_id)
+    assert stored["access_token"] == "gho_mallory"
+    assert stored["refresh_token"] == "ghr_first+"
+    assert stored["refresh_token"] in github.refresh_tokens, "still good at GitHub"
+    account = await db_session.get(Account, UUID(account_id))
+    assert account.external_ref == installation_id
+
+
+async def test_binding_by_hand_keeps_the_token_it_refreshed_on_the_way(
+    scenario, db_session, github, github_sees
+):
+    """The same write, behind the endpoint that binds a chosen installation."""
+    installation_id = _installation_id()
+    member, account_id = await _stale_account_on_org_a(
+        scenario, db_session, github, github_sees, installation_id
+    )
+
+    bound = await scenario.async_client.post(
+        f"/organizations/{scenario.org_id}/connectors/accounts/{account_id}"
+        "/github/installations",
+        headers=auth_headers(member),
+        json={"installation_id": installation_id},
+    )
+
+    assert bound.status_code == 200, bound.text
+    stored = await _stored_credentials(db_session, account_id)
+    assert stored["refresh_token"] == "ghr_first+"
+    account = await db_session.get(Account, UUID(account_id))
+    assert account.external_ref == installation_id
+
+
+async def test_a_refresh_token_github_no_longer_honours_asks_for_a_reconnect(
+    scenario, db_session, github, github_sees
+):
+    """GitHub answers a spent, expired or revoked refresh token with
+    `bad_refresh_token`. That is the grant gone, not GitHub unwell: the answer
+    is a 409 naming the account to reconnect, the account is marked, and what
+    it holds is left exactly as it was. It used to be a 502 on every call."""
+    installation_id = _installation_id()
+    member, account_id = await _stale_account_on_org_a(
+        scenario, db_session, github, github_sees, installation_id, refreshable=False
+    )
+    before = await _stored_credentials(db_session, account_id)
+
+    seen = await scenario.async_client.get(
+        f"/organizations/{scenario.org_id}/connectors/accounts/{account_id}"
+        "/github/installations",
+        headers=auth_headers(member),
+        params={"refresh": True},
+    )
+
+    assert seen.status_code == 409, seen.text
+    assert seen.json()["code"] == "CONNECTOR_REAUTH_REQUIRED", seen.json()
+    assert await _stored_credentials(db_session, account_id) == before
+    account = await db_session.get(Account, UUID(account_id))
+    assert account.status == "REAUTH_REQUIRED"
+    assert account.external_ref is None
+
+
+# -- two refreshes of one account, where a refresh token works once -------------
+
+
+async def _another_request_stores(account_id: str, credentials: dict[str, str]) -> None:
+    """A refresh by another request going through: its token stored and
+    committed on a connection of its own."""
+    from app.core.crypto import get_secret_cipher
+    from app.core.infrastructure.db.session import async_session_maker
+
+    async with async_session_maker() as session:
+        await AccountRepository(
+            SqlAlchemyUnitOfWork(session), encryption=get_secret_cipher()
+        ).store_refreshed(UUID(account_id), credentials)
+        await session.commit()
+
+
+def _won(refresh_token: str = "ghr_won") -> dict[str, str]:
+    from datetime import datetime, timedelta, timezone
+
+    return {
+        "access_token": "gho_mallory",
+        "refresh_token": refresh_token,
+        "expires_at": (datetime.now(timezone.utc) + timedelta(hours=8)).isoformat(),
+    }
+
+
+async def test_the_loser_of_a_refresh_race_uses_the_token_the_winner_stored(
+    scenario, db_session, github, github_sees
+):
+    """Another request refreshes the account while this one's refresh is on
+    its way to GitHub, so GitHub tells this one its token is no good -- what a
+    revoked account is told. The row says otherwise: it holds the other
+    request's token. This request reads that past the copy it started with,
+    carries on with it, and marks nothing."""
+    installation_id = _installation_id()
+    member, account_id = await _stale_account_on_org_a(
+        scenario, db_session, github, github_sees, installation_id, refreshable=False
+    )
+    raced: list[str] = []
+
+    async def the_other_refresh_lands_first(form: dict[str, list[str]]) -> None:
+        if (form.get("grant_type") or [""])[0] != "refresh_token" or raced:
+            return
+        raced.append((form.get("refresh_token") or [""])[0])
+        await _another_request_stores(account_id, _won())
+
+    github.before_token_request = the_other_refresh_lands_first
+
+    seen = await scenario.async_client.get(
+        f"/organizations/{scenario.org_id}/connectors/accounts/{account_id}"
+        "/github/installations",
+        headers=auth_headers(member),
+        params={"refresh": True},
+    )
+
+    assert raced == ["ghr_first"], "this request did go to GitHub with the old token"
+    assert seen.status_code == 200, seen.text
+    assert seen.json()["install_state"] == "READY", seen.json()
+    stored = await _stored_credentials(db_session, account_id)
+    assert stored["refresh_token"] == "ghr_won"
+    assert stored["access_token"] == "gho_mallory"
+    account = await db_session.get(Account, UUID(account_id))
+    assert account.status == "CONNECTED"
+    assert account.external_ref == installation_id
+
+
+async def test_a_mark_made_before_the_winner_stored_does_not_outlive_its_token(
+    scenario, db_session, github, github_sees
+):
+    """The other order. This request is refused and reads the row before the
+    winning refresh has stored anything, so it marks the account. The winner
+    then stores its token, and says the account is connected in the same
+    statement -- so the mark is gone, on any install, with nothing to retry."""
+    installation_id = _installation_id()
+    member, account_id = await _stale_account_on_org_a(
+        scenario, db_session, github, github_sees, installation_id, refreshable=False
+    )
+    refused = await scenario.async_client.get(
+        f"/organizations/{scenario.org_id}/connectors/accounts/{account_id}"
+        "/github/installations",
+        headers=auth_headers(member),
+        params={"refresh": True},
+    )
+    assert refused.status_code == 409, refused.text
+    db_session.expire_all()
+    assert (await db_session.get(Account, UUID(account_id))).status == (
+        "REAUTH_REQUIRED"
+    )
+
+    await _another_request_stores(account_id, _won())
+
+    stored = await _stored_credentials(db_session, account_id)
+    assert stored["refresh_token"] == "ghr_won"
+    account = await db_session.get(Account, UUID(account_id))
+    assert account.status == "CONNECTED"

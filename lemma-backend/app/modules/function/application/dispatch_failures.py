@@ -23,6 +23,10 @@ import httpx
 from app.core.infrastructure.db.transient_errors import is_database_unavailable
 from app.core.infrastructure.work import Released
 from app.core.redaction import redact_text
+from app.modules.function.contracts.failure_types import (
+    CAPACITY_FAILURE,
+    CAPACITY_FAILURE_MESSAGE,
+)
 from app.modules.function.contracts.runtime import RuntimeTerminalRequest
 from sandbox_runtime.errors import (
     SandboxError,
@@ -65,7 +69,9 @@ class SandboxNotReady(Exception):
 
 
 #: The runtime's name for a run that waited for a free worker until its deadline.
-RUNTIME_NEVER_STARTED_ERROR = "RuntimeOverloaded"
+#: The same string is the failure type a schedule reads back from the run's
+#: error (``contracts.failure_types``), so the two cannot drift.
+RUNTIME_NEVER_STARTED_ERROR = CAPACITY_FAILURE
 
 
 def runtime_failure_message(request: RuntimeTerminalRequest) -> str:
@@ -82,10 +88,9 @@ def runtime_error_message(name: str, message: str) -> str:
     if name == RUNTIME_NEVER_STARTED_ERROR:
         # Distinct from a timeout on purpose: nothing ran, so the reader may
         # retry, and the remedy is capacity rather than a faster function.
-        return (
-            "Function never started: no function worker was free before the "
-            "deadline. Nothing ran, so it is safe to retry."
-        )
+        # The wording is also how the failure is recognised downstream, so it
+        # comes from the one constant ``failure_type_of`` matches.
+        return CAPACITY_FAILURE_MESSAGE
     return redact_text(f"{name}: {message}")[:16_384]
 
 

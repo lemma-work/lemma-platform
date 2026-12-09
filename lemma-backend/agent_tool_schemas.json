@@ -1479,7 +1479,7 @@
           "description": "One-line statement of intent, shown to the user."
         },
         "max_output_tokens": {
-          "default": 10000,
+          "default": 25000,
           "description": "Truncate stdout/stderr past this many tokens.",
           "type": "integer"
         },
@@ -1977,7 +1977,7 @@
   {
     "tool_name": "list_connectors",
     "toolset": "CONNECTORS",
-    "description": "List the pod's connectors you may run operations through.\n\nEach is named by its `connector` slug, which is how every other connector\ntool addresses it. `mode` says whose account a call uses: PER_MEMBER is\nthe person you act for, SHARED is one account shared with the pod.",
+    "description": "List the pod's connectors you may run operations through.\n\nEach is named by its `connector` slug, which is how every other connector\ntool addresses it. `mode` says whose account a call uses: PER_MEMBER is\nthe person you act for, SHARED is one account shared with the pod, APP is\nthe organization's GitHub App -- every call is the bot, nobody's account.",
     "input_schema": {
       "additionalProperties": false,
       "properties": {},
@@ -2795,7 +2795,7 @@
           "type": "integer"
         },
         "max_output_tokens": {
-          "default": 10000,
+          "default": 25000,
           "description": "Truncate returned output past this many tokens.",
           "type": "integer"
         },
@@ -3193,8 +3193,8 @@
           "description": "Documents only: last page, inclusive. Defaults to page_start."
         },
         "max_chars": {
-          "default": 50000,
-          "maximum": 50000,
+          "default": 100000,
+          "maximum": 100000,
           "minimum": 1,
           "type": "integer"
         }

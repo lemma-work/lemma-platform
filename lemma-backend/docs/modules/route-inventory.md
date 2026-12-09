@@ -26,9 +26,11 @@ run `uv run python scripts/generate_route_inventory.py`.
 | GET | `/pods/{pod_id}/conversations/repositories` | `agent.conversation.repository.list` | List Repositories A Conversation Can Open In |
 | GET | `/pods/{pod_id}/conversations/{conversation_id}` | `agent.conversation.get` | Get Pod Conversation |
 | GET | `/pods/{pod_id}/conversations/{conversation_id}/approvals` | `agent.conversation.approval.list` | List Agent Run Approvals |
+| GET | `/pods/{pod_id}/conversations/{conversation_id}/changes` | `agent.conversation.changes.get` | Get Conversation Changes |
 | GET | `/pods/{pod_id}/conversations/{conversation_id}/messages` | `agent.conversation.message.list` | List Pod Conversation Messages |
 | GET | `/pods/{pod_id}/conversations/{conversation_id}/runs/{run_id}` | `agent.conversation.run.get` | Get Conversation Run |
 | GET | `/pods/{pod_id}/conversations/{conversation_id}/stream` | `agent.conversation.stream` | Stream Pod Conversation |
+| GET | `/pods/{pod_id}/conversations/{conversation_id}/usage` | `agent.conversation.usage.get` | Get Conversation Usage |
 | GET | `/pods/{pod_id}/pod-links` | `agent.pod_link.list` | List Pods That Can Ask This Pod |
 | PATCH | `/organizations/{organization_id}/agent-runtime/profiles/{profile_id}` | `agent.runtime.profiles.update` | Update Agent Runtime Profile |
 | PATCH | `/pods/{pod_id}/agents/{agent_name}` | `agent.update` | Update Agent |
@@ -42,6 +44,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | POST | `/pods/{pod_id}/conversations/{conversation_id}/approvals/{approval_id}/decision` | `agent.conversation.approval.resolve` | Resolve User Approval |
 | POST | `/pods/{pod_id}/conversations/{conversation_id}/messages` | `agent.conversation.message.send` | Send Pod Conversation Message |
 | POST | `/pods/{pod_id}/conversations/{conversation_id}/messages/append` | `agent.conversation.message.append` | Append Pod Conversation Message |
+| POST | `/pods/{pod_id}/conversations/{conversation_id}/messages/{message_id}/report` | `agent.conversation.message.report` | Report Conversation Message |
 | POST | `/pods/{pod_id}/conversations/{conversation_id}/retry` | `agent.conversation.retry` | Retry Failed Pod Conversation Run |
 | POST | `/pods/{pod_id}/conversations/{conversation_id}/stop` | `agent.conversation.stop` | Stop Pod Conversation |
 | POST | `/pods/{pod_id}/widgets/{conversation_id}/{tool_call_id}/embed-token` | `widget.embed_token` | Mint Widget Embed URL |
@@ -61,6 +64,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | DELETE | `/surfaces/me/telegram-accounts/{account_id}` | `agent.surface.unlink_my_telegram_account` | Unlink My Telegram Account |
 | GET | `/pods/{pod_id}/available-surfaces` | `agent.surface.available` | List Available Surfaces |
 | GET | `/pods/{pod_id}/channels/{channel_id}/sources/{source_id}` | `channel.source.get` | Get Source |
+| GET | `/pods/{pod_id}/members/{member}/notices/{message_id}` | `agent.notice.get` | Get Notice |
 | GET | `/pods/{pod_id}/surface-setup/slack/app-creation` | `agent.surface.slack_app_creation.list` | List Slack App Workspaces |
 | GET | `/pods/{pod_id}/surface-setup/slack/manager` | `agent.surface.slack_manager.list` | List Slack Managed Workspaces |
 | GET | `/pods/{pod_id}/surface-setup/{platform}` | `agent.surface.setup_guide` | Get Surface Setup Guide |
@@ -145,11 +149,13 @@ run `uv run python scripts/generate_route_inventory.py`.
 
 | Method | Path | Operation ID | Summary |
 | --- | --- | --- | --- |
+| DELETE | `/pods/{pod_id}/blocks/{kind}:{person_id}` | `channel.block.remove` | Unblock Person |
 | DELETE | `/pods/{pod_id}/channels/{channel_id}` | `channel.delete` | Delete Channel |
 | DELETE | `/pods/{pod_id}/channels/{channel_id}/members/me` | `channel.member.leave` | Leave Channel |
 | DELETE | `/pods/{pod_id}/channels/{channel_id}/members/{kind}:{member_id}` | `channel.member.remove` | Remove Member |
 | DELETE | `/pods/{pod_id}/channels/{channel_id}/messages/{message_id}` | `channel.message.delete` | Delete Message |
 | DELETE | `/pods/{pod_id}/channels/{channel_id}/table-grants/{table_name}` | `channel.table_grant.remove` | Remove Table Grant |
+| GET | `/pods/{pod_id}/blocks` | `channel.block.list` | List Blocks |
 | GET | `/pods/{pod_id}/channels` | `channel.list` | List Channels |
 | GET | `/pods/{pod_id}/channels/{channel_id}` | `channel.get` | Get Channel |
 | GET | `/pods/{pod_id}/channels/{channel_id}/messages` | `channel.message.list` | List Messages |
@@ -170,8 +176,10 @@ run `uv run python scripts/generate_route_inventory.py`.
 | POST | `/pods/{pod_id}/channels/{channel_id}/messages` | `channel.message.post` | Post Message |
 | POST | `/pods/{pod_id}/channels/{channel_id}/messages/{message_id}/answer` | `channel.message.answer` | Answer Question |
 | POST | `/pods/{pod_id}/channels/{channel_id}/messages/{message_id}/deliveries/{delivery_id}/retry` | `channel.delivery.retry` | Retry Delivery |
+| POST | `/pods/{pod_id}/channels/{channel_id}/messages/{message_id}/report` | `channel.message.report` | Report Line |
 | POST | `/pods/{pod_id}/channels/{channel_id}/messages/{message_id}/share` | `channel.message.share` | Share Message |
 | POST | `/pods/{pod_id}/channels/{channel_id}/read` | `channel.read` | Mark Read |
+| PUT | `/pods/{pod_id}/blocks/{kind}:{person_id}` | `channel.block.add` | Block Person |
 | PUT | `/pods/{pod_id}/channels/{channel_id}/table-grants/{table_name}` | `channel.table_grant.set` | Set Table Grant |
 
 ## connectors
@@ -180,6 +188,8 @@ run `uv run python scripts/generate_route_inventory.py`.
 | --- | --- | --- | --- |
 | DELETE | `/organizations/{organization_id}/connectors/accounts/{account_id}` | `connector.account.delete` | Delete Account |
 | DELETE | `/organizations/{organization_id}/connectors/auth-configs/{auth_config_name}` | `connector.auth_config.delete` | Delete Auth Config |
+| DELETE | `/organizations/{organization_id}/connectors/github/installations/{installation_id}` | `connector.github_installation.release` | Stop Using A GitHub Installation |
+| DELETE | `/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders/{holder_organization_id}` | `connector.github_installation.revoke_holder` | End An Organization's Use Of A GitHub Installation |
 | DELETE | `/pods/{pod_id}/connector-accounts/{pod_account_id}` | `pod.connector_account.remove` | Remove An Account From The Pod |
 | DELETE | `/pods/{pod_id}/connectors/{slug}` | `pod.connector.delete` | Remove Pod Connector |
 | GET | `/connectors` | `connector.list` | List Connectors |
@@ -193,12 +203,14 @@ run `uv run python scripts/generate_route_inventory.py`.
 | GET | `/organizations/{organization_id}/connectors/accounts/{account_id}/github/installations` | `connector.account.installations` | Account Installations |
 | GET | `/organizations/{organization_id}/connectors/auth-configs` | `connector.auth_config.list` | List Auth Configs |
 | GET | `/organizations/{organization_id}/connectors/auth-configs/{auth_config_name}` | `connector.auth_config.get` | Get Auth Config |
+| GET | `/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders` | `connector.github_installation.holders` | Organizations Using A GitHub Installation |
 | GET | `/organizations/{organization_id}/connectors/status` | `connector.status.get` | Get Connector Status |
 | GET | `/organizations/{organization_id}/connectors/{auth_config_name}/operations` | `connector.operation.discover` | Discover Connector Operations |
 | GET | `/organizations/{organization_id}/connectors/{auth_config_name}/operations/{operation_name}` | `connector.operation.detail` | Get Connector Operation Details |
 | GET | `/organizations/{organization_id}/connectors/{auth_config_name}/triggers` | `connector.trigger.list` | List Connector Triggers |
 | GET | `/organizations/{organization_id}/connectors/{auth_config_name}/triggers/{trigger_name}` | `connector.trigger.get` | Get Connector Trigger |
 | GET | `/organizations/{organization_id}/installations/{auth_config_id}/impact` | `connector.installation.impact` | What Removing An Installation Would Stop |
+| GET | `/pods/{pod_id}/connections` | `pod.connection.list` | My Connections Here |
 | GET | `/pods/{pod_id}/connector-accounts` | `pod.connector_account.list` | List Accounts In Use In The Pod |
 | GET | `/pods/{pod_id}/connectors` | `pod.connector.list` | List Pod Connectors |
 | GET | `/pods/{pod_id}/connectors/{slug}` | `pod.connector.get` | Get Pod Connector |
@@ -221,6 +233,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | POST | `/pods/{pod_id}/connector-accounts/{pod_account_id}/share-as` | `pod.connector_account.share_as` | Share Your Account As A Pod Connector |
 | POST | `/pods/{pod_id}/connectors` | `pod.connector.create` | Declare A Pod Connector |
 | POST | `/pods/{pod_id}/connectors/{slug}/ask-members` | `pod.connector.ask_members` | Ask Members To Connect |
+| POST | `/pods/{pod_id}/connectors/{slug}/git-credential` | `pod.connector.git_credential.create` | Get An App Git Token For One Repository |
 | POST | `/pods/{pod_id}/connectors/{slug}/operations/{operation_name}/execute` | `pod.connector.operation.execute` | Execute Pod Connector Operation |
 
 ## contacts
@@ -240,6 +253,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | DELETE | `/pods/{pod_id}/datastore/files/by-path` | `file.delete` | Delete File Or Folder |
 | DELETE | `/pods/{pod_id}/datastore/files/by-path/markdown` | `file.markdown.detach` | Detach Document Markdown |
 | DELETE | `/pods/{pod_id}/datastore/files/signed-urls/{code}` | `file.signed_url.revoke` | Revoke a public signed URL |
+| DELETE | `/pods/{pod_id}/datastore/hooks/{name}` | `hook.delete` | Delete A Hook |
 | DELETE | `/pods/{pod_id}/datastore/tables/{table_name}` | `table.delete` | Delete Table |
 | DELETE | `/pods/{pod_id}/datastore/tables/{table_name}/columns/{column_name}` | `table.column.remove` | Remove Column |
 | DELETE | `/pods/{pod_id}/datastore/tables/{table_name}/public-rows` | `table.public_rows.close` | Stop People Outside Adding Rows |
@@ -253,6 +267,8 @@ run `uv run python scripts/generate_route_inventory.py`.
 | GET | `/pods/{pod_id}/datastore/files/tree` | `file.tree` | Get Directory Tree |
 | GET | `/pods/{pod_id}/datastore/files/url` | `file.url` | Get a short-lived URL for a file |
 | GET | `/pods/{pod_id}/datastore/files/{file_id}` | `file.get_by_id` | Get File by ID |
+| GET | `/pods/{pod_id}/datastore/hooks` | `hook.list` | List Hooks |
+| GET | `/pods/{pod_id}/datastore/hooks/{name}` | `hook.get` | Get A Hook |
 | GET | `/pods/{pod_id}/datastore/public-rows` | `table.public_rows.list` | Tables Open To People Outside |
 | GET | `/pods/{pod_id}/datastore/tables` | `table.list` | List Tables |
 | GET | `/pods/{pod_id}/datastore/tables/{table_name}` | `table.get` | Get Table |
@@ -262,6 +278,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | GET | `/pods/{pod_id}/outcome/history` | `outcome.history` | Where the pod has stood, week by week |
 | GET | `/pods/{pod_id}/outcome/standing` | `outcome.standing` | Where the pod stands |
 | PATCH | `/pods/{pod_id}/datastore/files/by-path` | `file.update` | Update File |
+| PATCH | `/pods/{pod_id}/datastore/hooks/{name}` | `hook.update` | Change A Hook |
 | PATCH | `/pods/{pod_id}/datastore/tables/{table_name}` | `table.update` | Update Table |
 | PATCH | `/pods/{pod_id}/datastore/tables/{table_name}/columns/{column_name}` | `table.column.update` | Update Column |
 | PATCH | `/pods/{pod_id}/datastore/tables/{table_name}/records/{record_id}` | `record.update` | Update Record |
@@ -270,6 +287,8 @@ run `uv run python scripts/generate_route_inventory.py`.
 | POST | `/pods/{pod_id}/datastore/files/folders` | `file.folder.create` | Create Folder |
 | POST | `/pods/{pod_id}/datastore/files/search` | `file.search` | Search Files |
 | POST | `/pods/{pod_id}/datastore/files/signed-url` | `file.signed_url` | Create a public, hit-capped signed URL for a file |
+| POST | `/pods/{pod_id}/datastore/hooks` | `hook.create` | Make A Hook |
+| POST | `/pods/{pod_id}/datastore/hooks/{name}/rotate` | `hook.rotate` | Give A Hook A New Secret |
 | POST | `/pods/{pod_id}/datastore/query` | `query.execute` | Execute Query |
 | POST | `/pods/{pod_id}/datastore/tables` | `table.create` | Create Table |
 | POST | `/pods/{pod_id}/datastore/tables/{table_name}/columns` | `table.column.add` | Add Column |
@@ -410,6 +429,8 @@ run `uv run python scripts/generate_route_inventory.py`.
 | GET | `/pods/{pod_id}/bundle/exports/{export_id}` | `pod.bundle.export.get` | Get Pod Export Status |
 | GET | `/pods/{pod_id}/bundle/imports/{import_id}` | `pod.bundle.import.get` | Get Pod Import Status |
 | GET | `/pods/{pod_id}/bundle/imports/{import_id}/events` | `pod.bundle.import.events` | Stream Pod Import Progress |
+| GET | `/pods/{pod_id}/bundle/installed` | `pod.bundle.installed.list` | List Installed Bundles |
+| GET | `/pods/{pod_id}/bundle/installed/{bundle_key}` | `pod.bundle.installed.get` | Get Installed Bundle |
 | GET | `/pods/{pod_id}/bundle/installs/{install_id}` | `pod.bundle.install.get` | Get Plugin Install Status |
 | GET | `/pods/{pod_id}/bundle/publishes/{publish_id}` | `pod.bundle.publish.get` | Get Pod Publish Status |
 | GET | `/pods/{pod_id}/bundle/publishes/{publish_id}/events` | `pod.bundle.publish.events` | Stream Pod Publish Progress |
@@ -418,10 +439,13 @@ run `uv run python scripts/generate_route_inventory.py`.
 | POST | `/pods/{pod_id}/bundle/imports` | `pod.bundle.import.start` | Start Pod Import |
 | POST | `/pods/{pod_id}/bundle/imports/{import_id}/apply` | `pod.bundle.import.apply` | Apply Pod Import |
 | POST | `/pods/{pod_id}/bundle/imports/{import_id}/replan` | `pod.bundle.import.replan` | Re-plan Pod Import |
+| POST | `/pods/{pod_id}/bundle/installed/{bundle_key}/claim` | `pod.bundle.installed.parts.claim` | Claim Installed Bundle Parts |
+| POST | `/pods/{pod_id}/bundle/installed/{bundle_key}/uninstall` | `pod.bundle.installed.uninstall` | Uninstall Bundle |
 | POST | `/pods/{pod_id}/bundle/installs` | `pod.bundle.install.start` | Install Plugins |
 | POST | `/pods/{pod_id}/bundle/installs/{install_id}/retry` | `pod.bundle.install.retry` | Retry Failed Plugins |
 | POST | `/pods/{pod_id}/bundle/publishes` | `pod.bundle.publish.start` | Publish Pod To GitHub |
 | POST | `/pods/{pod_id}/bundle/uploads` | `pod.bundle.upload` | Stage A Local Bundle Upload |
+| PUT | `/pods/{pod_id}/bundle/installed/{bundle_key}/parts` | `pod.bundle.installed.parts.record` | Record Installed Bundle Parts |
 
 ## schedule
 

@@ -56,22 +56,32 @@ RESOURCE_ACTIONS: dict[ResourceType, tuple[str, ...]] = {
         Permissions.APP_PUBLISH,
         Permissions.APP_DELETE,
     ),
-    # A pod connector and a pod account are grant targets for their one use
-    # each: ``connector.use`` to an agent or a role, ``connector_account.use``
-    # to the members an owner shares a RESTRICTED account with.
-    ResourceType.CONNECTOR: (Permissions.CONNECTOR_USE,),
+    # A pod connector and a pod account are grant targets: ``connector.use``
+    # (every operation) or ``connector.read`` (the read-only ones) to an agent
+    # or a role, ``connector_account.use`` to the members an owner shares a
+    # RESTRICTED account with.
+    ResourceType.CONNECTOR: (Permissions.CONNECTOR_READ, Permissions.CONNECTOR_USE),
     ResourceType.CONNECTOR_ACCOUNT: (Permissions.CONNECTOR_ACCOUNT_USE,),
     # Only `use` is grantable: managing a machine is a role's, never a
     # workload's -- an agent that could resize or delete the machine it runs
     # on could also take it away from the pod.
     ResourceType.MACHINE: (Permissions.MACHINE_USE,),
-    # The pod itself (named "/" in a grant) is a grant target for two things:
-    # a run telling its own person something, and starting the pod's own
+    # The pod itself (named "/" in a grant) is a grant target for three things:
+    # a run telling its own person something, telling one named member
+    # something (a notice, one line at a time), and starting the pod's own
     # assistant -- which is authorized against the pod (its row's id is the
     # pod's), as a pod link's grant already is. Named agents keep their own
     # rows. `channel.write` stays ungrantable here: it reaches every member
     # and every group.
-    ResourceType.POD: (Permissions.CHANNEL_NOTIFY_SELF, Permissions.AGENT_EXECUTE),
+    ResourceType.POD: (
+        Permissions.CHANNEL_NOTIFY_SELF,
+        Permissions.CHANNEL_NOTIFY_MEMBER,
+        Permissions.AGENT_EXECUTE,
+    ),
+    # One group channel, named by its id: `channel.post` lets an agent or
+    # function write there and nowhere else (the channels module refuses any
+    # other kind of channel).
+    ResourceType.CHANNEL: (Permissions.CHANNEL_POST,),
 }
 
 # Owners get the full action set of resources they own. Schedules are owned by
@@ -86,6 +96,9 @@ OWNER_RESOURCE_ACTIONS: dict[ResourceType, tuple[str, ...]] = {
     # Whoever created a pod gets nothing from that here: a person tells
     # themselves something through `channel.write`, like everybody else.
     ResourceType.POD: (),
+    # Making a group confers nothing here either: its owner writes there
+    # through `channel.write`.
+    ResourceType.CHANNEL: (),
     # Sharing is the owner's act and nobody else's (audit H3). It is here and
     # in no role, so a pod admin can remove an account from the pod but never
     # put someone's credential in front of anyone.

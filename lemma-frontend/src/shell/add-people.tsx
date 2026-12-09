@@ -5,6 +5,7 @@ import { MANAGE_MEMBERS, POD_ROLES, type Member as PodMember, type Pod } from "@
 import { isLandingPreview } from "@/marketing/preview-mode";
 import { inviteProblem, unsentInvitation, type InvitationForInviter } from "@/org/membership";
 import { CopyLink } from "@/org/people";
+import { MAC_OWNER_NAME, isStandInEmail, realEmail } from "@/auth/stand-in";
 
 /** The picker's order: the common grant first, the one that hands over the
  *  membership itself last. */
@@ -153,12 +154,18 @@ export function AddPeople({ pod, orgId }: { pod: Pod; orgId: string | null }) {
     const candidates = useMemo(() => {
         return itemsOf(orgMembers.data)
             .map((raw) => raw as { id: string; role?: string; user?: { email?: string; name?: string } | null })
-            .map((member) => ({
-                id: member.id,
-                label: member.user?.email ?? member.user?.name ?? "Member",
-                orgRole: (member.role ?? "").replace("ORG_", "").toLowerCase(),
-            }))
-            .filter((member) => !alreadyIn.has(member.label.toLowerCase()));
+            .map((member) => {
+                const known = member.user?.email ?? member.user?.name ?? "Member";
+                return {
+                    id: member.id,
+                    /* Matched against the Lemma's roster by address; a Mac
+                       owner's stand-in is matched, never shown. */
+                    known,
+                    label: isStandInEmail(known) ? member.user?.name || MAC_OWNER_NAME : known,
+                    orgRole: (member.role ?? "").replace("ORG_", "").toLowerCase(),
+                };
+            })
+            .filter((member) => !alreadyIn.has(member.known.toLowerCase()));
     }, [orgMembers.data, alreadyIn]);
 
     const typed = query.trim().toLowerCase();
@@ -395,7 +402,7 @@ export function AddPeople({ pod, orgId }: { pod: Pod; orgId: string | null }) {
                             const managed = canAdd && !preview && Boolean(member.podRole) && !(mine && admins <= 1 && member.podRole === "POD_ADMIN");
                             const confirming = removing === member.id;
                             return (
-                                <div key={member.id} className="addpeople__row addpeople__row--member" title={member.email}>
+                                <div key={member.id} className="addpeople__row addpeople__row--member" title={realEmail(member.email) || undefined}>
                                     <span className="face" aria-hidden="true">{member.initials}</span>
                                     <span className="addpeople__name">
                                         {member.name}

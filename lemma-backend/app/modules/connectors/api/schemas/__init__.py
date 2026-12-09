@@ -133,6 +133,15 @@ class ConnectRequestInitiateSchema(BaseModel):
             "kind's `config_schema`; omit for connectors that declare none."
         ),
     )
+    pod_id: UUID | None = Field(
+        default=None,
+        description=(
+            "The Lemma (pod) this connect is for. You must be a member. When "
+            "the connect completes, the pod's per-member connector for the "
+            "installation is reused or declared, and the new account becomes "
+            "your default there. Either step failing never fails the connect."
+        ),
+    )
 
 
 class ConnectRequestResponseSchema(BaseSchema):
@@ -253,6 +262,16 @@ class AccountInstallationsSchema(BaseModel):
     install_state: str
     installation_id: Optional[str] = None
     choices: List[InstallationChoiceSchema] = Field(default_factory=list)
+    waiting_on: Optional[str] = Field(
+        default=None,
+        description=(
+            "With PENDING_APPROVAL, whose act it waits on: `github_admin` (an "
+            "admin of the GitHub account it is installed on), "
+            "`github_permission` (an owner accepting the App's Members: read "
+            "on GitHub), or `lemma_admin` (someone who may install apps for "
+            "this organization)."
+        ),
+    )
 
 
 class InstallationBindSchema(BaseModel):
@@ -283,6 +302,15 @@ class AccountCreateSchema(BaseModel):
     email: Optional[str] = None
     preferences: Optional[Dict[str, Any]] = None
     allowed_scopes: Optional[List[str]] = None
+    pod_id: UUID | None = Field(
+        default=None,
+        description=(
+            "The Lemma (pod) this account is connected for. You must be a "
+            "member. The pod's per-member connector for the installation is "
+            "reused or declared, and the account becomes your default there; "
+            "either step failing never fails the connect."
+        ),
+    )
 
 
 class AccountCredentialsUpdateSchema(BaseModel):

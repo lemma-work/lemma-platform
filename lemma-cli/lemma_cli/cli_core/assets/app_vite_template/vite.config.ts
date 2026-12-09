@@ -1,46 +1,16 @@
-import { defineConfig, loadEnv, type Plugin } from 'vite'
+import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
-import { execSync } from 'node:child_process'
+import { lemmaDevAuth } from 'lemma-sdk/vite'
 
-// Dev-only auth: resolve the current Lemma access token from the CLI and seed it
-// into localStorage *before* the app bundle runs, so `npm run dev` is logged in
-// in ANY browser (your own Chrome or the agent's browser) as whoever the CLI is
-// logged in as. The token is resolved live on every page load (so it picks up CLI
-// refreshes), is never written to a file, and — because the plugin only applies
-// during `serve` — never runs in `vite build`, so it never ships in a deployed
+// Dev-only auth (`lemma-sdk/vite`): resolves the current Lemma access token from
+// the CLI and seeds it into the page *before* the app bundle runs, so `npm run
+// dev` is logged in in ANY browser (your own Chrome or the agent's browser) as
+// whoever the CLI is logged in as. When a token expires under an open tab, the
+// LemmaClient renews it from the dev server at `GET /__lemma/dev-token` on its
+// own. The token is never written to a file, and the plugin only applies during
+// `serve`, so it never runs in `vite build` and never ships in a deployed
 // bundle. Override the resolver with VITE_LEMMA_DEV_TOKEN_CMD; set it empty to
 // disable.
-function lemmaDevAuth(env: Record<string, string>): Plugin {
-  const command = env.VITE_LEMMA_DEV_TOKEN_CMD ?? 'lemma auth print-token'
-  return {
-    name: 'lemma-dev-auth',
-    apply: 'serve',
-    transformIndexHtml() {
-      if (!command.trim()) return
-      let token = ''
-      try {
-        token = execSync(command, {
-          encoding: 'utf8',
-          stdio: ['ignore', 'pipe', 'ignore'],
-        }).trim()
-      } catch {
-        // Not logged in / CLI unavailable: leave the page unauthenticated so the
-        // app's normal auth redirect still applies.
-        return
-      }
-      if (!token) return
-      return [
-        {
-          tag: 'script',
-          injectTo: 'head-prepend',
-          children: `try{localStorage.setItem("lemma_token",${JSON.stringify(
-            token,
-          )})}catch(e){}`,
-        },
-      ]
-    },
-  }
-}
 
 // Apps are served by the host at the root of their subdomain, so the base
 // path is '/' in dev and resolved from VITE_LEMMA_APP_BASE_PATH in prod.
@@ -69,7 +39,7 @@ export default defineConfig(({ mode }) => {
 
   return {
     base: mode === 'production' ? env.VITE_LEMMA_APP_BASE_PATH || '/' : '/',
-    plugins: [react(), lemmaDevAuth(env)],
+    plugins: [react(), lemmaDevAuth({ command: env.VITE_LEMMA_DEV_TOKEN_CMD })],
     server,
     resolve: {
       // Force a single copy of React (and friends). When the SDK is linked from a

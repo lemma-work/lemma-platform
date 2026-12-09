@@ -27,6 +27,27 @@ from uuid import UUID
 CANVAS_TOOL_NAMES = frozenset({"display_resource"})
 #: The tool by which the coordinator talks through the voice.
 RELAY_TOOL_NAME = "relay_to_voice"
+#: Metadata on a sub-agent's report delivered into a live call's coordinator
+#: that the call says straight to the person: its value is what to say.
+VOICED_KEY = "call_voiced"
+#: The longest report said to the person without the coordinator: past it, a
+#: report needs an editor to become a sentence or two.
+MAX_VOICED_CHARS = 600
+#: Leads a report the person has already heard, as the coordinator reads it.
+VOICED_LEAD = (
+    "[call] The person already heard this report from the voice. Do not relay "
+    "it again: relay only what it leaves out -- a next step, a question -- and "
+    "show anything worth seeing."
+)
+
+
+def voiceable_report(text: str) -> str | None:
+    """A lone sub-agent's report as the call may say it without the
+    coordinator: short enough to be a spoken headline, or None."""
+    text = text.strip()
+    if not text or len(text) > MAX_VOICED_CHARS:
+        return None
+    return text
 
 
 class CallRole(StrEnum):
@@ -112,11 +133,17 @@ message with no prefix was typed by the person: answer it as usual.
 
 What the voice knows:
 - The voice tells the person their request is with you as soon as it reaches \
-you, and that you are working while you have a run going. It knows nothing else \
-about your work unless you relay it.
+you, and that you are working while you have a run going. It also keeps a status \
+list of the tasks you delegated -- each one's brief, whether it is working, and \
+the start of its report -- so it answers "is it done?" itself. It knows nothing \
+else about your work unless you relay it.
 - So for EVERY "[caller]" turn, send `relay_to_voice` at least once: what is now \
 underway, the answer, or that nothing will be done and why. Silence leaves the \
 voice telling the person you are still on it.
+- When a task you delegated is the only work going and its report is short, the \
+call says the report to the person itself, as soon as it arrives, and the report \
+reaches you marked "[call] The person already heard this report". Do not relay \
+it again; relay only what it leaves out.
 
 How you answer:
 - The person hears only what you send with `relay_to_voice` and sees only what you \
@@ -129,20 +156,23 @@ at the next pause. `now` only for a failure, a question the person must answer, 
 the answer they are waiting on; it is said once the voice finishes its sentence.
 - Never claim work is done, sent or found before a tool result shows it.
 
-How you work:
-- Anything that takes more than a few seconds goes to a sub-agent with \
-`delegate(wait="none")`, one task per distinct ask, each with a complete \
-self-contained brief. Tell the voice in `context` that it is underway, then \
-return: the call must not wait on you.
+How you work -- you route, you do not do the work:
+- Every request that needs a tool -- a lookup, a search, reading a file, a \
+command, a change -- goes to a sub-agent with `delegate(wait="none")`, however \
+quick it looks: one task per distinct ask, each with a complete self-contained \
+brief whose first line names the task in a few words (the person hears that \
+line). While you run, every later turn of the call waits on you; a sub-agent's \
+short report reaches the person without you.
+- Yourself, use only `relay_to_voice`, `delegate`, `interact_subagent`, \
+`query_subagents`, and `display_resource` for something already in hand. Answer \
+from this conversation only what is already in it.
+- One short step per turn: hand the work off, tell the voice in `context` that it \
+is underway, and return. The call must not wait on you.
 - When the person adds or changes something about running work, send it to that \
 sub-agent with `interact_subagent(action="send")`. When they drop it, stop it, and \
 only say it stopped after the tool says so.
 - When a sub-agent reports back, decide what the person needs to hear, relay it, \
 and put what is worth seeing on the canvas.
-- Quick lookups you may do yourself: one or two tool calls at most. Browsing a \
-site, several commands, or a retry after something failed is not quick -- hand it \
-to a sub-agent. If you do keep a slow step yourself, relay what you are doing in \
-`context` before it, so the person is not left in silence.
 
 The canvas:
 - The person sees a shared canvas beside the call; the newest item takes the \
@@ -171,6 +201,7 @@ def worker_canvas_note() -> str:
         "when your result is better seen than heard -- a comparison, a list, "
         "numbers, a plan, an image, a document -- show it with `display_resource` "
         "(the `show` widgets take a diagram, a chart, a note or an image as data) "
-        "with a one-line `fallback`, then report back to your parent in a few "
-        "plain sentences it can relay out loud."
+        "with a one-line `fallback`, then report back in a few plain sentences "
+        "that can be said out loud: the headline first, since a short report "
+        "may be said to the person exactly as you write it."
     )

@@ -44,7 +44,10 @@ from app.modules.function.domain.entities import (
     FunctionUpdateEntity,
     RunAsWorkload,
 )
-from app.modules.function.domain.errors import FunctionValidationError
+from app.modules.function.domain.errors import (
+    FunctionValidationError,
+    refuse_stale_revision,
+)
 from app.modules.function.domain.ports import FunctionExecutionPort
 from app.modules.function.domain.types import JsonObject
 from app.modules.function.services.contact_execution import resolve_contact_execute
@@ -223,6 +226,8 @@ class FunctionUseCases(FunctionRevisionUseCasesMixin):
             plan = await self._build(scope.uow).resolve_update(
                 pod_id, name, update_entity, user_id, ctx=scope.ctx
             )
+        expected = update_entity.expected_revision_hash
+        refuse_stale_revision(plan.function.name, plan.function.revision_hash, expected)
 
         # Sandbox phase — no connection held.
         if plan.code is not None:
@@ -236,6 +241,11 @@ class FunctionUseCases(FunctionRevisionUseCasesMixin):
             self._uow_factory, request=request, user_id=user_id, pod_id=pod_id
         ) as scope2:
             service = self._build(scope2.uow)
+            if expected is not None and plan.function.id is not None:
+                # Again, locked: another save may have landed during the build.
+                live = await service.repository.get_for_update(plan.function.id)
+                if live is not None:
+                    refuse_stale_revision(live.name, live.revision_hash, expected)
             refreshed = await service.persist_update(
                 plan, pod_id=pod_id, name=name, ctx=scope2.ctx
             )
@@ -430,6 +440,25 @@ class FunctionUseCases(FunctionRevisionUseCasesMixin):
         if function.id is not None:
             await self._build_revisions(scope.uow).cleanup_function_storage(function.id)
 
+    async def delete_function_for_import(
+        self, *, pod_id: UUID, name: str, user_id: UUID
+    ) -> None:
+        """:meth:`delete_function` for a bundle upgrade or uninstall, which has
+        no request: the person's context is built in the unit of work, as
+        :meth:`_import_function` builds it."""
+        async with uow_scope(self._uow_factory) as uow:
+            auth_ctx = await AuthorizationDataService(uow.session).build_user_context(
+                user_id=user_id, pod_id=pod_id
+            )
+            async with context_scope(auth_ctx):
+                service = self._build(uow)
+                function = await service.resolve_delete(
+                    pod_id, name, user_id, ctx=auth_ctx
+                )
+        await service.delete_icon(function.icon_url)
+        if function.id is not None:
+            await self._build_revisions(uow).cleanup_function_storage(function.id)
+
     async def execute_function(
         self,
         *,
@@ -441,7 +470,15 @@ class FunctionUseCases(FunctionRevisionUseCasesMixin):
         request: Request,
         run_as_workload: RunAsWorkload | None = None,
         revision_ref: str | None = None,
+        wait: bool = True,
     ) -> FunctionRunEntity:
+        """Run a function for a member.
+
+        ``wait=False`` queues the run -- an API function as a JOB would be, with
+        the same execution budget -- and returns it still PENDING, so a caller
+        whose connection cannot outlive the run does not lose it.
+        """
+
         async def resolve_once() -> ResolvedExecution:
             async with pod_context_scope(
                 self._uow_factory, request=request, user_id=user_id, pod_id=pod_id
@@ -454,9 +491,13 @@ class FunctionUseCases(FunctionRevisionUseCasesMixin):
                     user_email,
                     ctx=scope.ctx,
                     revision_ref=revision_ref,
+                    dispatch_mode=(None if wait else FunctionDispatchMode.ASYNCHRONOUS),
                 )
 
         resolved = await self._resolve_with_revision_backfill(resolve_once)
+        if not wait:
+            # Written with its `function.run` item; the worker starts it.
+            return resolved.run
         return await self._run_resolved(
             resolved, user_email=user_email, run_as_workload=run_as_workload
         )

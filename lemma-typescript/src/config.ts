@@ -21,6 +21,12 @@ export interface LemmaWebWidget {
   scriptUrl: string;
 }
 
+/** A token-mode client's current token, and a fresh one when it has expired. */
+export interface TokenSource {
+  current(): Promise<string>;
+  renew(): Promise<string>;
+}
+
 export interface LemmaConfig {
   /** API base URL, e.g. https://api.lemma.work */
   apiUrl: string;
@@ -37,6 +43,15 @@ export interface LemmaConfig {
    * a token pasted into page config is a token in the page.
    */
   token?: string;
+  /**
+   * Where a token-mode client gets a current token, for a caller whose token
+   * changes under it: a phone app that refreshes its own session, or an app's
+   * dev server renewing the CLI's token. The live changes socket asks
+   * `current()` when it connects and `renew()` after the server refuses one; a
+   * request refused with 401 asks `renew()` once and is sent again. From then
+   * on requests send the renewed token instead of `token`.
+   */
+  tokenSource?: TokenSource;
   app?: LemmaAppConfig;
   /** Per-request timeout in ms (default 30000). */
   timeoutMs?: number;
@@ -192,6 +207,7 @@ export function resolveConfig(overrides: Partial<LemmaConfig> = {}): LemmaConfig
     authUrl: authUrl.replace(/\/$/, ""),
     podId,
     token,
+    tokenSource: overrides.tokenSource,
     app: overrides.app ?? win.app,
     timeoutMs: overrides.timeoutMs ?? win.timeoutMs,
     maxRetries: overrides.maxRetries ?? win.maxRetries,

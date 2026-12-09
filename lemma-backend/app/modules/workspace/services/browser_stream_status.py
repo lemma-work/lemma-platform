@@ -50,7 +50,9 @@ async def stream_details(relay: BrowserRelayClient, user_id: UUID) -> StreamDeta
     active = health.get("agent_active_seconds")
     density = display.get("density")
     details: StreamDetails = {
-        "transport": transport_for(user_id),
+        # A relay that names its own transport has only that one: the
+        # browser on a Mac serves VNC and no WebRTC peer.
+        "transport": getattr(relay, "transport", None) or transport_for(user_id),
         # The relay's word, which is what Chrome is running at: the server
         # only allows density 2 (`display.json`), the machine decides.
         "density": density if density in (1, 2) else 1,

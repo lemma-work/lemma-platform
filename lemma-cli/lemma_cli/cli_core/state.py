@@ -208,12 +208,26 @@ def client_session(state: CliState) -> Iterator[Lemma]:
     with Lemma(
         base_url=base_url,
         token=resolve_token(state.token, state.config, use_env=use_env),
-        org_id=runtime.get("org") or defaults.get("org_id"),
-        pod_id=runtime.get("pod") or defaults.get("pod_id"),
+        # The same precedence as `selected_org`: an exported LEMMA_ORG_ID is a
+        # selection, and a client that ignored it ran org-scoped calls in the
+        # stored default's organization while every message named the other.
+        org_id=runtime.get("org")
+        or os.getenv("LEMMA_ORG_ID")
+        or defaults.get("org_id"),
+        # `selected_pod`'s precedence, LEMMA_POD_ID included: ignoring it ran
+        # `pod:<name>` refs and pod-scoped calls in the stored default's pod
+        # while an agent sandbox (which exports it) meant its own.
+        pod_id=_selected_pod(state),
         timeout=state.timeout,
         verify_ssl=resolve_verify_ssl(state.no_verify_ssl),
     ) as client:
         yield client
+
+
+def _selected_pod(state: CliState) -> str | None:
+    from .context import selected_pod  # context imports this module
+
+    return selected_pod(state, required=False)
 
 
 def refresh_and_retry(state: CliState, fn: Callable[[], Any]) -> Any:

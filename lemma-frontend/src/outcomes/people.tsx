@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
 import { askerName, saidAbout, source, type JoinRequest, type Org, type Pod } from "@/data";
 import { canManage, canSetJoinPolicy, memberName, roleLabel, type Member as OrgMember } from "@/org/membership";
+import { realEmail } from "@/auth/stand-in";
 import { WhoCanJoinOrg } from "@/org/who-can-join-org";
 import { agoOf } from "@/schedule/schedules";
 import { isForbidden } from "@/session/auth-state";
@@ -52,8 +53,11 @@ function rosterPeople(orgId: string, members: readonly Listed[], invites: readon
     const joined = [...members].sort((a, b) => (Date.parse(a.created_at ?? "") || 0) - (Date.parse(b.created_at ?? "") || 0));
     const emails = new Set<string>();
     const people: Person[] = joined.map((member) => {
-        const email = member.user?.email ?? member.email ?? "";
-        if (email) emails.add(email.toLowerCase());
+        const stored = member.user?.email ?? member.email ?? "";
+        if (stored) emails.add(stored.toLowerCase());
+        /* A Mac owner's stand-in is no address to show or search: the row
+           has the name, and nothing under it. */
+        const email = realEmail(stored);
         const name = memberName(member);
         return {
             key: "m:" + member.id,
@@ -67,7 +71,7 @@ function rosterPeople(orgId: string, members: readonly Listed[], invites: readon
             expires: null,
             invite: null,
             mine: Boolean(meId) && member.user_id === meId,
-            lemmas: lemmasOf(pods, member.user_id ?? null, email),
+            lemmas: lemmasOf(pods, member.user_id ?? null, stored),
         };
     });
     const asked = new Map<string, Person>();

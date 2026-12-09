@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import typer
 from lemma_sdk.openapi_client.models.add_column_request import AddColumnRequest
@@ -94,10 +95,30 @@ def get_table(
         emit(state, result)
 
 
+def _table_name(table: str | None, payload: dict[str, Any]) -> str:
+    """The table's name from the argument or the body (``name`` or
+    ``table_name``), refusing two that disagree rather than picking one."""
+    body = payload.get("name") or payload.get("table_name")
+    if table and body and str(body) != table:
+        raise typer.BadParameter(
+            f"argument {table!r} and body name {str(body)!r} differ; drop one.",
+            param_hint="TABLE",
+        )
+    name = table or body
+    if not name:
+        raise typer.BadParameter(
+            "give the table name: as the TABLE argument, or as `name` in the body.",
+            param_hint="TABLE",
+        )
+    return str(name)
+
+
 @tables_app.command("create")
 def create_table(
     ctx: typer.Context,
-    table: str = typer.Argument(...),
+    table: str | None = typer.Argument(
+        None, help="Table name; or give it as `name` in the body."
+    ),
     json_payload: str | None = typer.Option(
         None, "--data", "-d", help="Raw JSON payload."
     ),
@@ -124,6 +145,8 @@ def create_table(
     lemma tables create expenses --data '{"columns":[{"name":"day","type":"DATE"},{"name":"amount","type":"FLOAT"}],"enable_rls":false}'
     """
     payload = read_json(json_payload, file, required=True)
+    name = _table_name(table, payload)
+    body = {key: value for key, value in payload.items() if key != "table_name"}
     state = state_from_ctx(ctx)
     result = run_with_client(
         ctx,
@@ -131,8 +154,8 @@ def create_table(
             build_request(
                 CreateTableRequest,
                 {
-                    **payload,
-                    "name": payload.get("name", table),
+                    **body,
+                    "name": name,
                     "columns": canonical_columns(payload.get("columns", [])),
                 },
                 context="table",
@@ -359,8 +382,14 @@ def import_records(
     rows = read_record_rows(file, fmt)
     if limit:
         rows = rows[:limit]
+    # The sentence is for a person; --output json gets the same answer as a
+    # document, since a prose line on stdout is what `| jq` chokes on.
+    as_json = state_from_ctx(ctx).output == "json"
     if not rows:
-        typer.echo("No rows to import.")
+        if as_json:
+            emit(state_from_ctx(ctx), {"table": table, "imported": 0})
+        else:
+            typer.echo("No rows to import.")
         return
 
     count = run_with_client(
@@ -369,7 +398,11 @@ def import_records(
             table, rows, intent=intent
         ),
     )
-    if count is not None:
+    if count is None:
+        return
+    if as_json:
+        emit(state_from_ctx(ctx), {"table": table, "imported": count})
+    else:
         typer.echo(f"Imported {count} record(s) into {table}.")
 
 
@@ -404,7 +437,11 @@ def export_records(
     if rows is None:
         return
     write_export_rows(output, rows, fmt)
-    typer.echo(f"Exported {len(rows)} record(s) from {table} to {output}.")
+    state = state_from_ctx(ctx)
+    if state.output == "json":
+        emit(state, {"table": table, "exported": len(rows), "path": str(output)})
+    else:
+        typer.echo(f"Exported {len(rows)} record(s) from {table} to {output}.")
 
 
 @records_app.command("get")

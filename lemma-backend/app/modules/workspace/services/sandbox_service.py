@@ -55,6 +55,9 @@ from app.modules.workspace.providers.base import (
     ProviderNotReady,
     ProviderRejected,
     provider_name_for,
+)
+from app.modules.workspace.providers.instance_reuse import (
+    instance_outcome,
     resumes_stopped_instances,
 )
 from app.modules.workspace.providers.profiles import profile_for, profile_is_stale
@@ -62,6 +65,9 @@ from app.modules.workspace.services.sandbox_addressing import (
     SandboxAddressingMixin,
 )
 from app.modules.workspace.services.host_loopback_policy import no_host_loopback
+from app.modules.workspace.services.linux_sandbox import refuse_without_linux_sandbox
+from app.modules.workspace.services.my_machine_sandbox import answering, to_ensure
+from app.modules.workspace.services.sandbox_describe import inspect_or_refuse
 from app.modules.workspace.services.sandbox_create_spec import provider_create_spec
 from app.modules.workspace.services.sandbox_sizing import machine_size_for
 from app.modules.workspace.services.sandbox_volumes import SandboxVolumeMixin
@@ -154,6 +160,7 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
         dying externally mid-window, is one every caller already carries: it can
         happen between any ensure and the call it guards.
         """
+        sandbox_id = await to_ensure(sandbox_id, self._uow_factory)
         key = (id(asyncio.get_running_loop()), sandbox_id)
         cached = self._recent.get(key)
         if cached is not None:
@@ -188,7 +195,7 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
         out server-side, and another replica's sweep is invisible here. So the
         operation that discovers the sandbox is gone says so.
         """
-        for key in [key for key in self._recent if key[1] == sandbox_id]:
+        for key in [key for key in self._recent if key[1] in answering(sandbox_id)]:
             self._recent.pop(key, None)
 
     async def _ensure_once(self, sandbox_id: UUID) -> SandboxHandle:
@@ -285,24 +292,24 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
             # there. On E2B this is an API round trip to their fabric, which is
             # why a "warm" dispatch is hundreds of milliseconds and not tens.
             with tracer.start_as_current_span("lemma.sandbox.inspect"):
-                existing = await self._provider.inspect(name, deadline_at=deadline_at)
+                existing = await inspect_or_refuse(self._provider, name, deadline_at)
             if existing is not None:
-                # Rebuilt against the same volume rather than waited for: new
-                # compute, the same files. See `resumes_stopped_instances`.
-                if not existing.running and not resumes_stopped_instances(
-                    self._provider
-                ):
-                    span.set_attribute("lemma.ensure", "rebuild")
+                outcome = await instance_outcome(
+                    self._provider,
+                    existing,
+                    sandbox_id=sandbox.id,
+                    kind=sandbox.kind,
+                    deadline_at=deadline_at,
+                )
+                span.set_attribute("lemma.ensure", outcome)
+                if outcome in ("replace", "rebuild"):
                     return await self._provision(sandbox, deadline_at=deadline_at)
-                if not existing.running:
+                if outcome == "start":
                     # E2B: resuming a paused sandbox. This is the single most
                     # expensive branch and the one the idle release window
                     # decides how often we take.
-                    span.set_attribute("lemma.ensure", "start")
                     with tracer.start_as_current_span("lemma.sandbox.start"):
                         await self._start(sandbox, existing, deadline_at=deadline_at)
-                else:
-                    span.set_attribute("lemma.ensure", "reuse")
                 await self._mark_in_use(sandbox, instance, resumed=not existing.running)
                 return self._handle(sandbox, existing)
 
@@ -519,6 +526,7 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
 
         See `SandboxRepository.claim_for_destroy`.
         """
+        refuse_without_linux_sandbox(sandbox_id)  # Before the claim commits.
         self.forget(sandbox_id)
         deadline_at = datetime.now(timezone.utc) + timedelta(seconds=60)
         async with self._uow_factory() as uow:
@@ -557,13 +565,8 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
         watching their browser, or part-way through signing in to a site, is
         using it just as much -- and the sweep measures idleness from the last
         time a caller *asked* for the sandbox, so a long look at a live page
-        counted as fifteen minutes of nothing.
-
-        What releasing costs has changed. Quiesce used to delete the browser
-        profile, so a person signing in slowly had the half-finished session
-        thrown away under them; it now removes only the lock files that name
-        a dead process. Being stopped part-way through is still worth
-        avoiding -- it is just no longer destructive.
+        counted as fifteen minutes of nothing. (Being stopped then is no longer
+        destructive -- quiesce keeps the browser profile -- just unwelcome.)
         """
         await self._touch(sandbox_id)
 

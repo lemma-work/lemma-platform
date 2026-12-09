@@ -126,6 +126,12 @@ impl Daemon {
                 self.test_setup(request, client);
                 return true;
             }
+            // This Mac's owner, signed in with no email or password. See
+            // `owner_ops` for who may ask and how the key is kept.
+            "owner.sign-in" => {
+                self.sign_in_owner(request, client);
+                return true;
+            }
             // The same-site alias the macOS workspace frames a pod app
             // through. The shell only asks for the local workspace; see
             // `crate::app_alias` for why it exists at all.
@@ -150,6 +156,24 @@ impl Daemon {
                         Err(error) => error_event("app-alias-refused", error, id.as_ref()),
                     },
                 };
+                self.send_direct(client, event);
+                return true;
+            }
+            // Whether the VM boots for the Linux sandbox. Read, or set with
+            // `enabled`; a change applies at the next start.
+            "runtime.linux-sandbox" => {
+                let event =
+                    match self.linux_sandbox(request.get("enabled").and_then(Value::as_bool)) {
+                        Ok(mut state) => {
+                            state["v"] = json!(PROTOCOL_VERSION);
+                            state["event"] = json!("runtime.linux-sandbox");
+                            state["id"] = id.clone().unwrap_or(Value::Null);
+                            state
+                        }
+                        Err(error) => {
+                            error_event("linux-sandbox-failed", error.to_string(), id.as_ref())
+                        }
+                    };
                 self.send_direct(client, event);
                 return true;
             }

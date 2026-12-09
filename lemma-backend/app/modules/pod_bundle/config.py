@@ -57,6 +57,15 @@ class PodBundleSettings(BaseSettings):
             "can point it at a local fixture server."
         ),
     )
+    pod_bundle_github_raw_base: str = Field(
+        default="https://raw.githubusercontent.com",
+        description=(
+            "Base URL GitHub serves raw file contents from, used to download a "
+            "folder's files when an import names a folder of a repository. "
+            "Overridable (POD_BUNDLE_GITHUB_RAW_BASE) so tests can point it at "
+            "a local fixture server."
+        ),
+    )
     pod_bundle_github_fetch_timeout_seconds: float = Field(
         default=30.0,
         description="HTTP timeout (seconds) for fetching a GitHub repo zipball.",

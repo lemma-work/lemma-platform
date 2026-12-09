@@ -84,7 +84,8 @@ impossible to leave stale.
 | `/surfaces/webhooks/{platform}`, `/surfaces/{surface_id}/webhook` | Platform-wide or direct webhook ingest/verification |
 | `/surfaces/teams/admin-consent/callback` | Teams tenant consent completion |
 | `/pods/{pod_id}/members/me/notices` | `POST {text}`: tell the person the request acts for something, in their own channel -- a function's or agent's note to the person it runs as, or a member's note to themselves. It names no recipient: the line goes to `ctx.user_id`, refused (403) for a run acting for nobody and 404 for a person outside the pod. Takes `channel.notify_self`, which a named function or agent can be granted on the pod (`resource_type` `pod`, `resource_name` `/`) and a member holds through `channel.write`; `channel.write` itself cannot be granted to a workload. An agent says it as itself, a function as the pod's agent. Registered before `{member}`, so `me` never reaches the route below. Same idempotency and per-minute cap |
-| `/pods/{pod_id}/members/{member}/notices` | `POST {text}`: tell another member something, as a line in their own channel, pushed to them like any line of theirs (`services/direct_messages.py`). `member` is a pod member id, user id or email; takes `channel.write`; the same `Idempotency-Key` from the same caller is the same notice |
+| `/pods/{pod_id}/members/{member}/notices` | `POST {text}`: tell another member something, as a line in their own channel, pushed to them like any line of theirs (`services/direct_messages.py`). `member` is a pod member id, user id or email; takes `channel.notify_member`, which a member holds through `channel.write` and a named function or agent can be granted on the pod (`resource_type` `pod`, `resource_name` `/`) -- its line is said by an agent for the person it runs as, refused (403) for a run acting for nobody. The same `Idempotency-Key` from the same person is the same notice. Counts against the person's per-minute cap and, from software, the workload's own smaller one (`WORKLOAD_NOTICES_PER_MINUTE`, whoever it runs for); answers `deliveries` so far and `remaining_this_minute` |
+| `/pods/{pod_id}/members/{member}/notices/{message_id}` | `GET`: a notice read back by whoever it was said for -- the line and each push (`id`, `platform`, `status`). Anybody else's notice, or a line that is not in that member's own channel, is a 404. Takes `channel.notify_member` |
 | `/pods/{pod_id}/surface-setup/slack/manager` | `GET` the workspaces Lemma's own Slack app manages for the pod's organization; `PUT {account_id}` binds one from a grant of Lemma's app this browser finished |
 | `/surface-setup/slack/install` | "Add to Slack" from outside the app: `GET` whether Lemma's own Slack app is set up on this server (asked before a person with no organization is given one), `POST {organization_id}` Slack's consent page for it, bot scopes only, refused before anything is made when Slack isn't set up (`SLACK_NOT_SET_UP`) or the caller may not add the organization's installs |
 | `/surface-setup/slack/people/sign-in` | `POST {team_id, slack_user_id}`: start Sign in with Slack for the signed-in person; its callback (`.../sign-in/callback`, not in the client spec) records the proof |
@@ -593,6 +594,16 @@ is answered *for the pod*, in a group the pod has opened to them.
   from the timeline as its prompt is built, so an edit or a forgotten contact
   reaches it. A platform's history read live keeps the lines the pod heard as
   references, by the platform's message id at that place.
+- **A message in a connected Slack channel fires the schedules watching it.**
+  The Slack connector's triggers -- a channel message (thread replies
+  included), a reply in one thread, the app mentioned -- are heard here, not
+  at `/webhooks/{source}`: right after the group log writes a line, the same
+  message is handed to schedule's `fire_heard_event` with the pods it is for,
+  and the runs commit with the line (`services/channel_triggers.py`,
+  `platforms/slack/triggers.py`). The pods are those with a place on the
+  channel among the delivery's verified receivers, in the workspace the
+  delivery names: a channel id in a schedule's config chooses which channel it
+  watches, never which pods hear one. An app's own message never gets this far.
 - **A message edited or deleted on the platform is edited or deleted here.**
   Slack's `message_changed` / `message_deleted`, Teams' `messageUpdate` /
   `messageDelete` and Telegram's `edited_message` are `surface.platform_update`

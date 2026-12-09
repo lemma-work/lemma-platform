@@ -12,7 +12,12 @@ import pytest
 
 from lemma_sdk.openapi_client.api.machine_processes import machine_process_start
 from lemma_sdk.openapi_client.api.machines import machine_pod_create, machine_reset
-from lemma_sdk.resources.machines import Machines, machine_ref, process_stream_url
+from lemma_sdk.resources.machines import (
+    GitCredentials,
+    Machines,
+    machine_ref,
+    process_stream_url,
+)
 from lemma_sdk.runtime import (
     FunctionContext,
     FunctionInvocationBinding,
@@ -105,6 +110,56 @@ def test_a_process_starts_with_its_terminal_and_the_bound_pod() -> None:
         "env": {"A": "1"},
         "tty": {"cols": 120, "rows": 40},
     }
+
+
+def test_a_process_asks_for_a_git_credential_by_connector() -> None:
+    transport = RecordingTransport()
+
+    Machines(transport, pod_id=POD).processes.start(  # type: ignore[arg-type]
+        "pod:builder",
+        "git clone https://github.com/acme/api",
+        git_credentials=GitCredentials(repositories=["acme/api"]),
+    )
+    Machines(transport, pod_id=POD).processes.start(  # type: ignore[arg-type]
+        "pod:builder",
+        "git push",
+        git_credentials=GitCredentials(connector="gh-bot", access="write"),
+    )
+
+    read, write = (kwargs["body"].to_dict() for _, _, kwargs in transport.calls)
+    assert read["git_credentials"] == {
+        "connector": "github",
+        "access": "read",
+        "repositories": ["acme/api"],
+    }
+    assert write["git_credentials"] == {"connector": "gh-bot", "access": "write"}
+
+
+def test_run_passes_its_git_credential_to_the_start() -> None:
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            bodies.append(json.loads(request.read()))
+            return httpx.Response(201, json=_process())
+        return httpx.Response(
+            200,
+            json={
+                "chunks": [],
+                "next_sequence": 0,
+                "state": "succeeded",
+                "exit_code": 0,
+            },
+        )
+
+    Machines(_wired(handler)).run(
+        "pod:builder",
+        "git fetch",
+        via="poll",
+        git_credentials=GitCredentials(repositories=["acme/api"]),
+    )
+
+    assert bodies[0]["git_credentials"]["repositories"] == ["acme/api"]
 
 
 def test_reset_sends_its_scopes_and_both_switches() -> None:
@@ -353,3 +408,25 @@ def test_a_large_read_is_fetched_a_page_at_a_time(monkeypatch, tmp_path) -> None
 
     assert target.read_bytes() == content
     assert asked == [("0", "4"), ("4", "4"), ("8", "4")]
+
+
+def test_a_git_credential_carries_further_app_permissions() -> None:
+    transport = RecordingTransport()
+
+    Machines(transport, pod_id=POD).processes.start(  # type: ignore[arg-type]
+        "pod:builder",
+        "gh issue comment 1 -b done",
+        git_credentials=GitCredentials(
+            access="write",
+            repositories=["acme/api"],
+            permissions={"issues": "write", "checks": "read"},
+        ),
+    )
+
+    body = transport.calls[0][2]["body"].to_dict()
+    assert body["git_credentials"] == {
+        "connector": "github",
+        "access": "write",
+        "repositories": ["acme/api"],
+        "permissions": {"issues": "write", "checks": "read"},
+    }

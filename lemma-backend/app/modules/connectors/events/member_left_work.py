@@ -81,6 +81,11 @@ async def org_member_left(
         await get_pod_connector_service(uow).organization_member_left(
             user_id=payload.user_id, account_ids=departure.account_ids
         )
+        # They may have been who backed the organization's GitHub
+        # installations: have each checked on the backing job's next run.
+        from app.modules.connectors.services.auth.github_bindings import mark_due
+
+        await mark_due(uow.session, organization_id=payload.organization_id)
 
 
 def register_member_left_work(registry: WorkRegistry) -> None:

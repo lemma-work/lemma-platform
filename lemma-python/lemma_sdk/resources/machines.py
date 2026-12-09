@@ -342,6 +342,42 @@ class _MachineResource(Resource):
         return as_uuid(resolved)
 
 
+@dataclass(frozen=True)
+class GitCredentials:
+    """Let ``git`` and ``gh`` in a process use a pod connector's GitHub
+    credential, as you (or the run or function making the call).
+
+    ``access="read"`` needs ``connector.read``; a connector that acts as the
+    organization's GitHub App then gives a token that can only read the
+    ``repositories`` named (``owner/repo``, one owner -- required for such a
+    connector). A connector that runs as a person's account always needs
+    ``connector.use``: its token cannot be narrowed. The credential is kept in
+    a directory of the process's own and removed when it ends; its
+    environment names the files and carries no token.
+
+    ``permissions`` adds to an App token what ``access`` does not give, e.g.
+    ``{"issues": "write"}``: one of ``pull_requests``, ``checks``,
+    ``statuses``, ``issues``, ``actions``, ``deployments``, and ``write`` only
+    with ``access="write"``. Refused (``GIT_CREDENTIALS_PERMISSION_NOT_GRANTED``)
+    when the installation has not granted the App that permission.
+    """
+
+    connector: str = "github"
+    access: Literal["read", "write"] = "read"
+    repositories: Sequence[str] | None = None
+    permissions: Mapping[str, Literal["read", "write"]] | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return compact(
+            {
+                "connector": self.connector,
+                "access": self.access,
+                "repositories": list(self.repositories) if self.repositories else None,
+                "permissions": dict(self.permissions) if self.permissions else None,
+            }
+        )
+
+
 class MachineProcesses(_MachineResource):
     """Run, watch, type into and stop processes on a machine."""
 
@@ -357,12 +393,20 @@ class MachineProcesses(_MachineResource):
         service: str | None = None,
         restart_on_resume: bool = False,
         run_id: str | None = None,
+        git_credentials: GitCredentials | None = None,
     ) -> ProcessResponse:
         """Start ``command`` (a shell line) and return at once.
 
         ``tty=(cols, rows)`` runs it in a terminal, for a shell or anything
         that draws. ``cwd`` must be inside the machine's home; it defaults to
-        ``~/lemma``.
+        ``~/lemma``. ``git_credentials`` lets its ``git`` and ``gh`` reach
+        GitHub through a pod connector (:class:`GitCredentials`)::
+
+            lemma.machines.processes.start(
+                "pod:builder",
+                "git clone https://github.com/acme/api",
+                git_credentials=GitCredentials(repositories=["acme/api"]),
+            )
         """
         payload: dict[str, object] = compact(
             {
@@ -373,6 +417,9 @@ class MachineProcesses(_MachineResource):
                 "timeout_seconds": timeout_seconds,
                 "service": service,
                 "run_id": run_id,
+                "git_credentials": git_credentials.to_dict()
+                if git_credentials
+                else None,
             }
         )
         if restart_on_resume:
@@ -934,6 +981,7 @@ class Machines(_MachineResource):
         tty: tuple[int, int] | None = None,
         timeout_seconds: int | None = None,
         via: Literal["auto", "socket", "poll"] = "auto",
+        git_credentials: GitCredentials | None = None,
     ) -> ProcessStream:
         """Start ``command`` and follow its output as it is produced.
 
@@ -946,7 +994,13 @@ class Machines(_MachineResource):
         """
         processes = self.processes
         process = processes.start(
-            ref, command, cwd=cwd, env=env, tty=tty, timeout_seconds=timeout_seconds
+            ref,
+            command,
+            cwd=cwd,
+            env=env,
+            tty=tty,
+            timeout_seconds=timeout_seconds,
+            git_credentials=git_credentials,
         )
         return processes.attach(ref, process, via=via)
 
@@ -959,10 +1013,17 @@ class Machines(_MachineResource):
         env: Mapping[str, str] | None = None,
         timeout_seconds: int | None = None,
         via: Literal["auto", "socket", "poll"] = "auto",
+        git_credentials: GitCredentials | None = None,
     ) -> RunResult:
         """Run ``command`` to the end and return its exit code and output."""
         stream = self.exec(
-            ref, command, cwd=cwd, env=env, timeout_seconds=timeout_seconds, via=via
+            ref,
+            command,
+            cwd=cwd,
+            env=env,
+            timeout_seconds=timeout_seconds,
+            via=via,
+            git_credentials=git_credentials,
         )
         chunks = list(stream)
         return RunResult(
@@ -971,6 +1032,7 @@ class Machines(_MachineResource):
 
 
 __all__ = [
+    "GitCredentials",
     "MachineBrowser",
     "MachineFiles",
     "MachinePreviews",

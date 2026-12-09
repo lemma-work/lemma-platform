@@ -125,3 +125,19 @@ def test_a_no_content_mutation_is_void_whatever_its_verb():
         "agent.conversation.message.withdraw", "delete", with_body
     )
     assert meta is not None and meta["result"] == "entity"
+
+
+def test_letting_go_of_an_installation_answers_nothing_to_cache_and_busts_schedules(
+    annotated_spec: dict,
+):
+    """It answers a message, and it switches the organization's GitHub
+    schedules on the installation off: an SDK that cached its answer as the
+    installation, or kept a schedule list, would show what no longer holds."""
+    by_id = {op.get("operationId"): op for _m, op in _operations(annotated_spec)}
+    release = by_id["connector.github_installation.release"]["x-lemma"]
+    assert release["result"] == "void"
+    assert set(release["invalidates"]) == {
+        "connector.github_installation",
+        "connector.account",
+        "schedule",
+    }

@@ -181,6 +181,28 @@ needs explicit grants for every table/file/connector it touches or the node fail
 `MISSING_WORKLOAD_RESOURCE_GRANT`. Grant + test the agent standalone before wiring it
 in (see `agents.md`).
 
+**In a checkout.** `repository` (`owner/name`) and `ref` start the agent in a git
+worktree of that repository, as a webhook-started run does: a reviewer reading a
+pull request at the commit it was opened for, say. Both are bindings like
+`input_mapping`'s; `ref` is a branch, a tag, a full commit sha or `pull/<n>/head`,
+and unset is the default branch. The clone goes through the pod's `github`
+connector as the run's owner, so the agent needs `connector:github:use`.
+
+```json
+"config": {
+  "agent_name": "reviewer",
+  "repository": { "type": "expression", "value": "start.payload.repository.full_name" },
+  "ref": { "type": "expression", "value": "start.payload.pull_request.head.sha" }
+}
+```
+
+A name or ref of the wrong shape -- or one that resolves to nothing -- fails
+the step rather than starting the agent on the default branch. A ref shaped
+right that git then cannot fetch (a branch deleted since the event, a fork's
+commit the host will not serve) is found out when the agent runs its first
+command: the agent is told its folder is empty, and the step fails with git's
+reason when the agent finishes, whatever the agent wrote.
+
 ### FUNCTION — the deterministic step
 
 ```json
@@ -327,7 +349,7 @@ Inside the body, read the current item from the reserved `loop` namespace: `loop
   "config": { "timeout_seconds": 86400 } }
 ```
 
-Use for cooldowns, SLA holds, follow-up gaps. Suspends on a TIME wait (`active_wait.payload.scheduled_at` shows when it fires).
+Use for cooldowns, SLA holds, follow-up gaps and escalation. Suspends on a TIME wait (`active_wait.payload.scheduled_at` shows when it fires). A timer wait has no ceiling: it sits as long as it was told. It is the way to say "wait five minutes, then check" for one piece of work; a recurring schedule cannot fire that often (15-minute floor by default) and does not know which record it is about. A FORM has no timeout branch, so for "answer within N minutes or escalate", record the answer on the row and check it after a `WAIT_UNTIL`. Worked on-call example: `modelling-patterns.md` §2.
 
 ### END
 
@@ -404,6 +426,7 @@ Common paths: `start.payload.<field>` (triggered runs), `<form_node_id>.<field>`
 - **Exception routing**: `FUNCTION validate → DECISION → FORM fix_data → FUNCTION retry`. Failures become assigned work instead of dead runs.
 - **Clean up on failure**: `FUNCTION process` with a FAILURE edge to `FUNCTION mark_failed` (reads `process.error`) → END, or to a FORM assigned to whoever fixes it. The row never stays stuck in `processing`.
 - **Timed follow-up**: `FORM decision → WAIT_UNTIL → AGENT draft_follow_up → FORM send_review`.
+- **Escalation**: `FUNCTION page_l1 → WAIT_UNTIL 300 → FUNCTION check_ack → DECISION (acked → END, default → FUNCTION page_l2)`, started by a `DATASTORE` trigger on the incident table. The paging function calls `pod.channels.notify(to=...)` with a `pod:/:notify-member` grant. Full graph in `modelling-patterns.md` §2.
 - **Batch with human sampling**: schedule starts workflow → `FUNCTION load_batch → LOOP → AGENT process`, decision inside the loop assigns FORMs only for flagged items.
 
 ## Complete Example
@@ -509,4 +532,5 @@ Debugging a run, in order:
 - Non-manual starts (cron / datastore / webhook triggers) →
   `schedules-and-triggers.md` · external app events → `connectors.md`
 - A workflow inbox inside a browser app → `apps.md` (+ `app-recipes/workflow-form.md`)
+- Needs mapped to nodes and triggers → `modelling-patterns.md`
 - Start runs & clear form queues in an existing pod → the `lemma-user` skill

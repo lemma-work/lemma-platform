@@ -133,6 +133,12 @@ export interface Computer {
     pairedAt: string;
 }
 
+/** Whether a computer that is online has found any coding agent. An offline
+ *  one's agents are not offered anywhere, so they end no looking. */
+export function onlineAgentsFound(computers: readonly Computer[]): boolean {
+    return computers.some((computer) => computer.online && computer.agents.length > 0);
+}
+
 /** A stored choice: which runtime, and which of its models.
  *
  *  `model` may be empty, which is not the same as unset — it means "whatever
@@ -263,6 +269,8 @@ export function agentFix(agent: Pick<LocalAgent, "harness" | "health" | "fix">, 
     const signIn = agentSignInCommand(agent.harness);
     const update = agentUpdateCommand(agent.harness);
     switch (agent.health) {
+        case "INSTALLING":
+            return "Lemma is getting it ready on " + here + ". Usually under a minute.";
         case "AUTH_REQUIRED":
             return signIn
                 ? "Run `" + signIn + "` in Terminal, then press Check again."
@@ -314,6 +322,17 @@ export function shortModel(name: string): string {
     const marked = trimmed.match(/\/(?:models|routers)\/([^/]+)$/);
     if (marked?.[1]) return marked[1];
     return trimmed.split("/").filter(Boolean).at(-1) || trimmed;
+}
+
+/** What the model picker's first row says the default is.
+ *
+ *  A coding agent may name its own default model "Default (recommended)", so
+ *  that is not wrapped again. An agent that names no model runs on whatever it
+ *  is set to itself -- that is its own choice, not a missing one. */
+export function defaultModelLabel(resolvedLabel: string, runtime: Pick<Runtime, "kind" | "name"> | undefined): string {
+    if (/^default\b/i.test(resolvedLabel)) return resolvedLabel;
+    if (resolvedLabel) return "Default (" + resolvedLabel + ")";
+    return runtime?.kind === "agent" ? `${runtime.name}’s own` : "Default (no model set)";
 }
 
 function readModel(raw: unknown): RuntimeModel | null {

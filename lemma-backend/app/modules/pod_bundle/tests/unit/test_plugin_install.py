@@ -30,6 +30,7 @@ from app.modules.pod_bundle.domain.plugin_install import (
     outcome_of,
     page_defaults,
     settled,
+    failure_reason,
     settled_note,
     slug_of,
 )
@@ -241,6 +242,63 @@ def test_the_note_says_what_is_ready_and_what_stopped():
         ),
         "Meeting Notes didn't finish. Step 'inbox' failed: no build.",
     ]
+
+
+def test_a_failed_step_is_said_in_the_installs_words():
+    """What broke, and that trying the import again continues from there --
+    true from the app install as from the import page."""
+    app = PlanStep(
+        index=0,
+        kind=StepKind.APP,
+        name="inbox",
+        action=StepAction.CREATE,
+        status=StepStatus.FAILED,
+        error="The app has no build.",
+    )
+    state = _state(
+        ImportStatus.FAILED,
+        plan=_plan(steps=[app]),
+        error=(
+            "Step 'inbox' failed: The app has no build. 1 of 3 steps were "
+            "already applied to this pod and were not undone; trying this "
+            "import again continues from step 'inbox'."
+        ),
+    )
+
+    reason = failure_reason(state)
+
+    assert reason == (
+        "It stopped setting up its app 'inbox': The app has no build. "
+        "Trying this import again continues from step 'inbox'."
+    )
+    assert failure_reason(_state(ImportStatus.FAILED)).startswith("It stopped")
+
+
+def test_a_failure_part_way_says_what_stayed_in_place():
+    """Steps are not rolled back, so the reason says some are already there."""
+    table = PlanStep(
+        index=0,
+        kind=StepKind.TABLE,
+        name="notes",
+        action=StepAction.CREATE,
+        status=StepStatus.DONE,
+    )
+    app = PlanStep(
+        index=1,
+        kind=StepKind.APP,
+        name="inbox",
+        action=StepAction.CREATE,
+        status=StepStatus.FAILED,
+        error="The app has no build.",
+    )
+    state = _state(ImportStatus.FAILED, plan=_plan(steps=[table, app]))
+    state.committed_steps.append(0)
+
+    assert failure_reason(state) == (
+        "It stopped setting up its app 'inbox': The app has no build. "
+        "1 of 2 parts already added stay in place and were not undone. "
+        "Trying this import again continues from step 'inbox'."
+    )
 
 
 def test_the_response_names_the_app_it_put_in_and_the_step_it_is_on():

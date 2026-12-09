@@ -7,6 +7,7 @@ import { source } from "@/data";
 import { hasToken, lemma } from "@/session/client";
 import { useSession } from "@/session/session";
 import { displayName } from "@/session/profile-edit";
+import { isStandInEmail } from "@/auth/stand-in";
 import { PROFILE_FIRST_FIELD, ProfilePanel } from "@/session/profile-panel";
 import { LinkTelegramEntry } from "@/session/link-telegram";
 import { DeleteAccountEntry } from "@/session/delete-account";
@@ -18,7 +19,7 @@ import { PeopleSection } from "@/org/people";
 import { ModelsSection } from "@/org/models";
 import { OrgUsageSection } from "@/org/org-usage";
 import { Modal } from "@/shell/modal";
-import { isLocalDeployment } from "@/site/config";
+import { sellsHere } from "@/site/config";
 import {
     RefreshIcon, SignOutIcon, ProfileIcon, AppearanceIcon,
     UsageIcon, PeopleIcon, KeyIcon, OrgIcon, CardIcon, ReceiptIcon,
@@ -113,11 +114,12 @@ export const NEW_ORG = "new-organization";
 /** Sections about paying, which a local installation has nothing to say in:
  *  it runs the open-source backend on somebody's own machine, with no plans
  *  to pick and no seats to buy. Hidden rather than shown empty, because an
- *  empty Plan page reads as "billing is broken", not "there is no billing". */
+ *  empty Plan page reads as "billing is broken", not "there is no billing".
+ *  The phone app's WebViews leave them out too (`sellsHere`). */
 const BILLING: ReadonlySet<SettingsSection> = new Set(["plan", "team-billing"]);
 
 function offered(entries: SettingsEntry[]): SettingsEntry[] {
-    return isLocalDeployment() ? entries.filter((entry) => !BILLING.has(entry.key)) : entries;
+    return sellsHere() ? entries : entries.filter((entry) => !BILLING.has(entry.key));
 }
 
 /** Where a request for a section lands. Advanced became the last part of
@@ -257,7 +259,11 @@ function AccountSection() {
                         </div>
                         <div className="krow krow--kv">
                             <span className="krow__k">Email</span>
-                            <span className="krow__v"><b>{user.data.email}</b><span>How you sign in</span></span>
+                            {/* A Mac's owner signs in with no address, and the
+                                stand-in the account holds is not one. */}
+                            {isStandInEmail(user.data.email)
+                                ? <span className="krow__v"><b>No email yet</b><span>You open Lemma on this Mac as its owner</span></span>
+                                : <span className="krow__v"><b>{user.data.email}</b><span>How you sign in</span></span>}
                             <span className="krow__end" />
                         </div>
                     </>}

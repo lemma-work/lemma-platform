@@ -20,6 +20,8 @@ import Session from "supertokens-web-js/recipe/session/index.js";
 import { ensureCookieSessionSupport } from "./supertokens.js";
 import { EmbeddedCredentials, isEmbeddedInHost } from "./embedded.js";
 import { isUnreachableStatus, probeReachable, refreshFailureKind } from "./reachability.js";
+import type { TokenSource } from "./config.js";
+import { detectDevTokenSource } from "./dev-token.js";
 
 export interface UserInfo {
   id: string;
@@ -449,6 +451,8 @@ export class AuthManager {
   private readonly apiUrl: string;
   private readonly authUrl: string;
   private injectedToken: string | null;
+  /** Where a token-mode caller's current token comes from, when it changes. */
+  private readonly tokenSource: TokenSource | null;
   /** An app framed inside an AI tool, whose token comes from the Lemma view around it. */
   private readonly embedded: EmbeddedCredentials | null;
   private state: AuthState = { status: "loading", user: null };
@@ -463,11 +467,18 @@ export class AuthManager {
    *   is no session cookie and no `localStorage`. It wins over a token set
    *   through `setTestingToken`, because it was passed for this client rather
    *   than left lying in shared state.
+   * @param tokenSource The current token and a renewed one, for a caller that
+   *   refreshes its own session (`LemmaConfig.tokenSource`). Only with `token`.
+   *   Without one, a page served by `lemmaDevAuth` under `vite dev` renews
+   *   from its dev server.
    */
-  constructor(apiUrl: string, authUrl: string, token?: string | null) {
+  constructor(apiUrl: string, authUrl: string, token?: string | null, tokenSource?: TokenSource | null) {
     this.apiUrl = apiUrl;
     this.authUrl = authUrl;
     this.injectedToken = token?.trim() || detectInjectedToken();
+    this.tokenSource = this.injectedToken
+      ? tokenSource ?? detectDevTokenSource(this.injectedToken)
+      : null;
     this.embedded = !this.injectedToken && isEmbeddedInHost() ? new EmbeddedCredentials() : null;
 
     if (!this.injectedToken && !this.embedded) {
@@ -494,10 +505,20 @@ export class AuthManager {
   }
 
   /**
-   * In a framed app, a fresh token from the view after a 401 — the one it held
-   * may have outlived itself. False anywhere else, and when none came.
+   * A fresh token after a 401, where one can be had: from the view around a
+   * framed app, or from a `tokenSource` (an app dev server renewing the CLI's
+   * token, a phone app refreshing its session). The one held may have outlived
+   * itself. False anywhere else, and when none came.
    */
   async renewEmbeddedToken(): Promise<boolean> {
+    if (this.tokenSource) {
+      try {
+        await this.refreshAccessToken();
+        return true;
+      } catch {
+        return false;
+      }
+    }
     if (!this.embedded) return false;
     try {
       await this.embedded.renew();
@@ -665,6 +686,9 @@ export class AuthManager {
    * Throws if no token is available.
    */
   async getAccessToken(): Promise<string> {
+    if (this.tokenSource) {
+      return this.tokenSource.current();
+    }
     if (this.injectedToken) {
       return this.injectedToken;
     }
@@ -686,6 +710,15 @@ export class AuthManager {
    * Force a refresh-token flow and return the new access token.
    */
   async refreshAccessToken(): Promise<string> {
+    if (this.tokenSource) {
+      // Requests send the renewed token from now on too. Keeping the one the
+      // client was built with renewed the live socket and left every request
+      // on a token the server had already refused.
+      const renewed = (await this.tokenSource.renew()).trim();
+      if (!renewed) throw new Error("Token unavailable");
+      this.injectedToken = renewed;
+      return renewed;
+    }
     if (this.injectedToken) {
       return this.injectedToken;
     }

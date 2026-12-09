@@ -926,19 +926,21 @@ def test_function_permissions_replace_dispatches_permissions_api(monkeypatch):
 def test_functions_run_dispatches_function_run_api(monkeypatch):
     captured: dict[str, object] = {}
 
-    class FakeFunctions:
-        def run(self, pod_id, function, *, input_data=None):
-            captured["pod_id"] = pod_id
+    class FakeRuns:
+        def start(self, function, inputs=None):
             captured["function"] = function
-            captured["input_data"] = input_data
-            return {"id": "run-1", "status": "SUCCEEDED"}
+            captured["input_data"] = inputs
+            return {"id": "run-1", "status": "COMPLETED"}
 
-    fake_client = SimpleNamespace(functions=FakeFunctions())
+    class FakeClient:
+        def pod(self, pod_id):
+            captured["pod_id"] = pod_id
+            return SimpleNamespace(functions=SimpleNamespace(runs=FakeRuns()))
 
     def fake_run_with_client(ctx, fn):
         return fn(
-            fake_client,
-            SimpleNamespace(config={"_runtime": {"pod": "pod-1"}}, output="pretty"),
+            FakeClient(),
+            SimpleNamespace(config={"_runtime": {"pod": POD_UUID}}, output="pretty"),
         )
 
     monkeypatch.setattr(functions, "run_with_client", fake_run_with_client)
@@ -958,7 +960,7 @@ def test_functions_run_dispatches_function_run_api(monkeypatch):
 
     assert result.exit_code == 0, result.stdout
     assert captured == {
-        "pod_id": "pod-1",
+        "pod_id": POD_UUID,
         "function": "adder",
         "input_data": {"x": 2},
     }
@@ -1527,7 +1529,7 @@ def test_apps_init_rewrites_docker_host_urls_for_browser(monkeypatch, tmp_path):
     assert 'VITE_LEMMA_API_URL="http://localhost:8711"' in env_local
     assert 'VITE_LEMMA_AUTH_URL="http://localhost:4173"' in env_local
     assert 'VITE_LEMMA_POD_ID="pod-1"' in env_local
-    assert "only reachable from inside Docker" in result.stdout
+    assert "only reachable from inside Docker" in result.stderr
 
 
 def test_apps_deploy_uses_context_env_and_yes(monkeypatch, tmp_path):
@@ -3195,6 +3197,36 @@ def test_records_import_empty_file_does_not_call_api(monkeypatch, tmp_path):
     assert called["n"] == 0
 
 
+def test_records_import_and_export_under_json_print_one_document(monkeypatch, tmp_path):
+    class FakeRecords:
+        def bulk_create(self, pod_id, table, records, intent=None):
+            return len(records)
+
+        def list(self, *args, **kwargs):
+            return {"items": [{"title": "A"}], "next_page_token": None}
+
+    _patch_run(monkeypatch, data, SimpleNamespace(records=FakeRecords()))
+    rows = tmp_path / "rows.csv"
+    rows.write_text("title\nA\nB\n", encoding="utf-8")
+
+    imported = runner.invoke(
+        app, ["--json", "--pod", "pod-1", "records", "import", "items", str(rows)]
+    )
+    assert imported.exit_code == 0, imported.output
+    assert json.loads(imported.stdout) == {"table": "items", "imported": 2}
+
+    out = tmp_path / "out.csv"
+    exported = runner.invoke(
+        app, ["--json", "--pod", "pod-1", "records", "export", "items", str(out)]
+    )
+    assert exported.exit_code == 0, exported.output
+    assert json.loads(exported.stdout) == {
+        "table": "items",
+        "exported": 1,
+        "path": str(out),
+    }
+
+
 @pytest.mark.parametrize(
     "raw,expected",
     [
@@ -3226,6 +3258,8 @@ def _doctor_client(
     files_tree=None,
     file_meta=None,
     functions=None,
+    function_code=None,
+    function_grants=None,
 ):
     # doctor resolves the pod via pod_client(), which returns client.pod(pod_id)
     # for a catalog-capable client — so resources use hierarchical method names
@@ -3261,10 +3295,18 @@ def _doctor_client(
 
     class FakeFunctions:
         def list(self, *, limit=1000, include=None):
-            return {"items": [{"name": f, "grants": []} for f in (functions or [])]}
+            return {
+                "items": [
+                    {"name": f, "grants": (function_grants or {}).get(f, [])}
+                    for f in (functions or [])
+                ]
+            }
 
         def permissions(self, name):
             return {"grants": []}
+
+        def get(self, name):
+            return {"name": name, "code": (function_code or {}).get(name)}
 
     class FakeWorkflows:
         def list(self, *, limit=1000):
@@ -3328,6 +3370,45 @@ def test_pods_doctor_healthy(monkeypatch):
     result = runner.invoke(app, ["--pod", "pod-1", "pods", "doctor"])
     assert result.exit_code == 0, result.stdout
     assert "healthy" in result.stdout
+
+
+def test_pods_doctor_names_a_table_the_code_uses_without_a_grant(monkeypatch):
+    """A function reading an ungranted table 403s at run time, and a helper that
+    catches the error hides it. Doctor reads the code and names the grant."""
+    code = (
+        "async def handler(ctx, data):\n"
+        "    rows = ctx.pod.table('tickets').list()\n"
+        "    ctx.pod.records.create('audit', {'n': 1})\n"
+        "    ctx.pod.query('SELECT * FROM tickets JOIN owners ON true')\n"
+        "    ctx.pod.table(data.table).list()\n"
+    )
+    client = _doctor_client(
+        tables=["tickets", "audit", "owners"],
+        agents=[],
+        agent_perms={},
+        functions=["triage"],
+        function_code={"triage": code},
+        function_grants={
+            "triage": [
+                {
+                    "resource_type": "datastore_table",
+                    "resource_name": "tickets",
+                    "permission_ids": ["datastore.table.read", "datastore.record.read"],
+                }
+            ]
+        },
+    )
+    _patch_run(monkeypatch, pods, client)
+
+    result = runner.invoke(app, ["--json", "--pod", "pod-1", "pods", "doctor"])
+
+    assert result.exit_code == 1
+    report = json.loads(result.stdout)
+    errors = " ".join(report["errors"])
+    assert "lemma functions permissions add triage audit:read,write" in errors
+    assert "lemma functions permissions add triage owners:read" in errors
+    assert "'tickets'" not in errors
+    assert any("data.table" in w for w in report["warnings"])
 
 
 def test_pods_doctor_flags_agent_that_can_redo_a_workflow_function(monkeypatch):

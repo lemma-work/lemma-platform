@@ -8,6 +8,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from app.modules.pod_bundle.api.plan_install_fields import PlanInstallFields
 from app.modules.pod_bundle.domain.connector_plan import (
     ConnectorChoice,
     ConnectorPlan,
@@ -183,7 +184,7 @@ class ImportPlanOutcome(BaseModel):
         return cls.model_validate(outcome.model_dump())
 
 
-class ImportPlanResponse(BaseModel):
+class ImportPlanResponse(PlanInstallFields):
     format_version: int
     bundle_name: str | None = None
     steps: list[PlanStepResponse] = Field(default_factory=list)
@@ -216,6 +217,7 @@ class ImportPlanResponse(BaseModel):
         return cls(
             format_version=plan.format_version,
             bundle_name=plan.bundle_name,
+            **PlanInstallFields.of(plan),
             steps=[
                 PlanStepResponse(
                     index=s.index,

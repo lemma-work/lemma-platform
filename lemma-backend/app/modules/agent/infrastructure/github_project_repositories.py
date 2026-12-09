@@ -172,8 +172,10 @@ class GithubProjectRepositories:
         async with self._uow_factory() as uow:
             ctx = await self._person_context(uow, user_id, pod_id)
             async with context_scope(ctx):
+                # Asked as a person (`/user/installations`): a `github` that
+                # runs as the App is refused before a token is minted for it.
                 credential = await self._credential_as(
-                    uow, ctx, pod_id=pod_id, user_id=user_id
+                    uow, ctx, pod_id=pod_id, user_id=user_id, as_app=False
                 )
                 bound = await self._organization_installations(uow, ctx)
         if isinstance(credential, GithubRefusal):
@@ -199,4 +201,7 @@ class GithubProjectRepositories:
         )
         if not ordered:
             raise GithubInstallationRequiredError()
-        return _Reach(access_token=credential.access_token, installation_ids=ordered)
+        return _Reach(
+            access_token=credential.access_token.get_secret_value(),
+            installation_ids=ordered,
+        )

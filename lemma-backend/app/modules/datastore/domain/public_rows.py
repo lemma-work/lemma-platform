@@ -169,6 +169,8 @@ class OpenTable:
     audience: PublicAudience
     contact_owned: bool
     columns: tuple[PublicColumn, ...]
+    #: How many answers a day it takes; ``None`` is the deployment's default.
+    answers_per_day: int | None = None
 
 
 class PublicRowRefused(ValueError):
@@ -178,6 +180,12 @@ class PublicRowRefused(ValueError):
         super().__init__(message)
         self.message = message
         self.column = column
+
+
+class PublicRowDuplicate(PublicRowRefused):
+    """A row a unique column already holds. Said to the person exactly as any
+    other refusal the database makes; a caller that knows the sender is
+    redelivering -- a hook -- can tell it apart and answer success."""
 
 
 @dataclass(frozen=True, slots=True)

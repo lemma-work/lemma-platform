@@ -3,18 +3,24 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ApplyImportRequest } from '../models/ApplyImportRequest.js';
+import type { ClaimInstallPartsRequest } from '../models/ClaimInstallPartsRequest.js';
 import type { ExportStartRequest } from '../models/ExportStartRequest.js';
 import type { ExportStatusResponse } from '../models/ExportStatusResponse.js';
 import type { fastapi___compat__v2__Body_pod__bundle__upload } from '../models/fastapi___compat__v2__Body_pod__bundle__upload.js';
 import type { ImportStartRequest } from '../models/ImportStartRequest.js';
 import type { ImportStatusResponse } from '../models/ImportStatusResponse.js';
+import type { InstalledBundleListResponse } from '../models/InstalledBundleListResponse.js';
+import type { InstalledBundleResponse } from '../models/InstalledBundleResponse.js';
 import type { OutcomeTemplateCard } from '../models/OutcomeTemplateCard.js';
 import type { PluginInstallRequest } from '../models/PluginInstallRequest.js';
 import type { PluginInstallResponse } from '../models/PluginInstallResponse.js';
 import type { PublishStartRequest } from '../models/PublishStartRequest.js';
 import type { PublishStatusResponse } from '../models/PublishStatusResponse.js';
+import type { RecordInstallPartsRequest } from '../models/RecordInstallPartsRequest.js';
 import type { StartLemmaRequest } from '../models/StartLemmaRequest.js';
 import type { StartLemmaResponse } from '../models/StartLemmaResponse.js';
+import type { UninstallBundleRequest } from '../models/UninstallBundleRequest.js';
+import type { UninstallBundleResponse } from '../models/UninstallBundleResponse.js';
 import type { UploadResponse } from '../models/UploadResponse.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
@@ -266,6 +272,135 @@ export class PodBundleService {
                 'pod_id': podId,
                 'import_id': importId,
             },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * List Installed Bundles
+     * The bundles installed in this pod, each with how many parts it brought.
+     * @param podId
+     * @returns InstalledBundleListResponse Successful Response
+     * @throws ApiError
+     */
+    public static podBundleInstalledList(
+        podId: string,
+    ): CancelablePromise<InstalledBundleListResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/pods/{pod_id}/bundle/installed',
+            path: {
+                'pod_id': podId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Get Installed Bundle
+     * One installed bundle and every part it brought: created by it, or adopted because the pod already had it, with each part's fingerprint when it was recorded, whether the pod still has it, and whether it was edited since (its fingerprint now differs).
+     * @param podId
+     * @param bundleKey
+     * @returns InstalledBundleResponse Successful Response
+     * @throws ApiError
+     */
+    public static podBundleInstalledGet(
+        podId: string,
+        bundleKey: string,
+    ): CancelablePromise<InstalledBundleResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/pods/{pod_id}/bundle/installed/{bundle_key}',
+            path: {
+                'pod_id': podId,
+                'bundle_key': bundleKey,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Claim Installed Bundle Parts
+     * Record parts as made by this bundle (origin=created), fingerprinted now, whatever they were recorded as. The repair for a part an import kept as the pod's own when it was the bundle's -- one a failed import made, found already there by the next import of the bundle. Once claimed, an upgrade rewrites the part and sets its access, and an uninstall removes it. Name the parts, or set all_adopted to claim every part the install records as adopted. 400 names any part the pod lacks; 409 any another installed bundle made; all_adopted on a bundle not installed is 404. Writes nothing when it refuses.
+     * @param podId
+     * @param bundleKey
+     * @param requestBody
+     * @returns InstalledBundleResponse Successful Response
+     * @throws ApiError
+     */
+    public static podBundleInstalledPartsClaim(
+        podId: string,
+        bundleKey: string,
+        requestBody: ClaimInstallPartsRequest,
+    ): CancelablePromise<InstalledBundleResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/pods/{pod_id}/bundle/installed/{bundle_key}/claim',
+            path: {
+                'pod_id': podId,
+                'bundle_key': bundleKey,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Record Installed Bundle Parts
+     * Record parts a bundle brought into this pod, for an import done outside the server's import job. Idempotent and additive: a part already recorded is never removed. origin=created (the import made or wrote the part) records it with its fingerprint now; origin=adopted records it only when it is not recorded yet. The server resolves each part by name and fingerprints it; 400 names any part the pod lacks. `forget` drops the records of parts no longer the bundle's (removed or detached by an upgrade); only forgetting on a bundle not installed is 404.
+     * @param podId
+     * @param bundleKey
+     * @param requestBody
+     * @returns InstalledBundleResponse Successful Response
+     * @throws ApiError
+     */
+    public static podBundleInstalledPartsRecord(
+        podId: string,
+        bundleKey: string,
+        requestBody: RecordInstallPartsRequest,
+    ): CancelablePromise<InstalledBundleResponse> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/pods/{pod_id}/bundle/installed/{bundle_key}/parts',
+            path: {
+                'pod_id': podId,
+                'bundle_key': bundleKey,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Uninstall Bundle
+     * Remove what this bundle made and nobody has changed since: workflows, agents, functions, and tables (with drop_data; otherwise a table is kept with its rows and detached). Kept, with the reason: parts the pod already had, parts changed since, parts another installed bundle also holds, and schedules, apps and surfaces. dry_run=true only plans. Stops at the first failure; asking again continues.
+     * @param podId
+     * @param bundleKey
+     * @param requestBody
+     * @returns UninstallBundleResponse Successful Response
+     * @throws ApiError
+     */
+    public static podBundleInstalledUninstall(
+        podId: string,
+        bundleKey: string,
+        requestBody: UninstallBundleRequest,
+    ): CancelablePromise<UninstallBundleResponse> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/pods/{pod_id}/bundle/installed/{bundle_key}/uninstall',
+            path: {
+                'pod_id': podId,
+                'bundle_key': bundleKey,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 422: `Validation Error`,
             },

@@ -725,6 +725,9 @@ APPLE_KEY_ID=
 # written as \n. A value that is not an EC private key leaves Apple
 # unregistered and logs identity.apple_sign_in.private_key_unusable.
 APPLE_PRIVATE_KEY=
+# The phone app's bundle id, for its native Sign in with Apple. Needs the four
+# above; unset, the phone does not offer Apple.
+APPLE_APP_BUNDLE_ID=work.lemma.mobile
 ```
 
 Google and Microsoft send the browser straight back to the sign-in page, so
@@ -738,6 +741,17 @@ sign-in with Apple has to start from the sign-in page on `AUTH_FRONTEND_URL`.
 In the Services ID, list the hosts of both URLs as its domains and the API's
 URL as its return URL. Apple shows the person's name to Lemma once, on the
 first sign-in, and Lemma keeps it then.
+
+The phone app signs in with Apple natively, not through that redirect, and
+Apple issues its sign-in to the app's bundle id rather than the Services ID.
+With `APPLE_APP_BUNDLE_ID` set, the provider registers a second client for the
+bundle id, signed with the same team, key id and key; the phone names it
+(`clientType: "ios"`) when it posts Apple's id token to `/st/auth/signinup`,
+and the web, which names no client, keeps its own. In the Apple Developer
+account, the App ID for that bundle id needs the *Sign in with Apple*
+capability, and the Services ID and the key must be grouped under the same
+primary App ID (simplest: the app's own App ID as the primary), so one key
+signs for both clients. No return URL is involved.
 
 When someone who signs in with Apple deletes their account, Lemma asks Apple
 to revoke that sign-in, as Apple asks of apps that offer it. Each Apple
@@ -1040,6 +1054,12 @@ CASCADE_TALKER_REASONING_EFFORT=none
 # The model a call's coordinator and its sub-agents run on, by public name.
 # Empty: the agent's own. Their turns are many and short, so a fast one fits.
 CALL_COORDINATOR_MODEL=
+
+# What stands between the voice and the work, when a call's start frame names
+# none: `agent` (a yes/no gate, then one coordinator agent that delegates) or
+# `decision` (decisions route each turn to a task and judge each report; uses
+# the DECISION_* provider for every turn).
+CALL_COORDINATOR=agent
 
 CALL_MAX_MINUTES=60
 CALLS_PER_USER=2
@@ -1358,6 +1378,7 @@ authoritative answer for anything this document does not name.
 | Connectors | `lemma-backend/app/modules/connectors/config.py` |
 | Contacts: phone region, daily lines to a contact | `lemma-backend/app/modules/contacts/config.py` |
 | Datastore and document processing | `lemma-backend/app/modules/datastore/config.py` |
+| Hooks: body cap and delivery rates per hook | `lemma-backend/app/modules/datastore/config_hooks.py` |
 | Pod bundles | `lemma-backend/app/modules/pod_bundle/config.py` |
 | Apps, icons, schedules | `app/modules/{apps,icon,schedule}/config.py` |
 | Outside MCP clients | `lemma-backend/app/modules/mcp_access/config.py` |

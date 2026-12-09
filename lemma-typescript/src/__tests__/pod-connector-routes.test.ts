@@ -27,6 +27,13 @@ function sent(fetch: ReturnType<typeof vi.fn>): { url: string; method: string; b
 const client = () => new LemmaClient({ apiUrl: "https://api.test", authUrl: "https://auth.test", podId: "p1" });
 
 describe("pod connector routes", () => {
+  it("reads one pod connector by slug, with what the caller may do", async () => {
+    const fetch = answering({ slug: "gmail", can_read: true, can_use: false });
+    const connector = await client().connectors.pod.get("gmail");
+    expect(connector).toMatchObject({ slug: "gmail", can_read: true, can_use: false });
+    expect(sent(fetch)).toMatchObject({ url: "https://api.test/pods/p1/connectors/gmail", method: "GET" });
+  });
+
   it("reads a connector's coverage", async () => {
     const fetch = answering({ eligible: 2, connected: 1, waiting_on: [], truncated: false });
     const coverage = await client().connectors.pod.coverage("gmail");

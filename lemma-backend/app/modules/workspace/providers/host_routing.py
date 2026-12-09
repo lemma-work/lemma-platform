@@ -30,7 +30,7 @@ from sandbox_runtime.protocol import (
     TerminalSize,
 )
 
-from app.modules.workspace.domain.host_execution import is_host_sandbox_id
+from app.modules.workspace.domain.fabric import SandboxFabric, fabric_of
 from app.modules.workspace.domain.sandbox import SandboxKind
 from app.modules.workspace.providers import naming
 from app.modules.workspace.providers.runtime_client import RuntimeState
@@ -42,6 +42,7 @@ from app.modules.workspace.providers.base import (
     ProviderStorageKind,
     SandboxEndpoint,
 )
+from app.modules.workspace.providers.instance_reuse import needs_replacement
 
 
 class HostRoutingProvider:
@@ -61,7 +62,9 @@ class HostRoutingProvider:
     # ------------------------------------------------------------ routing
 
     def for_sandbox(self, sandbox_id: UUID):
-        return self.host if is_host_sandbox_id(sandbox_id) else self.default
+        if fabric_of(sandbox_id) is SandboxFabric.MAC_WORKSPACE:
+            return self.host
+        return self.default
 
     def for_name(self, name: str):
         parsed = naming.parse_container_name(name)
@@ -199,6 +202,23 @@ class HostRoutingProvider:
             instance,
             process_id=process_id,
             grace_seconds=grace_seconds,
+            deadline_at=deadline_at,
+        )
+
+    async def needs_replacement(
+        self,
+        instance: ProviderInstance,
+        *,
+        sandbox_id: UUID,
+        kind: SandboxKind,
+        deadline_at: datetime,
+    ) -> bool:
+        """The routed provider's answer; one without the check never replaces."""
+        return await needs_replacement(
+            self.for_sandbox(sandbox_id),
+            instance,
+            sandbox_id=sandbox_id,
+            kind=kind,
             deadline_at=deadline_at,
         )
 

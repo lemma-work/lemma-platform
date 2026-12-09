@@ -39,6 +39,10 @@ A group source's settings              seeing the channel (else 404) or
                                        ``agent.update`` and its owner, or a pod
                                        admin (``agent_surfaces``)
 =====================================  ========================================
+
+Posting a line asks ``channel.post`` on the channel, which ``channel.write``
+implies; a named agent or function may hold it on one group channel instead
+(``api.post_access``).
 """
 
 from __future__ import annotations

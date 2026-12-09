@@ -22,6 +22,11 @@ The table below is generated from the committed OpenAPI specification by `script
 | `pod.bundle.install.get` | GET | `/pods/{pod_id}/bundle/installs/{install_id}` | Get Plugin Install Status |
 | `pod.bundle.install.retry` | POST | `/pods/{pod_id}/bundle/installs/{install_id}/retry` | Retry Failed Plugins |
 | `pod.bundle.install.start` | POST | `/pods/{pod_id}/bundle/installs` | Install Plugins |
+| `pod.bundle.installed.get` | GET | `/pods/{pod_id}/bundle/installed/{bundle_key}` | Get Installed Bundle |
+| `pod.bundle.installed.list` | GET | `/pods/{pod_id}/bundle/installed` | List Installed Bundles |
+| `pod.bundle.installed.parts.claim` | POST | `/pods/{pod_id}/bundle/installed/{bundle_key}/claim` | Claim Installed Bundle Parts |
+| `pod.bundle.installed.parts.record` | PUT | `/pods/{pod_id}/bundle/installed/{bundle_key}/parts` | Record Installed Bundle Parts |
+| `pod.bundle.installed.uninstall` | POST | `/pods/{pod_id}/bundle/installed/{bundle_key}/uninstall` | Uninstall Bundle |
 | `pod.bundle.publish.events` | GET | `/pods/{pod_id}/bundle/publishes/{publish_id}/events` | Stream Pod Publish Progress |
 | `pod.bundle.publish.get` | GET | `/pods/{pod_id}/bundle/publishes/{publish_id}` | Get Pod Publish Status |
 | `pod.bundle.publish.start` | POST | `/pods/{pod_id}/bundle/publishes` | Publish Pod To GitHub |

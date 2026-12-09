@@ -27,6 +27,10 @@ from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.work import WorkWriter, facts
 from app.core.log.log import get_logger
 from app.core.observability.product_metrics import record_workflow_run
+from app.modules.function.contracts.failure_types import (
+    CAPACITY_FAILURE,
+    failure_type_of,
+)
 from app.modules.workflow.contracts.run_work import WorkflowRunFinished
 from app.modules.workflow.domain.events import WorkflowRunTerminalEvent
 from app.modules.workflow.domain.ports import FormQuestionPort
@@ -60,6 +64,24 @@ def _seconds_between(start: datetime | None, end: datetime | None) -> float | No
     return ((end or datetime.now(UTC)) - start).total_seconds()
 
 
+def run_failure_type(run: WorkflowRunEntity) -> str | None:
+    """The kind of a failed run's failure, for a schedule to tell retryable ones apart.
+
+    A step's function error becomes the run's verbatim, so the kind can be read
+    back from it. Capacity ("nothing ran, safe to retry") is true of the run only
+    when the overloaded step was the run's first: a schedule retries a capacity
+    failure by starting the whole run again, so a step before it -- one that may
+    have sent an email -- would run again too. Any earlier step makes it an
+    ordinary failure, which the breaker counts and nothing retries.
+    """
+    if run.status != WorkflowRunStatus.FAILED:
+        return None
+    kind = failure_type_of(run.error)
+    if kind == CAPACITY_FAILURE and len(run.step_history) > 1:
+        return None
+    return kind
+
+
 class RunPublication:
     uow: SqlAlchemyUnitOfWork
     work: WorkWriter
@@ -89,6 +111,7 @@ class RunPublication:
                 status=WorkflowRunStatus(run.status).value,
                 schedule_event_id=run.schedule_event_id,
                 error=run.error,
+                error_type=run_failure_type(run),
             ),
             writer=self.work,
         )

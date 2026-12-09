@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING
 from uuid import UUID
 
-from app.modules.pod_bundle.domain.state import PlanStep
+from app.modules.pod_bundle.domain.state import PlanStep, StepAction
 
 if TYPE_CHECKING:
     from app.modules.agent.contracts import AgentToolset
@@ -56,8 +56,14 @@ async def apply_agent(
     """Create the agent, and say whether this call made it. One the pod
     already has is kept as it is (``kept_parts``): the import's own from
     before a crash, or one made since the plan, which the applier claims or
-    refuses. Its instructions, settings and machine are never replaced."""
-    from app.modules.agent.contracts.provisioning import create_agent, get_agent
+    refuses. Its instructions, settings and machine are never replaced --
+    except by an upgrade's UPDATE step, planned only for an agent the install
+    made and nobody has changed since (``install_planning``)."""
+    from app.modules.agent.contracts.provisioning import (
+        create_agent,
+        get_agent,
+        update_agent,
+    )
 
     payload = load("agents", step.name)
     common = {
@@ -75,7 +81,18 @@ async def apply_agent(
         "machine": payload.get("machine"),
     }
     if await get_agent(uow, pod_id=pod_id, name=step.name, ctx=ctx) is not None:
-        return False
+        if step.action is not StepAction.UPDATE:
+            return False
+        await update_agent(
+            uow,
+            pod_id=pod_id,
+            name=step.name,
+            instruction=str(payload.get("instruction") or ""),
+            user_id=user_id,
+            ctx=ctx,
+            **common,
+        )
+        return True
     await create_agent(
         uow,
         pod_id=pod_id,

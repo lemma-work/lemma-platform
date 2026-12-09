@@ -4,12 +4,13 @@
 /* eslint-disable */
 import type { DatastoreDataType } from './DatastoreDataType.js';
 import type { ForeignKeySpec } from './ForeignKeySpec.js';
+import type { NumberingOptions } from './NumberingOptions.js';
 /**
  * Schema for a datastore table column.
  */
 export type ColumnSchema = {
     /**
-     * Whether the column is auto-generated
+     * Whether the column is auto-generated (SERIAL always is)
      */
     auto?: boolean;
     /**
@@ -48,6 +49,10 @@ export type ColumnSchema = {
      * Whether the column is required (NOT NULL)
      */
     required?: boolean;
+    /**
+     * Number new rows itself (TEXT or INTEGER); see its fields
+     */
+    sequence?: (NumberingOptions | null);
     /**
      * Whether the column is system-managed by the backend.
      */

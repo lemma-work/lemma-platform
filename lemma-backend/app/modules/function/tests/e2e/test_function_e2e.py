@@ -1111,6 +1111,49 @@ async def test_update_function_replaces_code_and_activates_new_revision(
 
 @pytest.mark.asyncio
 @pytest.mark.usefixtures("configure_workspace_api_url")
+async def test_a_save_made_against_an_older_revision_is_refused(
+    authenticated_client, test_pod
+):
+    """``expected_revision_hash`` names the revision an edit was made on; once
+    someone else's save has replaced it, the edit is a 409 and changes
+    nothing, so the other save is not silently lost."""
+    pod_id = test_pod["id"]
+    func_name = f"stale_{uuid4().hex[:8]}"
+    func = await create_function(
+        authenticated_client,
+        pod_id,
+        {
+            "name": func_name,
+            "code": typed_function_code(func_name, expression="data.value"),
+        },
+    )
+    read_revision = func["revision_hash"]
+    url = f"/pods/{pod_id}/functions/{func_name}"
+
+    first = await authenticated_client.patch(
+        url,
+        json={
+            "code": typed_function_code(func_name, expression="data.value * 3"),
+            "expected_revision_hash": read_revision,
+        },
+    )
+    assert first.status_code == status.HTTP_200_OK, first.text
+    saved = first.json()["revision_hash"]
+    assert saved != read_revision
+
+    stale = await authenticated_client.patch(
+        url,
+        json={"description": "mine", "expected_revision_hash": read_revision},
+    )
+    assert stale.status_code == status.HTTP_409_CONFLICT, stale.text
+    assert stale.json()["code"] == "FUNCTION_CONFLICT"
+    current = (await authenticated_client.get(url)).json()
+    assert current["revision_hash"] == saved
+    assert current["description"] != "mine"
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("configure_workspace_api_url")
 async def test_a_function_greets_the_person_by_the_name_they_go_by(
     authenticated_client, test_pod
 ):

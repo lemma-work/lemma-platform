@@ -36,7 +36,7 @@ from uuid import UUID
 
 from lemma_pod_bundle import load_resource_payload
 
-from app.core.authorization.context import Context
+from app.core.authorization.context import Context, ResourceType
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.pod_bundle.domain.errors import BundleGrantsRefusedError
 from app.modules.pod_bundle.domain.state import (
@@ -86,6 +86,16 @@ class NoGrantConferral:
     ) -> list[str]:
         del grants, grantee_type, grantee_name
         return []
+
+    async def holds_none_of(
+        self,
+        grants: Sequence[GrantInput],
+        *,
+        grantee_type: str,
+        grantee_name: str,
+    ) -> bool:
+        del grants, grantee_type, grantee_name
+        return False
 
 
 class ServiceGrantConferral:
@@ -239,6 +249,16 @@ class HeldGrants(Protocol):
         grantee_name: str,
     ) -> list[str]: ...
 
+    async def holds_none_of(
+        self,
+        grants: Sequence[GrantInput],
+        *,
+        grantee_type: str,
+        grantee_name: str,
+    ) -> bool:
+        """Whether it holds not one permission of ``grants``."""
+        ...
+
 
 class NoHeldGrants:
     """Finds nothing lacking: the default where there is no pod to ask."""
@@ -269,7 +289,40 @@ class ServiceHeldGrants:
         grantee_type: str,
         grantee_name: str,
     ) -> list[str]:
-        from app.core.authorization.context import ResourceType
+        held = await self._held(grantee_type=grantee_type, grantee_name=grantee_name)
+        if held is None:
+            return []
+        lacking: list[str] = []
+        for grant in grants:
+            have = set(held.get((grant.resource_type, grant.resource_name)) or [])
+            missing = [p for p in grant.permission_ids if p not in have]
+            if missing:
+                lacking.append(
+                    f"{', '.join(missing)} on "
+                    f"{grant.resource_type.value} '{grant.resource_name}'"
+                )
+        return lacking
+
+    async def holds_none_of(
+        self,
+        grants: Sequence[GrantInput],
+        *,
+        grantee_type: str,
+        grantee_name: str,
+    ) -> bool:
+        held = await self._held(grantee_type=grantee_type, grantee_name=grantee_name)
+        if held is None:
+            return False
+        return not any(
+            set(grant.permission_ids)
+            & set(held.get((grant.resource_type, grant.resource_name)) or [])
+            for grant in grants
+        )
+
+    async def _held(
+        self, *, grantee_type: str, grantee_name: str
+    ) -> dict[tuple[ResourceType, str], list[str]] | None:
+        """What the grantee holds, by resource; ``None`` when it is not here."""
         from app.core.authorization.grants import list_grantee_resource_grants
         from app.core.authorization.resource_names import resolve_resource_id_by_name
 
@@ -281,23 +334,15 @@ class ServiceHeldGrants:
             resource_name=grantee_name,
         )
         if grantee_id is None:
-            return []
-        held = await list_grantee_resource_grants(
-            session,
-            pod_id=self._pod_id,
-            grantee_type=grantee_type,
-            grantee_id=grantee_id,
+            return None
+        return dict(
+            await list_grantee_resource_grants(
+                session,
+                pod_id=self._pod_id,
+                grantee_type=grantee_type,
+                grantee_id=grantee_id,
+            )
         )
-        lacking: list[str] = []
-        for grant in grants:
-            have = set(held.get((grant.resource_type, grant.resource_name)) or [])
-            missing = [p for p in grant.permission_ids if p not in have]
-            if missing:
-                lacking.append(
-                    f"{', '.join(missing)} on "
-                    f"{grant.resource_type.value} '{grant.resource_name}'"
-                )
-        return lacking
 
 
 #: The kept steps whose bundled copy may declare grants, and how to name them.
@@ -329,17 +374,32 @@ async def plan_kept_access(
         )
         if not has_grants(payload):
             continue
+        grants = grants_from_payload(payload)
         lacking = await held.lacking(
-            grants_from_payload(payload),
-            grantee_type=grantee_type,
-            grantee_name=step.name,
+            grants, grantee_type=grantee_type, grantee_name=step.name
         )
-        if lacking:
+        if not lacking:
+            continue
+        label = f"{grantee_type.capitalize()} '{step.name}'"
+        if await held.holds_none_of(
+            grants, grantee_type=grantee_type, grantee_name=step.name
+        ):
+            # Most likely one an earlier import of this bundle made and never
+            # finished: kept, it stays unable to do what the bundle is for.
             warnings.append(
-                f"{grantee_type.capitalize()} '{step.name}' was already here and "
-                "keeps its own access, which lacks what this bundle grants it: "
-                f"{'; '.join(lacking)}. Grant it from its settings if it needs it."
+                f"{label} was already here and keeps its own access, which has "
+                "none of what this bundle grants it: it has no access at all "
+                "to what it works on, so it can't do anything until granted "
+                f"{'; '.join(lacking)}. Grant it from its settings, or, if this "
+                "bundle made it, claim it with `lemma pods installed claim` "
+                "and import again."
             )
+            continue
+        warnings.append(
+            f"{label} was already here and keeps its own access, which lacks "
+            f"what this bundle grants it: {'; '.join(lacking)}. Grant it from "
+            "its settings if it needs it."
+        )
     return warnings
 
 

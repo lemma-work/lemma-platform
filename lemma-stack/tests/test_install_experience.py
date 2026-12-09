@@ -14,6 +14,7 @@ Skip Docker-based tests:
 from __future__ import annotations
 
 import functools
+import os
 import re
 import shutil
 import subprocess
@@ -23,6 +24,21 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# The images the container tests run in. CI pulls these through the GHCR mirror
+# before pytest starts (ci.yml, `python-sdk`), so keep the two lists in step.
+PYTHON_IMAGE = "python:3.14-slim"
+# Ubuntu 24.04 with curl and ca-certificates already in it -- all install.sh
+# needs. Plain ubuntu:24.04 meant an apt-get against archive.ubuntu.com inside
+# the test, and that mirror timing out from GitHub's runners failed CI runs
+# that changed nothing about installing.
+UBUNTU_IMAGE = "buildpack-deps:noble-curl"
+
+# A host directory to share as the containers' uv cache. Unset locally, so a
+# developer's run stays a cold, honest install; CI points it at a directory it
+# restores between runs, so the wheels and the CPython archive install.sh
+# fetches come from disk instead of PyPI and GitHub on every run.
+UV_CACHE_ENV = "LEMMA_INSTALL_EXPERIENCE_UV_CACHE"
 
 
 # --- Version helpers ---------------------------------------------------------
@@ -123,6 +139,18 @@ def run_in_container(
         "-e",
         "DEBIAN_FRONTEND=noninteractive",
     ]
+    shared_cache = os.environ.get(UV_CACHE_ENV)
+    if shared_cache:
+        cmd += [
+            "-v",
+            f"{shared_cache}:/uv-cache",
+            "-e",
+            "UV_CACHE_DIR=/uv-cache",
+            "-e",
+            "UV_PYTHON_CACHE_DIR=/uv-cache/python-archives",
+            "-e",
+            "PIP_CACHE_DIR=/uv-cache/pip",
+        ]
     if env:
         for key, val in env.items():
             cmd += ["-e", f"{key}={val}"]
@@ -143,7 +171,7 @@ def test_docker_linux_lemma_cli_install():
     ``lemma doctor`` all work and report the correct version.
     """
     result = run_in_container(
-        "python:3.14-slim",
+        PYTHON_IMAGE,
         f"""
 set -e
 pip install --quiet uv
@@ -178,13 +206,13 @@ echo "ALL CHECKS PASSED"
     assert "ALL CHECKS PASSED" in result.stdout
 
 
-# --- Linux install.sh (Docker: ubuntu:24.04) --------------------------------
+# --- Linux install.sh (Docker: Ubuntu 24.04 with curl) ---------------------
 
 
 @pytest.mark.install_experience
 @pytest.mark.skipif(not docker_available(), reason="Docker not available")
 def test_docker_linux_install_sh_lemma_stack():
-    """Full install.sh flow in an ubuntu:24.04 container.
+    """Full install.sh flow in an Ubuntu 24.04 container.
 
     Simulates a real user who runs the one-line install script. Verifies that
     uv is installed, lemma-stack is installed as a uv tool, and basic
@@ -192,11 +220,9 @@ def test_docker_linux_install_sh_lemma_stack():
     actual stack (no container runtime inside the container).
     """
     result = run_in_container(
-        "ubuntu:24.04",
+        UBUNTU_IMAGE,
         """
 set -e
-apt-get update -qq && apt-get install -y -qq curl ca-certificates python3 2>&1 | tail -3
-
 export LEMMA_STACK_SOURCE=/repo/lemma-stack
 export LEMMA_CLI_SOURCE=/repo/lemma-cli
 /repo/install.sh --runtime docker -y --no-start 2>&1 | tail -5 || true
@@ -215,9 +241,8 @@ echo "$DOCTOR" | grep -q "runtime:docker" || { echo "FAIL: doctor missing runtim
 echo "ALL CHECKS PASSED"
 """,
         # 300s was not enough, and hoisting the image pull out (_ensure_image)
-        # only removed part of the cost: this test also does an apt-get update
-        # plus curl/ca-certificates/python3, and install.sh then downloads uv and
-        # a whole Python toolchain. On a warm runner that is ~70s; on a cold one
+        # only removed part of the cost: install.sh downloads uv and a whole
+        # Python toolchain (uv installs its own CPython; the image needs none). On a warm runner that is ~70s; on a cold one
         # it is several minutes of pure network, and the run was being killed
         # mid-download and reported as a failure of the install flow.
         # A genuine hang is still bounded -- the job itself times out at 30m.
@@ -242,7 +267,7 @@ def test_docker_linux_lemma_stack_install():
     Verifies lemma-stack installs cleanly and its CLI commands work.
     """
     result = run_in_container(
-        "python:3.14-slim",
+        PYTHON_IMAGE,
         """
 set -e
 pip install --quiet uv

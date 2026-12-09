@@ -22,6 +22,7 @@ from app.core.authorization.context import (
     ResourceType,
     ResourceVisibility,
 )
+from app.core.authorization.permission_implications import is_pure_read
 from app.core.authorization.resource_tables import (
     FILE_COLUMNS,
     RESOURCE_TABLES,
@@ -56,7 +57,8 @@ class ResourceHydrationMixin:
         (see ``authorization.anonymous``): Public in another pod is not public
         *here*, and a resource with no pod at all is not this pod's to show.
         """
-        if not permission_id.endswith(".read"):
+        # A Public connector still runs on the pod's credentials: not a read.
+        if not is_pure_read(permission_id):
             return False
         hydrated = await self._hydrate_resource(resource)
         if pod_id is not None and hydrated.pod_id != pod_id:

@@ -1583,13 +1583,13 @@ var LemmaClient = (() => {
               timeout = 5e3;
             }
             return __awaiter(this, void 0, void 0, function() {
-              var iat, MAX_TIME, STORAGE_KEY, STORAGE, lockObj, TIMEOUT_KEY, lockObjPostDelay, parsedLockObjPostDelay;
+              var iat, MAX_TIME, STORAGE_KEY2, STORAGE, lockObj, TIMEOUT_KEY, lockObjPostDelay, parsedLockObjPostDelay;
               return __generator(this, function(_a) {
                 switch (_a.label) {
                   case 0:
                     iat = Date.now() + generateRandomString(4);
                     MAX_TIME = Date.now() + timeout;
-                    STORAGE_KEY = LOCK_STORAGE_KEY + "-" + lockKey;
+                    STORAGE_KEY2 = LOCK_STORAGE_KEY + "-" + lockKey;
                     STORAGE = this.storageHandler === void 0 ? DEFAULT_STORAGE_HANDLER : this.storageHandler;
                     _a.label = 1;
                   case 1:
@@ -1597,13 +1597,13 @@ var LemmaClient = (() => {
                     return [4, delay(30)];
                   case 2:
                     _a.sent();
-                    lockObj = STORAGE.getItemSync(STORAGE_KEY);
+                    lockObj = STORAGE.getItemSync(STORAGE_KEY2);
                     if (!(lockObj === null)) return [3, 5];
                     TIMEOUT_KEY = this.id + "-" + lockKey + "-" + iat;
                     return [4, delay(Math.floor(Math.random() * 25))];
                   case 3:
                     _a.sent();
-                    STORAGE.setItemSync(STORAGE_KEY, JSON.stringify({
+                    STORAGE.setItemSync(STORAGE_KEY2, JSON.stringify({
                       id: this.id,
                       iat,
                       timeoutKey: TIMEOUT_KEY,
@@ -1613,12 +1613,12 @@ var LemmaClient = (() => {
                     return [4, delay(30)];
                   case 4:
                     _a.sent();
-                    lockObjPostDelay = STORAGE.getItemSync(STORAGE_KEY);
+                    lockObjPostDelay = STORAGE.getItemSync(STORAGE_KEY2);
                     if (lockObjPostDelay !== null) {
                       parsedLockObjPostDelay = JSON.parse(lockObjPostDelay);
                       if (parsedLockObjPostDelay.id === this.id && parsedLockObjPostDelay.iat === iat) {
                         this.acquiredIatSet.add(iat);
-                        this.refreshLockWhileAcquired(STORAGE_KEY, iat);
+                        this.refreshLockWhileAcquired(STORAGE_KEY2, iat);
                         return [2, true];
                       }
                     }
@@ -1767,13 +1767,13 @@ var LemmaClient = (() => {
           };
           SuperTokensLock2.prototype.releaseLock__private__ = function(lockKey) {
             return __awaiter(this, void 0, void 0, function() {
-              var STORAGE, STORAGE_KEY, lockObj, parsedlockObj;
+              var STORAGE, STORAGE_KEY2, lockObj, parsedlockObj;
               return __generator(this, function(_a) {
                 switch (_a.label) {
                   case 0:
                     STORAGE = this.storageHandler === void 0 ? DEFAULT_STORAGE_HANDLER : this.storageHandler;
-                    STORAGE_KEY = LOCK_STORAGE_KEY + "-" + lockKey;
-                    lockObj = STORAGE.getItemSync(STORAGE_KEY);
+                    STORAGE_KEY2 = LOCK_STORAGE_KEY + "-" + lockKey;
+                    lockObj = STORAGE.getItemSync(STORAGE_KEY2);
                     if (lockObj === null) {
                       return [
                         2
@@ -1786,7 +1786,7 @@ var LemmaClient = (() => {
                   case 1:
                     _a.sent();
                     this.acquiredIatSet.delete(parsedlockObj.iat);
-                    STORAGE.removeItemSync(STORAGE_KEY);
+                    STORAGE.removeItemSync(STORAGE_KEY2);
                     processLock_1.default().unlock(parsedlockObj.iat);
                     SuperTokensLock2.notifyWaiters();
                     _a.label = 2;
@@ -9196,6 +9196,7 @@ var LemmaClient = (() => {
       authUrl: authUrl.replace(/\/$/, ""),
       podId,
       token,
+      tokenSource: overrides.tokenSource,
       app: (_i = overrides.app) != null ? _i : win.app,
       timeoutMs: (_j = overrides.timeoutMs) != null ? _j : win.timeoutMs,
       maxRetries: (_k = overrides.maxRetries) != null ? _k : win.maxRetries,
@@ -9498,6 +9499,47 @@ var LemmaClient = (() => {
     }
   }
 
+  // src/dev-token.ts
+  var DEV_TOKEN_PATH = "/__lemma/dev-token";
+  var STORAGE_KEY = "lemma_token";
+  function devTokenSource(path = DEV_TOKEN_PATH, options = {}) {
+    var _a;
+    let token = (_a = options.initialToken) != null ? _a : readStoredToken();
+    return {
+      async current() {
+        return token;
+      },
+      async renew() {
+        const response = await fetch(path, { cache: "no-store", credentials: "same-origin" });
+        if (!response.ok) {
+          throw new Error(
+            `The dev server could not get a token (${response.status}); run \`lemma auth login\`.`
+          );
+        }
+        token = (await response.text()).trim();
+        try {
+          localStorage.setItem(STORAGE_KEY, token);
+        } catch {
+        }
+        return token;
+      }
+    };
+  }
+  function detectDevTokenSource(initialToken) {
+    if (typeof window === "undefined") return null;
+    const path = window.__LEMMA_DEV_TOKEN_PATH__;
+    if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) return null;
+    return devTokenSource(path, { initialToken });
+  }
+  function readStoredToken() {
+    var _a;
+    try {
+      return (_a = localStorage.getItem(STORAGE_KEY)) != null ? _a : "";
+    } catch {
+      return "";
+    }
+  }
+
   // src/auth.ts
   var DEFAULT_BLOCKED_REDIRECT_PATHS = ["/login", "/signup", "/auth"];
   var SUPERTOKENS_FRONTEND_MARKER_KEYS = [
@@ -9749,11 +9791,17 @@ var LemmaClient = (() => {
      *   is no session cookie and no `localStorage`. It wins over a token set
      *   through `setTestingToken`, because it was passed for this client rather
      *   than left lying in shared state.
+     * @param tokenSource The current token and a renewed one, for a caller that
+     *   refreshes its own session (`LemmaConfig.tokenSource`). Only with `token`.
+     *   Without one, a page served by `lemmaDevAuth` under `vite dev` renews
+     *   from its dev server.
      */
-    constructor(apiUrl, authUrl, token) {
+    constructor(apiUrl, authUrl, token, tokenSource) {
       __publicField(this, "apiUrl");
       __publicField(this, "authUrl");
       __publicField(this, "injectedToken");
+      /** Where a token-mode caller's current token comes from, when it changes. */
+      __publicField(this, "tokenSource");
       /** An app framed inside an AI tool, whose token comes from the Lemma view around it. */
       __publicField(this, "embedded");
       __publicField(this, "state", { status: "loading", user: null });
@@ -9764,6 +9812,7 @@ var LemmaClient = (() => {
       this.apiUrl = apiUrl;
       this.authUrl = authUrl;
       this.injectedToken = (token == null ? void 0 : token.trim()) || detectInjectedToken();
+      this.tokenSource = this.injectedToken ? tokenSource != null ? tokenSource : detectDevTokenSource(this.injectedToken) : null;
       this.embedded = !this.injectedToken && isEmbeddedInHost() ? new EmbeddedCredentials() : null;
       if (!this.injectedToken && !this.embedded) {
         ensureCookieSessionSupport(this.apiUrl, this.onUnauthorised);
@@ -9786,10 +9835,20 @@ var LemmaClient = (() => {
       if (this.embedded) await this.embedded.ready();
     }
     /**
-     * In a framed app, a fresh token from the view after a 401 — the one it held
-     * may have outlived itself. False anywhere else, and when none came.
+     * A fresh token after a 401, where one can be had: from the view around a
+     * framed app, or from a `tokenSource` (an app dev server renewing the CLI's
+     * token, a phone app refreshing its session). The one held may have outlived
+     * itself. False anywhere else, and when none came.
      */
     async renewEmbeddedToken() {
+      if (this.tokenSource) {
+        try {
+          await this.refreshAccessToken();
+          return true;
+        } catch {
+          return false;
+        }
+      }
       if (!this.embedded) return false;
       try {
         await this.embedded.renew();
@@ -9930,6 +9989,9 @@ var LemmaClient = (() => {
      * Throws if no token is available.
      */
     async getAccessToken() {
+      if (this.tokenSource) {
+        return this.tokenSource.current();
+      }
       if (this.injectedToken) {
         return this.injectedToken;
       }
@@ -9948,6 +10010,12 @@ var LemmaClient = (() => {
      * Force a refresh-token flow and return the new access token.
      */
     async refreshAccessToken() {
+      if (this.tokenSource) {
+        const renewed = (await this.tokenSource.renew()).trim();
+        if (!renewed) throw new Error("Token unavailable");
+        this.injectedToken = renewed;
+        return renewed;
+      }
       if (this.injectedToken) {
         return this.injectedToken;
       }
@@ -10224,6 +10292,18 @@ var LemmaClient = (() => {
   };
 
   // src/run-utils.ts
+  var FUNCTION_TERMINAL = /* @__PURE__ */ new Set(["COMPLETED", "FAILED", "CANCELLED"]);
+  function normalizeRunStatus(status) {
+    if (typeof status !== "string") {
+      return void 0;
+    }
+    const normalized = status.trim().toUpperCase();
+    return normalized.length > 0 ? normalized : void 0;
+  }
+  function isTerminalFunctionStatus(status) {
+    const normalized = normalizeRunStatus(status);
+    return !!normalized && FUNCTION_TERMINAL.has(normalized);
+  }
   async function sleep(ms, signal) {
     if (!Number.isFinite(ms) || ms <= 0) {
       return;
@@ -10254,6 +10334,14 @@ var LemmaClient = (() => {
     const safeAttempt = Math.max(0, Math.floor(attempt));
     const delay = Math.round(baseMs * Math.pow(factor, safeAttempt));
     return Math.min(Math.max(baseMs, delay), maxMs);
+  }
+  var FUNCTION_RUN_FIRST_POLL_MS = 250;
+  function functionRunPollDelay(attempt, maxMs) {
+    const cap = Number.isFinite(maxMs) && maxMs > 0 ? maxMs : FUNCTION_RUN_FIRST_POLL_MS;
+    return nextBackoffDelay(attempt, {
+      baseMs: Math.min(FUNCTION_RUN_FIRST_POLL_MS, cap),
+      maxMs: cap
+    });
   }
   var RETRYABLE_STATUS = /* @__PURE__ */ new Set([429, 502, 503, 504]);
   var ALWAYS_RETRYABLE_STATUS = /* @__PURE__ */ new Set([429]);
@@ -10392,6 +10480,20 @@ var LemmaClient = (() => {
     constructor() {
       super(...arguments);
       __publicField(this, "name", "ServerError");
+    }
+  };
+  var FunctionRunFailedError = class extends Error {
+    constructor(run) {
+      var _a, _b, _c, _d;
+      super(`Function run ${run.id} ${String((_a = run.status) != null ? _a : "FAILED")}: ${(_b = run.error) != null ? _b : "no error was recorded"}`);
+      __publicField(this, "run", run);
+      __publicField(this, "name", "FunctionRunFailedError");
+      __publicField(this, "runId");
+      __publicField(this, "error");
+      __publicField(this, "logs");
+      this.runId = run.id;
+      this.error = (_c = run.error) != null ? _c : null;
+      this.logs = (_d = run.logs) != null ? _d : null;
     }
   };
   var NetworkError = class extends Error {
@@ -12079,6 +12181,42 @@ var LemmaClient = (() => {
       const podId = this.requirePodId(options.pod_id);
       return this.http.request("GET", `/pods/${podId}/conversations/${conversationId}`).then(normalizeConversation);
     }
+    /** What a conversation opened with `repository` has changed in its checkout:
+     *  every file that differs from where its branch left the start point --
+     *  commits not yet pushed, edits not yet committed -- and its untracked
+     *  files, with line counts. `patch: true` adds the unified diff, cut at
+     *  `max_patch_bytes` (`truncated` says so).
+     *
+     *  `state` is `ready` when it was read. Otherwise it says why not:
+     *  `no_repository`, `not_checked_out` (the machine answered and holds no
+     *  checkout), `machine_unavailable` (the machine is not running and is not
+     *  started to answer -- so too before the conversation's first run) or
+     *  `elsewhere` (its last run worked on the person's own Mac). A read that
+     *  outlives its ceiling is a 504. Only the conversation's owner may read it. */
+    changes(conversationId, options = {}) {
+      var _a;
+      const podId = this.requirePodId(options.pod_id);
+      return this.http.request(
+        "GET",
+        `/pods/${podId}/conversations/${conversationId}/changes`,
+        {
+          params: {
+            patch: options.patch ? true : void 0,
+            max_patch_bytes: (_a = options.max_patch_bytes) != null ? _a : void 0
+          }
+        }
+      );
+    }
+    /** What a conversation has cost its owner so far, in US dollars and model
+     *  tokens: `totals` over every run, and `runs` (newest first) each with its
+     *  own `usage`. A run with `usage: null` reported nothing -- an Agent Host
+     *  harness that sends no usage, or a turn not finished yet -- and is counted
+     *  in `unreported_run_count`; show the total as incomplete then, not as $0.
+     *  Sub-agent conversations are not included: read each one's own. */
+    usage(conversationId, options = {}) {
+      const podId = this.requirePodId(options.pod_id);
+      return this.http.request("GET", `/pods/${podId}/conversations/${conversationId}/usage`);
+    }
     async update(conversationId, payload, options = {}) {
       const podId = this.requirePodId(options.pod_id);
       const { harness_kind, model, model_name, profile_id, ...requestBody } = payload;
@@ -13660,7 +13798,7 @@ var LemmaClient = (() => {
     }
     /**
      * Execute Function
-     * Execute a function
+     * Execute a function. By default the call waits for the run to finish. With `wait: false` it answers 202 with the queued run at once; read it back with Get Function Run until its status is final.
      * @param podId
      * @param functionName
      * @param requestBody
@@ -13708,6 +13846,8 @@ var LemmaClient = (() => {
   };
 
   // src/namespaces/functions.ts
+  var FUNCTION_RUN_MAX_POLL_MS = 5e3;
+  var FAILED_STATUSES = /* @__PURE__ */ new Set(["FAILED", "CANCELLED"]);
   var FunctionsNamespace = class {
     constructor(client, podId) {
       __publicField(this, "client", client);
@@ -13753,16 +13893,58 @@ var LemmaClient = (() => {
         promote: (name, revisionRef) => this.client.request(() => FunctionsService.functionRevisionPromote(this.podId(), name, revisionRef))
       });
       __publicField(this, "runs", {
-        create: (name, options = {}) => this.client.request(() => {
-          const payload = {
-            input_data: options.input,
-            // Runs a specific built revision instead of the live one. Requires
-            // function.update -- running a superseded build is an authoring
-            // action, not an execution one.
-            revision: options.revision
-          };
-          return FunctionsService.functionRun(this.podId(), name, payload);
-        }),
+        /**
+         * Run a function and wait for its finished run. The run is queued and read
+         * back rather than held open in one request, which a proxy in front of the
+         * API cuts while the run goes on. Waits for every run, a JOB's included,
+         * up to `timeoutMs` (default: no limit). Throws `FunctionRunFailedError`
+         * -- carrying the run, its error and its logs -- when it finished FAILED or
+         * CANCELLED.
+         */
+        create: async (name, options = {}) => {
+          const started = await this.queue(name, options);
+          const status = normalizeRunStatus(started.status);
+          if (isTerminalFunctionStatus(status)) {
+            if (status && FAILED_STATUSES.has(status)) throw new FunctionRunFailedError(started);
+            return started;
+          }
+          return this.runs.wait(name, started.id, { timeoutMs: options.timeoutMs, signal: options.signal });
+        },
+        /** Queue a run and return at once, still pending -- for a run that may
+         *  outlast the caller's connection. Follow it with `runs.wait`. */
+        start: (name, options = {}) => this.queue(name, options),
+        /**
+         * Read a run back until it finishes, and return it. Throws
+         * `FunctionRunFailedError` when it finished FAILED or CANCELLED, and an
+         * `Error` named `TimeoutError` when `timeoutMs` passes
+         * first (the run goes on).
+         */
+        wait: async (name, runId, options = {}) => {
+          var _a, _b, _c, _d;
+          const startedAt = Date.now();
+          for (let attempt = 0; ; attempt++) {
+            (_a = options.signal) == null ? void 0 : _a.throwIfAborted();
+            const run = await this.runs.get(name, runId);
+            (_b = options.signal) == null ? void 0 : _b.throwIfAborted();
+            (_c = options.onRun) == null ? void 0 : _c.call(options, run);
+            const status = normalizeRunStatus(run.status);
+            if (isTerminalFunctionStatus(status)) {
+              if (status && FAILED_STATUSES.has(status)) throw new FunctionRunFailedError(run);
+              return run;
+            }
+            let delay = functionRunPollDelay(attempt, (_d = options.maxPollIntervalMs) != null ? _d : FUNCTION_RUN_MAX_POLL_MS);
+            if (options.timeoutMs !== void 0) {
+              const remaining = options.timeoutMs - (Date.now() - startedAt);
+              if (remaining <= 0) {
+                const timedOut = new Error(`Function run ${runId} did not finish within ${options.timeoutMs}ms`);
+                timedOut.name = "TimeoutError";
+                throw timedOut;
+              }
+              delay = Math.min(delay, remaining);
+            }
+            await sleep(delay, options.signal);
+          }
+        },
         list: (name, params = {}) => this.client.request(() => {
           var _a;
           return FunctionsService.functionRunList(this.podId(), name, (_a = params.limit) != null ? _a : 100, params.pageToken);
@@ -13796,12 +13978,34 @@ var LemmaClient = (() => {
         () => FunctionsService.functionContactsUpdate(this.podId(), name, { contacts_invoke: enabled })
       );
     }
-    /** Run a function — convenience alias for `functions.runs.create`, matching the
-     *  Python SDK's `functions.run(name, input)` and the unified `.run` verb. */
+    /** Run a function and wait for its finished run — alias for
+     *  `functions.runs.create`, matching the Python SDK's `functions.run`. */
     run(name, options = {}) {
       return this.runs.create(name, options);
     }
+    /** Queue a run (`wait: false`) and return it as the server answered. */
+    async queue(name, options) {
+      const payload = {
+        input_data: options.input,
+        // Runs a specific built revision instead of the live one. Requires
+        // function.update -- running a superseded build is an authoring
+        // action, not an execution one.
+        revision: options.revision
+      };
+      try {
+        return await this.client.request(
+          () => FunctionsService.functionRun(this.podId(), name, { ...payload, wait: false })
+        );
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.statusCode !== 422 || !mentionsWait(error)) throw error;
+        return this.client.request(() => FunctionsService.functionRun(this.podId(), name, payload));
+      }
+    }
   };
+  function mentionsWait(error) {
+    var _a;
+    return `${error.message} ${JSON.stringify((_a = error.details) != null ? _a : null)}`.includes("wait");
+  }
 
   // src/openapi_client/services/IconsService.ts
   var IconsService = class {
@@ -14133,7 +14337,7 @@ var LemmaClient = (() => {
     }
     /**
      * Bind Account Installation
-     * Bind an account to one of the installations it can reach.
+     * Bind an account to one of the installations it can reach. An installation no organization holds yet needs GitHub's proof that the caller controls it: refused with `GITHUB_INSTALLATION_NOT_ADMINISTERED` (`details.reason`, `details.owner`) when GitHub says otherwise, and `GITHUB_INSTALLATION_MISSING_PERMISSION` (`details.permission`) when the installation has not granted the App `members: read`, so GitHub cannot say.
      * @param organizationId
      * @param accountId
      * @param requestBody
@@ -14330,6 +14534,81 @@ var LemmaClient = (() => {
       });
     }
     /**
+     * Stop Using A GitHub Installation
+     * This organization lets go of a GitHub App installation it holds. Other organizations holding the same installation keep theirs. Its accounts naming the installation forget it, and its schedules on it are switched off, with the reason. Only connecting through it again, or picking it on an account, takes it back, and that switches those schedules on again. Needs `org.installation.manage`.
+     * @param organizationId
+     * @param installationId
+     * @returns MessageResponseSchema Successful Response
+     * @throws ApiError
+     */
+    static connectorGithubInstallationRelease(organizationId, installationId) {
+      return request(OpenAPI, {
+        method: "DELETE",
+        url: "/organizations/{organization_id}/connectors/github/installations/{installation_id}",
+        path: {
+          "organization_id": organizationId,
+          "installation_id": installationId
+        },
+        errors: {
+          404: `That organization does not hold that installation`,
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * Organizations Using A GitHub Installation
+     * Every Lemma organization holding this GitHub App installation, for an admin of it on GitHub: its GitHub user, or an admin of the GitHub organization it is installed on. GitHub is asked with `account_id`'s token; anyone else is refused.
+     * @param organizationId
+     * @param installationId
+     * @param accountId A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.
+     * @returns GithubInstallationHoldersSchema Successful Response
+     * @throws ApiError
+     */
+    static connectorGithubInstallationHolders(organizationId, installationId, accountId) {
+      return request(OpenAPI, {
+        method: "GET",
+        url: "/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders",
+        path: {
+          "organization_id": organizationId,
+          "installation_id": installationId
+        },
+        query: {
+          "account_id": accountId
+        },
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * End An Organization's Use Of A GitHub Installation
+     * An admin of this GitHub App installation on GitHub ends one Lemma organization's use of it, without uninstalling the App: that organization's accounts forget it and its schedules on it are switched off; every other organization keeps its own. GitHub is asked with `account_id`'s token. The organization can connect it again only on fresh proof.
+     * @param organizationId
+     * @param installationId
+     * @param holderOrganizationId
+     * @param accountId A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.
+     * @returns MessageResponseSchema Successful Response
+     * @throws ApiError
+     */
+    static connectorGithubInstallationRevokeHolder(organizationId, installationId, holderOrganizationId, accountId) {
+      return request(OpenAPI, {
+        method: "DELETE",
+        url: "/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders/{holder_organization_id}",
+        path: {
+          "organization_id": organizationId,
+          "installation_id": installationId,
+          "holder_organization_id": holderOrganizationId
+        },
+        query: {
+          "account_id": accountId
+        },
+        errors: {
+          404: `That organization does not hold that installation`,
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
      * Get Connector Status
      * @param organizationId
      * @returns ConnectorStatusResponse Successful Response
@@ -14515,6 +14794,25 @@ var LemmaClient = (() => {
       });
     }
     /**
+     * My Connections Here
+     * One row per pod connector, judged for the caller: whose account a call by them runs as (`runs_as`), and what they can do about it (`me.standing`: ready, install, connect, use_existing, reconnect, waiting or not_allowed). `install` is GitHub's: the account in use reaches no GitHub App installation this organization holds, and `me.github` says why and who can fix it. `coverage` is filled for PER_MEMBER connectors when the caller may manage the pod's connectors; `github_bot` names the organization's GitHub App installations an APP connector can use. It declares no connector and adds no account. For a GitHub account the caller owns it asks GitHub where the account stands, as the account page does, and may bind the installation it reaches to the organization when GitHub says the caller administers it and they may install apps here. For anyone else's account it binds no new installation; it may record on the account one the organization already holds and the account's token reaches.
+     * @param podId
+     * @returns PodConnectionsResponse Successful Response
+     * @throws ApiError
+     */
+    static podConnectionList(podId) {
+      return request(OpenAPI, {
+        method: "GET",
+        url: "/pods/{pod_id}/connections",
+        path: {
+          "pod_id": podId
+        },
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
      * List Accounts In Use In The Pod
      * @param podId
      * @returns PodAccountListResponse Successful Response
@@ -14534,6 +14832,7 @@ var LemmaClient = (() => {
     }
     /**
      * Add One Of Your Accounts To The Pod
+     * Use one of your organization accounts in this pod. The pod's per-member connector for its installation is reused or declared, and the account becomes your default here when you have none. A pod app's page may add one only as PERSONAL, for your own calls: sharing it is yours to do in Lemma.
      * @param podId
      * @param requestBody
      * @returns PodAccountResponse Successful Response
@@ -14598,7 +14897,7 @@ var LemmaClient = (() => {
     }
     /**
      * Share Your Account As A Pod Connector
-     * Owner only, and the caller must also manage the pod's connectors: share this pod account with the pod (if it is still yours alone) and run the SHARED connector `slug` as it -- pointing the existing one, or declaring it. Checked in full before anything changes, and done in one transaction: a refusal leaves the account as it was.
+     * Owner only, and the caller must also manage the pod's connectors: share this pod account with the pod (if it is still yours alone) and run the SHARED connector `slug` as it -- pointing the existing one, switching the pod's PER_MEMBER or APP connector of that slug on the same installation to SHARED, or declaring it. Checked in full before anything changes, and done in one transaction: a refusal leaves the account and the connector as they were.
      * @param podId
      * @param podAccountId
      * @param requestBody
@@ -14640,7 +14939,7 @@ var LemmaClient = (() => {
     }
     /**
      * Declare A Pod Connector
-     * Declare a connector by an organization installation (`auth_config_id`) or by a catalog connector (`connector_id`): its organization default, or Lemma's own app for it installed now when the organization has none and the caller may install connectors. `slug` defaults to the installation's name; `mode` to PER_MEMBER.
+     * Declare a connector by an organization installation (`auth_config_id`) or by a catalog connector (`connector_id`): its organization default, or Lemma's own app for it installed now when the organization has none and the caller may install connectors. `slug` defaults to the installation's name; `mode` to PER_MEMBER. `mode: APP` (GitHub only, no shared account, POD visibility) acts as the organization's GitHub App, nobody's account: it needs only `pod.connector.manage`, from an app's page too, and its slug defaults to `github`, else `github-bot`.
      * @param podId
      * @param requestBody
      * @returns PodConnectorResponse Successful Response
@@ -14769,6 +15068,30 @@ var LemmaClient = (() => {
       });
     }
     /**
+     * Get An App Git Token For One Repository
+     * For a connector that acts as the organization's GitHub App: an installation token on one repository, to read code or (with `write`) to push and open pull requests, lasting at most an hour. The installation is the one the organization holds on the repository's owner. A sandbox's git asks for it on every fetch and push. Typed refusals: `GIT_CREDENTIAL_APP_ONLY` (the connector runs as a person's account), `GIT_CREDENTIALS_REPOSITORY_INVALID`, `APP_NOT_INSTALLED`, `GITHUB_APP_UNAVAILABLE`.
+     * @param podId
+     * @param slug
+     * @param requestBody
+     * @returns GitCredentialResponse Successful Response
+     * @throws ApiError
+     */
+    static podConnectorGitCredentialCreate(podId, slug, requestBody) {
+      return request(OpenAPI, {
+        method: "POST",
+        url: "/pods/{pod_id}/connectors/{slug}/git-credential",
+        path: {
+          "pod_id": podId,
+          "slug": slug
+        },
+        body: requestBody,
+        mediaType: "application/json",
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
      * Discover Pod Connector Operations
      * @param podId
      * @param slug
@@ -14818,7 +15141,7 @@ var LemmaClient = (() => {
     }
     /**
      * Execute Pod Connector Operation
-     * Run an operation through a pod connector. The account it runs as is decided by the connector: the caller's own for a PER_MEMBER connector, the shared one for a SHARED connector. Typed refusals: `CONNECTION_REQUIRED` and `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`.
+     * Run an operation through a pod connector. The account it runs as is decided by the connector: the caller's own for a PER_MEMBER connector, the shared one for a SHARED connector, the organization's GitHub App for an APP connector (whatever `act_as` says; the installation is picked by the payload's `owner`, `org`, or the owner half of `repository`). Typed refusals: `CONNECTION_REQUIRED` and `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with `act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and `APP_IDENTITY_UNAVAILABLE`; on APP, `APP_NOT_INSTALLED`, `APP_INSTALLATION_UNPROVEN` (installed on that owner, but an admin of it has to bind the installation), `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with `details.reason: user_only_operation`.
      * @param podId
      * @param slug
      * @param operationName
@@ -14920,6 +15243,13 @@ var LemmaClient = (() => {
        */
       __publicField(this, "pod", {
         list: () => this.client.request(() => ConnectorsService.podConnectorList(this.podId())),
+        /**
+         * One of the pod's connectors, by slug: its mode and status, and what the
+         * caller may do with it -- `can_use` (run every operation) and `can_read`
+         * (at least its read-only ones). Answers a run granted only the connector
+         * (`connector.read` / `connector.use`), so it can look before it calls.
+         * Not `connectors.get`, which reads the org-wide catalog.
+         */
         get: (slug) => this.client.request(() => ConnectorsService.podConnectorGet(this.podId(), slug)),
         create: (payload) => this.client.request(() => ConnectorsService.podConnectorCreate(this.podId(), payload)),
         update: (slug, payload) => this.client.request(() => ConnectorsService.podConnectorUpdate(this.podId(), slug, payload)),
@@ -16541,6 +16871,118 @@ var LemmaClient = (() => {
       });
     }
     /**
+     * List Installed Bundles
+     * The bundles installed in this pod, each with how many parts it brought.
+     * @param podId
+     * @returns InstalledBundleListResponse Successful Response
+     * @throws ApiError
+     */
+    static podBundleInstalledList(podId) {
+      return request(OpenAPI, {
+        method: "GET",
+        url: "/pods/{pod_id}/bundle/installed",
+        path: {
+          "pod_id": podId
+        },
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * Get Installed Bundle
+     * One installed bundle and every part it brought: created by it, or adopted because the pod already had it, with each part's fingerprint when it was recorded, whether the pod still has it, and whether it was edited since (its fingerprint now differs).
+     * @param podId
+     * @param bundleKey
+     * @returns InstalledBundleResponse Successful Response
+     * @throws ApiError
+     */
+    static podBundleInstalledGet(podId, bundleKey) {
+      return request(OpenAPI, {
+        method: "GET",
+        url: "/pods/{pod_id}/bundle/installed/{bundle_key}",
+        path: {
+          "pod_id": podId,
+          "bundle_key": bundleKey
+        },
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * Claim Installed Bundle Parts
+     * Record parts as made by this bundle (origin=created), fingerprinted now, whatever they were recorded as. The repair for a part an import kept as the pod's own when it was the bundle's -- one a failed import made, found already there by the next import of the bundle. Once claimed, an upgrade rewrites the part and sets its access, and an uninstall removes it. Name the parts, or set all_adopted to claim every part the install records as adopted. 400 names any part the pod lacks; 409 any another installed bundle made; all_adopted on a bundle not installed is 404. Writes nothing when it refuses.
+     * @param podId
+     * @param bundleKey
+     * @param requestBody
+     * @returns InstalledBundleResponse Successful Response
+     * @throws ApiError
+     */
+    static podBundleInstalledPartsClaim(podId, bundleKey, requestBody) {
+      return request(OpenAPI, {
+        method: "POST",
+        url: "/pods/{pod_id}/bundle/installed/{bundle_key}/claim",
+        path: {
+          "pod_id": podId,
+          "bundle_key": bundleKey
+        },
+        body: requestBody,
+        mediaType: "application/json",
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * Record Installed Bundle Parts
+     * Record parts a bundle brought into this pod, for an import done outside the server's import job. Idempotent and additive: a part already recorded is never removed. origin=created (the import made or wrote the part) records it with its fingerprint now; origin=adopted records it only when it is not recorded yet. The server resolves each part by name and fingerprints it; 400 names any part the pod lacks. `forget` drops the records of parts no longer the bundle's (removed or detached by an upgrade); only forgetting on a bundle not installed is 404.
+     * @param podId
+     * @param bundleKey
+     * @param requestBody
+     * @returns InstalledBundleResponse Successful Response
+     * @throws ApiError
+     */
+    static podBundleInstalledPartsRecord(podId, bundleKey, requestBody) {
+      return request(OpenAPI, {
+        method: "PUT",
+        url: "/pods/{pod_id}/bundle/installed/{bundle_key}/parts",
+        path: {
+          "pod_id": podId,
+          "bundle_key": bundleKey
+        },
+        body: requestBody,
+        mediaType: "application/json",
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * Uninstall Bundle
+     * Remove what this bundle made and nobody has changed since: workflows, agents, functions, and tables (with drop_data; otherwise a table is kept with its rows and detached). Kept, with the reason: parts the pod already had, parts changed since, parts another installed bundle also holds, and schedules, apps and surfaces. dry_run=true only plans. Stops at the first failure; asking again continues.
+     * @param podId
+     * @param bundleKey
+     * @param requestBody
+     * @returns UninstallBundleResponse Successful Response
+     * @throws ApiError
+     */
+    static podBundleInstalledUninstall(podId, bundleKey, requestBody) {
+      return request(OpenAPI, {
+        method: "POST",
+        url: "/pods/{pod_id}/bundle/installed/{bundle_key}/uninstall",
+        path: {
+          "pod_id": podId,
+          "bundle_key": bundleKey
+        },
+        body: requestBody,
+        mediaType: "application/json",
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
      * Install Plugins
      * Install several plugins -- bundles in folders of GitHub repositories -- into this pod, in the order named. Returns 202 with an install_id at once; the server fetches, plans and applies each with its install page's defaults, and keeps going when nobody polls. A plugin whose page would ask a question stops before anything is applied (NEEDS_ANSWER) and the next one goes ahead. Each plugin counts as one import against the daily import limit.
      * @param podId
@@ -16982,6 +17424,30 @@ var LemmaClient = (() => {
     constructor(client, http) {
       __publicField(this, "client", client);
       __publicField(this, "http", http);
+      /**
+       * The bundles installed in a pod, by key (the bundle's `pod.json` name as a
+       * slug), and the parts each brought: `created` by it or `adopted` because the
+       * pod already had them.
+       */
+      __publicField(this, "bundleInstalls", {
+        list: (podId) => this.client.request(() => PodBundleService.podBundleInstalledList(podId)),
+        /** Each part says whether the pod still has it and was `edited` since. */
+        get: (podId, bundleKey) => this.client.request(() => PodBundleService.podBundleInstalledGet(podId, bundleKey)),
+        /**
+         * Record parts a client-side import brought (additive, idempotent), and
+         * `forget` the ones an upgrade removed or detached.
+         */
+        recordParts: (podId, bundleKey, payload) => this.client.request(
+          () => PodBundleService.podBundleInstalledPartsRecord(podId, bundleKey, payload)
+        ),
+        /**
+         * Remove what the bundle made and nobody has changed since; `dry_run`
+         * only plans, and a table goes only with `drop_data`.
+         */
+        uninstall: (podId, bundleKey, payload = {}) => this.client.request(
+          () => PodBundleService.podBundleInstalledUninstall(podId, bundleKey, payload)
+        )
+      });
       /** What a pod owns, and where it stands against it. */
       __publicField(this, "outcome", {
         /** The number now, read the same for every member. */
@@ -17294,10 +17760,14 @@ var LemmaClient = (() => {
     }
     /**
      * Send Notice
-     * Tell another member of the pod something, in their own channel. The
-     * same `Idempotency-Key` from the same member is the same notice; sent with
-     * other text, it is refused (422). A member sends at most
-     * `NOTICES_PER_MINUTE` a minute (429).
+     * Tell another member of the pod something, in their own channel. A
+     * member holds `channel.notify_member` with `channel.write`; a function or
+     * agent needs it granted on the pod (`resource_type` `pod`, `resource_name`
+     * `/`), and says the line as an agent for the person it runs as. The same
+     * `Idempotency-Key` from the same person is the same notice; sent with other
+     * text, it is refused (422). At most `NOTICES_PER_MINUTE` a minute for the
+     * person, and fewer for one function or agent, whoever it runs for (429,
+     * with Retry-After).
      * @param podId
      * @param member The member to tell: a pod member id, user id, or email address.
      * @param requestBody
@@ -17319,9 +17789,37 @@ var LemmaClient = (() => {
         body: requestBody,
         mediaType: "application/json",
         errors: {
+          403: `The request acts for nobody in this pod.`,
           404: `Nobody in this pod is that member.`,
           422: `Validation Error`,
           429: `Too many notices this minute; see Retry-After.`
+        }
+      });
+    }
+    /**
+     * Get Notice
+     * A notice the caller sent a member, and where it has gone outside
+     * Lemma: each push with its platform and status. Only a notice said for the
+     * person the request acts for is found; anybody else's is a 404, like one
+     * that does not exist.
+     * @param podId
+     * @param member The member to tell: a pod member id, user id, or email address.
+     * @param messageId
+     * @returns NoticeResponse Successful Response
+     * @throws ApiError
+     */
+    static agentNoticeGet(podId, member, messageId) {
+      return request(OpenAPI, {
+        method: "GET",
+        url: "/pods/{pod_id}/members/{member}/notices/{message_id}",
+        path: {
+          "pod_id": podId,
+          "member": member,
+          "message_id": messageId
+        },
+        errors: {
+          404: `No notice of the caller's to that member.`,
+          422: `Validation Error`
         }
       });
     }
@@ -18351,6 +18849,87 @@ var LemmaClient = (() => {
   // src/openapi_client/services/ChannelsService.ts
   var ChannelsService = class {
     /**
+     * List Blocks
+     * Everybody the reader blocked in this pod, newest first.
+     * @param podId
+     * @returns BlocksResponse Successful Response
+     * @throws ApiError
+     */
+    static channelBlockList(podId) {
+      return request(OpenAPI, {
+        method: "GET",
+        url: "/pods/{pod_id}/blocks",
+        path: {
+          "pod_id": podId
+        },
+        errors: {
+          400: `A cursor this API did not give.`,
+          403: `Not allowed: \`INSUFFICIENT_PERMISSION\`.`,
+          404: `Not there, or not the reader's to see: \`CHANNEL_NOT_FOUND\`, \`LINE_NOT_FOUND\`, \`MEMBER_NOT_FOUND\` ...`,
+          409: `Not in this channel's state: \`CHANNEL_ARCHIVED\`, \`WRONG_CHANNEL_KIND\`, \`LAST_OWNER\`, \`LAST_MEMBER\`, \`NOT_JOINED\`, \`CHANNEL_CONFLICT\`.`,
+          422: `The request cannot be done as asked: \`VALIDATION_ERROR\`.`
+        }
+      });
+    }
+    /**
+     * Unblock Person
+     * Lift a block: their lines read as anybody's again, the old ones too. A
+     * contact since merged is unblocked as the one they became, as blocking
+     * them was; one since forgotten, by the id given.
+     * @param podId
+     * @param kind
+     * @param personId
+     * @returns void
+     * @throws ApiError
+     */
+    static channelBlockRemove(podId, kind, personId) {
+      return request(OpenAPI, {
+        method: "DELETE",
+        url: "/pods/{pod_id}/blocks/{kind}:{person_id}",
+        path: {
+          "pod_id": podId,
+          "kind": kind,
+          "person_id": personId
+        },
+        errors: {
+          400: `A cursor this API did not give.`,
+          403: `Not allowed: \`INSUFFICIENT_PERMISSION\`.`,
+          404: `Not there, or not the reader's to see: \`CHANNEL_NOT_FOUND\`, \`LINE_NOT_FOUND\`, \`MEMBER_NOT_FOUND\` ...`,
+          409: `Not in this channel's state: \`CHANNEL_ARCHIVED\`, \`WRONG_CHANNEL_KIND\`, \`LAST_OWNER\`, \`LAST_MEMBER\`, \`NOT_JOINED\`, \`CHANNEL_CONFLICT\`.`,
+          422: `The request cannot be done as asked: \`VALIDATION_ERROR\`.`
+        }
+      });
+    }
+    /**
+     * Block Person
+     * Block a member or a contact, for the reader alone. Blocking somebody
+     * already blocked changes nothing. A reader keeps at most `MAX_BLOCKS` here
+     * (409 `BLOCK_LIMIT`).
+     * @param podId
+     * @param kind
+     * @param personId
+     * @returns BlockResponse Successful Response
+     * @throws ApiError
+     */
+    static channelBlockAdd(podId, kind, personId) {
+      return request(OpenAPI, {
+        method: "PUT",
+        url: "/pods/{pod_id}/blocks/{kind}:{person_id}",
+        path: {
+          "pod_id": podId,
+          "kind": kind,
+          "person_id": personId
+        },
+        errors: {
+          400: `A cursor this API did not give.`,
+          403: `Not allowed: \`INSUFFICIENT_PERMISSION\`.`,
+          404: `Not there, or not the reader's to see: \`CHANNEL_NOT_FOUND\`, \`LINE_NOT_FOUND\`, \`MEMBER_NOT_FOUND\` ...`,
+          409: `Not in this channel's state: \`CHANNEL_ARCHIVED\`, \`WRONG_CHANNEL_KIND\`, \`LAST_OWNER\`, \`LAST_MEMBER\`, \`NOT_JOINED\`, \`CHANNEL_CONFLICT\`.`,
+          422: `The request cannot be done as asked: \`VALIDATION_ERROR\`.`
+        }
+      });
+    }
+    /**
      * List Channels
      * The channels the reader may see, most recently active first, each with
      * what is new in it for them and its last line.
@@ -18758,6 +19337,13 @@ var LemmaClient = (() => {
      * Write in the channel. A reply goes where its thread is; otherwise to
      * the place named, or the one the channel last heard from -- unless it is a
      * note to members. Naming somebody who cannot see the channel is refused.
+     *
+     * Needs `channel.post` on the channel, which a member holds with
+     * `channel.write`. An agent or function may be granted it on one group
+     * channel (`resource_type` `channel`, `resource_name` the channel's id); its
+     * line is said by the agent (a function's by the pod's agent) for the person
+     * it runs as, who must be able to see the channel, and it counts against the
+     * same per-minute limit as a notice (429).
      * @param podId
      * @param channelId
      * @param requestBody
@@ -18964,6 +19550,39 @@ var LemmaClient = (() => {
           "message_id": messageId,
           "file_id": fileId
         },
+        errors: {
+          400: `A cursor this API did not give.`,
+          403: `Not allowed: \`INSUFFICIENT_PERMISSION\`.`,
+          404: `Not there, or not the reader's to see: \`CHANNEL_NOT_FOUND\`, \`LINE_NOT_FOUND\`, \`MEMBER_NOT_FOUND\` ...`,
+          409: `Not in this channel's state: \`CHANNEL_ARCHIVED\`, \`WRONG_CHANNEL_KIND\`, \`LAST_OWNER\`, \`LAST_MEMBER\`, \`NOT_JOINED\`, \`CHANNEL_CONFLICT\`.`,
+          422: `The request cannot be done as asked: \`VALIDATION_ERROR\`.`
+        }
+      });
+    }
+    /**
+     * Report Line
+     * Report a line to the team that runs Lemma: why, and anything to add.
+     * Reporting it again replaces the reader's report. The writer is not told.
+     * Not a line from somebody the reader blocked, which they are not shown
+     * (422): they unblock them first.
+     * @param podId
+     * @param channelId
+     * @param messageId
+     * @param requestBody
+     * @returns ChannelReportResponse Successful Response
+     * @throws ApiError
+     */
+    static channelMessageReport(podId, channelId, messageId, requestBody) {
+      return request(OpenAPI, {
+        method: "POST",
+        url: "/pods/{pod_id}/channels/{channel_id}/messages/{message_id}/report",
+        path: {
+          "pod_id": podId,
+          "channel_id": channelId,
+          "message_id": messageId
+        },
+        body: requestBody,
+        mediaType: "application/json",
         errors: {
           400: `A cursor this API did not give.`,
           403: `Not allowed: \`INSUFFICIENT_PERMISSION\`.`,
@@ -19867,6 +20486,7 @@ var LemmaClient = (() => {
     }
     /**
      * Update Contact
+     * Rename a contact, or stop the pod's agents answering them (`blocked`).
      * @param podId
      * @param contactId
      * @param requestBody
@@ -22804,7 +23424,8 @@ var LemmaClient = (() => {
           timeout_seconds: options.timeoutSeconds,
           service: options.service,
           restart_on_resume: options.restartOnResume,
-          run_id: options.runId
+          run_id: options.runId,
+          git_credentials: options.gitCredentials
         }
       });
     }
@@ -23191,6 +23812,13 @@ var LemmaClient = (() => {
       __publicField(this, "ready", false);
       __publicField(this, "attempt", 0);
       __publicField(this, "authRefreshed", false);
+      /**
+       * The token a refresh after 4401 returned, presented on the next connect.
+       * `getAccessToken` alone may answer with the token the client was built
+       * with -- a token-mode client's is fixed -- and the reconnect would then
+       * be refused with the same token that was just renewed.
+       */
+      __publicField(this, "renewedToken", null);
       __publicField(this, "reconnectTimer", null);
       __publicField(this, "idleTimer", null);
       __publicField(this, "pingTimer", null);
@@ -23248,10 +23876,14 @@ var LemmaClient = (() => {
       this.connecting = true;
       let token = null;
       if (!this.useCookie) {
-        try {
-          token = await this.auth.getAccessToken();
-        } catch {
-          token = null;
+        token = this.renewedToken;
+        this.renewedToken = null;
+        if (!token) {
+          try {
+            token = await this.auth.getAccessToken();
+          } catch {
+            token = null;
+          }
         }
       }
       this.connecting = false;
@@ -23433,7 +24065,10 @@ var LemmaClient = (() => {
         }
         this.authRefreshed = true;
         this.auth.refreshAccessToken().then(
-          () => this.scheduleReconnect(),
+          (token) => {
+            this.renewedToken = token || null;
+            this.scheduleReconnect();
+          },
           (error) => this.failAll(
             new Error(
               `Datastore change stream: session refresh failed (${error instanceof Error ? error.message : String(error)})`
@@ -23647,7 +24282,7 @@ var LemmaClient = (() => {
       this._config = resolveConfig(overrides);
       this._currentPodId = this._config.podId;
       this._podId = this._config.podId;
-      this.auth = (_a = internalOptions.authManager) != null ? _a : new AuthManager(this._config.apiUrl, this._config.authUrl, this._config.token);
+      this.auth = (_a = internalOptions.authManager) != null ? _a : new AuthManager(this._config.apiUrl, this._config.authUrl, this._config.token, this._config.tokenSource);
       this._http = new HttpClient(this._config.apiUrl, this.auth, {
         timeoutMs: this._config.timeoutMs,
         maxRetries: this._config.maxRetries,
@@ -23775,12 +24410,17 @@ var LemmaClient = (() => {
     checking: { title: "Opening this app", message: "Checking that it\u2019s shared with you." },
     "signed-out": { title: "Sign in to open this app", message: "This app is private. Sign in with the Lemma account it\u2019s shared with, and you\u2019ll come straight back here." },
     denied: { title: "This app isn\u2019t shared with you", message: "You\u2019re signed in, but this account can\u2019t open it. Ask the person who shared the link to give you access." },
+    // An agent's browser. Its person can usually open the app, so "not shared
+    // with you" sent people hunting for a sharing problem that wasn't there.
+    "agent-denied": { title: "This agent can\u2019t open this app", message: "An agent opens only apps in the pod it\u2019s working in, and only ones it\u2019s been given access to. Your own access is unchanged." },
     unavailable: { title: "We couldn\u2019t check your access", message: "Something went wrong on our side. Try again in a moment." },
     blocked: { title: "Your browser blocked app access", message: "Allow cookies for this site, then try again." }
   };
+  var AGENT_REFUSED = "APP_ACCESS_AGENT_REFUSED";
   function failureKind(error) {
     if (error instanceof HostRefusedError) return "denied";
     if (error instanceof ApiError && error.statusCode === 401) return "signed-out";
+    if (error instanceof ApiError && error.code === AGENT_REFUSED) return "agent-denied";
     if (error instanceof ApiError && [403, 404].includes(error.statusCode)) return "denied";
     return "unavailable";
   }
@@ -23797,8 +24437,26 @@ var LemmaClient = (() => {
     });
     try {
       return await Promise.race([import_session3.default.attemptRefreshingSession(), deadline]);
+    } catch (error) {
+      if (!refusedRefresh(error)) throw error;
+      forgetSessionMarkers();
+      return false;
     } finally {
       clearTimeout(timer);
+    }
+  }
+  function refusedRefresh(error) {
+    return typeof Response !== "undefined" && error instanceof Response && error.status === 401;
+  }
+  var SESSION_MARKERS = ["sFrontToken", "st-last-access-token-update", "sAntiCsrf"];
+  function forgetSessionMarkers() {
+    const labels = window.location.hostname.split(".");
+    const domains = labels.slice(1, -1).map((_, index) => labels.slice(index + 1).join("."));
+    const secure = window.location.protocol === "https:" ? "; secure" : "";
+    for (const name of SESSION_MARKERS) {
+      const expired = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/${secure}`;
+      document.cookie = expired;
+      for (const domain of domains) document.cookie = `${expired}; domain=${domain}`;
     }
   }
   async function requestTicket(options) {

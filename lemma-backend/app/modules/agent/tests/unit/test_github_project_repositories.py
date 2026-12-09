@@ -44,10 +44,12 @@ async def _person(uow, user_id, pod_id):
 
 
 def _connector(answer: _GithubCredential | GithubRefusal | None):
-    async def _credential_as(uow, ctx, *, pod_id, user_id):
+    async def _credential_as(uow, ctx, *, pod_id, user_id, as_app=True):
         del uow
         # Resolved for the person opening the conversation, in this pod.
         assert (ctx.user_id, ctx.pod_id) == (user_id, pod_id) == (_PERSON, _POD)
+        # The picker asks GitHub as a person: never with the App's token.
+        assert as_app is False
         return answer
 
     return _credential_as

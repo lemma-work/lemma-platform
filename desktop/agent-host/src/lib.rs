@@ -9,6 +9,8 @@ pub mod adapters;
 pub mod config;
 pub mod conversation_directory;
 mod conversation_folders;
+/// The agent's browser on this computer: Chrome, outside Seatbelt, over CDP.
+pub mod host_browser;
 /// Running an owner's agent commands on this computer, under Seatbelt.
 pub mod host_exec;
 pub mod journal;
@@ -22,6 +24,7 @@ pub mod mcp_relay;
 pub mod normalize;
 pub mod permissions;
 pub mod protocol;
+pub mod repository_checkout;
 pub mod runtime;
 pub mod service;
 

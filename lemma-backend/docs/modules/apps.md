@@ -80,6 +80,16 @@ records). Each read rechecks the session, the account and `app.read` --
 `app_access_cache_ttl_seconds`, through Redis. Private responses, here and on the
 authenticated asset route, are `private, no-cache` with ETags, so a 304 follows
 only an allowed check. The cookie never authenticates an API operation.
+
+An agent's browser (`lemma apps open`) carries a delegated token, and gets a
+ticket too, narrower than its person's: only for an app in the pod the
+delegation names, only if the agent's own grants reach it (the pod's assistant
+acts with its person's), and only for agents, not functions. The ticket and
+cookie carry the delegation, so every recheck is the agent's -- its pod, its
+grants, its delegated session -- and the cookie lasts 15 minutes, not 12
+hours, because nothing revokes a delegated session when its run ends. An
+agent's refusal is one answer, app or no app (`APP_ACCESS_AGENT_REFUSED`), and
+the sign-in page says the rule rather than "not shared with you".
 `AppsSettings` owns source/dist/combined upload ceilings and archive-entry,
 expanded-size, and compression-ratio protections.
 

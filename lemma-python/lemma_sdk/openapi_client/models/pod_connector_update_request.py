@@ -16,10 +16,17 @@ T = TypeVar("T", bound="PodConnectorUpdateRequest")
 @_attrs_define
 class PodConnectorUpdateRequest:
     """Fields left out are unchanged; `shared_pod_account_id: null` clears it.
-    Its slug and installation are fixed: a different one is a different
-    connector, which apps, agents and bundles already address.
+
+    Its slug and connector are fixed: a different one is a different
+    connector, which apps, agents and bundles already address. Its
+    installation can move to another installation of the same connector in
+    the pod's organization (`auth_config_id`), keeping every grant on it; a
+    shared account from the old installation is let go, and the move is
+    refused while a schedule listens for events through the connector.
 
         Attributes:
+            auth_config_id (None | Unset | UUID): Another installation of the same connector, in the pod's organization, for
+                this connector to run through.
             mode (None | PodConnectorMode | Unset):
             purpose (None | str | Unset):
             required (bool | None | Unset):
@@ -27,6 +34,7 @@ class PodConnectorUpdateRequest:
             visibility (None | PodConnectorVisibility | Unset):
     """
 
+    auth_config_id: None | Unset | UUID = UNSET
     mode: None | PodConnectorMode | Unset = UNSET
     purpose: None | str | Unset = UNSET
     required: bool | None | Unset = UNSET
@@ -34,6 +42,14 @@ class PodConnectorUpdateRequest:
     visibility: None | PodConnectorVisibility | Unset = UNSET
 
     def to_dict(self) -> dict[str, Any]:
+        auth_config_id: None | str | Unset
+        if isinstance(self.auth_config_id, Unset):
+            auth_config_id = UNSET
+        elif isinstance(self.auth_config_id, UUID):
+            auth_config_id = str(self.auth_config_id)
+        else:
+            auth_config_id = self.auth_config_id
+
         mode: None | str | Unset
         if isinstance(self.mode, Unset):
             mode = UNSET
@@ -73,6 +89,8 @@ class PodConnectorUpdateRequest:
         field_dict: dict[str, Any] = {}
 
         field_dict.update({})
+        if auth_config_id is not UNSET:
+            field_dict["auth_config_id"] = auth_config_id
         if mode is not UNSET:
             field_dict["mode"] = mode
         if purpose is not UNSET:
@@ -89,6 +107,23 @@ class PodConnectorUpdateRequest:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         d = dict(src_dict)
+
+        def _parse_auth_config_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                auth_config_id_type_0 = UUID(data)
+
+                return auth_config_id_type_0
+            except TypeError, ValueError, AttributeError, KeyError:
+                pass
+            return cast(None | Unset | UUID, data)
+
+        auth_config_id = _parse_auth_config_id(d.pop("auth_config_id", UNSET))
 
         def _parse_mode(data: object) -> None | PodConnectorMode | Unset:
             if data is None:
@@ -162,6 +197,7 @@ class PodConnectorUpdateRequest:
         visibility = _parse_visibility(d.pop("visibility", UNSET))
 
         pod_connector_update_request = cls(
+            auth_config_id=auth_config_id,
             mode=mode,
             purpose=purpose,
             required=required,

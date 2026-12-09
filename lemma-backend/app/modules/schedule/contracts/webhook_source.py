@@ -81,10 +81,10 @@ class VerifiedDelivery:
     #: The account whose own secret verified this delivery, for a source whose
     #: secret is per subscription. Carried into `NormalizedWebhook.account_id`.
     account_id: str | None = None
-    #: The Lemma organization the delivery's tenant is bound to, for a source
-    #: whose tenant is bound to one -- a GitHub App installation. Carried into
-    #: `NormalizedWebhook.organization_id`.
-    organization_id: str | None = None
+    #: The Lemma organizations the delivery's tenant is bound to, for a source
+    #: whose tenant is bound to some -- a GitHub App installation. Carried into
+    #: `NormalizedWebhook.organization_ids`.
+    organization_ids: frozenset[str] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,11 +121,18 @@ class NormalizedWebhook:
     #: that verified the delivery with one account's secret knows whose event it
     #: is, and no other schedule may claim it whatever its config says.
     account_id: str | None = None
-    #: When set, only schedules in this organization's pods match. One GitHub
+    #: When set, only schedules in these organizations' pods match. One GitHub
     #: App serves every organization that installed it, and an installation
-    #: belongs to exactly one of them (audit H4): a schedule elsewhere that
-    #: routes on its id -- however it came to -- is not its schedule.
-    organization_id: str | None = None
+    #: belongs only to the organizations that each proved it (audit H4): a
+    #: schedule elsewhere that routes on its id -- however it came to -- is not
+    #: its schedule.
+    organization_ids: frozenset[str] | None = None
+    #: When set, only schedules in these pods match. For an event another
+    #: module heard on its own verified ingress, where what proves a tenant is
+    #: not an account or an installation but the pods that brought the place it
+    #: happened in into Lemma: a Slack channel a pod's bot was connected to. A
+    #: schedule anywhere else naming the same channel is not its schedule.
+    pod_ids: frozenset[str] | None = None
 
 
 class WebhookNotVerified(Exception):
@@ -134,6 +141,23 @@ class WebhookNotVerified(Exception):
     Carries no detail outward on purpose: everything that would be useful in it
     is also useful to whoever is guessing at the signature.
     """
+
+
+class WebhookRefused(Exception):
+    """A delivery that proved its source, refused for a reason its sender is told.
+
+    The opposite of `WebhookNotVerified`, and only raised after verification
+    has passed: a sender holding the secret gains nothing from hearing that its
+    body was not JSON or that it is sending too fast, and a form tool shows the
+    reason to the person who set it up, which is the only way they find out.
+    `status_code` is what the sender should act on -- a 429 is retried later,
+    a 415 is fixed in its settings.
+    """
+
+    def __init__(self, status_code: int, reason: str) -> None:
+        super().__init__(reason)
+        self.status_code = status_code
+        self.reason = reason
 
 
 @runtime_checkable
@@ -177,6 +201,24 @@ class WebhookSourcePlugin(Protocol):
         """
 
 
+@runtime_checkable
+class KeepingWebhookSource(Protocol):
+    """A source whose deliveries are kept rather than matched to schedules.
+
+    A hook's delivery becomes a row in a table the pod chose, and the row is
+    what starts work: a DATASTORE schedule watching the table fires on it like
+    on any other insert. So for these sources `normalize` returns None and no
+    WEBHOOK schedule may name them -- one could never fire.
+    """
+
+    async def keep(self, verified: VerifiedDelivery) -> WebhookPayload:
+        """Store the delivery and return the body to answer with.
+
+        Raises `WebhookRefused` when what was sent cannot be kept; the sender
+        is told why.
+        """
+
+
 class WebhookSourceRegistry:
     """The sources this deployment accepts. Absence is a refusal."""
 
@@ -194,3 +236,15 @@ class WebhookSourceRegistry:
     @property
     def sources(self) -> tuple[str, ...]:
         return tuple(sorted(self._plugins))
+
+    @property
+    def schedulable_sources(self) -> tuple[str, ...]:
+        """The sources a WEBHOOK schedule can listen to: all but those whose
+        deliveries are kept as rows."""
+        return tuple(
+            sorted(
+                key
+                for key, plugin in self._plugins.items()
+                if not isinstance(plugin, KeepingWebhookSource)
+            )
+        )

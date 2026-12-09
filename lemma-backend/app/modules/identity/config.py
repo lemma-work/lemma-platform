@@ -204,6 +204,51 @@ class IdentitySettings(BaseSettings):
     def is_desktop_installation(self) -> bool:
         return self.deployment_kind == "desktop"
 
+    lemma_local_owner_key: Optional[SecretStr] = Field(
+        default=None,
+        description=(
+            "Lemma Desktop only. The key its background service presents to "
+            "sign this Mac's owner in with no email or password "
+            "(`services/mac_owner.py`). Minted once per installation and kept "
+            "in the operating system's credential vault. Unset everywhere else, "
+            "which turns that sign-in off."
+        ),
+    )
+
+    auth_core: Literal["supertokens", "embedded"] = Field(
+        default="supertokens",
+        description=(
+            "Which SuperTokens core the session and login recipes talk to. "
+            "``supertokens``: the core at ``SUPERTOKENS_CORE_URL``, everywhere "
+            "by default. ``embedded``: this process answers the core API itself "
+            "(`infrastructure/authcore/`), with no core container -- Lemma "
+            "Desktop only. The SDK, the frontend and every client are the same "
+            "either way. Env: ``AUTH_CORE``."
+        ),
+    )
+    auth_core_secret: Optional[SecretStr] = Field(
+        default=None,
+        description=(
+            "The embedded core's installation secret, from which its signing, "
+            "refresh-token and lookup keys are derived. Required, at least 32 "
+            "characters, when ``AUTH_CORE=embedded``. Changing it ends every "
+            "session. Env: ``AUTH_CORE_SECRET``."
+        ),
+    )
+    auth_core_access_token_validity_seconds: int = Field(
+        default=3600,
+        ge=60,
+        description="Embedded core: access-token lifetime (SuperTokens' default).",
+    )
+    auth_core_refresh_token_validity_seconds: int = Field(
+        default=100 * 24 * 3600,
+        ge=3600,
+        description="Embedded core: sliding session lifetime (SuperTokens' default).",
+    )
+
+    def uses_embedded_auth_core(self) -> bool:
+        return self.auth_core == "embedded"
+
     def effective_signup_mode(self) -> Literal["open", "invite_only", "closed"]:
         # Unset is open on Desktop too: until sharing is on, only the person at
         # this Mac can reach the sign-up page, so there is nobody to keep out.
@@ -281,6 +326,16 @@ class IdentitySettings(BaseSettings):
             "Contents of the Sign in with Apple ``.p8`` key, PEM text including "
             "the BEGIN/END lines; newlines may be written as ``\\n``. "
             "Env: ``APPLE_PRIVATE_KEY``."
+        ),
+    )
+    apple_app_bundle_id: Optional[str] = Field(
+        default=None,
+        description=(
+            "Bundle id of the Lemma phone app (for example "
+            "``work.lemma.mobile``): the client Apple issues a native Sign in "
+            "with Apple to. Registered beside the Services ID, and only while "
+            "the four values above are set and usable. "
+            "Env: ``APPLE_APP_BUNDLE_ID``."
         ),
     )
 

@@ -663,6 +663,9 @@ function Journey({ repo, owner, path, title }: Props) {
         );
 
     /* ── Stopped ────────────────────────────────────────────────────── */
+    /* Failed while installing, not while reading the bundle: it has a plan,
+       and applying the same import again resumes it. */
+    const resumable = job.status === "FAILED" && plan != null;
     if (job.status === "FAILED" || cancelled)
         return (
             <Panel>
@@ -685,10 +688,34 @@ function Journey({ repo, owner, path, title }: Props) {
                         </>
                     )}
                 </p>
-                <button className={s.primary} onClick={() => void back()}>
-                    <ArrowsClockwise size={16} aria-hidden />
-                    Start again
-                </button>
+                {/* A failure while installing leaves what landed in place, and
+                    the same import carries on from the step that failed --
+                    which is what the error says. Starting again makes a new
+                    import, which finishes those parts too, after a review. */}
+                {resumable ? (
+                    <>
+                        <button
+                            className={s.primary}
+                            disabled={busy}
+                            onClick={() => void install()}
+                        >
+                            <ArrowsClockwise size={16} aria-hidden />
+                            Try again
+                        </button>
+                        <button
+                            className={s.secondary}
+                            disabled={busy}
+                            onClick={() => void back()}
+                        >
+                            Start again
+                        </button>
+                    </>
+                ) : (
+                    <button className={s.primary} onClick={() => void back()}>
+                        <ArrowsClockwise size={16} aria-hidden />
+                        Start again
+                    </button>
+                )}
                 {errorLine}
             </Panel>
         );

@@ -145,3 +145,25 @@ def api_error(
     if cls is LemmaRateLimitError:
         return cls(**fields, retry_after=retry_after)
     return cls(**fields)
+
+
+class FunctionRunFailed(LemmaError):
+    """A function run finished FAILED (or CANCELLED).
+
+    Raised by ``functions.run`` and ``functions.runs.wait`` instead of handing
+    back a run the caller must remember to check. ``run`` is the whole run;
+    ``logs`` is what the function printed before it failed -- kept when a run
+    is stopped at its deadline.
+    """
+
+    def __init__(self, run: Any) -> None:
+        self.run = run
+        self.run_id = str(getattr(run, "id", "") or "")
+        status = getattr(run, "status", None)
+        self.status = str(getattr(status, "value", status) or "")
+        self.error: str | None = getattr(run, "error", None) or None
+        self.logs: str | None = getattr(run, "logs", None) or None
+        super().__init__(
+            f"function run {self.run_id} {self.status or 'FAILED'}: "
+            f"{self.error or 'no error was recorded'}"
+        )

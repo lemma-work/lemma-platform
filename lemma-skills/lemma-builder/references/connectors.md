@@ -36,6 +36,9 @@ Two organization-level things, two pod-level ones:
    - `SHARED` — every call runs as **one pod account** its owner shared: a team
      inbox, a telemetry key. A pod editor points the connector at it, choosing
      only among accounts their owners already shared.
+   - `APP` (GitHub only) — every call acts as the **organization's GitHub App**
+     on the installation of the repository's owner. Nobody's account: a bot that
+     keeps working when people leave. See *GitHub* below.
    Operations run **only** through a pod connector; nothing takes an account id.
 5. **Pod account** — one org account in use in the pod, owned by its owner:
    `PERSONAL` (their own calls only), `POD` or `RESTRICTED` (shared). **Only the
@@ -75,7 +78,19 @@ operation can present as two different callers — see below.
 auth configs. `pod.connector.manage` (POD_EDITOR, POD_ADMIN) declares pod
 connectors. `connector.use` on a pod connector runs it — POD_USER and above by
 default, and what you grant an agent or function. A POD_VIEWER runs nothing.
-See `authorization-model.md` §8.
+`connector.read` (grant verb `read`) runs only the fixed operations that
+change nothing upstream: OpenAPI `GET`/`HEAD`/`OPTIONS` operations, SQL
+`list_tables` / `describe_table`, and operations the catalog marks read-only.
+Never a read, whatever it asks for: `<connector>_http_request` (the caller picks
+the path, and an API like Slack's writes on a `GET`), a free-form SQL `query`
+(a function it calls can write), and an MCP tool on its own `readOnlyHint` (the
+server's word, which the MCP specification calls untrusted). Everything else —
+writes, and any operation nothing labels — needs `connector.use`, and a
+workload holding only `connector.read` is shown only the operations it could
+run. While an agent is reading what people outside the pod wrote, a read still
+waits for its person's approval, like any connector call. Either grant also lets a workload read that
+connector's declaration (`GET /pods/{pod}/connectors/{slug}`) without
+`pod.read`. See `authorization-model.md` §8.
 
 **Delegated identity.** When a function or agent runs, it acts as the user who
 invoked it (`pod-model.md` → delegated identity). A PER_MEMBER connector
@@ -93,6 +108,15 @@ their name. The app's token is used only when the caller asked for it, the route
 allows it (GitHub's own metadata says which do; `/user/...` routes never can), and
 the account knows its installation — anything else falls back to the person's token.
 Nothing about this is a setting to maintain.
+
+A **function** acts as the person unless it asks:
+`ctx.pod.connectors.execute("github", "checks_create", payload, act_as="app")`.
+Use it for work that is the Lemma's rather than the person's — a check run (GitHub
+takes those only from an App), a review or an approval a team wants from its bot.
+Only a function run may ask (a page or the CLI gets `APP_IDENTITY_FUNCTIONS_ONLY`),
+and it is the app or nothing: an operation only a person may call, an account with
+no App installation, or a connector with no app is refused with
+`APP_IDENTITY_UNAVAILABLE` before anything is sent, never quietly made as the person.
 
 ## Do it in one call — `connectors run`
 
@@ -195,6 +219,10 @@ lemma connectors pod-add support-inbox workspace-gmail --mode SHARED \
   --shared-account <pod-account-id>
 # ...or, when the owner may also manage pod connectors, both in one step:
 lemma connectors pod-share-as <pod-account-id> support-inbox
+
+# Move a connector to another installation of the same connector; its slug
+# and every grant on it stay. Refused while a schedule listens through it.
+lemma connectors pod-update github --installation github-ops
 ```
 
 `--required` asks every member to connect their own account. `pod-coverage
@@ -355,7 +383,11 @@ three ways:
   connector operations present as the App where GitHub permits it, so a schedule
   outlives the person who set it up, while pod publish/import and the machine's
   `git`/`gh` stay the person so their name is on the commits.
-- **A machine's `git`/`gh` get a token only from your own account** — or from a
+- **A function's calls act as the person, or as the App when it asks** with
+  `act_as="app"` — the way to post a check run or a bot review from code. See
+  *Delegated identity* above.
+- **On a person's own machine, `git`/`gh` get a token only from their own account**
+  (a pod machine takes only an `APP` connector's token, below) — or from a
   SHARED `github` connector's account whose **owner** ticked "allow use inside
   sandboxes" (`PATCH /pods/{pod}/connector-accounts/{id}` with
   `{"allow_sandbox_use": true}`, owner only, on an account already shared with the
@@ -363,6 +395,30 @@ three ways:
   `SHARED_ACCOUNT_NOT_FOR_SANDBOX`: a token in a sandbox is readable by every later
   command, so sharing an account for operations does not by itself hand it to a
   shell. Use the GitHub connector operations instead, or a PER_MEMBER `github`.
+
+**A bot: the connector in `APP` mode.** Declare it with `"mode": "APP"` in
+`connectors/github/github.json` (or `lemma connectors pod-update github --mode
+APP`) and every call acts as the App, whoever runs it:
+
+- The App's installation on the GitHub organization must be **bound and
+  proven** before it is used: an admin of that GitHub organization who manages
+  connectors in Lemma connects their GitHub account and chooses the
+  installation. Until then a call is refused `APP_INSTALLATION_UNPROVEN` (409).
+- Proof asks GitHub who the organization's admins are, which needs the App's
+  `members: read` permission. Binding without it is refused
+  `GITHUB_INSTALLATION_MISSING_PERMISSION`: an owner of the GitHub organization
+  accepts the App's updated permissions on GitHub, then binds again.
+- A call names its owner (`owner`, `org`, or `repository` as `owner/name`);
+  with the App on several organizations and none named, `APP_INSTALLATION_AMBIGUOUS`.
+- On a pod machine, `lemma machine exec --git-credentials github:write --repo
+  acme/api --git-permission pull_requests pod:builder '...'` hands git and `gh`
+  an App token for the named repositories, for an hour. `:read` is the default;
+  `--git-permission` adds one of `pull_requests`, `checks`, `statuses`,
+  `issues`, `actions`, `deployments`. A connector that runs as a person's account
+  is refused on a pod machine (`GIT_CREDENTIALS_ACCOUNT_ON_POD_MACHINE`), by
+  design: anyone who can use the machine could read the token.
+
+Worked through in `modelling-patterns.md` §6.
 
 The rest is ordinary: `connector:github:use` on the workload, operation ids from
 `operations search`, triggers wired through a `WEBHOOK` schedule.
@@ -458,6 +514,9 @@ pod.connectors.execute(
 ```
 
 - The response is `{"result": ...}` — unwrap with `.to_dict()["result"]`.
+- **Look before calling** with `pod.connectors.get("gmail")` (`status`, `can_use`,
+  `can_read`) or `pod.connectors.list()` — the connector grant alone is enough.
+  TypeScript: `client.connectors.pod.get("gmail")`.
 - **Nothing takes an account.** The connector's mode decides it. A member with no
   account on a PER_MEMBER connector gets `CONNECTION_REQUIRED`; the SDK error
   carries `err.connect_url` — let it surface so the person can connect.
@@ -490,7 +549,14 @@ pod.connectors.execute("gmail", "GMAIL_SEND_EMAIL", {
   is reachable by path.
 - A file **result** lands in the pod when it is large, or wherever
   `output_path` in the payload says, and comes back as
-  `{"type": "pod_file", "pod_path": ...}`.
+  `{"type": "pod_file", "pod_path": ...}`. A repository archive is
+  `repos_download_tarball_archive` (or `_zipball_`) with `output_path`.
+- `<connector>_http_request` follows no redirect by default: a `3xx` comes back
+  as `{"status", "location", "headers"}`. Pass `"follow_redirects": true` to
+  follow it; every hop is checked, and when a hop leaves the API's own host
+  every header the connector added (the credential, an installation's default
+  headers, your own) is dropped but `Accept` / `Content-Type` / `User-Agent`.
+  Method-override headers (`X-HTTP-Method-Override` and kin) are never sent.
 - Native Gmail installs have `send_message` / `create_draft`, which take `to`,
   `subject`, `text` and `attachments` and build the MIME themselves.
 

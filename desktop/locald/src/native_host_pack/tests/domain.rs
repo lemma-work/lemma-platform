@@ -47,6 +47,8 @@ fn the_workspace_the_apps_and_the_cookie_share_lemma_localhost() {
         .unwrap()
         .starts_with("http://app.lemma.localhost:"));
     assert_eq!(env["APP_API_VIA_APP_ORIGIN"], "true");
+    // Pod apps are private; without this none of them opens on http://.
+    assert_eq!(env["PRIVATE_APPS_OVER_HTTP"], "true");
     // No public-DNS name survives anywhere in what the backend is told.
     let rendered = serde_json::to_string(env).unwrap();
     assert!(!rendered.contains("sslip"), "{rendered}");

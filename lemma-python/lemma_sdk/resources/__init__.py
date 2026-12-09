@@ -24,12 +24,14 @@ _NAME_TO_MODULE = {
     "PodTables": "data",
     "Table": "data",
     "PodApps": "apps",
+    "PodBundleInstalls": "bundle_installs",
     "PodFiles": "files",
     "PodFunctions": "functions",
     "ChannelSources": "sources",
     "PodChannels": "channels",
     "PodContacts": "contacts",
     "PodWebWidgets": "web_widgets",
+    "PodHooks": "hooks",
     "BoundConnectors": "connectors",
     "PodMembers": "members",
     "PodLinks": "pod_links",
@@ -55,12 +57,14 @@ if TYPE_CHECKING:
     from .decisions import PodDecisions
     from .data import PodQueries, PodRecords, PodTables, Table
     from .apps import PodApps
+    from .bundle_installs import PodBundleInstalls
     from .files import PodFiles
     from .functions import PodFunctions
     from .sources import ChannelSources
     from .channels import PodChannels
     from .contacts import PodContacts
     from .web_widgets import PodWebWidgets
+    from .hooks import PodHooks
     from .connectors import BoundConnectors
     from .members import PodMembers
     from .pod_links import PodLinks
@@ -101,12 +105,14 @@ __all__ = [
     "PodConversations",
     "PodDecisions",
     "PodApps",
+    "PodBundleInstalls",
     "PodFiles",
     "PodFunctions",
     "ChannelSources",
     "PodChannels",
     "PodContacts",
     "PodWebWidgets",
+    "PodHooks",
     "PodMembers",
     "PodLinks",
     "PodQueries",

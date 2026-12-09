@@ -105,6 +105,8 @@ fn validate(request: &Request) -> io::Result<()> {
         || request.install_id.contains([':', '\0'])
         || !(crate::operator_config::SECRET_NAMES.contains(&request.name.as_str())
             || request.name == "secret.encryption_keyset"
+            || request.name == crate::operator_config::OWNER_KEY_NAME
+            || request.name == crate::operator_config::AUTH_CORE_SECRET_NAME
             || request.name == crate::credential_vault::MASTER_KEY_NAME)
     {
         return Err(invalid_message());
@@ -284,6 +286,32 @@ mod tests {
             call(&vault, "one", Operation::Delete),
             Response::Success
         ));
+    }
+
+    /// Every secret locald mints for itself goes through this helper in a
+    /// real install, and a name missing here fails every start with "Invalid
+    /// credential request" -- which no test vault reaches, because they skip
+    /// the helper. The auth core secret shipped exactly that way.
+    #[test]
+    fn every_secret_locald_mints_passes_the_helper() {
+        let vault = MemoryVault::default();
+        for name in [
+            crate::operator_config::OWNER_KEY_NAME,
+            crate::operator_config::AUTH_CORE_SECRET_NAME,
+            crate::credential_vault::MASTER_KEY_NAME,
+            "secret.encryption_keyset",
+        ] {
+            let input = serde_json::to_vec(&Request {
+                version: 1,
+                install_id: "one".into(),
+                name: name.into(),
+                operation: Operation::Get,
+            })
+            .unwrap();
+            let mut output = Vec::new();
+            serve_with(input.as_slice(), &mut output, &vault)
+                .unwrap_or_else(|error| panic!("{name} was refused: {error}"));
+        }
     }
 
     #[test]

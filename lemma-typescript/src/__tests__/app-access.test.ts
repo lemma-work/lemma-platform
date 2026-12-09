@@ -117,6 +117,16 @@ describe("app access sign-in page", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
+  it("tells an agent the rule it hit, not that the app isn't shared", async () => {
+    vi.mocked(fetch).mockResolvedValue(json({ message: "No", code: "APP_ACCESS_AGENT_REFUSED" }, 403));
+    await startAppAccess({ ...options, homeUrl: "https://workspace.example.test/" });
+    expect(titleText()).toBe("This agent can’t open this app");
+    expect(statusText()).toContain("only apps in the pod it’s working in");
+    expect(signIn().hidden).toBe(true);
+    expect(retry().hidden).toBe(true);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
   it("treats a refused redemption as something to retry, not a sign-out", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(issued()).mockResolvedValueOnce(refused(401));
     await startAppAccess(options);
@@ -147,5 +157,34 @@ describe("app access sign-in page", () => {
     expect(retry().hidden).toBe(false);
     expect(reload).not.toHaveBeenCalled();
     expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  it("offers sign-in when the session service refuses a session it cannot clear", async () => {
+    // A front token set for a parent domain, from an older login, survives
+    // SuperTokens' host-only delete: it throws the refresh's 401 instead of
+    // saying the session is over. That read as "try again", forever.
+    vi.mocked(Session.attemptRefreshingSession).mockRejectedValue(new Response("", { status: 401 }));
+    vi.mocked(fetch).mockResolvedValue(refused(401));
+    const written: string[] = [];
+    const cookie = vi.spyOn(document, "cookie", "set").mockImplementation((value: string) => { written.push(value); });
+    vi.spyOn(window, "location", "get").mockReturnValue({ ...window.location, hostname: "bite-club.apps.lemma.work", protocol: "https:", href: window.location.href, hash: "", reload } as Location);
+
+    await startAppAccess(options);
+
+    expect(titleText()).toBe("Sign in to open this app");
+    expect(signIn().hidden).toBe(false);
+    for (const domain of ["apps.lemma.work", "lemma.work"]) {
+      expect(written.some((value) => value.startsWith("sFrontToken=; expires=") && value.endsWith(`; domain=${domain}`))).toBe(true);
+    }
+    expect(written).toContainEqual(expect.stringMatching(/^st-last-access-token-update=; expires=[^;]*; path=\/; secure$/));
+    expect(written.some((value) => value.endsWith("domain=work"))).toBe(false);
+    cookie.mockRestore();
+  });
+
+  it("still shows a refresh that failed for any other reason as something to retry", async () => {
+    vi.mocked(Session.attemptRefreshingSession).mockRejectedValue(new Response("", { status: 500 }));
+    vi.mocked(fetch).mockResolvedValue(refused(401));
+    await startAppAccess(options);
+    expect(titleText()).toBe("We couldn’t check your access");
   });
 });

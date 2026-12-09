@@ -5,9 +5,10 @@ import { usePathname } from "next/navigation";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { source, type Org, type Pod } from "@/data";
 import { lemma } from "@/session/client";
+import { nameFromEmail } from "@/auth/stand-in";
 import { key } from "@/session/storage";
 import { readAddress } from "@/shell/address";
-import { directionOf, heroOf, move } from "./move";
+import { move } from "./move";
 import { NotYours } from "@/shell/not-yours";
 import { isForbidden, isMissing } from "@/session/auth-state";
 import { useAnalyticsIdentity } from "@/site/analytics/identity";
@@ -25,7 +26,7 @@ import { NewOrgDialog } from "@/org/new-org-dialog";
 import { ReachSheet } from "@/shell/reach";
 import { ShareSheet, type ShareSubject } from "@/space/share-sheet";
 import { ReconnectStrip } from "@/shell/reconnect-strip";
-import { DesktopNotices } from "@/desktop/desktop-notices";
+import { ConnectThisComputer, DesktopNotices } from "@/desktop/desktop-notices";
 import { FirstProfileStep } from "@/session/first-profile-step";
 import { useOpenSettingsEvent } from "@/desktop/open-settings";
 import {
@@ -141,7 +142,7 @@ function failedLine(error: unknown): string {
 }
 
 export function nameOf(me: Me | undefined): string {
-    return [me?.first_name, me?.last_name].filter(Boolean).join(" ").trim() || me?.email?.split("@")[0] || "You";
+    return [me?.first_name, me?.last_name].filter(Boolean).join(" ").trim() || nameFromEmail(me?.email) || "You";
 }
 
 /** Views that fill the main area and scroll inside themselves: a chat, and
@@ -303,7 +304,7 @@ export function OutcomesShell() {
             return;
         }
         const from = viewNow.current;
-        move(directionOf(from, next), heroOf(from, next), () => new Promise<void>((done) => {
+        move(from, next, () => new Promise<void>((done) => {
             landed.current = done;
             window.history.pushState({ oxStep: step() + 1 }, "", url);
             setHandoff(options.handoff ?? null);
@@ -705,10 +706,10 @@ export function OutcomesShell() {
        from Home, or the job question somebody has not been asked. */
     if (showingArrival === "first") {
         if (!linkRead) return <StartScreen words={org ? "Opening " + org.name : "Opening Lemma"} />;
-        return <FrameArrival linkedPodId={scoped} asksWork={asksWork} asksName={asksName} onEntered={enterFrom} />;
+        return <><ConnectThisComputer /><FrameArrival linkedPodId={scoped} asksWork={asksWork} asksName={asksName} onEntered={enterFrom} /></>;
     }
     if (showingArrival) {
-        return <ArrivalFlow start={showingArrival} asksWork={asksWork} asksName={asksName} onEntered={enterFrom} />;
+        return <><ConnectThisComputer /><ArrivalFlow start={showingArrival} asksWork={asksWork} asksName={asksName} onEntered={enterFrom} /></>;
     }
     if (booting) {
         return <StartScreen words={org ? "Opening " + org.name : "Opening Lemma"} />;

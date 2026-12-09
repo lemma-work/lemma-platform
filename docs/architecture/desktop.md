@@ -22,17 +22,50 @@ lemma-locald ─────────────── process ledger / netw
   ├─ optional exact-owned ngrok or cloudflared child
   ├─ all-in-one Python backend (API + worker + scheduler + sandboxes + documents)
   ├─ lemma-frontend (Next.js behind its own server.mjs)
+  ├─ PostgreSQL 18 + pgvector and Valkey (macOS: on the Mac, Unix sockets only)
   └─ lemma-runtime bridge
-       └─ private Linux runtime
-            ├─ PostgreSQL: lemma + sandbox databases
-            ├─ Redis
-            ├─ SuperTokens
+       └─ private Linux runtime (macOS: only with the Linux sandbox on)
+            ├─ PostgreSQL and Redis (Windows only)
             ├─ containerd
             └─ workspace and function containers
 ```
 
 macOS uses an app-owned Virtualization.framework VM. Windows uses a private
 WSL2 distribution and places host children in a kill-on-close Job Object.
+
+### Native core services (macOS)
+
+On macOS, PostgreSQL and Valkey run on the Mac itself, from the host pack's
+`infra/` tree (`scripts/build_native_infra.py`: PostgreSQL 18 with `btree_gin`
+and pgvector, Valkey 8.1, from pinned and checksummed sources, relocatable and
+ad-hoc signed). locald starts them before migrations
+(`managed_runtime/native.rs`) and the VM is not started at all unless the
+Linux sandbox is on.
+
+- **Where.** `<root>/native/postgres` is the cluster, `<root>/native/valkey`
+  Valkey's append-only file, and `<root>/native/run` (mode `0700`) both
+  sockets. Neither listens on TCP. The backend gets
+  `postgresql+asyncpg://postgres:…@/lemma?host=<run>` and
+  `unix://:…@<run>/valkey.sock`.
+- **Credentials.** The installation's `infra.secrets.json` passwords, the same
+  ones the guest's services used. The socket folder keeps out other users; the
+  passwords keep out this user's own confined commands.
+- **Not children of locald.** `pg_ctl` and Valkey's `daemonize` detach them, so
+  a locald that is killed leaves a database that keeps its data safe. The next
+  start adopts a running PostgreSQL and a Valkey that answers its password, and
+  stops a Valkey that does not.
+- **Health.** The status monitor checks both every probe; a failure is a lost
+  runtime and recovery starts them again.
+- **Migration stamps** are bound to the cluster's `PG_VERSION` identity, so a
+  cluster created again re-runs migrations.
+- **Reset** stops both and deletes `<root>/native`, then the VM's sandboxes:
+  asked to go if the VM is running, its data disk discarded if not.
+- **The Linux sandbox** (`<root>/linux-sandbox.json`, `{"enabled": true}`, or
+  `LEMMA_LOCALD_LINUX_SANDBOX=1` for a dev run) boots the VM again, for
+  sandboxes only; its guest no longer starts PostgreSQL or Redis. Read at each
+  start. A pack without `infra/` keeps the guest's services, as before.
+- **Not yet:** a pre-migration copy of the cluster. The VM's data-disk clone
+  still covers sandboxes only.
 
 ## 2. Artifact model
 
@@ -135,7 +168,7 @@ avoided on Apple Silicon; see the same disk-cache workaround in
 [Lima's VZ driver](https://github.com/lima-vm/lima/blob/master/pkg/driver/vz/vm_darwin.go).
 
 `locald/runtime/macos/data.raw` is the sole sparse mutable disk. Guest mount
-setup binds persistent paths for PostgreSQL, Redis, SuperTokens, containerd,
+setup binds persistent paths for PostgreSQL, Redis, containerd,
 and sandbox workspaces from that disk. Ephemeral runtime paths use tmpfs.
 
 The guest formats the disk only when it has no filesystem signature *and* the
@@ -248,7 +281,6 @@ VM start
 core.images
 core.postgres
 core.redis
-core.supertokens
 migrations
 backend
 frontend
@@ -367,8 +399,7 @@ Inside the guest (`system.shutdown`), sandboxes stop first (1s grace each),
 then every core container at once, one engine call each: Postgres with its
 image's `SIGINT` (fast shutdown, clean, no recovery on the next start) and
 Redis with `SIGTERM` (a `SHUTDOWN` that fsyncs the append-only file and saves
-per its save points), both with 15s grace; SuperTokens, which keeps nothing
-and never answers `SIGTERM`, with 1s. The guest then powers off; the host
+per its save points), both with 15s grace. The guest then powers off; the host
 polls the VM's exit, and signals it only after 20s. On Windows the
 distribution is terminated with `wsl --terminate` instead.
 
@@ -782,9 +813,14 @@ service publishes — so a stored key never goes anywhere a page chose. The AI
 test follows discovery's rule: a stored key only goes to the address it was
 saved for.
 
-A new local install opens a first-run checklist of the same capabilities
-once, after sign-up; everything but the AI model can be skipped, and the
-Server setup entry in Settings carries a dot while the model is missing.
+A new local install asks no checklist. The way in asks which AI does the work
+(its `ai` step, `lemma-frontend/src/arrival/ai-step.tsx`): a coding agent the
+Agent Host found, which becomes the first Lemma's runtime; Ollama or LM Studio
+answering here; or a pasted key, whose provider is read off its prefix and
+whose models off the provider, saved as the `ai` section. Everything else is
+asked where it is used. The way in's reach step sets up Telegram in place.
+The Server setup entry in Settings carries a dot while the model is missing,
+and the "No AI model" notice stays until something can reply.
 
 Organization → Models is the organization's own list. On a local install it
 also suggests Ollama and LM Studio when they answer
@@ -864,6 +900,9 @@ origin. It is saved as `hostedServer` in the desktop config only after
 then on it *is* the hosted site for every rule below: `hosted_url()` returns
 it, so pairing, the sign-in Cancel and navigation all follow it.
 - **settings**: `require_settings_caller` — control, or local workspace.
+- **native page**: `require_local_native_window` — the `main` or `control`
+  webview on a bundled page. **splash** is narrower: `require_splash`, the
+  `main` webview on the bundled `index.html`.
 - **agent host**: `require_agent_host_caller` — control, the splash, or the
   workspace on the origin this app navigated to: the hosted site in hosted
   mode, and in local mode only a shipped loopback workspace host (the same
@@ -891,6 +930,10 @@ it, so pairing, the sign-in Cancel and navigation all follow it.
 | `discover_provider_models` | workspace | agent host | Provider model discovery for the Models suggestions; the workspace saves the `ai` section through `apply_local_settings` |
 | `agent_host_*`, `sandbox_image_status`, conversation folders | workspace | agent host (folders also local mode) | See [Agent Host](agent-host.md#the-privilege-boundary) |
 | `app_frame_url` | workspace | local workspace | The address to frame a pod app at: its locald alias on macOS, its own URL elsewhere. Refuses anything but this install's own apps; see §6.2 |
+| `owner_sign_in` | workspace | local workspace | Sends locald `owner.sign-in` with the page's desktop auth request id, so the backend completes it for this Mac's owner; see [the owner's sign-in](#10-local-authentication-and-configuration) |
+| `first_run_answers` | workspace | local workspace | Reads the answers the download page kept (`first-run.json`, below) and leaves them; with `forget: true` removes them once the way in has used them |
+| `remember_first_run` | main | native page | The download page saves the name and jobs asked while the runtime downloads; only a first name, known job ids and a short "other", and refused when nothing was answered |
+| `hold_first_run_open` | main | splash | `holding: true` while a question is on screen, `false` when the questions end; see below |
 | `open_control_center` | main, workspace | page name validated | |
 | `return_to_mode_chooser` | workspace | hosted sign-in page | Cancel on the hosted sign-in: `mode_chooser_return_allowed` refuses unless the caller is the `main` webview, the app is in hosted mode, and the page is the hosted origin's `/auth` or `/auth/…` (not `/auth/desktop`). Clears the saved mode and rebuilds the window on the splash, which shows the chooser |
 | `sharing_action` | control | control | Local settings' sharing: the same request builder and native questions as `local_sharing` |
@@ -960,8 +1003,35 @@ The shell owns automatic startup on launch and mode changes. Loading or
 reloading the splash only observes state, so it cannot race a second start
 against the shell. Start and Retry remain explicit user actions.
 
+**While it downloads.** After "Install local services" the splash asks the
+two questions that need no server — what to call you, and what you do — and
+the way in skips them later. `desktop/src/first_run.rs` holds the rules:
+
+- Each answer is saved as it is given (`remember_first_run`) to
+  `first-run.json` in the app support directory (`~/Library/Application
+  Support/Lemma` on macOS), written through a staging file created `0600`, so
+  it is never readable by anyone but its owner, even for a moment.
+- The way in reads it (`first_run_answers`) each time it loads and asks the
+  shell to forget it (`forget: true`) once the answers are applied, so a
+  reload in between finds them again. It is also removed when the mode
+  becomes hosted or undecided (`set_mode`), and by a full reinstall
+  (`clear_reinstall_files`). A file that does not read as answers is removed
+  when read.
+- The shell opens a ready local workspace by itself. While a question is on
+  screen the splash asks it not to (`hold_first_run_open`), so nobody loses
+  what they were typing and no save lands after the workspace has read. The
+  splash releases the hold when the questions end, once the last save has
+  landed, or when it is left, and then opens the workspace itself. A hold
+  that is not renewed lapses after ten minutes (`HOLD_LIMIT`), and the shell
+  then opens the workspace, so a page that stopped working cannot keep the
+  window on the splash. A rebuilt window starts with no hold.
+- What has been asked so far is also kept in the splash's `localStorage`,
+  because choosing local rebuilds the window and the page loads again. A page
+  that leaves marks it, and a load more than fifteen seconds later discards
+  it; going back to the chooser clears it.
+
 On macOS, host services reach the private VM over virtio vsock, not over its
-network address. PostgreSQL, Redis and SuperTokens each have a vsock port that
+network address. PostgreSQL and Redis each have a vsock port that
 the guest's `lemma-service@<port>.socket` hands to `systemd-socket-proxyd` on
 the guest's loopback; guestd's control channel is vsock 42411; the backend
 reaches a sandbox's published ports through guestd's tunnel on vsock 42412
@@ -1109,15 +1179,59 @@ controls.
 
 ## 10. Local authentication and configuration
 
+There is no SuperTokens Core on Desktop. locald renders `AUTH_CORE=embedded`,
+and the backend answers the part of the Core API its recipes call in-process
+(`lemma-backend/app/modules/identity/infrastructure/authcore/`), keeping its
+tables in the `auth_core` schema of the `lemma` database. The keys it signs
+sessions with derive from `AUTH_CORE_SECRET`, which locald mints once into the
+vault (`secret.auth_core`, beside the owner key) and never shows anywhere else.
+Losing or changing it ends every session and invalidates every pending
+password-reset link, email-verification token and email sign-in code, since
+each is stored as a keyed hash under a key derived from it. Stored passwords and
+application data are not affected.
+
 Desktop injects a local context before application scripts. Local mode:
 
-- keeps signup in the main webview;
+- signs this Mac's owner in with no email and no password (below), and keeps
+  email signup in the main webview for anyone else;
 - disables email verification;
 - uses relaxed auth rate limits only for loopback local configuration;
 - uses cookie-compatible same-host local origins;
 - enables developer tools through an explicit UI/debug toggle.
 
 Hosted mode retains browser handoff and production auth policy.
+
+**The owner's sign-in.** The app's own window opens as the Mac's owner with
+nothing to fill in. It reuses the hosted handoff's request and verifier
+exchange, with locald completing the request instead of a browser:
+
+1. The page opens `POST /auth/desktop/requests` with a PKCE challenge and
+   keeps the verifier.
+2. It calls `owner_sign_in(requestId)`. The shell refuses every caller but this
+   installation's workspace on its loopback origin
+   (`require_local_settings_caller`) and sends locald `owner.sign-in`.
+3. locald posts the request id to the backend's `POST /auth/desktop/owner` on
+   loopback, with the owner key in `X-Lemma-Owner-Key`. The key is minted once
+   into the credential store (`secret.owner_key`) and handed to the backend as
+   `LEMMA_LOCAL_OWNER_KEY`; the sharing gateway strips that header from
+   anything arriving through a shared link. Without the key the route is a
+   404.
+4. The backend completes the request for the owner: the account on the
+   stand-in address if there is one, else the installation's first account.
+   On a new install it makes one through the ordinary signup recipe and gate,
+   with a stand-in address on `this-mac.example.com` (which mail is never sent
+   to) and a password nobody keeps. If the first account was deactivated or
+   deleted while teammates' accounts are active, it refuses (409) rather than
+   open one of theirs; the window then offers email sign-in.
+5. The page redeems the request with its verifier (`POST
+   /auth/desktop/session`), which sets its session cookies.
+
+An install made before this keeps the account its owner created with a
+password; the app now opens it without one. Signing out is remembered in the
+page, so the next screen offers "Open Lemma" rather than signing straight back
+in, with email sign-in beside it. The backend half is
+`lemma-backend/app/modules/identity/services/mac_owner.py`; locald's is
+`desktop/locald/src/daemon/owner_ops.rs`.
 
 Operator configuration is schema validated. Operator secrets and the backend
 encryption keyset live in `locald/credentials.enc`, encrypted with AES-256-GCM

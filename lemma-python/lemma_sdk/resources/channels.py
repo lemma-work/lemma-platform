@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal, TypedDict
 from uuid import UUID
 
 from ..openapi_client.api.agent_surfaces import (
+    agent_notice_get,
     agent_notice_send,
     agent_notice_send_self,
 )
@@ -71,6 +72,27 @@ if TYPE_CHECKING:
 Kind = Literal["MEMBER", "CONTACT", "AGENT"]
 Answers = Literal["MENTIONED", "EVERY_LINE"]
 Status = Literal["open", "waiting_on_contact", "closed"]
+
+
+#: What a mention names, as the API spells it.
+MENTION_KINDS: Final = ("MEMBER", "AGENT", "CONTACT")
+
+
+def _normalized_part(part: Mapping[str, Any]) -> dict[str, Any]:
+    """A part as sent: a mention's ``type`` and ``kind`` in the API's own case,
+    and an unknown kind refused here, by name, rather than by a 422."""
+    sent = dict(part)
+    if str(sent.get("type", "")).lower() != "mention":
+        return sent
+    kind = sent.get("kind")
+    upper = kind.upper() if isinstance(kind, str) else None
+    if upper not in MENTION_KINDS:
+        raise ValueError(
+            f"Unknown mention kind {kind!r}; use one of {', '.join(MENTION_KINDS)}"
+        )
+    sent["type"] = "mention"
+    sent["kind"] = upper
+    return sent
 
 
 class _Keep:
@@ -458,15 +480,26 @@ class PodChannels(BoundResource):
         place the channel last heard from -- unless ``members_only`` makes it a
         note to members. ``mentions`` names people and agents
         (``{"kind", "id"}``); a named agent answers. ``parts`` are typed parts
-        (``mention``, ``file``, ``link``) sent as they are. The same
+        (``mention``, ``file``, ``link``) sent as they are, but for a mention's
+        ``kind``, read in any case (``member`` is ``MEMBER``); an unknown kind
+        raises ``ValueError`` before anything is sent. The same
         ``client_message_id``, or ``idempotency_key`` from the same caller, is
         the same line.
+
+        A member needs ``channel.write``. A function or agent needs
+        ``channel.post`` granted on that one group channel
+        (``{"resource_type": "channel", "resource_name": "<channel id>",
+        "permission_ids": ["channel.post"]}``); its line is said by the agent
+        (a function's by the pod's agent) for the person it runs as, and counts
+        against the same per-minute limit as a notice.
         """
         all_parts: list[dict[str, Any]] = [
-            {"type": "mention", "kind": mention["kind"], "id": mention["id"]}
+            _normalized_part(
+                {"type": "mention", "kind": mention["kind"], "id": mention["id"]}
+            )
             for mention in mentions or []
         ]
-        all_parts.extend(dict(part) for part in parts or [])
+        all_parts.extend(_normalized_part(part) for part in parts or [])
         return self._call(
             channel_message_post,
             self._pod_uuid(),
@@ -500,7 +533,9 @@ class PodChannels(BoundResource):
             body["text"] = text
         if not isinstance(parts, _Keep):
             body["parts"] = (
-                [dict(part) for part in parts] if parts is not None else None
+                [_normalized_part(part) for part in parts]
+                if parts is not None
+                else None
             )
         return self._call(
             channel_message_update,
@@ -636,7 +671,17 @@ class PodChannels(BoundResource):
     ) -> NoticeResponse:
         """Tell another member of the pod something: a line in their own
         channel. ``to`` is a pod member id, user id or email address. The same
-        ``idempotency_key`` from the same caller is the same notice."""
+        ``idempotency_key`` from the same caller is the same notice.
+
+        A member needs ``channel.write``. A function or agent needs
+        ``channel.notify_member`` granted on the pod (``{"resource_type":
+        "pod", "resource_name": "/", "permission_ids":
+        ["channel.notify_member"]}``, or ``pod:/:notify-member`` in the CLI);
+        its line is said by an agent for the person it runs as. Each counts
+        against that person's per-minute limit, and a function or agent has a
+        smaller one of its own, whoever it runs for: past either, 429 with
+        ``Retry-After``. The answer carries ``remaining_this_minute`` and the
+        line's ``deliveries`` so far; follow them with :meth:`notice`."""
         return self._call(
             agent_notice_send,
             self._pod_uuid(),
@@ -645,6 +690,13 @@ class PodChannels(BoundResource):
             body_model=NoticeRequest,
             idempotency_key=_unset(idempotency_key),
         )
+
+    def notice(self, to: str, message_id: str | UUID) -> NoticeResponse:
+        """A notice the caller sent ``to``, read back: where it has gone
+        outside Lemma (``deliveries``, each with ``platform`` and ``status``).
+        Only a notice said for the person the caller acts for is found. Needs
+        ``channel.notify_member``, like sending one."""
+        return self._call(agent_notice_get, self._pod_uuid(), to, as_uuid(message_id))
 
     def notify_me(
         self, text: str, *, idempotency_key: str | None = None

@@ -65,6 +65,7 @@ from app.modules.connectors.services.account_credentials import (
 from app.modules.connectors.services.credential_refresh_failure import (
     raise_refresh_failure,
     reauth_required,
+    renewed_elsewhere,
 )
 from app.modules.connectors.services.upstream_error_details import (
     upstream_error_details,
@@ -596,6 +597,7 @@ class ConnectorService:
         connection_fields: dict[str, object] | None = None,
         purpose: str | None = None,
         omit_authorize_params: frozenset[str] = frozenset(),
+        pod_id: UUID | None = None,
     ) -> ConnectRequestEntity:
         await self._require_org_member(user_id=user_id, organization_id=organization_id)
         auth_config = await install_to_connect(
@@ -611,7 +613,8 @@ class ConnectorService:
             auth_config_id=auth_config.id,
             return_to=safe_return_path(return_to),
             purpose=purpose,
-            reusable=not connection_fields and not omit_authorize_params,
+            # One started from a pod remembers the pod; a reused one may not.
+            reusable=not connection_fields and not omit_authorize_params and not pod_id,
         )
         if reused is not None:
             return reused
@@ -690,7 +693,7 @@ class ConnectorService:
             authorization_url=authorization_url,
             status=ConnectRequestStatus.PENDING,
             attributes=request_attributes(
-                state, provider_state, code_verifier, return_to, purpose
+                state, provider_state, code_verifier, return_to, purpose, pod_id
             ),
         )
         connect_request = await self.connect_request_repository.create(connect_request)
@@ -959,9 +962,18 @@ class ConnectorService:
                     # expired token fails this call, an unexpired one carries
                     # on, and the next use tries again either way.
                     if isinstance(exc, ConnectorReauthRequiredError):
+                        renewed = await renewed_elsewhere(
+                            self.account_repository, account, oauth_credentials
+                        )
+                        if renewed is not None:
+                            await self.uow.commit()  # lets go of the row
+                            return self._to_oauth_credentials(renewed)
                         await self._persist_account_status(
                             account, AccountStatus.REAUTH_REQUIRED
                         )
+                        # An account already marked gets no write and so no
+                        # commit; the read above locked its row all the same.
+                        await self.uow.commit()
                         raise_refresh_failure(account, exc)
                     logger.warning(
                         "connectors.connector_service.credential_refresh_rejected.degraded",
@@ -973,12 +985,14 @@ class ConnectorService:
                     if is_expired or isinstance(exc, DomainError):
                         raise_refresh_failure(account, exc)
                 else:
-                    account.credentials = new_credentials
                     # A successful refresh restores a previously-degraded account.
-                    account.status = AccountStatus.CONNECTED
-                    account = await self.account_repository.update(account)
+                    await self.account_repository.store_refreshed(
+                        account.id, new_credentials
+                    )
                     await self.uow.commit()
-                    credentials = account.credentials
+                    account.credentials = new_credentials
+                    account.status = AccountStatus.CONNECTED
+                    credentials = new_credentials
             elif is_expired:
                 await self._persist_account_status(
                     account, AccountStatus.REAUTH_REQUIRED
@@ -990,12 +1004,13 @@ class ConnectorService:
     async def _persist_account_status(
         self, account: AccountEntity, status: AccountStatus
     ) -> AccountEntity:
-        """Persist an account status transition (idempotent)."""
+        """Persist an account status transition (idempotent): the status
+        alone, never the credentials ``account`` was read with."""
         if account.status == status:
             return account
-        account.status = status
-        account = await self.account_repository.update(account)
+        await self.account_repository.set_status(account.id, status)
         await self.uow.commit()
+        account.status = status
         return account
 
     async def mark_account_reauth_required(

@@ -24,6 +24,7 @@ from app.core.authorization.scope import context_scope, uow_scope
 from app.core.authorization.service import AuthorizationDataService
 from app.core.concurrency.offload import run_blocking
 from app.core.domain.errors import DomainError
+from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.core.infrastructure.work import Defer
 from app.core.log.log import get_logger
 from app.modules.pod_bundle.events import analytics as bundle_analytics
@@ -56,6 +57,7 @@ from app.modules.pod_bundle.infrastructure.bundle_contents import (
     resource_count,
 )
 from app.modules.pod_bundle.infrastructure.bundle_identity import read_bundle_id
+from app.modules.pod_bundle.infrastructure.install_record import record_stopped_apply
 from app.modules.pod_bundle.infrastructure import bundle_home_app, bundle_outcome
 from app.modules.pod_bundle.infrastructure.realtime import (
     completed_payload,
@@ -122,7 +124,10 @@ async def _resolve_import_replacements(
     return replacements
 
 
-async def _finalize_import_cancellation(store, staging, state: ImportState) -> None:
+async def _finalize_import_cancellation(
+    store, staging, state: ImportState, *, record_in: UnitOfWorkFactory | None = None
+) -> None:
+    """Settle a cancelled import; ``record_in`` records what it left in the pod."""
     current = await store.get_import(state.import_id) or state
     current.current_step = None
     current.status = (
@@ -135,6 +140,9 @@ async def _finalize_import_cancellation(store, staging, state: ImportState) -> N
         # modified. Cancelling mid-apply does not undo the steps that landed,
         # and the person who cancelled is the one who needs to know that.
         current.error = current.cancelled_part_way_message()
+        if record_in is not None:
+            current.created = list(dict.fromkeys([*current.created, *state.created]))
+            await record_stopped_apply(record_in, current)
     current.completed_at = _now()
     try:
         await store.save_import(current)
@@ -374,46 +382,18 @@ async def _plan_from_staging(worker_ctx, store, staging, state: ImportState) -> 
         except ValueError as exc:
             raise BundleInvalidError(str(exc)) from exc
         publish_manifest.prepare_published_bundle(bundle_root)
+        from app.modules.pod_bundle.infrastructure import plan_ports
+
+        digests = await plan_ports.bundle_app_digests(bundle_root)  # no session yet
 
         async with uow_scope(worker_ctx.uow_factory) as uow:
             ctx = await AuthorizationDataService(uow.session).build_user_context(
                 user_id=state.user_id, pod_id=state.pod_id
             )
             async with context_scope(ctx):
-                from app.modules.pod_bundle.infrastructure.account_checks import (
-                    ServiceAccountUsability,
+                plan = await plan_ports.build_service_plan(
+                    uow, ctx, state, bundle_root, digests
                 )
-                from app.modules.pod_bundle.infrastructure.connector_grants import (
-                    ServiceConnectorDirectory,
-                )
-                from app.modules.pod_bundle.infrastructure.connector_planning import (
-                    ServiceConnectorLookup,
-                )
-                from app.modules.pod_bundle.infrastructure.grant_planning import (
-                    ServiceGrantConferral,
-                    ServiceHeldGrants,
-                )
-                from app.modules.pod_bundle.infrastructure.plan_builder import (
-                    PlanBuilder,
-                    ServiceExistingResources,
-                )
-
-                scope = {"uow": uow, "ctx": ctx, "pod_id": state.pod_id}
-                existing = ServiceExistingResources(**scope, user_id=state.user_id)
-                directory = ServiceConnectorDirectory(
-                    uow=uow, pod_id=state.pod_id, organization_id=ctx.organization_id
-                )
-                plan = await PlanBuilder(
-                    existing,
-                    directory,
-                    connectors=ServiceConnectorLookup(**scope, user_id=state.user_id),
-                    grants=ServiceGrantConferral(**scope),
-                    held=ServiceHeldGrants(**scope),
-                    accounts=ServiceAccountUsability(**scope),
-                    outcome=bundle_outcome.owned_for_plan(state, uow.session),
-                    created=state.created,  # a replan's: what it made, it finishes
-                ).build_plan(bundle_root=bundle_root)
-
     await _raise_if_cancelled(store, import_id)
     state.plan = plan
     state.progress.total = len(plan.steps)
@@ -583,7 +563,9 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
     if state.status == ImportStatus.COMPLETED:
         return
     if state.status == ImportStatus.CANCELLING:
-        await _finalize_import_cancellation(store, staging, state)
+        await _finalize_import_cancellation(
+            store, staging, state, record_in=worker_ctx.uow_factory
+        )
         return
 
     from app.modules.pod_bundle.infrastructure.app_builder import AppStepRunner
@@ -594,8 +576,13 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
         BundleApplier,
         StepNotApplicableError,
     )
-    from app.modules.pod_bundle.domain.state import StepKind, StepStatus
+    from app.modules.pod_bundle.domain.state import StepAction, StepKind, StepStatus
+    from app.modules.pod_bundle.infrastructure.install_record import (
+        apply_removal,
+        record_import,
+    )
     from app.modules.pod_bundle.infrastructure.kept_parts import CreatedParts
+    from app.modules.pod_bundle.infrastructure.part_removal import ServicePartRemover
 
     state.remember_finished_creates()
     created = CreatedParts(state.created)  # live, checkpointed with each step
@@ -643,7 +630,18 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
                 state.current_step = step.index
                 await store.save_import(state)
                 try:
-                    if step.kind in {StepKind.APP, StepKind.FUNCTION}:
+                    if step.action is StepAction.DELETE:
+                        # Self-scoped, as the person: a part an upgrade drops.
+                        await apply_removal(
+                            step,
+                            remover=ServicePartRemover(
+                                uow_factory=worker_ctx.uow_factory,
+                                pod_id=pod_id,
+                                user_id=user_id,
+                            ),
+                            drop_data=state.confirm_destructive,
+                        )
+                    elif step.kind in {StepKind.APP, StepKind.FUNCTION}:
                         # Self-scoped: creates the app, builds it in a sandbox
                         # (no connection held), then deploys — managing its own short
                         # UoWs. Idempotent-by-name + dist sha256 dedup, so a replay
@@ -665,25 +663,9 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
                             created=created,
                             resumed=resumed,
                         )
-                        cancelled = await _cancellation_requested(store, import_id)
-                        if cancelled is not None:
-                            cancelled.created = state.created
-                            if step.index not in cancelled.committed_steps:
-                                cancelled.committed_steps.append(step.index)
-                            if cancelled.plan is not None:
-                                cancelled_step = next(
-                                    (
-                                        item
-                                        for item in cancelled.plan.steps
-                                        if item.index == step.index
-                                    ),
-                                    None,
-                                )
-                                if cancelled_step is not None:
-                                    cancelled_step.status = StepStatus.DONE
-                            await _finalize_import_cancellation(
-                                store, staging, cancelled
-                            )
+                        if await _cancelled_after_self_scoped_step(
+                            store, staging, state, step, worker_ctx.uow_factory
+                        ):
                             return
                     else:
                         async with uow_scope(worker_ctx.uow_factory) as uow:
@@ -727,6 +709,9 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
                     step.status = StepStatus.FAILED
                     step.error = str(exc)
                     await _checkpoint(store, state, step)
+                    # What landed is the bundle's, recorded so importing it
+                    # again finishes it rather than keeping it as the pod's.
+                    await record_stopped_apply(worker_ctx.uow_factory, state)
                     await _fail_import(
                         store,
                         state,
@@ -748,6 +733,7 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
 
         await _raise_if_cancelled(store, import_id)
         await _record_recipe(worker_ctx, state)
+        await record_import(worker_ctx.uow_factory, state)
         await _raise_if_cancelled(store, import_id)
         state.status = ImportStatus.COMPLETED
         state.completed_at = _now()
@@ -772,12 +758,15 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
                 import_id=import_id,
             )
     except _ImportCancellation:
-        await _finalize_import_cancellation(store, staging, state)
+        await _finalize_import_cancellation(
+            store, staging, state, record_in=worker_ctx.uow_factory
+        )
     except BundleStateConflictError:
         if await _settle_import_state_conflict(store, staging, import_id):
             return
         raise
     except DomainError as exc:
+        await record_stopped_apply(worker_ctx.uow_factory, state)
         await _fail_import(store, state, exc)
         logger.warning(
             "pod_bundle.handlers.pod_bundle_apply_s_terminal.degraded",
@@ -785,12 +774,36 @@ async def apply_pod_import(context: dict[str, str | None]) -> None:
         )
     except Exception as exc:
         raise_if_database_unavailable(exc)
+        await record_stopped_apply(worker_ctx.uow_factory, state)
         await _fail_import(store, state, "Apply failed due to a transient error.")
         logger.warning(
             "pod_bundle.handlers.pod_bundle_apply_transient.failed",
             import_id=import_id,
             exc_info=True,
         )
+
+
+async def _cancelled_after_self_scoped_step(
+    store, staging, state: ImportState, step, uow_factory
+) -> bool:
+    """Whether a cancel arrived while a self-scoped step ran; if so, finish the
+    cancellation with that step counted as landed, since it committed."""
+    from app.modules.pod_bundle.domain.state import StepStatus
+
+    cancelled = await _cancellation_requested(store, state.import_id)
+    if cancelled is None:
+        return False
+    cancelled.created = state.created
+    if step.index not in cancelled.committed_steps:
+        cancelled.committed_steps.append(step.index)
+    if cancelled.plan is not None:
+        for item in cancelled.plan.steps:
+            if item.index == step.index:
+                item.status = StepStatus.DONE
+    await _finalize_import_cancellation(
+        store, staging, cancelled, record_in=uow_factory
+    )
+    return True
 
 
 async def _checkpoint(store, state: ImportState, step) -> None:
@@ -915,9 +928,10 @@ async def _fail_import(
             error_payload(state.error, state.seq),
         )
     except Exception:  # noqa: BLE001 - failure bookkeeping is best-effort
-        logger.debug(
-            "pod_bundle.handlers.persist_state_import_s_s.diagnostic",
+        logger.warning(
+            "pod_bundle.handlers.import_failure_unrecorded.failed",
             import_id=state.import_id,
+            exc_info=True,
         )
 
 

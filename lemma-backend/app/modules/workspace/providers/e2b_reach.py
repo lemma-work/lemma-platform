@@ -68,6 +68,12 @@ class E2BReachMixin:
         sandbox = await self._connect(instance.provider_id)
         with sdk_errors(path):
             if directory:
-                await sandbox.commands.run(f"mkdir -p {shlex.quote(directory)}")
+                # 0700 before anything is in it, as Docker's tar entry and the
+                # host's delivery make it: the file is narrowed only after it
+                # is written.
+                await sandbox.commands.run(
+                    f"mkdir -p {shlex.quote(directory)} && "
+                    f"chmod 700 {shlex.quote(directory)}"
+                )
             await sandbox.files.write(path, value)
             await sandbox.commands.run(f"chmod 600 {shlex.quote(path)}")

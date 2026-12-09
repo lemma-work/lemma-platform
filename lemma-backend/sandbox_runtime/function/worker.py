@@ -3,20 +3,32 @@ from __future__ import annotations
 import asyncio
 import argparse
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from datetime import datetime, timedelta, timezone
 import importlib.util
 import inspect
 import io
 import os
 from pathlib import Path
+import selectors
+import shutil
+import signal
 import sys
+import tempfile
+import threading
 import traceback
-from types import ModuleType
-from typing import Any, Iterator
+from types import FrameType, ModuleType
+from typing import Any, BinaryIO, Iterator
 
 from lemma_sdk import FunctionContext
 from lemma_sdk.runtime import FunctionInvocationBinding, function_invocation_scope
+from pydantic_core import to_json
 
+from .run_scratch import make_run_scratch, run_log_path, run_scratch_root
 from .runtime_models import (
+    DEADLINE_MESSAGE,
+    MAX_LOG_BYTES,
+    MAX_OUTPUT_BYTES,
+    WORKER_FRAME_LIMIT_BYTES,
     FunctionArtifactManifest,
     FunctionSchemaSet,
     RuntimeFailure,
@@ -27,30 +39,233 @@ from .runtime_models import (
 from .types import JsonObject
 
 
-_MAX_LOG_BYTES = 4 * 1024 * 1024
 _MISSING_ENV = object()
+#: Fixed at start: during a run ``TMPDIR`` points into that run's directory.
+_SCRATCH_ROOT = run_scratch_root()
+#: How long before the hard deadline a run is cancelled, so it can still answer
+#: with what it logged. At most this many seconds, and at most a tenth of the
+#: time the run had, so a short run is not cancelled at its start.
+_SOFT_CANCEL_SECONDS = float(os.environ.get("LEMMA_FUNCTION_SOFT_CANCEL_SECONDS", "5"))
+_SOFT_CANCEL_FRACTION = 0.1
+#: How often a run past its soft deadline is interrupted again. One alarm was
+#: not enough: code that catches ``TimeoutError`` (or ``Exception``) and goes
+#: on swallowed it and ran on to the hard kill.
+_REARM_SECONDS = 0.5
+#: How long past the soft deadline a coroutine has to take its cancellation
+#: before it is interrupted where it stands -- at most, and at most half the
+#: time left before the hard kill. One that blocks the event loop (a
+#: ``time.sleep``, a busy loop) never sees the cancel at all.
+_BLOCKED_LOOP_GRACE_SECONDS = 0.5
+#: Code of the event loop itself, which an alarm must not interrupt: raising
+#: there would break the loop rather than stop the function.
+_EVENT_LOOP_CODE = (
+    os.path.dirname(os.path.abspath(asyncio.__file__)),
+    os.path.abspath(selectors.__file__),
+)
+
+
+class FunctionResultTooLarge(ValueError):
+    """The function returned more than a run may carry back."""
+
+
+def _soft_deadline(deadline_at: datetime | None) -> datetime | None:
+    if deadline_at is None:
+        return None
+    remaining = (deadline_at - datetime.now(timezone.utc)).total_seconds()
+    lead = min(_SOFT_CANCEL_SECONDS, max(0.0, remaining) * _SOFT_CANCEL_FRACTION)
+    return deadline_at - timedelta(seconds=lead)
+
+
+def _blocked_loop_grace(soft: datetime | None, hard: datetime | None) -> float:
+    if soft is None or hard is None:
+        return 0.0
+    return min(_BLOCKED_LOOP_GRACE_SECONDS, (hard - soft).total_seconds() / 2)
+
+
+def _seconds_until(moment: datetime) -> float:
+    return (moment - datetime.now(timezone.utc)).total_seconds()
+
+
+def _in_event_loop(frame: FrameType | None) -> bool:
+    """Whether an alarm arrived in the event loop rather than in code it runs.
+
+    An idle loop waits in ``selectors``; the rest of it is ``asyncio``.
+    """
+
+    if frame is None:
+        return True
+    filename = os.path.abspath(frame.f_code.co_filename)
+    loop_dir, selectors_file = _EVENT_LOOP_CODE
+    return filename == selectors_file or os.path.dirname(filename) == loop_dir
+
+
+@contextmanager
+def _deadline_alarm(
+    moment: datetime | None, *, spare_event_loop: bool = False, grace: float = 0.0
+) -> Iterator[None]:
+    """Raise ``TimeoutError`` in the running code from ``moment + grace`` on.
+
+    A signal is delivered between bytecodes and interrupts a sleep, so it stops
+    code that never returns to the event loop. It fires again every
+    ``_REARM_SECONDS`` until the block ends, so code that catches the error
+    and carries on is interrupted again; code that outlasts all of them is
+    killed at the hard deadline by the server. Only the main thread receives
+    signals, which is where the worker runs code.
+
+    ``spare_event_loop`` is for a coroutine: an alarm that finds the loop
+    itself running (it is idle, or doing its own work) does nothing, because
+    the loop's own timeout cancels the coroutine there.
+    """
+
+    if moment is None or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def _raise(_signum: int, frame: FrameType | None) -> None:
+        if spare_event_loop and _in_event_loop(frame):
+            return
+        raise TimeoutError(DEADLINE_MESSAGE)
+
+    first = _seconds_until(moment) + grace
+    if first <= 0 and not spare_event_loop:
+        raise TimeoutError(DEADLINE_MESSAGE)
+    previous = signal.signal(signal.SIGALRM, _raise)
+    signal.setitimer(signal.ITIMER_REAL, max(first, 0.001), _REARM_SECONDS)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+async def _call_with_deadline(
+    function: Any,
+    context: FunctionContext,
+    data: Any,
+    moment: datetime | None,
+    *,
+    grace: float = 0.0,
+) -> Any:
+    """Run the entrypoint, stopping it at ``moment``.
+
+    A coroutine is cancelled (it sees ``CancelledError``); one that blocks the
+    loop, and synchronous code, are interrupted by a signal. Either way the run
+    fails as timed out, with the output it produced so far, before the hard
+    deadline kills the worker.
+    """
+
+    if inspect.iscoroutinefunction(function):
+        return await _await_with_deadline(function(context, data), moment, grace)
+    with _deadline_alarm(moment):
+        result = function(context, data)
+    if inspect.isawaitable(result):
+        return await _await_with_deadline(result, moment, grace)
+    return result
+
+
+async def _await_with_deadline(
+    awaitable: Any, moment: datetime | None, grace: float
+) -> Any:
+    if moment is None:
+        return await awaitable
+    loop = asyncio.get_running_loop()
+    timeout = asyncio.timeout_at(loop.time() + _seconds_until(moment))
+    try:
+        with _deadline_alarm(moment, spare_event_loop=True, grace=grace):
+            async with timeout:
+                return await awaitable
+    except TimeoutError:
+        if timeout.expired():
+            raise TimeoutError(DEADLINE_MESSAGE) from None
+        raise
+
+
+class _LogBudget:
+    """What is left of the bytes a run's stdout and stderr may keep together."""
+
+    def __init__(self, limit_bytes: int = MAX_LOG_BYTES) -> None:
+        self.remaining = limit_bytes
 
 
 class _BoundedTextBuffer(io.TextIOBase):
-    def __init__(self, limit_bytes: int = _MAX_LOG_BYTES) -> None:
-        self._limit_bytes = limit_bytes
+    """One stream of a run's output, kept up to the run's shared log budget.
+
+    With ``spill``, what is kept is also written straight through to that
+    file: a worker killed at the hard deadline loses this buffer, and the
+    server reads the file instead (``run_scratch.read_run_logs``).
+    """
+
+    def __init__(self, budget: _LogBudget, spill: Path | None = None) -> None:
+        self._budget = budget
         self._data = bytearray()
         self.truncated = False
+        self._spill_fd: int | None = None
+        if spill is not None:
+            try:
+                self._spill_fd = os.open(
+                    spill, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_APPEND, 0o600
+                )
+            except OSError:
+                # Logs still come back in the reply; only a hard kill loses them.
+                self._spill_fd = None
 
     def writable(self) -> bool:
         return True
 
     def write(self, value: str) -> int:
         encoded = value.encode(errors="replace")
-        remaining = self._limit_bytes - len(self._data)
-        if remaining > 0:
-            self._data.extend(encoded[:remaining])
-        if len(encoded) > remaining:
+        kept = encoded[: max(0, self._budget.remaining)]
+        if kept:
+            self._data.extend(kept)
+            self._budget.remaining -= len(kept)
+            self._spill(kept)
+        if len(kept) < len(encoded):
             self.truncated = True
         return len(value)
 
+    def _spill(self, data: bytes) -> None:
+        if self._spill_fd is None:
+            return
+        view = memoryview(data)
+        try:
+            while view:
+                view = view[os.write(self._spill_fd, view) :]
+        except OSError:
+            self.close_spill()
+
+    def close_spill(self) -> None:
+        if self._spill_fd is not None:
+            try:
+                os.close(self._spill_fd)
+            except OSError:
+                pass
+            self._spill_fd = None
+
     def value(self) -> str:
         return self._data.decode(errors="replace")
+
+
+def _run_output(run_id: Any) -> tuple[_BoundedTextBuffer, _BoundedTextBuffer]:
+    budget = _LogBudget()
+    try:
+        _SCRATCH_ROOT.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    return (
+        _BoundedTextBuffer(budget, run_log_path(run_id, "stdout", root=_SCRATCH_ROOT)),
+        _BoundedTextBuffer(budget, run_log_path(run_id, "stderr", root=_SCRATCH_ROOT)),
+    )
+
+
+def _end_run_output(
+    run_id: Any, stdout: _BoundedTextBuffer, stderr: _BoundedTextBuffer
+) -> None:
+    for stream, buffer in (("stdout", stdout), ("stderr", stderr)):
+        buffer.close_spill()
+        try:
+            run_log_path(run_id, stream, root=_SCRATCH_ROOT).unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 class LoadedRevision:
@@ -81,7 +296,12 @@ class LoadedRevision:
 
 
 @contextmanager
-def _invocation_environment(request: WorkerRequest) -> Iterator[None]:
+def _invocation_environment(
+    request: WorkerRequest,
+    *,
+    scratch: Path | None = None,
+    deadline: datetime | None = None,
+) -> Iterator[None]:
     """Expose the legacy function environment for one isolated worker request.
 
     Revision workers execute one request at a time. Temporarily setting these
@@ -106,23 +326,49 @@ def _invocation_environment(request: WorkerRequest) -> Iterator[None]:
         ),
         "LEMMA_USER_EMAIL": identity.user_email,
         "LEMMA_USER_NAME": identity.user_name,
+        "LEMMA_FUNCTION_DEADLINE": deadline.isoformat() if deadline else None,
     }
+    if scratch is not None:
+        for name in ("TMPDIR", "TEMP", "TMP"):
+            values[name] = str(scratch)
     previous: dict[str, str | object] = {
         key: os.environ.get(key, _MISSING_ENV) for key in values
     }
+    previous_tempdir = tempfile.tempdir
     for key, value in values.items():
         if value is None:
             os.environ.pop(key, None)
         else:
             os.environ[key] = value
+    previous_cwd: str | None = None
+    if scratch is not None:
+        # ``tempfile`` caches its directory on first use, so the variable alone
+        # would not move a process that had already asked.
+        tempfile.tempdir = str(scratch)
+        # A relative path is a temporary file too: ``open("out.csv", "w")``
+        # goes with the run, not into the directory every later run inherits.
+        previous_cwd = os.getcwd()
+        os.chdir(scratch)
     try:
         yield
     finally:
+        if previous_cwd is not None:
+            _restore_cwd(previous_cwd)
+        tempfile.tempdir = previous_tempdir
         for key, value in previous.items():
             if value is _MISSING_ENV:
                 os.environ.pop(key, None)
             else:
                 os.environ[key] = str(value)
+
+
+def _restore_cwd(previous: str) -> None:
+    # Even after a function's own chdir: the next run on this worker must not
+    # start wherever this one left it, nor inside a scratch about to go.
+    try:
+        os.chdir(previous)
+    except OSError:
+        os.chdir(_SCRATCH_ROOT)
 
 
 def _optional(value: object | None) -> str | None:
@@ -147,11 +393,17 @@ def _load_module(root: Path, source_path: str, revision_key: str) -> ModuleType:
 async def execute_loaded(
     request: WorkerRequest,
     revision: LoadedRevision,
+    *,
+    scratch: Path | None = None,
 ) -> JsonObject:
     root = Path(request.artifact_root).resolve()
     if root != revision.root or request.manifest != revision.manifest:
         raise ValueError("worker request does not match its loaded revision")
     identity = request.identity
+    # The deadline the function is told is the one it is held to: the soft
+    # one, when it is cancelled. The hard kill a few seconds later is the
+    # server's backstop, not time the function has.
+    deadline = _soft_deadline(request.deadline_at)
     binding = FunctionInvocationBinding(
         base_url=request.lemma_base_url,
         token=request.lemma_token,
@@ -159,11 +411,19 @@ async def execute_loaded(
         organization_id=identity.organization_id,
         run_id=request.run_id,
     )
-    with _invocation_environment(request), function_invocation_scope(binding):
+    with (
+        _invocation_environment(request, scratch=scratch, deadline=deadline),
+        function_invocation_scope(binding),
+    ):
         config: Any = request.config
         if revision.config_model is not None and config is not None:
             config = revision.config_model(**config)
         data = revision.input_model(**request.input_data)
+        extra: dict[str, Any] = {}
+        # A function may vendor its own copy of the SDK, older than this
+        # runtime's; such a context has no deadline to be told.
+        if "deadline" in FunctionContext.model_fields:
+            extra["deadline"] = deadline
         context = FunctionContext(
             pod_id=identity.pod_id,
             function_id=str(identity.function_id),
@@ -172,17 +432,34 @@ async def execute_loaded(
             user_name=identity.user_name,
             contact_id=identity.contact_id,
             config=config,
+            **extra,
         )
-        result = revision.function(context, data)
-        if inspect.isawaitable(result):
-            result = await result
+        result = await _call_with_deadline(
+            revision.function,
+            context,
+            data,
+            deadline,
+            grace=_blocked_loop_grace(deadline, request.deadline_at),
+        )
         if hasattr(result, "model_dump"):
             output = result.model_dump()
         elif isinstance(result, dict):
             output = result
         else:
             output = revision.output_model.model_validate(result).model_dump()
-        return revision.output_model(**output).model_dump()
+        output = revision.output_model(**output).model_dump()
+        _check_output_size(output)
+        return output
+
+
+def _check_output_size(output: JsonObject) -> None:
+    size = len(to_json(output))
+    if size > MAX_OUTPUT_BYTES:
+        raise FunctionResultTooLarge(
+            f"function result is {size} bytes; the limit is {MAX_OUTPUT_BYTES} "
+            "bytes. Write large results to a file or table and return a "
+            "reference to it."
+        )
 
 
 def _failure(exc: BaseException) -> RuntimeFailure:
@@ -196,31 +473,79 @@ def _failure(exc: BaseException) -> RuntimeFailure:
 async def _serve_request(
     request: WorkerRequest,
     revision: LoadedRevision,
+    stdout: _BoundedTextBuffer,
+    stderr: _BoundedTextBuffer,
 ) -> WorkerResponse:
-    stdout = _BoundedTextBuffer()
-    stderr = _BoundedTextBuffer()
+    scratch: Path | None = None
     try:
+        scratch = make_run_scratch(request.run_id, root=_SCRATCH_ROOT)
         with redirect_stdout(stdout), redirect_stderr(stderr):
-            output = await execute_loaded(request, revision)
-        return WorkerResponse(
-            ok=True,
-            output_data=output,
-            stdout=stdout.value(),
-            stderr=stderr.value(),
-            output_truncated=stdout.truncated or stderr.truncated,
-        )
+            output = await execute_loaded(request, revision, scratch=scratch)
+        return _response(stdout, stderr, output=output)
     except BaseException as exc:
-        return WorkerResponse(
-            ok=False,
-            error=_failure(exc),
-            stdout=stdout.value(),
-            stderr=stderr.value(),
-            output_truncated=stdout.truncated or stderr.truncated,
+        return _response(stdout, stderr, error=_failure(exc))
+    finally:
+        if scratch is not None:
+            shutil.rmtree(scratch, ignore_errors=True)
+
+
+def _response(
+    stdout: _BoundedTextBuffer | None,
+    stderr: _BoundedTextBuffer | None,
+    *,
+    output: JsonObject | None = None,
+    error: RuntimeFailure | None = None,
+) -> WorkerResponse:
+    """The reply for a run, with what it printed."""
+    return WorkerResponse(
+        ok=error is None,
+        output_data=output,
+        error=error,
+        stdout=stdout.value() if stdout is not None else "",
+        stderr=stderr.value() if stderr is not None else "",
+        output_truncated=bool(
+            (stdout is not None and stdout.truncated)
+            or (stderr is not None and stderr.truncated)
+        ),
+    )
+
+
+def _frame(model: WorkerReady | WorkerResponse) -> bytes:
+    """One protocol frame's body, kept under the reader's limit.
+
+    The result is capped on its own, but logs that escape badly in JSON can
+    still push a frame past the limit; they are cut, not the result. Serialised
+    straight to bytes: the ``str`` a ``model_dump_json`` makes first was one
+    more copy of a frame that may be megabytes.
+    """
+
+    body = model.__pydantic_serializer__.to_json(model)
+    while (
+        isinstance(model, WorkerResponse)
+        and len(body) > WORKER_FRAME_LIMIT_BYTES
+        and (model.stdout or model.stderr)
+    ):
+        model = model.model_copy(
+            update={
+                "stdout": model.stdout[: len(model.stdout) // 2],
+                "stderr": model.stderr[: len(model.stderr) // 2],
+                "output_truncated": True,
+            }
         )
+        body = model.__pydantic_serializer__.to_json(model)
+    return body
 
 
-def _write_protocol(stream, model) -> None:
-    stream.write(model.model_dump_json().encode() + b"\n")
+def _write_protocol(stream: BinaryIO, model: WorkerReady | WorkerResponse) -> None:
+    """A frame is its length on a line of its own, then that many bytes.
+
+    The length comes first so the server can decide, before it holds any of a
+    large frame, whether it may read one now (``worker_pool.read_frame``).
+    """
+
+    body = _frame(model)
+    stream.write(b"%d\n" % len(body))
+    stream.write(body)
     stream.flush()
 
 
@@ -240,11 +565,20 @@ def serve(root: Path) -> int:
     for line in sys.stdin.buffer:
         if not line.strip():
             continue
+        request: WorkerRequest | None = None
+        stdout: _BoundedTextBuffer | None = None
+        stderr: _BoundedTextBuffer | None = None
         try:
             request = WorkerRequest.model_validate_json(line)
-            response = asyncio.run(_serve_request(request, revision))
+            stdout, stderr = _run_output(request.run_id)
+            response = asyncio.run(_serve_request(request, revision, stdout, stderr))
         except BaseException as exc:
-            response = WorkerResponse(ok=False, error=_failure(exc))
+            # Also an alarm that landed in the event loop and broke it: the
+            # run still answers with what it printed.
+            response = _response(stdout, stderr, error=_failure(exc))
+        finally:
+            if request is not None and stdout is not None and stderr is not None:
+                _end_run_output(request.run_id, stdout, stderr)
         _write_protocol(protocol_out, response)
     return 0
 

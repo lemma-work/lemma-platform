@@ -41,6 +41,8 @@ pub fn clear_reinstall_files(support: &Path, agent_host: &Path) -> io::Result<()
     remove_owned_path(agent_host)?;
     remove_owned_path(&support.join("desktop-config.json"))?;
     remove_owned_path(&support.join("recovery-mode"))?;
+    // What a download page asked for the installation being removed.
+    remove_owned_path(&support.join("first-run.json"))?;
     Ok(())
 }
 
@@ -116,6 +118,7 @@ mod tests {
             fs::write(path.join("state"), b"old installation").unwrap();
         }
         fs::write(support.join("runtime/install.log"), b"diagnostics").unwrap();
+        fs::write(support.join("first-run.json"), br#"{"first_name":"Ada"}"#).unwrap();
         let project = root.path().join("my-project");
         fs::create_dir(&project).unwrap();
         fs::write(project.join("work.txt"), b"user project").unwrap();
@@ -123,6 +126,10 @@ mod tests {
         assert!(!agent.exists());
         assert!(!support.join("runtime/releases").exists());
         assert!(!support.join("desktop-config.json").exists());
+        assert!(
+            !support.join("first-run.json").exists(),
+            "a reinstall asks again"
+        );
         assert_eq!(
             fs::read(support.join("runtime/install.log")).unwrap(),
             b"diagnostics"

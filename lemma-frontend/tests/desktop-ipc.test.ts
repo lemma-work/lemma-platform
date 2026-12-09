@@ -104,6 +104,14 @@ test("Cancel on the hosted sign-in can reach the shell's way back to the chooser
     assert.ok((await registered()).has("return_to_mode_chooser"));
 });
 
+test("the Linux sandbox switch and its restart are granted and registered", async () => {
+    for (const command of ["set_linux_sandbox", "restart_local_stack"]) {
+        assert.ok((WORKSPACE_COMMANDS as readonly string[]).includes(command));
+        assert.ok((await workspaceGrants()).has(command), command);
+        assert.ok((await registered()).has(command), command);
+    }
+});
+
 test("the disk row's two commands are granted and registered", async () => {
     for (const command of ["delete_update_backup", "free_up_disk_space"]) {
         assert.ok((WORKSPACE_COMMANDS as readonly string[]).includes(command));

@@ -13,6 +13,9 @@ from app.modules.datastore.domain.datastore_entities import (
     DatastoreDataType,
 )
 from app.modules.datastore.domain.errors import DatastoreValidationError
+from app.modules.datastore.domain.numbered_columns import sequence_backed
+from app.modules.datastore.domain.reserved_columns import reserved_column_names
+from app.modules.datastore.domain.row_security import CONTACT_COLUMN
 from app.modules.datastore.services.record_size_policy import configured_size_errors
 from app.modules.datastore.services.table_context import TableContext
 from app.modules.datastore.services.value_converter import ValueConverter
@@ -64,10 +67,71 @@ class RecordValidator:
             )
         }
 
+    def unknown_columns(
+        self, data: dict[str, Any]
+    ) -> tuple[list[str], list[dict[str, object]]]:
+        """A finding for every key the table has no column for.
+
+        Checked before the database sees the row: Postgres names an unknown
+        column in an INSERT as ``column "x" of relation "t" does not exist``,
+        which used to come back as the table not existing.
+        """
+        ctx = self.ctx
+        known = {column.name for column in ctx.columns} | {ctx.primary_key_column}
+        known |= reserved_column_names(enable_rls=ctx.enable_rls)
+        if ctx.contact_owned:
+            known.add(CONTACT_COLUMN)
+        unknown = [key for key in data if key not in known]
+        if not unknown:
+            return [], []
+        columns = sorted(column.name for column in ctx.columns if not column.system)
+        listed = ", ".join(columns) or "none"
+        return (
+            [
+                f"No column '{key}' on table '{ctx.table_name}'; "
+                f"its columns are: {listed}"
+                for key in unknown
+            ],
+            [
+                {"field": key, "reason": "unknown_column", "known_columns": columns}
+                for key in unknown
+            ],
+        )
+
     @staticmethod
     def _can_auto_generate_primary_key(pk_col: ColumnSchema) -> bool:
         return (
-            pk_col.auto or pk_col.default is not None or pk_col.type in _PK_AUTO_TYPES
+            pk_col.auto
+            or pk_col.default is not None
+            or pk_col.type in _PK_AUTO_TYPES
+            or pk_col.sequence is not None
+        )
+
+    def _refused_auto_value(self, col: ColumnSchema) -> str | None:
+        """Why a value given for ``col`` on create is refused.
+
+        ``""`` when it is allowed and the column's other checks still apply;
+        ``None`` when it is allowed and the column needs no further checks (an
+        override of a system column, or a hand-written number for a sequence,
+        which the write moves the sequence past); otherwise the column's kind.
+        """
+        if not col.auto or col.name == self.ctx.primary_key_column:
+            return ""
+        if self.allows_creation_override(col):
+            return None
+        if not col.system and sequence_backed(col):
+            return None
+        return "system-managed" if col.system else "auto-generated"
+
+    def _must_be_given(self, col: ColumnSchema) -> bool:
+        """Whether a create must carry a value for ``col``."""
+        return (
+            col.required
+            and col.name != self.ctx.primary_key_column
+            and not col.auto
+            and not col.computed
+            and col.default is None
+            and col.sequence is None
         )
 
     def validate_update(self, data: dict[str, Any]) -> None:
@@ -81,8 +145,7 @@ class RecordValidator:
         different things depending on which way a row is written.
         """
         ctx = self.ctx
-        errors: list[str] = []
-        error_details: list[dict[str, Any]] = []
+        errors, error_details = self.unknown_columns(data)
 
         for key, value in data.items():
             column = ctx.get_column(key)
@@ -97,6 +160,11 @@ class RecordValidator:
             elif column.system and not self.allows_creation_override(column):
                 errors.append(f"Cannot provide value for system-managed column '{key}'")
                 error_details.append({"field": key, "reason": "system_managed"})
+            elif column.sequence is not None:
+                # Fixed when the row was made: a changed number is one the
+                # counter has no record of, and could hand out again.
+                errors.append(f"Cannot change numbered column '{key}'")
+                error_details.append({"field": key, "reason": "numbered"})
             else:
                 for message, detail in value_problems(key, column, value):
                     errors.append(message)
@@ -126,8 +194,7 @@ class RecordValidator:
         :class:`DatastoreValidationError`.
         """
         ctx = self.ctx
-        errors: list[str] = []
-        details: list[dict[str, Any]] = []
+        errors, details = self.unknown_columns(data)
         column_map = {col.name: col for col in ctx.columns}
         pk_col = ctx.get_primary_key_schema() if is_creation else None
         pk_auto_capable = (
@@ -138,25 +205,16 @@ class RecordValidator:
             if col.computed and col.name in data:
                 errors.append(f"Cannot provide value for computed column '{col.name}'")
                 details.append({"field": col.name, "reason": "computed"})
-            if (
-                is_creation
-                and col.auto
-                and col.name in data
-                and col.name != ctx.primary_key_column
-            ):
-                if self.allows_creation_override(col):
+            if is_creation and col.name in data:
+                refused = self._refused_auto_value(col)
+                if refused is None:
                     continue
-                kind = "system-managed" if col.system else "auto-generated"
-                errors.append(f"Cannot provide value for {kind} column '{col.name}'")
-                details.append({"field": col.name, "reason": kind})
-            if (
-                col.required
-                and col.name not in data
-                and col.name != ctx.primary_key_column
-                and not col.auto
-                and not col.computed
-                and col.default is None
-            ):
+                if refused:
+                    errors.append(
+                        f"Cannot provide value for {refused} column '{col.name}'"
+                    )
+                    details.append({"field": col.name, "reason": refused})
+            if col.name not in data and self._must_be_given(col):
                 errors.append(f"Missing required column '{col.name}'")
                 details.append({"field": col.name, "reason": "required"})
 

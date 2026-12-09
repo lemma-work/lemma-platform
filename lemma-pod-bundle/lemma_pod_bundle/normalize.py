@@ -16,7 +16,12 @@ from .apply_fields import (
     without_time_schedule_filter,
 )
 from .diff import _is_system_table_column
-from .layout import FORMAT_VERSION, _parse_function_headers, load_resource_payload
+from .layout import (
+    FORMAT_VERSION,
+    ROW_OWNER_COLUMN,
+    _parse_function_headers,
+    load_resource_payload,
+)
 
 
 @dataclass
@@ -124,7 +129,22 @@ def _outcome_payload(outcome: object) -> dict[str, Any] | None:
 # timestamps, and a source-pod user_id would orphan ownership in the target pod
 # (bulk-create assigns rows to the importer). The primary key is kept so any
 # foreign-key references between seeded tables still resolve.
-_SEED_STRIP_COLUMNS = frozenset({"created_at", "updated_at", "user_id"})
+_SEED_STRIP_COLUMNS = frozenset({"created_at", "updated_at", ROW_OWNER_COLUMN})
+
+
+def seed_strip_columns(columns: list[dict[str, Any]] | None) -> frozenset[str]:
+    """The keys dropped from a table's seeded rows.
+
+    ``_SEED_STRIP_COLUMNS``, less a ``user_id`` the table declares as its own
+    column (a table without row-level security): that one is data, and
+    dropping it lost the value on every export.
+    """
+    own = {
+        str(column.get("name"))
+        for column in columns or []
+        if isinstance(column, dict) and not column.get("system")
+    }
+    return _SEED_STRIP_COLUMNS - own
 
 
 def _normalize_table_payload(table: dict[str, Any]) -> dict[str, Any]:
@@ -147,12 +167,26 @@ def _normalize_table_payload(table: dict[str, Any]) -> dict[str, Any]:
 
 def _sanitize_table_payload_for_import(payload: dict[str, Any]) -> dict[str, Any]:
     sanitized = dict(payload)
+    enable_rls = bool(payload.get("enable_rls", True))
     sanitized["columns"] = [
         column
         for column in payload.get("columns") or []
-        if not _is_system_table_column(column)
+        if not _is_system_table_column(column, enable_rls=enable_rls)
     ]
     return sanitized
+
+
+#: What each reserved column is for, and a name to use instead. The wording
+#: matches the backend's table create (``datastore.domain.reserved_columns``),
+#: so a bundle is refused at plan time with the sentence the create would give.
+_RESERVED_FOR = {
+    "created_at": ("the time a row was created", "source_created_at"),
+    "updated_at": ("the time a row last changed", "source_updated_at"),
+    ROW_OWNER_COLUMN: (
+        "the row owner on tables with row-level security",
+        "member_user_id",
+    ),
+}
 
 
 def _declared_reserved_columns(payload: dict[str, Any]) -> list[str]:
@@ -160,23 +194,46 @@ def _declared_reserved_columns(payload: dict[str, Any]) -> list[str]:
 
     Mirrors the backend rule (``materialize_table_columns``): ``created_at`` and
     ``updated_at`` are always reserved, while ``user_id`` is reserved only when RLS
-    is enabled. Columns the backend itself emitted (marked ``system: true``, as in
-    an exported bundle) are excluded so export -> import round-trips cleanly — those
-    are stripped silently by ``_sanitize_table_payload_for_import``. What's left is
-    a genuine author mistake the backend would reject, so we surface it instead of
+    is enabled -- on a table without RLS it is an ordinary column, kept. Columns
+    the backend itself emitted (marked ``system: true``, as in an exported
+    bundle) are excluded so export -> import round-trips cleanly — those are
+    stripped silently by ``_sanitize_table_payload_for_import``. What's left is a
+    genuine author mistake the backend would reject, so we surface it instead of
     silently dropping the column.
     """
-    reserved = {"created_at", "updated_at"}
-    if payload.get("enable_rls", True):
-        reserved.add("user_id")
+    enable_rls = bool(payload.get("enable_rls", True))
     declared: list[str] = []
     for column in payload.get("columns") or []:
         if bool(column.get("system")):
             continue
         name = str(column.get("name") or "")
-        if name in reserved and name not in declared:
+        if (
+            _is_system_table_column({"name": name}, enable_rls=enable_rls)
+            and name not in declared
+        ):
             declared.append(name)
     return declared
+
+
+def reserved_column_message(table_name: str, column_name: str) -> str:
+    purpose, instead = _RESERVED_FOR[column_name]
+    return (
+        f"Column '{column_name}' on table '{table_name}' is reserved for "
+        f"{purpose}; rename it, e.g. '{instead}'."
+    )
+
+
+def reserved_column_refusal(table_name: str, payload: dict[str, Any]) -> str | None:
+    """Why a table's manifest cannot be imported as written, or ``None``.
+
+    A declared column with a reserved name is refused rather than dropped:
+    dropped, the table was made without it, and every write naming it failed
+    later with an error that pointed nowhere near the manifest.
+    """
+    clashes = sorted(_declared_reserved_columns(payload))
+    if not clashes:
+        return None
+    return " ".join(reserved_column_message(table_name, name) for name in clashes)
 
 
 # Server-owned fields on a function response that the create/update request does

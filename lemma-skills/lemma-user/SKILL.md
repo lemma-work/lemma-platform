@@ -359,6 +359,8 @@ whoever the run acts for.
 ```bash
 lemma machine list                              # yours and your pods', with size and status
 lemma machine exec me 'ls ~/lemma'              # options go before the ref
+lemma machine exec --git-credentials github --repo acme/api pod:builder \
+  git clone https://github.com/acme/api         # git/gh through the pod's GitHub connector
 lemma machine shell me                          # an interactive terminal
 lemma machine ps me                             # processes; `kill <ref> <id>` stops one
 lemma machine cp ./data.csv me:/home/user/lemma/data.csv

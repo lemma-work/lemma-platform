@@ -448,3 +448,42 @@ describe("resolveSafeRedirectUri", () => {
     ).toBe("http://127.0.0.1:49152/callback");
   });
 });
+
+describe("AuthManager token source", () => {
+  it("asks the token source for the current and a renewed token in token mode", async () => {
+    const source = { current: vi.fn(async () => "now"), renew: vi.fn(async () => "renewed") };
+    const auth = new AuthManager("https://api.lemma.work", "https://lemma.work/auth", "built-with", source);
+    expect(await auth.getAccessToken()).toBe("now");
+    expect(auth.getBearerToken()).toBe("built-with");
+    expect(await auth.refreshAccessToken()).toBe("renewed");
+    // Requests carry the renewed token too, not the one it was built with.
+    expect(auth.getBearerToken()).toBe("renewed");
+  });
+
+  it("renews through the token source after a request's 401", async () => {
+    const source = { current: vi.fn(async () => "now"), renew: vi.fn(async () => "renewed") };
+    const auth = new AuthManager("https://api.lemma.work", "https://lemma.work/auth", "built-with", source);
+    expect(await auth.renewEmbeddedToken()).toBe(true);
+    expect(source.renew).toHaveBeenCalledTimes(1);
+    expect(auth.getBearerToken()).toBe("renewed");
+  });
+
+  it("reports a token source that cannot renew as no renewal", async () => {
+    const source = {
+      current: vi.fn(async () => "now"),
+      renew: vi.fn(async () => {
+        throw new Error("dev server said 503");
+      }),
+    };
+    const auth = new AuthManager("https://api.lemma.work", "https://lemma.work/auth", "built-with", source);
+    expect(await auth.renewEmbeddedToken()).toBe(false);
+    expect(auth.getBearerToken()).toBe("built-with");
+  });
+
+  it("ignores a token source without a token, where the cookie session decides", async () => {
+    const source = { current: vi.fn(async () => "now"), renew: vi.fn(async () => "renewed") };
+    const auth = new AuthManager("https://api.lemma.work", "https://lemma.work/auth", null, source);
+    expect(auth.isTokenMode).toBe(false);
+    expect(source.current).not.toHaveBeenCalled();
+  });
+});

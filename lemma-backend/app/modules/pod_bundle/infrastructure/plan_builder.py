@@ -1,10 +1,8 @@
 """Build an import plan by diffing a staged bundle against a pod's current state.
 
-The plan is the *resume mechanism* for the whole feature: it is a pure diff
-recomputed from the bundle + the pod's current resources, and every apply step
-creates only what is missing, so replaying one converges. A lost plan (Redis
-TTL) is never a problem — re-uploading and re-planning produces a plan that
-picks up from reality.
+The plan is the *resume mechanism*: a pure diff of the bundle against the
+pod's current resources, whose every apply step creates only what is missing,
+so a replay converges and a lost plan (Redis TTL) is simply planned again.
 
 What the pod already has is kept (``kept_parts``): planned SKIP with the reason
 on its step, except a table, which is planned UPDATE when it lacks some of the
@@ -12,10 +10,8 @@ bundle's columns and gains only those. Nothing is planned to be removed or
 replaced, so no plan has a destructive step.
 
 :class:`PlanBuilder` is pure: it reads the staged bundle from disk and asks an
-:class:`ExistingResources` port for the pod's current resource names (and, for a
-table it already has, its columns). Production wires
-:class:`ServiceExistingResources` (module services over a short UoW); unit tests
-inject a fake, so the diff logic is tested without a database.
+:class:`ExistingResources` port what the pod has (a kept table's columns too).
+Production wires :class:`ServiceExistingResources`; unit tests inject a fake.
 """
 
 from __future__ import annotations
@@ -28,6 +24,7 @@ from uuid import UUID
 
 from lemma_pod_bundle import load_resource_payload
 from lemma_pod_bundle.diff import _order_table_dirs_by_dependency
+from lemma_pod_bundle.installs import bundle_key, bundle_version
 from lemma_pod_bundle.jsonc import loads_jsonc
 from lemma_pod_bundle.layout import (
     FILES_MANIFEST,
@@ -57,8 +54,15 @@ from app.modules.pod_bundle.infrastructure.connector_planning import (
 from app.modules.pod_bundle.infrastructure import (
     account_checks,
     bundle_outcome,
+    install_planning,
     kept_parts,
     machine_bundle,
+    table_columns,
+)
+from app.modules.pod_bundle.infrastructure.grant_targets import (
+    EveryTargetExists,
+    GrantTargets,
+    plan_grant_targets,
 )
 from app.modules.pod_bundle.infrastructure.grants import has_grants
 from app.modules.pod_bundle.infrastructure.kept_parts import ExistingResources
@@ -234,11 +238,6 @@ def _create_or_keep(
     ]
 
 
-def _created(steps: Sequence[PlanStep]) -> set[str]:
-    """The names these steps create."""
-    return {step.name for step in steps if step.action is StepAction.CREATE}
-
-
 def _names_with_grants(bundle_root: Path, resource_type: str) -> list[str]:
     """Resources of this type whose manifest declares grants — the ones that
     need a deferred grants step after every referenced resource exists, when
@@ -266,6 +265,8 @@ class PlanBuilder:
         outcome: bundle_outcome.OwnedOutcome | None = None,
         created: Collection[str] = (),
         held: HeldGrants | None = None,
+        installs: install_planning.InstallLookup | None = None,
+        targets: GrantTargets | None = None,
     ):
         #: Less what this import made before, which a replan finishes.
         self._existing = kept_parts.TheirParts(existing, created)
@@ -280,8 +281,15 @@ class PlanBuilder:
         self._grants = grants or NoGrantConferral()
         #: What a kept function or agent already holds (``plan_kept_access``).
         self._held = held or NoHeldGrants()
+        self._installs = installs or install_planning.NoInstalls()
+        self._targets = targets or EveryTargetExists()  # ``grant_targets``
 
-    async def build_plan(self, *, bundle_root: Path) -> ImportPlan:
+    async def build_plan(
+        self,
+        *,
+        bundle_root: Path,
+        app_digests: install_planning.AppDigests | None = None,
+    ) -> ImportPlan:
         pod_manifest = self._read_pod_manifest(bundle_root)
         try:
             format_version = check_format_version(pod_manifest)
@@ -324,14 +332,16 @@ class PlanBuilder:
         for d in _resource_subdirs(bundle_root, "surfaces"):
             payload = load_resource_payload(d, d.name, resource_type="surfaces")
             # Matched by the name the applier creates it under, and named by
-            # its directory, which the applier loads the manifest by.
-            here = _resolved_surface_name(payload, d.name) in existing_surfaces
+            # its directory, which the applier loads the manifest by. The
+            # install records it under the former (``state.record_name``).
+            resolved = _resolved_surface_name(payload, d.name)
+            here = resolved in existing_surfaces
             here = here and not self._existing.ours(StepKind.SURFACE, d.name)
-            steps.append(
-                kept_parts.create_or_keep(
-                    StepKind.SURFACE, d.name, {d.name} if here else set()
-                )
+            step = kept_parts.create_or_keep(
+                StepKind.SURFACE, d.name, {d.name} if here else set()
             )
+            step.detail = {**step.detail, "surface_name": resolved}
+            steps.append(step)
 
         # --- apps ------------------------------------------------------------
         existing_apps = await self._existing.app_names()
@@ -348,6 +358,13 @@ class PlanBuilder:
         )
         steps += kept_parts.keep_existing_files(file_steps, present)
 
+        # --- an upgrade: rewrite what the install owns, remove what it dropped
+        key = bundle_key(pod_manifest)
+        upgrade = await install_planning.plan_upgrade(
+            key, steps, self._installs, app_digests=app_digests
+        )
+        warnings += upgrade.warnings
+
         # --- grants (after every referenced resource exists) ------------------
         # Deferred for functions as well as agents: a function granted a folder,
         # an app, or another function that the same bundle creates would
@@ -356,13 +373,14 @@ class PlanBuilder:
         grant_steps = kept_parts.grants_steps(
             StepKind.FUNCTION_GRANTS,
             _names_with_grants(bundle_root, "functions"),
-            _created(functions),
+            kept_parts.written_names(functions),
         ) + kept_parts.grants_steps(
             StepKind.AGENT_GRANTS,
             _names_with_grants(bundle_root, "agents"),
-            _created(agents),
+            kept_parts.written_names(agents),
         )
         steps += grant_steps
+        warnings += await plan_grant_targets(bundle_root, steps, self._targets)
         warnings += await plan_grant_conferral(bundle_root, steps, self._grants)
         warnings += await plan_kept_access(bundle_root, functions + agents, self._held)
 
@@ -376,6 +394,9 @@ class PlanBuilder:
 
         # --- table data (after tables exist) ---------------------------------
         steps += data_steps
+
+        # --- what an upgrade removes, once nothing new refers to it ----------
+        steps += upgrade.removals
 
         _check_step_count(steps)
         check_workflow_graphs(bundle_root, pod_manifest)
@@ -407,6 +428,10 @@ class PlanBuilder:
             warnings=warnings + notes,
             connectors=connectors,
             outcome=outcome,
+            bundle_key=key,
+            bundle_version=bundle_version(pod_manifest),
+            upgrade=upgrade.upgrade,
+            released_parts=upgrade.released,
         )
 
     async def _table_steps(
@@ -423,14 +448,13 @@ class PlanBuilder:
             _resource_subdirs(bundle_root, "tables")
         ):
             name = table_dir.name
+            payload = table_columns.planned_table_payload(table_dir, name)
             step = PlanStep(
                 index=0, kind=StepKind.TABLE, name=name, action=StepAction.CREATE
             )
             if name in existing:
                 step, notes = kept_parts.existing_table_step(
-                    name,
-                    await self._existing.table_manifest(name),
-                    load_resource_payload(table_dir, name, resource_type="tables"),
+                    name, await self._existing.table_manifest(name), payload
                 )
                 warnings += notes
             tables.append(step)
@@ -452,10 +476,8 @@ class PlanBuilder:
 
         An imported app takes the app default (POD) when its manifest is
         silent, and whatever the manifest says otherwise -- which may be
-        PUBLIC, serving its HTML/JS on a guessable host to anyone. The plan is
-        where the importer is supposed to see what will happen. An app the pod
-        already has is kept with its own visibility, so it claims nothing.
-        """
+        PUBLIC, serving its HTML/JS on a guessable host to anyone: the plan is
+        where the importer sees that. An app the pod has keeps its own."""
         name = bundle_dir.name
         step = kept_parts.create_or_keep(StepKind.APP, name, existing)
         if step.action is StepAction.CREATE:

@@ -8,6 +8,12 @@ The plan offers those choices (:class:`ConnectorPlan`); the apply request makes
 them (:class:`ConnectorChoice`); :func:`resolve_connector_choices` checks one
 against the other before anything is written.
 
+An APP connector (GitHub only) acts as the importing organization's GitHub
+App and runs as nobody's account, so it needs only the org's GitHub
+installation (its app registration) -- never an account choice. It is declared
+whether or not the org has installed the App on GitHub yet, and reads
+NEEDS_INSTALLATION until an org admin does.
+
 Three outcomes are not alike. A SHARED connector nobody shares an account for
 imports anyway, as NEEDS_ACCOUNT: the pod works, that connector waits for an
 account, and the plan says so as a warning. A connector with no installation to
@@ -15,7 +21,8 @@ map to cannot be declared at all, and everything naming its slug would be bound
 to nothing -- that blocks the apply until the importer picks or creates one.
 Unless the bundle marks it optional (``required: false``) and nothing runs
 through it -- only grants name it: then it is SKIPPED, left out, and the grants
-on it are dropped with a warning, so the rest imports and works without it. An
+on it wait, with a warning, until the pod has such a connector (declared on
+somebody's first use, or by hand), so the rest imports and works without it. An
 importer may still create an installation for it, and may leave out any other
 optional connector on purpose (``ConnectorChoice.skip``).
 """
@@ -48,9 +55,21 @@ class ConnectorPlanStatus(str, Enum):
     #: or the reverse).
     CONFLICT = "CONFLICT"
     #: Optional, no installation of the catalog connector in the org, and only
-    #: grants name it: imported without it, and those grants are dropped. The
+    #: grants name it: imported without it, and those grants wait for it. The
     #: importer may still create an installation (``can_create_installation``).
     SKIPPED = "SKIPPED"
+
+
+def waiting_for(connector: str, mode: str) -> str:
+    """The connector a grant left out waits for, as the importer is told it:
+    pod-wide and in the bundle's mode, since only that one settles it (a
+    RESTRICTED one, or one in the other mode, leaves it waiting)."""
+    accounts = (
+        "running as one shared account"
+        if mode == "SHARED"
+        else "with each member using their own account"
+    )
+    return f"a {connector} connector the whole pod can use, {accounts}"
 
 
 class DeclaredConnector(BaseModel):
@@ -65,17 +84,26 @@ def declared_conflict(
 ) -> str | None:
     """Why a bundled connector cannot stand on the pod's own of the same slug.
 
-    ``None`` when the two agree -- same catalog connector, same mode -- and the
-    pod's declaration is kept. Planning and applying both ask this one
+    ``None`` when the two agree -- same catalog connector, same mode, or the
+    organization's GitHub App on one side and an account on the other -- and
+    the pod's declaration is kept. Planning and applying both ask this one
     function, so an import the plan accepted is not refused at its step for a
     reason the plan never gave, nor the other way round.
+
+    The App beside an account is not a conflict. Either runs a plugin written
+    for the other: the App acts wherever GitHub lets it, and an agent's calls
+    on an account already go out as the App when GitHub allows, so the two
+    differ in who is behind a call GitHub reserves for a person, not in what
+    the plugin can do. Refusing it meant a Lemma with one plugin on the App could
+    install no plugin on an account, and the reverse. Shared against
+    per-member still conflicts: one mailbox where each person's own was meant.
     """
     if declared.connector != connector:
         return (
             f"This pod already has a connector '{slug}' for {declared.connector}, "
             f"not {connector}. Rename or remove it, then plan again."
         )
-    if declared.mode != mode:
+    if declared.mode != mode and not app_beside_account(declared.mode, mode):
         return (
             f"This pod already has a connector '{slug}' for {connector} that is "
             f"{_MODE_WORDS.get(declared.mode, declared.mode)}, and this bundle's "
@@ -85,9 +113,35 @@ def declared_conflict(
     return None
 
 
+def app_beside_account(declared_mode: str, mode: str) -> bool:
+    """One side is the organization's GitHub App and the other an account."""
+    return "APP" in (declared_mode, mode) and declared_mode != mode
+
+
+def declared_kept(slug: str, *, mode: str, declared: DeclaredConnector) -> str:
+    """What a plan says when the pod's own declaration of ``slug`` is kept."""
+    if not app_beside_account(declared.mode, mode):
+        return (
+            "This pod already declares it; the pod's own installation and "
+            "account are kept."
+        )
+    if declared.mode == "APP":
+        return (
+            f"This Lemma's '{slug}' runs as the organization's GitHub App, and "
+            "this plugin runs on it too. What GitHub lets only a person do "
+            "still needs that person's own GitHub."
+        )
+    return (
+        f"This Lemma's '{slug}' runs as "
+        f"{_MODE_WORDS.get(declared.mode, declared.mode)}, and this plugin runs "
+        "on it too."
+    )
+
+
 _MODE_WORDS = {
     "PER_MEMBER": "per member (each person's own account)",
     "SHARED": "shared (one account for everyone)",
+    "APP": "the organization's GitHub App (nobody's account)",
 }
 
 
@@ -108,7 +162,7 @@ class AccountOption(BaseModel):
 class ConnectorPlan(BaseModel):
     slug: str
     connector: str
-    mode: Literal["PER_MEMBER", "SHARED"]
+    mode: Literal["PER_MEMBER", "SHARED", "APP"]
     required: bool = False
     purpose: str | None = None
     visibility: Literal["POD", "RESTRICTED"] = "POD"
@@ -182,10 +236,13 @@ class ConnectorChoice(BaseModel):
     skip: bool = Field(
         default=False,
         description=(
-            "Leave this connector out: it is not declared, and grants on it are "
-            "dropped. Only for one the bundle marks optional (`required: "
-            "false`); one the plan says SKIPPED is left out unless you choose "
-            "an installation or to create one."
+            "Leave this connector out: it is not declared. Grants on it are "
+            "dropped when your organization has an installation of it; when it "
+            "has none, they wait, and are granted once the pod has a connector "
+            "of that kind the whole pod can use, in the bundle's mode. Only for "
+            "one the bundle marks optional (`required: false`); one the plan "
+            "says SKIPPED is left out unless you choose an installation or to "
+            "create one."
         ),
     )
 
@@ -327,7 +384,10 @@ __all__ = [
     "ConnectorPlanStatus",
     "DeclaredConnector",
     "InstallationOption",
+    "app_beside_account",
     "declared_conflict",
+    "declared_kept",
     "resolve_connector_choices",
     "skipped_connectors",
+    "waiting_for",
 ]

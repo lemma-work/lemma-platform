@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import warnings
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from ..openapi_client.api.connectors import (
@@ -12,6 +12,9 @@ from ..openapi_client.api.connectors import (
     connector_account_list,
     connector_account_bind_installation,
     connector_account_installations,
+    connector_github_installation_holders,
+    connector_github_installation_release,
+    connector_github_installation_revoke_holder,
     connector_connect_request_create,
     connector_connect_request_install,
     connector_get,
@@ -85,6 +88,9 @@ from ..openapi_client.models.connector_detail_response_schema import (
 from ..openapi_client.models.connector_list_response_schema import (
     ConnectorListResponseSchema,
 )
+from ..openapi_client.models.github_installation_holders_schema import (
+    GithubInstallationHoldersSchema,
+)
 from ..openapi_client.models.operation_detail import OperationDetail
 from ..openapi_client.models.operation_details_batch_request import (
     OperationDetailsBatchRequest,
@@ -106,6 +112,7 @@ from ..openapi_client.api.connectors import (
     pod_connector_create,
     pod_connector_delete,
     pod_connector_get,
+    pod_connector_git_credential_create,
     pod_connector_list,
     pod_connector_operation_execute,
     pod_connector_operation_get,
@@ -114,13 +121,18 @@ from ..openapi_client.api.connectors import (
     pod_connector_account_share_as,
     pod_connector_ask_members,
     pod_connector_coverage,
+    pod_connection_list,
 )
 from ..openapi_client.models.installation_operation_execution_request import (
     InstallationOperationExecutionRequest,
 )
-from ..openapi_client.models.operation_execution_request import (
-    OperationExecutionRequest,
+from ..openapi_client.models.pod_operation_execution_request import (
+    PodOperationExecutionRequest,
 )
+from ..openapi_client.models.git_credential_create_request import (
+    GitCredentialCreateRequest,
+)
+from ..openapi_client.models.git_credential_response import GitCredentialResponse
 from ..openapi_client.models.pod_account_create_request import PodAccountCreateRequest
 from ..openapi_client.models.pod_account_list_response import PodAccountListResponse
 from ..openapi_client.models.pod_account_response import PodAccountResponse
@@ -137,6 +149,7 @@ from ..openapi_client.models.pod_account_share_as_request import (
     PodAccountShareAsRequest,
 )
 from ..openapi_client.models.pod_connector_coverage import PodConnectorCoverage
+from ..openapi_client.models.pod_connections_response import PodConnectionsResponse
 from ..openapi_client.models.pod_connector_response import PodConnectorResponse
 from ..openapi_client.models.pod_connector_update_request import (
     PodConnectorUpdateRequest,
@@ -430,6 +443,7 @@ class BoundConnectors(BoundResource):
         operation: str,
         payload: ConnectorPayload,
         *,
+        act_as: Literal["user", "app"] = "user",
         account_id: str | None = None,
         pod_id: str | None = None,
     ) -> OperationExecutionResponse:
@@ -437,6 +451,17 @@ class BoundConnectors(BoundResource):
 
         A file argument takes a reference -- ``lemma_sdk.pod_file("/me/a.pdf")``
         -- which resolves in this pod.
+
+        To look before calling -- is it connected, may this run use it --
+        read the connector with :meth:`get` (``can_use``, ``can_read``,
+        ``status``); it needs only the connector's own grant, like this call.
+
+        ``act_as="app"`` presents as the connector's app instead of the person
+        the call runs for -- for GitHub, the Lemma App's bot, which is the only
+        identity GitHub takes a check run from. Only a function run may ask
+        (``APP_IDENTITY_FUNCTIONS_ONLY`` otherwise), and it is the app or
+        nothing: a call the app cannot make is refused with
+        ``APP_IDENTITY_UNAVAILABLE`` rather than made as the person.
 
         A connector that cannot run says why, as a typed error whose
         ``code`` names the remedy and whose ``connect_url`` (when there is one)
@@ -451,6 +476,13 @@ class BoundConnectors(BoundResource):
         and warns: when ``account_id`` or ``pod_id`` is given, when there is no
         pod, or when ``connector`` is not one of the pod's connectors.
         """
+        if act_as == "app" and (
+            account_id is not None or pod_id is not None or self.pod_id is None
+        ):
+            raise ValueError(
+                "act_as='app' runs through a pod connector: bind a pod "
+                "(ctx.pod.connectors) and drop account_id and pod_id."
+            )
         if account_id is not None or pod_id is not None or self.pod_id is None:
             warnings.warn(
                 "connectors.execute(..., account_id=, pod_id=) is deprecated: "
@@ -468,23 +500,74 @@ class BoundConnectors(BoundResource):
                 self._pod_uuid(),
                 connector,
                 operation,
-                body={"payload": payload},
-                body_model=OperationExecutionRequest,
+                # Said only when asked, so every other call's body is unchanged.
+                body={
+                    "payload": payload,
+                    **({"act_as": "app"} if act_as == "app" else {}),
+                },
+                body_model=PodOperationExecutionRequest,
             )
         except LemmaNotFoundError as missing:
-            if missing.code != "POD_CONNECTOR_NOT_FOUND":
+            if missing.code != "POD_CONNECTOR_NOT_FOUND" or act_as == "app":
                 raise
             # Not a slug: most likely an installation name, as written before
             # pod connectors. The server answers that one with its own warning.
             return self.operations.execute(connector, operation, payload)
 
+    def git_credential(
+        self,
+        connector: str,
+        repository: str,
+        *,
+        access: Literal["read", "write"] = "read",
+    ) -> GitCredentialResponse:
+        """The organization's GitHub App's token on one ``owner/repo``, for
+        git: ``read`` reads code (``connector.read``), ``write`` can also push
+        and open pull requests (``connector.use``). Lasts an hour at most.
+
+        Only for a connector that acts as the App (``GIT_CREDENTIAL_APP_ONLY``
+        otherwise). The token is a secret: hand it to git and nothing else.
+        """
+        return self._call(
+            pod_connector_git_credential_create,
+            self._pod_uuid(),
+            connector,
+            body={"repository": repository, "access": access},
+            body_model=GitCredentialCreateRequest,
+        )
+
     def pod_connectors(self) -> PodConnectorListResponse:
         """The connectors this pod declares, with their mode and status."""
         return self._call(pod_connector_list, self._pod_uuid())
 
+    def connections(self) -> PodConnectionsResponse:
+        """The pod's connections as they stand for the caller: one row per
+        connector, whose account it runs as, and what the caller can do next
+        (connect, use an account they have, reconnect, wait, or nothing).
+        Also whether the organization's GitHub App can serve as the pod's bot."""
+        return self._call(pod_connection_list, self._pod_uuid())
+
     def pod_connector(self, connector: str) -> PodConnectorResponse:
-        """One pod connector, by slug."""
+        """One pod connector, by slug. Same as :meth:`get`."""
         return self._call(pod_connector_get, self._pod_uuid(), connector)
+
+    def get(self, connector: str) -> PodConnectorResponse:
+        """One of the pod's connectors, by slug: what it connects to, its mode
+        and status, and what the caller may do with it.
+
+        ``can_use`` says whether :meth:`execute` may run every operation through
+        it, ``can_read`` whether at least its read-only ones. Answers a function
+        or agent run that was granted the connector (``connector.read`` or
+        ``connector.use``) without access to the rest of the pod, so a run can
+        look before it calls. A shared account's email and name are filled in
+        only for a caller who may see them.
+        """
+        return self.pod_connector(connector)
+
+    def list(self) -> PodConnectorListResponse:
+        """The connectors this pod declares, as the caller may see them. Same
+        as :meth:`pod_connectors`."""
+        return self.pod_connectors()
 
     def connector_coverage(self, connector: str) -> PodConnectorCoverage:
         """Who of the members allowed to use a required PER_MEMBER
@@ -575,7 +658,9 @@ class BoundConnectors(BoundResource):
     def update_pod_connector(
         self, connector: str, changes: JsonObject
     ) -> PodConnectorResponse:
-        """Change a pod connector's mode, shared account, purpose or visibility."""
+        """Change a pod connector's mode, shared account, purpose or visibility,
+        or move it to another installation of the same connector
+        (``auth_config_id``), keeping its slug and every grant on it."""
         return self._call(
             pod_connector_update,
             self._pod_uuid(),
@@ -697,6 +782,54 @@ class BoundConnectors(BoundResource):
             account_id,
             body=compact({"installation_id": installation_id}),
             body_model=InstallationBindSchema,
+        )
+
+    def release_github_installation(self, installation_id: str) -> None:
+        """Stop this organization using a GitHub App installation.
+
+        Other organizations holding the same installation keep theirs. Taking
+        it back is an explicit claim again: picking it on an account, or
+        connecting through it. Needs `org.installation.manage`.
+        """
+        self._call(
+            connector_github_installation_release,
+            self._org_uuid(),
+            str(installation_id),
+        )
+
+    def github_installation_holders(
+        self, installation_id: str, *, account_id: str
+    ) -> GithubInstallationHoldersSchema:
+        """Every Lemma organization holding a GitHub App installation.
+
+        For its GitHub admin only: ``account_id`` is a GitHub account of
+        yours, connected in this organization, and GitHub is asked on every
+        call whether it controls the installation
+        (``GITHUB_INSTALLATION_ADMIN_REQUIRED`` otherwise).
+        """
+        return self._call(
+            connector_github_installation_holders,
+            self._org_uuid(),
+            str(installation_id),
+            account_id=UUID(str(account_id)),
+        )
+
+    def revoke_github_installation_holder(
+        self, installation_id: str, holder_organization_id: str, *, account_id: str
+    ) -> None:
+        """End one Lemma organization's hold on a GitHub App installation.
+
+        For the installation's GitHub admin, proved as in
+        :meth:`github_installation_holders`. Other organizations keep theirs.
+        The organization's accounts forget the installation, its schedules on
+        it stand down, and its pod editors are told.
+        """
+        self._call(
+            connector_github_installation_revoke_holder,
+            self._org_uuid(),
+            str(installation_id),
+            UUID(str(holder_organization_id)),
+            account_id=UUID(str(account_id)),
         )
 
     def status(self) -> dict:

@@ -92,13 +92,13 @@ describe("FunctionsNamespace.run", () => {
   it("delegates to runs.create with input wrapped as input_data", async () => {
     const spy = vi
       .spyOn(FunctionsService, "functionRun")
-      .mockResolvedValue({ id: "run1" } as never);
+      .mockResolvedValue({ id: "run1", status: "COMPLETED" } as never);
     const fns = new FunctionsNamespace(passthroughAdapter, () => "pod1");
 
     const result = await fns.run("my_fn", { input: { a: 1 } });
 
-    expect(result).toEqual({ id: "run1" });
-    expect(spy).toHaveBeenCalledWith("pod1", "my_fn", { input_data: { a: 1 } });
+    expect(result).toEqual({ id: "run1", status: "COMPLETED" });
+    expect(spy).toHaveBeenCalledWith("pod1", "my_fn", { input_data: { a: 1 }, wait: false });
   });
 });
 

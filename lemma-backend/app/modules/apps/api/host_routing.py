@@ -56,9 +56,6 @@ _GLOBAL_PUBLIC_PREFIXES = (
     # host is rewritten to `/public/apps/...` and 404s as a missing asset of
     # that app.
     "/public/s/",
-    # The links' old path, until its date in `LEGACY_ALIASES`
-    # (app/core/auth_exemptions.py); goes with that alias.
-    "/s/",
 )
 
 # The app's own door onto the API, served from the app's own origin.
@@ -132,6 +129,9 @@ class AppHostRoutingMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "websocket":
+            await self._websocket(scope, receive, send)
+            return
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
@@ -187,4 +187,21 @@ class AppHostRoutingMiddleware:
         scope["path"] = new_path
         scope["raw_path"] = new_path.encode("utf-8")
         scope["headers"] = new_headers
+        await self.app(scope, receive, send)
+
+    async def _websocket(self, scope: Scope, receive: Receive, send: Send) -> None:
+        """An app's sockets through its own origin's API door.
+
+        Passed through untouched, `/_lemma/pods/<id>/live` matched no route and
+        the handshake was refused with a 403 -- so an app's live updates never
+        connected wherever apps call the API on their own origin. Only the API
+        door: an app ships no socket of its own to serve.
+        """
+        host, headers = _trusted_routing_headers(scope["headers"])
+        scope["headers"] = headers
+        if settings.app_api_via_app_origin and app_label_from_host(host) is not None:
+            api_path = _strip_app_api_prefix(scope.get("path") or "/")
+            if api_path is not None:
+                scope["path"] = api_path
+                scope["raw_path"] = api_path.encode("utf-8")
         await self.app(scope, receive, send)

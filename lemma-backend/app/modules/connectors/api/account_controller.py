@@ -2,10 +2,11 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 
-from app.core.api.dependencies import CurrentUser
+from app.core.api.dependencies import CurrentUser, get_uow_factory
 from app.core.api.pagination import parse_uuid_page_token
+from app.core.app_pin import refuse_other_pod
 from app.core.infrastructure.db.transaction_locks import connection_released
 from app.modules.connectors.api.dependencies import ConnectorServiceDep
 from app.modules.connectors.api.schemas import (
@@ -20,12 +21,16 @@ from app.modules.connectors.api.schemas import (
 )
 from app.modules.connectors.contracts.github import install_state_for
 from app.modules.connectors.domain.errors import ConnectorValidationError
+from app.modules.connectors.domain.github_installation_errors import (
+    GithubInstallationNotHeldError,
+)
 from app.modules.connectors.services.auth.github_bindings import (
     claim_for_account,
+    record_if_held,
     held_proven_by,
 )
 from app.modules.connectors.services.auth.github_installation import (
-    administers,
+    administration,
     verify_installation,
 )
 from app.modules.connectors.services.auth.github_reconciler import (
@@ -98,11 +103,26 @@ async def list_accounts(
     ),
 )
 async def create_account(
+    request: Request,
     user: CurrentUser,
     organization_id: UUID,
     payload: AccountCreateSchema,
     connector_service: ConnectorServiceDep,
 ) -> AccountResponseSchema:
+    # An app's page connects into its own pod only (see the connect request).
+    refuse_other_pod(request, payload.pod_id, always=True)
+    from app.modules.connectors.services.connect_into_pod import (
+        add_connected_to_pod,
+        require_member_of,
+    )
+
+    if payload.pod_id is not None:
+        await require_member_of(
+            connector_service.uow,
+            pod_id=payload.pod_id,
+            user_id=user.id,
+            organization_id=organization_id,
+        )
     account = await connector_service.create_account(
         user_id=user.id,
         organization_id=organization_id,
@@ -114,6 +134,11 @@ async def create_account(
         preferences=payload.preferences,
         allowed_scopes=payload.allowed_scopes,
     )
+    if payload.pod_id is not None:
+        # The account is committed already, and creating it may have handed
+        # the request's session through discovery: this is its own short write.
+        async with get_uow_factory()() as uow:
+            await add_connected_to_pod(uow, payload.pod_id, account)
     return await _account_response(connector_service, account)
 
 
@@ -190,6 +215,7 @@ def _installations_response(outcome) -> AccountInstallationsSchema:
     return AccountInstallationsSchema(
         install_state=outcome.state.value,
         installation_id=outcome.installation_id,
+        waiting_on=outcome.waiting_on.value if outcome.waiting_on else None,
         choices=[
             InstallationChoiceSchema(
                 installation_id=choice.installation_id,
@@ -243,7 +269,15 @@ async def account_installations(
     response_model=AccountResponseSchema,
     operation_id="connector.account.bind_installation",
     summary="Bind Account Installation",
-    description="Bind an account to one of the installations it can reach.",
+    description=(
+        "Bind an account to one of the installations it can reach. An "
+        "installation no organization holds yet needs GitHub's proof that the "
+        "caller controls it: refused with `GITHUB_INSTALLATION_NOT_ADMINISTERED` "
+        "(`details.reason`, `details.owner`) when GitHub says otherwise, and "
+        "`GITHUB_INSTALLATION_MISSING_PERMISSION` (`details.permission`) when "
+        "the installation has not granted the App `members: read`, so GitHub "
+        "cannot say."
+    ),
 )
 async def bind_account_installation(
     user: CurrentUser,
@@ -269,31 +303,43 @@ async def bind_account_installation(
     if callable(reveal):
         token = reveal()
     session = connector_service.uow.session
-    # Not this organization's on a proven claim: binding it -- or taking over,
-    # or stamping, a binding migration 0063 derived -- needs proof this person
+    # Not this organization's on a proven claim: binding it here -- or
+    # stamping a binding migration 0063 derived -- needs proof this person
     # controls it on GitHub's side, not only that they can see it (audit H4).
     needs_proof = not await held_proven_by(
         session, data.installation_id, organization_id
     )
-    proved = administered = False
+    proved = False
+    check = None
     if token:
         # The write below wants the session back, so only the round trips to
         # GitHub happen without a pooled connection held.
         async with connection_released(session):
             proved = await verify_installation(str(token), data.installation_id)
             if proved and needs_proof:
-                administered = await administers(str(token), data.installation_id)
+                check = await administration(str(token), data.installation_id)
     if not proved:
         raise ConnectorValidationError(
             "That installation is not one this account can reach."
         )
-    # Reaching it is not owning it (audit H4): one another organization holds
-    # is refused, and one nobody holds needs its GitHub owner.
+    # Reaching it is not owning it (audit H4): one this organization does not
+    # hold needs its GitHub owner, whoever else holds it -- and the refusal
+    # names why GitHub did not prove it (not an admin, or the installation has
+    # not granted `members: read` yet).
     await claim_for_account(
-        session, account, data.installation_id, administered=administered
+        session,
+        account,
+        data.installation_id,
+        administered=check is not None and check.administered,
+        refusal=check,
     )
-    account.external_ref = data.installation_id
-    await connector_service.account_repository.update(account)
+    # The routing key alone: `account` was read before `fresh_credentials`,
+    # which may have refreshed its token since, and a whole-row write would
+    # put the spent one back. Written under a lock on the binding held to the
+    # commit, so a release racing this claim either clears it or is seen.
+    if not await record_if_held(session, account, data.installation_id):
+        raise GithubInstallationNotHeldError()
     await connector_service.uow.commit()
+    account.external_ref = data.installation_id
     await GithubInstallationReconciler(connector_service).invalidate(account.id)
     return await _account_response(connector_service, account)
