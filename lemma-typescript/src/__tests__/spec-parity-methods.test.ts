@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LemmaClient } from "../client.js";
+import { WorkflowRunStreamInterruptedError } from "../namespaces/workflows.js";
 import { clearTestingToken, setTestingToken } from "../auth.js";
 
 /** Methods added so every spec operation the Python SDK wraps is reachable
@@ -99,6 +100,31 @@ describe("workflow run streams", () => {
     const seen: string[] = [];
     for await (const run of client().workflows.runs.watch("r1")) seen.push(String(run.status));
     expect(seen).toEqual(["RUNNING", "COMPLETED"]);
+  });
+
+  it("throws on the server's error frame instead of yielding its message as a run", async () => {
+    answering(
+      `${frame("run", "RUNNING")}data: ${JSON.stringify({ type: "error", data: "Realtime stream interrupted." })}\n\n`,
+      { contentType: "text/event-stream" },
+    );
+    const seen: string[] = [];
+    const watching = (async () => {
+      for await (const run of client().workflows.runs.watch("r1")) seen.push(String(run.status));
+    })();
+    await expect(watching).rejects.toMatchObject({
+      name: "WorkflowRunStreamInterruptedError",
+      message: "Realtime stream interrupted.",
+      lastRun: { status: "RUNNING" },
+    });
+    expect(seen).toEqual(["RUNNING"]);
+  });
+
+  it("throws when the stream closes before a completed frame", async () => {
+    answering(frame("run", "RUNNING"), { contentType: "text/event-stream" });
+    const watching = (async () => {
+      for await (const _run of client().workflows.runs.watch("r1")) { /* drain */ }
+    })();
+    await expect(watching).rejects.toBeInstanceOf(WorkflowRunStreamInterruptedError);
   });
 });
 

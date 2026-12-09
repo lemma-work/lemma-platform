@@ -43,9 +43,12 @@ What is different about this browser:
   when no write went through. A run that returns `write_applied` already made
   the change: never repeat it, through the flow or the page. `outcome_unknown`
   means it may have: check the site for the change before doing anything
-  again. Fall back to the UI only for a failure that applied nothing (a 4xx
-  other than 408, which is `outcome_unknown`; `drifted` on a read;
-  `auth_expired`).
+  again. A run reports the step that failed, not the writes before it: when
+  a flow with several writes fails (`auth_expired` or a 4xx included), check
+  the site for each earlier write and redo only what is not there. Fall back
+  to the UI wholesale only when nothing could have been applied: a read that
+  failed, or a failure at the flow's first write (a 4xx other than 408,
+  which is `outcome_unknown`).
 - **Sites stay signed in**, across your run and across conversations, the way
   they do in the browser on their desk. If one is not, `browser_sign_in` asks
   them; you never type a password. Never save session state to a file

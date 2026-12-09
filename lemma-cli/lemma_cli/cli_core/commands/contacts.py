@@ -32,6 +32,9 @@ _CONTACT_HELP = "Contact id, or their name, email or number."
 #: `next_cursor` to carry on from with `--cursor`.
 MAX_EXPORT_PAGES = 200
 
+#: Pages of search results read to resolve a name to one contact.
+MAX_LOOKUP_PAGES = 10
+
 _EXAMPLE = """\
   lemma contacts list --search dana
   lemma contacts get "Dana Reyes"
@@ -67,9 +70,23 @@ def _contact_id(contacts, selector: str) -> str:  # type: ignore[no-untyped-def]
     """A contact id from an id, or a name, email or number naming exactly one."""
     if _is_uuid(selector):
         return selector
-    found = list_items(contacts.list(q=selector, limit=200))
+    # The search matches substrings, so an exact name can sit on any page:
+    # every page is read before a name counts as naming one contact, and a
+    # search too wide to read in full asks for the id rather than guess.
     needle = selector.casefold()
-    matches = [item for item in found if needle in _names(item)]
+    matches: list[dict[str, Any]] = []
+    cursor: str | None = None
+    for _ in range(MAX_LOOKUP_PAGES):
+        page = to_plain(contacts.list(q=selector, limit=200, cursor=cursor))
+        matches += [item for item in list_items(page) if needle in _names(item)]
+        cursor = page.get("next_cursor") if isinstance(page, dict) else None
+        if not cursor:
+            break
+    else:
+        fail(
+            f"Too many contacts match '{selector}' to be sure it names one. "
+            "Pass the id (`lemma contacts list --search …` shows it)."
+        )
     if not matches:
         fail(
             f"No contact is named or reached at '{selector}'. "

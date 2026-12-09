@@ -430,6 +430,43 @@ def test_contact_delete(runner, client, calls) -> None:
     assert _sdk(calls) == [("contacts.delete", (CONTACT_ID,), {})]
 
 
+def test_a_name_matched_on_a_later_page_is_ambiguous(
+    runner, client, calls, returns
+) -> None:
+    """The search matches substrings, so a second exact "Dana" can be on page
+    two; resolving from page one alone deleted the first."""
+    other = "88888888-8888-8888-8888-888888888888"
+    pages = {
+        None: {
+            "items": [{"id": CONTACT_ID, "display_name": "Dana"}],
+            "next_cursor": "p2",
+        },
+        "p2": {"items": [{"id": other, "display_name": "Dana"}]},
+    }
+    returns["contacts"]["list"] = lambda q, limit, cursor=None: pages[cursor]
+
+    result = runner.invoke(app, ["--json", "contacts", "delete", "Dana", "--yes"])
+
+    assert result.exit_code == 1
+    assert "names 2 contacts" in result.stderr
+    assert not [c for c in calls if c[0] == "contacts.delete"]
+
+
+def test_a_search_too_wide_to_read_asks_for_the_id(
+    runner, client, calls, returns
+) -> None:
+    returns["contacts"]["list"] = lambda q, limit, cursor=None: {
+        "items": [{"id": CONTACT_ID, "display_name": "Dana"}],
+        "next_cursor": "more",
+    }
+
+    result = runner.invoke(app, ["--json", "contacts", "delete", "Dana", "--yes"])
+
+    assert result.exit_code == 1
+    assert "Pass the id" in result.stderr
+    assert not [c for c in calls if c[0] == "contacts.delete"]
+
+
 def test_contact_export_gathers_every_page(
     runner, client, calls, returns, tmp_path
 ) -> None:

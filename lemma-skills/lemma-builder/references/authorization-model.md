@@ -206,7 +206,10 @@ bundle and `permissions add` onto a live agent or function, merging with the
 grants it holds. Naming it as the agent's `machine` also grants it. From the
 machine's side, `lemma machines grants set pod:builder --agent <name> --function <name>`
 replaces the machine's whole list: read it with `lemma machines grants list pod:builder`
-and pass every agent and function that keeps it.
+and pass every agent and function that keeps it. Leaving out an agent whose
+`machine` still names that machine revokes it only until the agent is next
+saved, which grants it again. To take a machine away for good, clear or change
+the agent's `machine` first, then set the list without it.
 
 The pod (`/`) takes only three grants: `channel.notify_self`,
 `channel.notify_member` and `agent.execute` (its assistant). Anything else a person does

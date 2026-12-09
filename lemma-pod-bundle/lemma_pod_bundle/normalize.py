@@ -660,24 +660,25 @@ def _normalize_surface_payload(surface: dict[str, Any]) -> dict[str, Any]:
         if language:
             whatsapp_entry["language"] = language
         behavior_config["whatsapp"] = whatsapp_entry
-    # The rest of what a surface says about itself, each written only when it
-    # is not the default, so a bundle of ordinary surfaces reads as before.
-    # Left out, an imported surface quietly answered people outside the pod
-    # its source refused, or refused contacts its source answered.
+    # Whom a surface answers and whether it may write first, always written,
+    # defaults included: importing onto an existing surface updates it, and an
+    # update keeps every setting it is not given, so a default left out never
+    # reset a target that answered people its source refused.
     send_policy = config.get("send_policy") or {}
-    if send_policy.get("allow_send") is True:
-        behavior_config["send_policy"] = {"allow_send": True}
+    behavior_config["send_policy"] = {
+        "allow_send": send_policy.get("allow_send") is True
+    }
     slack_app = str((config.get("slack") or {}).get("app_name") or "").strip()
     if slack_app:
         behavior_config["slack"] = {"app_name": slack_app}
     groups = config.get("groups") or {}
-    if groups.get("answers_outsiders") is False:
-        behavior_config["groups"] = {"answers_outsiders": False}
+    behavior_config["groups"] = {
+        "answers_outsiders": groups.get("answers_outsiders") is not False
+    }
     # Whom it answers travels; who looks after those conversations is a member
     # of the source pod, and becomes whoever imports it (the server's default).
     answer = str((config.get("contacts") or {}).get("answer") or "off").lower()
-    if answer != "off":
-        behavior_config["contacts"] = {"answer": answer}
+    behavior_config["contacts"] = {"answer": answer}
 
     status = str(surface.get("status") or "").upper()
     # Prefer the surface's own pod-unique name so several surfaces of the same

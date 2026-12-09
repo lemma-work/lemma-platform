@@ -23135,6 +23135,13 @@ var LemmaClient = (() => {
   }
 
   // src/namespaces/workflows.ts
+  var WorkflowRunStreamInterruptedError = class extends Error {
+    constructor(message, lastRun) {
+      super(message);
+      __publicField(this, "lastRun", lastRun);
+      __publicField(this, "name", "WorkflowRunStreamInterruptedError");
+    }
+  };
   var WorkflowsNamespace = class {
     constructor(client, http, podId) {
       __publicField(this, "client", client);
@@ -23214,7 +23221,8 @@ var LemmaClient = (() => {
         /**
          * The run, each time it changes, starting with how it stands now. Ends
          * after the run reaches a terminal status (the `completed` frame) or when
-         * `signal` aborts.
+         * `signal` aborts. Throws `WorkflowRunStreamInterruptedError` when the
+         * stream stops before either: watch again to carry on.
          */
         watch: (runId, options = {}) => this.watchRun(runId, options)
       });
@@ -23241,12 +23249,23 @@ var LemmaClient = (() => {
       return this.client.request(() => WorkflowsService.workflowVisualize(this.podId(), workflowName));
     }
     async *watchRun(runId, options) {
+      var _a;
+      let last;
       for await (const event of readSSE(await this.runs.stream(runId, options))) {
         const frame = parseSSEJson(event);
         if (!(frame == null ? void 0 : frame.data)) continue;
+        if (frame.type === "error") {
+          throw new WorkflowRunStreamInterruptedError(String(frame.data), last);
+        }
+        last = frame.data;
         yield frame.data;
         if (frame.type === "completed") return;
       }
+      if ((_a = options.signal) == null ? void 0 : _a.aborted) return;
+      throw new WorkflowRunStreamInterruptedError(
+        "The run's stream closed before the run finished. Watch it again to continue.",
+        last
+      );
     }
   };
 

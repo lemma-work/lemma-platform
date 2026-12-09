@@ -159,7 +159,10 @@ def test_a_surface_carries_whom_it_answers_and_what_it_may_send():
     }
 
 
-def test_a_surface_with_default_settings_writes_no_config():
+def test_a_surface_writes_its_policies_even_at_their_defaults():
+    """Importing onto an existing surface updates it, and an update keeps what
+    it is not given: a default left out never reset a target that, say,
+    answered contacts its source refused."""
     exported = _normalize_surface_payload(
         {
             "platform": "TELEGRAM",
@@ -171,7 +174,11 @@ def test_a_surface_with_default_settings_writes_no_config():
             },
         }
     )
-    assert "config" not in exported
+    assert exported["config"] == {
+        "send_policy": {"allow_send": False},
+        "groups": {"answers_outsiders": True},
+        "contacts": {"answer": "off"},
+    }
 
 
 def test_no_surface_writes_a_mode():
