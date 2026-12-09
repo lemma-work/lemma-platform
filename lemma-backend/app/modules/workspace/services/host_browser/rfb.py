@@ -24,8 +24,8 @@ its own, fed by Chrome rather than by a framebuffer:
   the last one sent, not the newest received -- so a click made just before
   a resize still lands where it was aimed. A frame's own metadata says how
   many CSS pixels it covers, so a HiDPI frame maps 1:1 too.
-- **Which tab**: the one Chrome lists first, the one the agent last brought
-  forward; checked every second, and the screencast moves with it.
+- **Which tab**: the one Chrome shows (`cdp.front_page`), checked every
+  second; the screencast moves with it, and brings a hidden one forward.
 
 RFB pulls: a frame is sent only once the viewer has asked for one. Chrome
 waits for each frame's acknowledgement before it sends the next, and a frame
@@ -63,7 +63,7 @@ from app.modules.workspace.services.host_browser.cdp import (
     CdpError,
     CdpObject,
     Connection,
-    page_targets,
+    front_page,
 )
 
 logger = get_logger(__name__)
@@ -335,24 +335,26 @@ class RfbBridge:
             await self._follow()
 
     async def _follow(self) -> None:
-        """Screencast the page Chrome lists first, moving when it changes."""
+        """Screencast the page the agent is looking at, moving when it moves."""
         try:
-            targets = await page_targets(self._port)
+            front = await front_page(self._cdp, self._port, current=self._target)
         except CdpError:
             return
-        if not targets or targets[0]["id"] == self._target:
+        if front is None or (front.shown and front.page["id"] == self._target):
             return
         await self._stop_screencast()
         # The old page's picture is not this one's: no input lands until the
         # viewer has been sent a frame of the page it would land on.
         self._frame = self._shown = None
-        target = targets[0]["id"]
+        target = front.page["id"]
         try:
             attached = await self._cdp.call(
                 "Target.attachToTarget", {"targetId": target, "flatten": True}
             )
             session = str(attached.get("sessionId") or "")
             self._session, self._target = session, target
+            if not front.shown:  # a hidden page sends no frames
+                await self._cdp.call("Page.bringToFront", session=session)
             await self._cdp.call(
                 "Page.startScreencast",
                 {"format": "jpeg", "quality": _SCREENCAST_QUALITY, "everyNthFrame": 1},
@@ -502,9 +504,7 @@ class RfbBridge:
                 continue
             changed = True
             kind = "mousePressed" if now else "mouseReleased"
-            clicks = (
-                self._click_count(rfb_bit, x, y) if now else self._clicks_for_release()
-            )
+            clicks = self._click_count(rfb_bit, x, y) if now else self._release_clicks
             self._dispatch_mouse(
                 {
                     "type": kind,
@@ -533,9 +533,6 @@ class RfbBridge:
         self._last_click = (now, bit, x, y) if count == 1 else None
         self._release_clicks = count
         return count
-
-    def _clicks_for_release(self) -> int:
-        return self._release_clicks
 
     def _dispatch_mouse(self, params: dict[str, object]) -> None:
         self._cdp.send_nowait("Input.dispatchMouseEvent", params, session=self._session)

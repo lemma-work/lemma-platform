@@ -16,7 +16,6 @@ gate's is one. No cookie value leaves them, here as there.
 
 from __future__ import annotations
 
-import asyncio
 from functools import partial
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -35,6 +34,7 @@ from app.modules.workspace.services.host_browser.cdp import (
     CdpError,
     CdpObject,
     Connection,
+    front_page,
     page_targets,
     target_action,
 )
@@ -67,8 +67,18 @@ ViewHandler = Callable[
 ]
 
 
+#: One call on one page: (method, params) -> reply.
+OnPage = Callable[..., Awaitable[CdpObject]]
+
+
 def _response(status: int, body: CdpObject) -> httpx.Response:
     return httpx.Response(status, json=body)
+
+
+async def _on_session(
+    cdp: Connection, session: str, method: str, params: CdpObject | None = None
+) -> CdpObject:
+    return await cdp.call(method, params, session=session)
 
 
 class HostBrowserRelay:
@@ -130,13 +140,15 @@ class HostBrowserRelay:
         del session, domain
         try:
             found = await page_targets(self._port, timeout=120.0)
-            if origin:
-                found = await self._bring_forward(origin, found)
-        except CdpError as exc:
+            async with self._connection() as cdp:
+                if origin:
+                    await self._bring_forward(cdp, origin, found)
+                front = await front_page(cdp, self._port)
+        except (CdpError, OSError) as exc:
             raise BrowserRelayUnavailable(str(exc)) from exc
-        if not found:
+        if front is None:
             raise BrowserRelayUnavailable("the browser has no page")
-        target = found[0]
+        target = front.page
         return {
             "target_id": target["id"],
             "url": target["url"],
@@ -146,23 +158,17 @@ class HostBrowserRelay:
         }
 
     async def _bring_forward(
-        self, origin: str, found: list[dict[str, str]]
-    ) -> list[dict[str, str]]:
+        self, cdp: Connection, origin: str, found: list[dict[str, str]]
+    ) -> None:
+        """Show a page on `origin`'s host: `/json/activate` shows it, as the
+        page `front_page` then finds."""
         host = host_of(origin)
         for target in found:
             if host and host_of(target["url"]) == host:
                 await target_action(self._port, "activate", target["id"])
-                return [target, *[t for t in found if t is not target]]
-        async with self._connection() as cdp:
-            created = await cdp.call("Target.createTarget", {"url": origin})
-        target_id = str(created.get("targetId") or "")
-        await target_action(self._port, "activate", target_id)
-        for _ in range(20):
-            refreshed = await page_targets(self._port)
-            if refreshed and refreshed[0]["id"] == target_id:
-                return refreshed
-            await asyncio.sleep(0.1)
-        return await page_targets(self._port)
+                return
+        created = await cdp.call("Target.createTarget", {"url": origin})
+        await target_action(self._port, "activate", str(created.get("targetId") or ""))
 
     @asynccontextmanager
     async def _connection(self):
@@ -208,58 +214,56 @@ class HostBrowserRelay:
         except ValidationError as exc:
             return _response(422, {"detail": str(exc)})
         try:
-            front = (await page_targets(self._port))[:1]
-            if isinstance(action, Navigate):
-                try:
-                    url = address_for(action.url)
-                except ValueError as exc:
-                    return _response(422, {"detail": str(exc)})
-                await self._on_page(front, "Page.navigate", {"url": url})
-            elif isinstance(action, History):
-                await self._history(front, action.command)
-            elif isinstance(action, TabAction):
+            if isinstance(action, TabAction):
                 if not await target_action(self._port, action.command, action.target):
                     return _response(404, {"detail": "that tab is not open"})
+            elif isinstance(action, Navigate | History):
+                url = ""
+                if isinstance(action, Navigate):
+                    try:
+                        url = address_for(action.url)
+                    except ValueError as exc:
+                        return _response(422, {"detail": str(exc)})
+                async with self._connection() as cdp:
+                    page = await self._front(cdp)
+                    if isinstance(action, Navigate):
+                        await page("Page.navigate", {"url": url})
+                    else:
+                        await self._history(page, action.command)
             tabs = await page_targets(self._port)
-        except CdpError as exc:
+        except (CdpError, OSError) as exc:
             return _response(409, {"detail": str(exc)})
         return _response(200, {"tabs": tabs})
 
-    async def _on_page(
-        self,
-        front: list[dict[str, str]],
-        method: str,
-        params: CdpObject | None = None,
-    ) -> CdpObject:
-        if not front:
+    async def _front(self, cdp: Connection) -> OnPage:
+        """Calls on the page the agent is looking at (`front_page`)."""
+        front = await front_page(cdp, self._port)
+        if front is None:
             raise CdpError("the browser has no page")
-        async with self._connection() as cdp:
-            attached = await cdp.call(
-                "Target.attachToTarget", {"targetId": front[0]["id"], "flatten": True}
-            )
-            session = str(attached.get("sessionId") or "")
-            return await cdp.call(method, params, session=session)
+        attached = await cdp.call(
+            "Target.attachToTarget", {"targetId": front.page["id"], "flatten": True}
+        )
+        session = str(attached.get("sessionId") or "")
+        return partial(_on_session, cdp, session)
 
-    async def _history(self, front: list[dict[str, str]], command: str) -> None:
+    async def _history(self, page: OnPage, command: str) -> None:
         if command == "reload":
-            await self._on_page(front, "Page.reload")
+            await page("Page.reload")
             return
-        history = await self._on_page(front, "Page.getNavigationHistory")
+        history = await page("Page.getNavigationHistory")
         entries = history.get("entries") or []
         index = int(history.get("currentIndex") or 0) + (-1 if command == "back" else 1)
         if 0 <= index < len(entries):
-            await self._on_page(
-                front, "Page.navigateToHistoryEntry", {"entryId": entries[index]["id"]}
-            )
+            await page("Page.navigateToHistoryEntry", {"entryId": entries[index]["id"]})
 
     # -- the window ---------------------------------------------------------
 
     async def _window(self, cdp: Connection) -> int | None:
-        found = await page_targets(self._port)
-        if not found:
+        front = await front_page(cdp, self._port)
+        if front is None:
             return None
         window = await cdp.call(
-            "Browser.getWindowForTarget", {"targetId": found[0]["id"]}
+            "Browser.getWindowForTarget", {"targetId": front.page["id"]}
         )
         return int(window["windowId"]) if "windowId" in window else None
 

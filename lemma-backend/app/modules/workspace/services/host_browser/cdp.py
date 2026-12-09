@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
+from dataclasses import dataclass
 import itertools
 from functools import lru_cache
 import json
@@ -51,6 +52,15 @@ Listener = Callable[[CdpObject], Awaitable[None] | None]
 #: a screenshot or a page's HTML is far larger and goes to a thread.
 INLINE_JSON_BYTES = 64 * 1024
 
+#: How long a page has to say whether it is shown. A page that answers
+#: nothing in this time is busy or under a dialog, and is not chosen for it.
+SHOWN_TIMEOUT_SECONDS = 2.0
+
+#: Pages this process opened for itself, while they are open. Desktop runs
+#: one API process, so the viewer that reads this is in the process that
+#: opened them.
+_OWN_PAGES: set[str] = set()  # memory: bounded by the renders in flight
+
 
 class CdpError(RuntimeError):
     """Chrome refused a call, or went away."""
@@ -82,7 +92,12 @@ async def browser_url(port: int, *, timeout: float = CONNECT_TIMEOUT_SECONDS) ->
 
 
 async def page_targets(port: int, *, timeout: float = 10.0) -> list[dict[str, str]]:
-    """Open pages, most recently used first, as Chrome lists them."""
+    """Open pages, in the order Chrome lists them.
+
+    That order is not which page is in front: headless Chrome lists the page
+    created or activated last first, and a page opened in the background
+    goes first too. `front_page` answers which one is shown.
+    """
     try:
         response = await _client().get(
             f"http://127.0.0.1:{port}/json/list", timeout=timeout
@@ -100,6 +115,81 @@ async def page_targets(port: int, *, timeout: float = 10.0) -> list[dict[str, st
         for target in response.json()
         if target.get("type") == "page" and target.get("id")
     ]
+
+
+def claim_page(target: str) -> None:
+    """Mark a page this process opened for itself (a `web_fetch` render's
+    tab): never the page the agent is looking at."""
+    _OWN_PAGES.add(target)
+
+
+def release_page(target: str) -> None:
+    _OWN_PAGES.discard(target)
+
+
+@dataclass(frozen=True)
+class FrontPage:
+    """The page the agent is looking at, and whether Chrome is showing it."""
+
+    page: dict[str, str]
+    #: False only for the fallback: no page said it was shown, and a hidden
+    #: page paints nothing until it is brought to the front.
+    shown: bool
+
+
+async def page_shown(cdp: Connection, target: str) -> bool | None:
+    """Whether Chrome shows `target`: its `document.visibilityState`.
+
+    None when the page did not say: it is gone, or a JavaScript dialog is
+    open on it, which holds every evaluation until it is answered.
+    """
+    try:
+        attached = await cdp.call(
+            "Target.attachToTarget", {"targetId": target, "flatten": True}
+        )
+    except CdpError:
+        return None
+    session = str(attached.get("sessionId") or "")
+    try:
+        evaluated = await cdp.call(
+            "Runtime.evaluate",
+            {"expression": "document.visibilityState", "returnByValue": True},
+            session=session,
+            timeout=SHOWN_TIMEOUT_SECONDS,
+        )
+    except CdpError:
+        return None
+    finally:
+        with suppress(CdpError):
+            await cdp.call(
+                "Target.detachFromTarget",
+                {"sessionId": session},
+                timeout=SHOWN_TIMEOUT_SECONDS,
+            )
+    return (evaluated.get("result") or {}).get("value") == "visible"
+
+
+async def front_page(
+    cdp: Connection, port: int, *, current: str | None = None
+) -> FrontPage | None:
+    """The page the agent is looking at, for the pane and the toolbar.
+
+    The page Chrome shows: headless Chrome shows one page per window, and
+    showing it is what `agent-browser`'s tab switch (`Page.bringToFront`), a
+    new foreground tab and `/json/activate` all do. Pages this process opened
+    for itself (`claim_page`) are left out. `current`, the page a viewer is
+    already on, is asked first and kept while it is shown, or while it cannot
+    say (a dialog is open on it), so a viewer does not hop between pages.
+    With no page shown, the first one Chrome lists, unshown.
+    """
+    pages = [page for page in await page_targets(port) if page["id"] not in _OWN_PAGES]
+    if not pages:
+        return None
+    for page in sorted(pages, key=lambda page: page["id"] != current):
+        shown = await page_shown(cdp, page["id"])
+        if shown or (shown is None and page["id"] == current):
+            return FrontPage(page=page, shown=True)
+    return FrontPage(page=pages[0], shown=False)
 
 
 async def target_action(port: int, action: str, target: str) -> bool:
@@ -244,7 +334,12 @@ def _decode_small(raw: str | bytes) -> CdpObject:
 __all__ = [
     "CdpError",
     "Connection",
+    "FrontPage",
     "browser_url",
+    "claim_page",
+    "front_page",
+    "page_shown",
     "page_targets",
+    "release_page",
     "target_action",
 ]

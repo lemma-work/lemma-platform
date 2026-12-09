@@ -24,7 +24,13 @@ from app.modules.workspace.services.host_browser.capture import (
     RenderFailed,
     render_page,
 )
-from app.modules.workspace.services.host_browser.cdp import Connection
+from app.modules.workspace.services.host_browser.cdp import (
+    Connection,
+    FrontPage,
+    claim_page,
+    front_page,
+    release_page,
+)
 from app.modules.workspace.services.host_browser.placement import HostBrowser
 from app.modules.workspace.services.host_browser.relay import HostBrowserRelay
 from app.modules.workspace.services.host_browser.rfb import (
@@ -53,6 +59,14 @@ class FakeChrome:
             {"id": "T1", "type": "page", "url": "https://agent.test/", "title": "Agent"}
         ]
         self.activated: list[str] = []
+        #: The page Chrome shows, as headless Chrome for Testing does (seen in
+        #: 148): one per window; a new foreground tab, `/json/activate` and
+        #: `Page.bringToFront` show theirs, a background tab does not, and
+        #: closing the shown page shows the next one listed. The list itself
+        #: puts each new or activated page first, background ones included.
+        self.shown: str | None = "T1"
+        #: Pages whose evaluations fail, as a page under a dialog does.
+        self.silent: set[str] = set()
         #: Frames the screencast shows, in order: the first on start, each
         #: next one only once the one before was acknowledged, as Chrome does.
         self.frames: list[tuple[bytes, dict[str, float]]] = [
@@ -104,8 +118,9 @@ class FakeChrome:
                     self.targets = known + [
                         t for t in self.targets if t["id"] != target
                     ]
+                    self.shown = target
                 else:
-                    self.targets = [t for t in self.targets if t["id"] != target]
+                    self._close(target)
                 return connection.respond(200, "ok")
         return None
 
@@ -141,19 +156,35 @@ class FakeChrome:
             }
         ]
 
+    def _close(self, target: str) -> None:
+        self.targets = [t for t in self.targets if t["id"] != target]
+        if self.shown == target:
+            self.shown = self.targets[0]["id"] if self.targets else None
+
     def _answer(self, method, params, session):
         events: list[dict[str, Any]] = []
+        page = session[2:] if session else None  # "S-<target>"
         if method == "Target.createTarget":
             target = f"T{len(self.targets) + 1}"
             self.targets.insert(
                 0, {"id": target, "type": "page", "url": params["url"], "title": ""}
             )
+            if not params.get("background"):
+                self.shown = target
             return {"targetId": target}, events
         if method == "Target.closeTarget":
-            self.targets = [t for t in self.targets if t["id"] != params["targetId"]]
+            self._close(params["targetId"])
             return {"success": True}, events
         if method == "Target.attachToTarget":
             return {"sessionId": f"S-{params['targetId']}"}, events
+        if method == "Page.bringToFront":
+            self.shown = page
+            return {}, events
+        if method == "Runtime.evaluate" and "visibilityState" in params["expression"]:
+            if page in self.silent:
+                return RuntimeError("Execution context was destroyed."), events
+            state = "visible" if page == self.shown else "hidden"
+            return {"result": {"type": "string", "value": state}}, events
         if method == "Page.navigate":
             # Each document request the page makes, its redirects included,
             # paused for the client to decide when it enabled `Fetch`.
@@ -778,3 +809,122 @@ async def test_a_paste_waiting_for_its_text_lands_only_on_the_page_it_was_presse
     )
     await bridge._extended_cut_text(provide)
     assert not [m for m, _p, _s in cdp.sent if m == "Input.insertText"]
+
+
+# -- which page is the agent's ------------------------------------------------
+
+
+def _page(target: str, url: str = "https://agent.test/") -> dict[str, str]:
+    return {"id": target, "type": "page", "url": url, "title": ""}
+
+
+def _screencast_sessions(chrome: FakeChrome) -> list[str | None]:
+    return [s for m, _p, s in chrome.calls if m == "Page.startScreencast"]
+
+
+async def test_the_front_page_is_the_one_chrome_shows_not_the_one_listed_first():
+    async with FakeChrome() as chrome:
+        # A tab opened in the background is listed first, and is not shown.
+        chrome.targets.insert(0, _page("T2", "about:blank"))
+        cdp = await Connection.open(chrome.port)
+        try:
+            front = await front_page(cdp, chrome.port)
+            assert front == FrontPage(
+                page={"id": "T1", "title": "Agent", "url": "https://agent.test/"},
+                shown=True,
+            )
+
+            chrome.shown = "T2"  # the agent switched to it
+            front = await front_page(cdp, chrome.port)
+            assert front is not None and front.page["id"] == "T2"
+        finally:
+            await cdp.close()
+
+
+async def test_a_page_this_process_opened_is_never_the_front_page():
+    async with FakeChrome() as chrome:
+        # The agent's page closed while a render's tab was open: Chrome shows
+        # the render's tab, which is still not the agent's.
+        chrome.targets.insert(0, _page("T2", "about:blank"))
+        chrome.shown = "T2"
+        claim_page("T2")
+        cdp = await Connection.open(chrome.port)
+        try:
+            front = await front_page(cdp, chrome.port)
+            assert front is not None
+            assert (front.page["id"], front.shown) == ("T1", False)
+            release_page("T2")
+            front = await front_page(cdp, chrome.port)
+            assert front is not None and front.page["id"] == "T2"
+        finally:
+            release_page("T2")
+            await cdp.close()
+
+
+async def test_a_page_that_cannot_say_keeps_its_viewer():
+    async with FakeChrome() as chrome:
+        chrome.targets.append(_page("T2"))
+        chrome.shown = "T2"
+        chrome.silent = {"T1"}  # a dialog is open on it
+        cdp = await Connection.open(chrome.port)
+        try:
+            kept = await front_page(cdp, chrome.port, current="T1")
+            assert kept is not None and kept.page["id"] == "T1"
+            fresh = await front_page(cdp, chrome.port)
+            assert fresh is not None and fresh.page["id"] == "T2"
+        finally:
+            await cdp.close()
+
+
+async def test_the_pane_stays_on_the_agents_page_while_a_render_runs():
+    async with FakeChrome() as chrome:
+        cdp, viewer, bridge, _size = await _connect_viewer(chrome, VIEW)
+        assert _screencast_sessions(chrome) == ["S-T1"]
+        # The render's tab is listed first while it is open; the follower
+        # checks every second, and the settle alone outlasts that.
+        await render_page(chrome.port, "https://late.test/", formats=[], timeout=20)
+        assert _screencast_sessions(chrome) == ["S-T1"]
+
+        chrome.targets.insert(0, _page("T3"))
+        chrome.shown = "T3"  # the agent brings its new tab forward
+        await _until(lambda: _screencast_sessions(chrome) == ["S-T1", "S-T3"])
+        await _close(cdp, viewer, bridge)
+
+
+async def test_the_pane_brings_a_hidden_page_forward_before_watching_it():
+    async with FakeChrome() as chrome:
+        chrome.shown = None
+        cdp, viewer, bridge, _size = await _connect_viewer(chrome, VIEW)
+        ordered = [
+            (method, session)
+            for method, _params, session in chrome.calls
+            if method in {"Page.bringToFront", "Page.startScreencast"}
+        ]
+        assert ordered == [
+            ("Page.bringToFront", "S-T1"),
+            ("Page.startScreencast", "S-T1"),
+        ]
+        await _close(cdp, viewer, bridge)
+
+
+async def test_the_toolbar_and_the_window_act_on_the_page_chrome_shows():
+    async with FakeChrome() as chrome:
+        chrome.targets.insert(0, _page("T2", "about:blank"))  # background, hidden
+        relay = _relay(chrome)
+        response = await relay.request(
+            "POST",
+            "/browser:command",
+            json_body={"action": {"command": "navigate", "url": "example.com"}},
+        )
+        assert response.status_code == 200, response.text
+        assert [s for m, _p, s in chrome.calls if m == "Page.navigate"] == ["S-T1"]
+        response = await relay.request(
+            "POST", "/browser:command", json_body={"action": {"command": "reload"}}
+        )
+        assert response.status_code == 200, response.text
+        assert [s for m, _p, s in chrome.calls if m == "Page.reload"] == ["S-T1"]
+
+        await relay.resize_display(width=1000, height=800)
+        assert chrome.params_of("Browser.getWindowForTarget") == [{"targetId": "T1"}]
+        shown = await relay.ensure_browser()
+        assert shown["target_id"] == "T1"

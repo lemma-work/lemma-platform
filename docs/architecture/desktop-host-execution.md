@@ -693,6 +693,17 @@ answer, and the live view and the browser tool agree on the Mac.
   mapped to `Input.*`; a paste is typed with `Input.insertText`; a watcher's
   input is dropped. WebRTC is refused with `CLOSE_USE_VNC`, which the pane
   already answers by falling back to VNC.
+- **Which page.** The pane, the toolbar, the window size and a sign-in's
+  session all act on the page Chrome shows (`cdp.front_page`): the one whose
+  `document.visibilityState` is `visible`. Headless Chrome shows one page per
+  window, and `agent-browser`'s tab switch (`Page.bringToFront`), a new
+  foreground tab and `/json/activate` each show theirs. `/json/list`'s order
+  is not that: it puts the page created or activated last first, a
+  background tab included, and a hidden page sends no screencast frames.
+  `web_fetch`'s render tab is claimed while it is open and never chosen. The
+  pane keeps its page while that page is shown or cannot answer (a dialog is
+  open on it), checks every second, and brings a hidden page forward before
+  watching it when no page is shown.
 - **Sign-in.** `HostBrowserRelay` answers the calls the VM's relay answers
   (cookies, sign-in marks, toolbar commands, window size) over CDP; the
   sign-in marks are kept beside the profile.

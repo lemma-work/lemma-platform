@@ -7,7 +7,8 @@ asks Chrome directly instead:
 
 - a **tab of its own**, opened in the background and closed after, so the
   page the agent or the person is on is never navigated away and no lock is
-  needed;
+  needed; while it is open it is claimed (`cdp.claim_page`), so the pane and
+  the toolbar, which follow the agent's page, never pick it;
 - the **default profile**, so a site the person signed in to renders signed
   in, as it does in the VM;
 - the **HTML**, which the caller reduces to markdown with the same extractor
@@ -41,6 +42,8 @@ from app.modules.workspace.services.host_browser.cdp import (
     CdpError,
     CdpObject,
     Connection,
+    claim_page,
+    release_page,
 )
 
 #: After the load event, how long the page may keep changing before what it
@@ -157,6 +160,8 @@ async def _render(
             "Target.createTarget", {"url": "about:blank", "background": True}
         )
         target = str(created.get("targetId") or "")
+        # Not the agent's page: the pane and the toolbar leave it alone.
+        claim_page(target)
         attached = await cdp.call(
             "Target.attachToTarget", {"targetId": target, "flatten": True}
         )
@@ -205,10 +210,13 @@ async def _render(
             files=files,
         )
     finally:
-        if target:
-            with suppress(CdpError):
-                await cdp.call("Target.closeTarget", {"targetId": target})
-        await cdp.close()
+        try:
+            if target:
+                with suppress(CdpError):
+                    await cdp.call("Target.closeTarget", {"targetId": target})
+        finally:
+            release_page(target)
+            await cdp.close()
 
 
 async def _evaluate(cdp: Connection, session: str, expression: str) -> CdpObject:
