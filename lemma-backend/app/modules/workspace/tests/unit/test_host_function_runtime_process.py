@@ -432,6 +432,36 @@ async def test_a_runtime_launched_before_the_browsers_ports_moved_is_not_reused(
         assert provider._runtimes[name].refused_ports == {9555}
 
 
+@_SEATBELT
+@pytest.mark.local_host
+async def test_a_runtime_nobody_asks_about_is_stopped_when_the_ports_move(
+    runtime_root: Path,
+) -> None:
+    """A dispatch can reach a runtime without ``inspect`` or ``create`` --
+    through the function module's cached endpoint, or the sandbox service's
+    cached handle -- so the provider does not wait to be asked: a runtime
+    whose browser ports moved is stopped on its own, and the cached endpoint
+    then refuses the connection and is dropped."""
+    browser = {"ports": frozenset({9333, 9334})}
+    async with started_runtime(
+        runtime_root,
+        confinement="seatbelt",
+        refused_ports=lambda: browser["ports"],
+        ports_poll_seconds=0.05,
+    ) as runtime:
+        first = runtime.provider._runtimes[runtime.instance.name]
+        await asyncio.sleep(0.2)
+        assert first.running
+
+        browser["ports"] = frozenset({9333, 9444})
+        for _ in range(100):
+            if not first.running:
+                break
+            await asyncio.sleep(0.05)
+        assert not first.running
+        assert runtime.instance.name not in runtime.provider._runtimes
+
+
 async def test_a_link_in_place_of_the_pods_folder_is_replaced_not_followed(
     runtime_root: Path, tmp_path: Path
 ) -> None:

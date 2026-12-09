@@ -73,6 +73,9 @@ from app.modules.workspace.providers.lemma_listeners import watch_function_runti
 
 logger = get_logger(__name__)
 
+#: How often running runtimes are checked against the browser's ports.
+PORTS_POLL_SECONDS = 1.0
+
 #: The header the runtime requires on every call but its readiness probe
 #: (``sandbox_runtime.function.server.RUNTIME_TOKEN_HEADER``).
 RUNTIME_TOKEN_HEADER = "X-Lemma-Runtime-Token"
@@ -120,8 +123,11 @@ class HostFunctionProvider:
         *,
         transport: httpx.AsyncBaseTransport | None = None,
         observe: Callable[[str, UUID], Awaitable[None]] | None = None,
+        ports_poll_seconds: float = PORTS_POLL_SECONDS,
     ) -> None:
         self._config = config
+        self._ports_poll_seconds = ports_poll_seconds
+        self._ports_watch: asyncio.Task[None] | None = None
         # Seams: how a drain request travels, and a hook awaited
         # as a runtime is about to start or stop ("start" / "stop").
         self._transport = transport
@@ -158,6 +164,7 @@ class HostFunctionProvider:
                 await self._stop(stale)
             runtime = await self._start(spec)
             self._runtimes[spec.name] = runtime
+            self._watch_ports()
             return self._instance(runtime)
 
     async def wait_ready(
@@ -295,6 +302,9 @@ class HostFunctionProvider:
         )
 
     async def close(self) -> None:
+        if self._ports_watch is not None:
+            self._ports_watch.cancel()
+            self._ports_watch = None
         runtimes = list(self._runtimes.values())
         self._runtimes.clear()
         await asyncio.gather(
@@ -427,6 +437,38 @@ class HostFunctionProvider:
         self._runtimes.pop(runtime.name, None)
         await self._stop(runtime)
         return True
+
+    def _watch_ports(self) -> None:
+        """Keep stopping runtimes whose browser ports moved, while any run.
+
+        ``inspect`` and ``create`` check, but a dispatch can skip both: the
+        function module caches a runtime's endpoint, and the sandbox service
+        its handle. A stopped runtime refuses the connection, which drops the
+        cached endpoint and replays the dispatch onto a fresh one.
+        """
+        if self._config.confinement != "seatbelt":
+            return
+        if self._ports_watch is None or self._ports_watch.done():
+            self._ports_watch = asyncio.create_task(
+                self._stop_runtimes_whose_ports_moved(),
+                name="host-function-ports-watch",
+            )
+
+    async def _stop_runtimes_whose_ports_moved(self) -> None:
+        while self._runtimes:
+            await asyncio.sleep(self._ports_poll_seconds)
+            for runtime in list(self._runtimes.values()):
+                try:
+                    async with self._lock(runtime.sandbox_id):
+                        if self._runtimes.get(runtime.name) is runtime:
+                            await self._stop_if_ports_moved(runtime)
+                except OSError, ValueError:
+                    # A ports file mid-write, or a stop the kernel refused:
+                    # checked again next round; inspect and create check too.
+                    logger.exception(
+                        "workspace.host_function.ports_check_failed",
+                        sandbox_id=str(runtime.sandbox_id),
+                    )
 
     async def _start(self, spec: ProviderCreateSpec) -> _Runtime:
         if self._config.confinement == "seatbelt" and not os.path.exists(SANDBOX_EXEC):

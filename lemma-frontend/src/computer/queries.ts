@@ -6,6 +6,7 @@ import { startupProgress } from "./startup";
 import { MAX_READ_BYTES, MAX_TEXT_BYTES, viewerFor, type BrowserState, type Listing } from "./machine";
 import { wholeFileFrom, type Slice } from "./whole-file";
 import { openExternalWhenReady } from "@/desktop/open-external";
+import { settlesWithin } from "./settles";
 
 export function useWorkspaceStatus(enabled: boolean) {
     const cache = useQueryClient();
@@ -92,11 +93,12 @@ export function useBrowser(enabled: boolean) {
     return useQuery({
         queryKey: ["computer", "browser"],
         queryFn: async () => {
-            /* Bounded body and all: the client's own timeout ends at the
-               headers, and a check that never settles holds "Check again"
-               disabled for good. */
-            const found = await lemma().request<{ state?: string; detail?: string | null }>(
-                "GET", "/machines/me/browser", { signal: AbortSignal.timeout(BROWSER_CHECK_MS) },
+            /* Bounded body and all: the client lets go of its timeout, and of
+               any signal it was given, once the headers arrive, and a check
+               that never settles holds "Check again" disabled for good. */
+            const found = await settlesWithin(
+                lemma().request<{ state?: string; detail?: string | null }>("GET", "/machines/me/browser"),
+                BROWSER_CHECK_MS,
             );
             /* With the server's sentence, which is what an `unsupported`
                answer has to say to anybody. */

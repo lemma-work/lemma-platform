@@ -170,6 +170,7 @@ async def started_runtime(
     observe: Callable[[str, UUID], Awaitable[None]] | None = None,
     gateway_ports: tuple[int, ...] = (),
     refused_ports: frozenset[int] | Callable[[], frozenset[int]] = frozenset(),
+    ports_poll_seconds: float = 1.0,
 ) -> AsyncIterator[StartedRuntime]:
     provider = HostFunctionProvider(
         HostFunctionLaunchConfig(
@@ -184,6 +185,7 @@ async def started_runtime(
         ),
         transport=transport,
         observe=observe,
+        ports_poll_seconds=ports_poll_seconds,
     )
     sandbox_id = host_function_sandbox_id(uuid4())
     deadline = datetime.now(timezone.utc) + timedelta(seconds=60)
