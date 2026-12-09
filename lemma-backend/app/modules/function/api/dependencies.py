@@ -64,6 +64,17 @@ from app.modules.function.application.function_runtime_http_client import (
 from app.modules.function.application.function_runtime_route_resolver import (
     endpoint_reuse_seconds,
 )
+from app.core.infrastructure.cache.redis_json_cache import RedisJsonCache
+from app.modules.function.application.function_artifact_builder import (
+    FunctionArtifactBuilder,
+)
+from app.modules.function.application.revision_retarget import (
+    ABI_TTL_SECONDS,
+    RevisionRetargeter,
+)
+from app.modules.function.infrastructure.revision_retarget_store import (
+    RevisionRetargetStore,
+)
 from app.modules.workspace.services.local_sandbox_client import (
     LocalSandboxClient,
 )
@@ -198,6 +209,23 @@ def _function_sandbox_client() -> LocalSandboxClient:
     return build_local_client()
 
 
+_revision_retarget_coordination: RedisJsonCache[str] = RedisJsonCache(
+    redis_url=settings.redis_url,
+    key_prefix="function:revision-retarget",
+    ttl_seconds=ABI_TTL_SECONDS,
+)
+
+
+def build_revision_retargeter(uow_factory: UnitOfWorkFactory) -> RevisionRetargeter:
+    storage_factory = get_function_storage_factory()
+    return RevisionRetargeter(
+        store=RevisionRetargetStore(uow_factory),
+        storage_factory=storage_factory,
+        builder=FunctionArtifactBuilder(storage_factory),
+        coordination=_revision_retarget_coordination,
+    )
+
+
 def build_function_dispatcher(uow_factory: UnitOfWorkFactory) -> FunctionDispatcher:
     return FunctionDispatcher(
         uow_factory=uow_factory,
@@ -209,6 +237,7 @@ def build_function_dispatcher(uow_factory: UnitOfWorkFactory) -> FunctionDispatc
         organization_resolver=resolve_function_organization_id,
         delegated_tokens_enabled=settings.authz_delegated_tokens_enabled,
         max_running_per_pod=function_settings.function_runtime_max_concurrent_runs_per_pod,
+        retarget=build_revision_retargeter(uow_factory),
     )
 
 

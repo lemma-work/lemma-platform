@@ -427,6 +427,7 @@ pub(crate) fn build(
             path_text(&bindings.runtime_bundle)?,
         );
     }
+    insert_host_function_env(&mut backend_env, &bindings, &data_root, backend_port)?;
 
     // What decides whether the one-time setups need to run again.
     //
@@ -597,4 +598,43 @@ pub(crate) fn build(
             },
         ],
     }))
+}
+
+/// What the backend needs to run pods' functions on this Mac
+/// (docs/architecture/desktop-host-functions.md).
+///
+/// The loopback gateway and the per-pod folders always: a checkout's backend
+/// runs the runtime from its own source, and needs them as much as a pack's.
+/// The interpreter and runtime only when the pack has the runtime, so a pack
+/// from before it shipped starts exactly as it did. `uv` only when it exists:
+/// otherwise the backend keeps looking for one on PATH, as before.
+///
+/// Where functions run is not rendered here: unset, the backend runs them on
+/// this Mac. Nothing writes `FUNCTION_RUNTIME_TARGET` yet.
+fn insert_host_function_env(
+    backend_env: &mut BTreeMap<&'static str, String>,
+    bindings: &Bindings,
+    data_root: &Path,
+    backend_port: u16,
+) -> io::Result<()> {
+    backend_env.insert(
+        "FUNCTION_HOST_RUNTIME_GATEWAY_URL",
+        format!("http://127.0.0.1:{backend_port}"),
+    );
+    backend_env.insert(
+        "WORKSPACE_HOST_FUNCTION_ROOT",
+        path_text(&data_root.join("function-runtimes"))?,
+    );
+    if let Some(runtime) = &bindings.function_runtime {
+        if runtime.join("app/sandbox_runtime/function").is_dir() {
+            backend_env.insert("WORKSPACE_HOST_FUNCTION_RUNTIME_PATH", path_text(runtime)?);
+            if let Some(python) = bindings.python.first() {
+                backend_env.insert("WORKSPACE_HOST_FUNCTION_PYTHON", python.clone());
+            }
+        }
+    }
+    if bindings.uv.is_file() {
+        backend_env.insert("FUNCTION_BUILDER_EXECUTABLE", path_text(&bindings.uv)?);
+    }
+    Ok(())
 }

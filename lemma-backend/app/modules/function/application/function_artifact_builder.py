@@ -11,6 +11,11 @@ import tempfile
 from uuid import UUID, uuid7
 import zipfile
 
+from sandbox_runtime.function.runtime_models import (
+    LINUX_RUNTIME_ABI,
+    MACOS_ARM64_RUNTIME_ABI,
+)
+
 from app.modules.function.config import function_settings
 from app.modules.function.domain.entities import (
     FunctionArtifact,
@@ -18,13 +23,50 @@ from app.modules.function.domain.entities import (
 )
 from app.modules.function.domain.errors import FunctionValidationError
 from app.modules.function.domain.ports import FunctionStorageFactoryPort
+from app.modules.workspace.contracts.function_runtime import functions_run_on_host
 from app.core.concurrency.offload import run_blocking
 
 
 FUNCTION_PYTHON_VERSION = "3.14"
 FUNCTION_PYTHON_PLATFORM = "x86_64-manylinux_2_28"
-RUNTIME_ABI = "lemma-function-python-3.14-linux-x86_64-1"
+#: Apple Silicon, at uv's default floor of the oldest macOS still supported.
+HOST_FUNCTION_PYTHON_PLATFORM = "aarch64-apple-darwin"
 _COPY_CHUNK_BYTES = 1024 * 1024
+#: How uv says a package publishes nothing installable for the target, with
+#: builds from source turned off (`--no-build`).
+_NO_PLATFORM_BUILD = (
+    "no wheels with a matching platform tag",
+    "has no usable wheels",
+    "building from source is disabled",
+)
+
+
+@dataclass(frozen=True, slots=True)
+class BuildTarget:
+    """What an artifact's dependencies are built for, and the runtime it is for.
+
+    Both are hashed into the revision (the ABI through the manifest), so the
+    same source built for the Mac and for the Linux sandbox are two revisions.
+    """
+
+    python_platform: str
+    runtime_abi: str
+
+
+def build_target() -> BuildTarget:
+    """The platform of wherever functions run now (``function_runtime_target``)."""
+    if functions_run_on_host():
+        return BuildTarget(
+            python_platform=HOST_FUNCTION_PYTHON_PLATFORM,
+            runtime_abi=MACOS_ARM64_RUNTIME_ABI,
+        )
+    return BuildTarget(
+        python_platform=(
+            function_settings.function_builder_python_platform
+            or FUNCTION_PYTHON_PLATFORM
+        ),
+        runtime_abi=LINUX_RUNTIME_ABI,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,15 +122,12 @@ def parse_runtime_header(code: str) -> FunctionRuntimeHeader:
 
 
 class FunctionArtifactBuilder:
-    """Build immutable Linux artifacts before a revision becomes READY."""
+    """Build immutable artifacts, for wherever functions run, before a revision
+    becomes READY."""
 
     def __init__(self, storage_factory: FunctionStorageFactoryPort) -> None:
         self._storage_factory = storage_factory
         self._uv = function_settings.function_builder_executable
-        self._python_platform = (
-            function_settings.function_builder_python_platform
-            or FUNCTION_PYTHON_PLATFORM
-        )
         self._builder_digest = function_settings.function_builder_digest
 
     async def build(
@@ -99,13 +138,14 @@ class FunctionArtifactBuilder:
         python_packages: tuple[str, ...],
     ) -> FunctionArtifact:
         header = parse_runtime_header(code)
+        target = build_target()
         build_root = Path(await run_blocking(tempfile.mkdtemp, prefix="lemma-fn-"))
         try:
             dependency_lock = await self._build_dependencies(
-                build_root, python_packages
+                build_root, python_packages, target=target
             )
             manifest = FunctionArtifactManifest(
-                runtime_abi=RUNTIME_ABI,
+                runtime_abi=target.runtime_abi,
                 builder_digest=self._builder_digest,
                 dependency_lock=dependency_lock,
                 input_model=header.input_model,
@@ -133,7 +173,7 @@ class FunctionArtifactBuilder:
             await run_blocking(shutil.rmtree, build_root, True)
 
     async def _build_dependencies(
-        self, root: Path, packages: tuple[str, ...]
+        self, root: Path, packages: tuple[str, ...], *, target: BuildTarget
     ) -> tuple[str, ...]:
         if not packages:
             return ()
@@ -145,6 +185,7 @@ class FunctionArtifactBuilder:
             "utf-8",
         )
         await self._run_builder(
+            target,
             "pip",
             "compile",
             str(requirements),
@@ -153,23 +194,24 @@ class FunctionArtifactBuilder:
             "--python-version",
             FUNCTION_PYTHON_VERSION,
             "--python-platform",
-            self._python_platform,
+            target.python_platform,
             "--no-build",
             "--no-emit-index-url",
             "--no-header",
         )
-        target = root / "site-packages"
+        site_packages = root / "site-packages"
         await self._run_builder(
+            target,
             "pip",
             "install",
             "--target",
-            str(target),
+            str(site_packages),
             "--requirements",
             str(lock),
             "--python-version",
             FUNCTION_PYTHON_VERSION,
             "--python-platform",
-            self._python_platform,
+            target.python_platform,
             "--no-build",
             "--no-cache",
         )
@@ -179,7 +221,7 @@ class FunctionArtifactBuilder:
             if line.strip() and not line.startswith("#")
         )
 
-    async def _run_builder(self, *arguments: str) -> None:
+    async def _run_builder(self, target: BuildTarget, *arguments: str) -> None:
         try:
             process = await asyncio.create_subprocess_exec(
                 self._uv,
@@ -195,6 +237,16 @@ class FunctionArtifactBuilder:
         stdout, stderr = await process.communicate()
         if process.returncode != 0:
             detail = (stderr or stdout).decode(errors="replace")[-2000:]
+            if target.python_platform == HOST_FUNCTION_PYTHON_PLATFORM and any(
+                marker in detail for marker in _NO_PLATFORM_BUILD
+            ):
+                raise FunctionValidationError(
+                    "A dependency has no build for macOS on Apple Silicon. "
+                    "Functions on this Mac can use only packages that publish "
+                    "one (a macOS arm64 or pure-Python wheel); turn on the "
+                    "Linux sandbox to run this function there instead. "
+                    f"{detail}"
+                )
             raise FunctionValidationError(
                 f"Function dependencies could not be resolved: {detail}"
             )

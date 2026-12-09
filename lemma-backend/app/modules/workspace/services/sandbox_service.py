@@ -76,9 +76,8 @@ logger = get_logger(__name__)
 tracer = trace.get_tracer(__name__)
 
 _ENSURE_TIMEOUT_SECONDS = 300.0
-# How long another caller's in-flight create is believed. Long enough to cover
-# pulling an image and booting a sandbox, short enough that a provisioner that
-# died does not strand the sandbox.
+# How long another caller's in-flight create is believed: an image pull and a
+# boot, not so long that a dead provisioner strands the sandbox.
 _CLAIM_TIMEOUT_SECONDS = 180.0
 # Spans one tool call's sequential operations; not the (far longer) idle window.
 _ENSURE_REUSE_SECONDS = 5.0
@@ -91,9 +90,8 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
     # must produce one provisioning attempt, not one per caller.
     _inflight: dict[tuple[int, UUID], asyncio.Task[SandboxHandle]] = {}
 
-    # A just-ensured sandbox, so sequential callers skip re-verifying: the
-    # singleflight above only collapses concurrent ones, and one shell tool call
-    # ensures three times. Bounded; entries drop on an expired read or a forget.
+    # A just-ensured sandbox, so sequential callers (one shell call ensures
+    # three times) skip re-verifying. Bounded; dropped when expired or forgotten.
     _recent = BoundedDict[tuple[int, UUID], tuple[float, SandboxHandle]](
         4096, name="workspace.recent_sandbox_handles"
     )
@@ -105,9 +103,7 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
         self._uow_factory = uow_factory
         self._host_loopback = host_loopback  # See `host_loopback_policy`.
 
-    # ------------------------------------------------------------------
-    # Identity
-    # ------------------------------------------------------------------
+    # ---------------------------------------------------------- identity
 
     async def resolve(
         self,
@@ -198,14 +194,19 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
         for key in [key for key in self._recent if key[1] in answering(sandbox_id)]:
             self._recent.pop(key, None)
 
+    async def _inspect(self, name: str, *, deadline_at: datetime):
+        """``inspect``; not ready to say (an unanswered drain) is retried."""
+        try:
+            return await inspect_or_refuse(self._provider, name, deadline_at)
+        except ProviderNotReady as exc:
+            raise SandboxNotReady(str(exc), retry_after_ms=exc.retry_after_ms) from exc
+
     async def _ensure_once(self, sandbox_id: UUID) -> SandboxHandle:
         """Provision, waiting out transient provider unavailability.
 
-        Retry lives here rather than in a provider because it is a question
-        about the caller's deadline, and the service is the only layer that
-        knows it. A cloud fabric under load answers "rate limited, try in two
-        seconds"; the right response is to wait and try, not to fail a user's
-        tool call. Definitive refusals are not retried at all.
+        Retry lives here: only the service knows the caller's deadline. A
+        fabric that says "try in two seconds" is waited on, not failed;
+        definitive refusals are not retried at all.
         """
         deadline_at = datetime.now(timezone.utc) + timedelta(
             seconds=_ENSURE_TIMEOUT_SECONDS
@@ -287,12 +288,10 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
             )
         ):
             name = naming.container_name(sandbox_id, sandbox.kind, sandbox.epoch)
-            # A remote call on every ensure, including the warm path: the
-            # provider is asked whether the sandbox it already has is still
-            # there. On E2B this is an API round trip to their fabric, which is
-            # why a "warm" dispatch is hundreds of milliseconds and not tens.
+            # A remote call on every ensure, warm path included (on E2B an API
+            # round trip: why a "warm" dispatch is hundreds of milliseconds).
             with tracer.start_as_current_span("lemma.sandbox.inspect"):
-                existing = await inspect_or_refuse(self._provider, name, deadline_at)
+                existing = await self._inspect(name, deadline_at=deadline_at)
             if existing is not None:
                 outcome = await instance_outcome(
                     self._provider,
@@ -350,7 +349,7 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
         expires_at = claimed_at + timedelta(seconds=_CLAIM_TIMEOUT_SECONDS)
         while datetime.now(timezone.utc) < min(expires_at, deadline_at):
             await asyncio.sleep(0.25)
-            found = await self._provider.inspect(name, deadline_at=deadline_at)
+            found = await self._inspect(name, deadline_at=deadline_at)
             if found is None:
                 continue
             if not found.running:

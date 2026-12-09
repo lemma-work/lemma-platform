@@ -1,0 +1,125 @@
+;; Lemma host functions: the Seatbelt profile a pod's function runtime, and
+;; every function it runs, is confined by on this Mac. See
+;; docs/architecture/desktop-host-functions.md.
+;;
+;; Stricter than the agent's (desktop/agent-host/resources/host-sandbox.sb).
+;; An agent's commands run for the person at this Mac, in their own folders;
+;; a function runs for whoever calls it -- a workflow, a schedule, an app, a
+;; contact who is not a member -- so it gets nothing of that person's:
+;;
+;; - reads: the system, the interpreter and the runtime it runs on, and its
+;;   own pod's folder. Nothing in the home folder beyond the path to those.
+;;   Metadata (stat, readlink) is allowed everywhere, because resolving a path
+;;   walks every folder above it; contents are not.
+;; - writes: inside the pod's own folder (not its entry), and nothing else.
+;; - network: open, as on the agent's profile, and for now (outbound
+;;   restriction is later work). Unix-domain sockets are refused except DNS.
+;;
+;; Parameters, all canonical absolute paths (the kernel matches real paths, so
+;; /var and /tmp must already be spelled /private/var and /private/tmp):
+;;   ROOT            the pod's folder: HOME, TMPDIR, the artifact cache and the
+;;                   per-run scratch all live in it; the only writable place
+;;   PYTHON          the interpreter's installation (its prefix); read-only
+;;   RUNTIME         the runtime's code and its dependencies; read-only
+;;   READ_0..READ_3  optional further read-only folders (a development
+;;                   environment's site-packages)
+;;   LIST_0          optional folder whose entries -- names, not contents --
+;;                   may be listed: a development checkout's source root, so
+;;                   the import system can find RUNTIME in it
+;;
+;; This file is data and is tested as data:
+;; app/modules/workspace/tests/unit/test_host_function_runtime_process.py runs
+;; real processes under it on macOS.
+
+(version 1)
+(deny default)
+
+;; ---------------------------------------------------------------- processes
+
+;; Children inherit this profile and cannot drop it.
+(allow process-fork)
+(allow process-exec)
+(allow process-info* (target same-sandbox))
+(allow process-info-pidinfo)
+(allow process-info-setcontrol (target same-sandbox))
+(allow signal (target same-sandbox))
+
+(allow sysctl-read)
+(allow ipc-posix-shm)
+(allow ipc-posix-sem)
+
+;; Logging, user and group lookups (getpwuid), DNS and TLS trust. Named one by
+;; one: this list is what keeps launchd, LaunchServices and Apple Events --
+;; the unconfined ways out -- unreachable. No Keychain, no preferences daemon,
+;; no FSEvents: a function has no business with any of them.
+(allow mach-lookup
+  (global-name "com.apple.logd")
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.opendirectoryd.membership")
+  (global-name "com.apple.system.DirectoryService.libinfo_v1")
+  (global-name "com.apple.system.DirectoryService.membership_v1")
+  (global-name "com.apple.bsd.dirhelper")
+  (global-name "com.apple.dnssd.service")
+  (global-name "com.apple.SystemConfiguration.configd")
+  (global-name "com.apple.SystemConfiguration.DNSConfiguration")
+  (global-name "com.apple.networkd")
+  (global-name "com.apple.trustd")
+  (global-name "com.apple.trustd.agent"))
+
+;; ---------------------------------------------------------------- network
+
+(allow network*)
+(allow system-socket)
+(deny network-outbound (remote unix-socket))
+(allow network-outbound
+  (remote unix-socket (path-literal "/private/var/run/mDNSResponder")))
+
+;; ---------------------------------------------------------------- reads
+
+(allow file-read-metadata)
+
+;; What a CPython process and a `/bin/sh` it starts read from the system:
+;; libraries and frameworks (and the shared cache dyld maps them from), the
+;; tz database, /etc (hosts, services, the resolver), devices.
+(allow file-read*
+  (literal "/")
+  (subpath "/System")
+  (subpath "/usr/lib")
+  (subpath "/usr/share")
+  (subpath "/usr/bin")
+  (subpath "/bin")
+  (subpath "/usr/sbin")
+  (subpath "/sbin")
+  (subpath "/private/etc")
+  (subpath "/private/var/db/timezone")
+  (subpath "/private/var/db/dyld")
+  (subpath "/private/var/select")
+  (literal "/private/var/run/resolv.conf")
+  (subpath "/Library/Preferences/SystemConfiguration")
+  (subpath "/dev"))
+
+(allow file-read*
+  (subpath (param "ROOT"))
+  (subpath (param "PYTHON"))
+  (subpath (param "RUNTIME")))
+
+(if (param "READ_0") (allow file-read* (subpath (param "READ_0"))))
+(if (param "READ_1") (allow file-read* (subpath (param "READ_1"))))
+(if (param "READ_2") (allow file-read* (subpath (param "READ_2"))))
+(if (param "READ_3") (allow file-read* (subpath (param "READ_3"))))
+(if (param "LIST_0") (allow file-read-data (literal (param "LIST_0"))))
+
+;; ---------------------------------------------------------------- writes
+
+(allow file-write*
+  (subpath (param "ROOT"))
+  (literal "/dev/null")
+  (literal "/dev/zero"))
+
+;; Everything inside the pod's folder, but not the folder's own entry: a
+;; function that could remove or rename it could put a link to anywhere in
+;; its place, and the next launch would hand that target to the runtime.
+;; Later rules win, so this narrows the rule above.
+(deny file-write* (literal (param "ROOT")))

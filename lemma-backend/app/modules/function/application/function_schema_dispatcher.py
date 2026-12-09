@@ -12,7 +12,6 @@ import httpx
 from sandbox_runtime.protocol import AdmissionClass
 
 from app.modules.function.config import function_settings
-from app.core.config import settings
 from app.modules.function.application.function_session_token_cache import (
     FunctionSessionToken,
     FunctionSessionTokenCache,
@@ -21,6 +20,9 @@ from app.modules.function.application.function_session_token_cache import (
 from app.modules.function.application.function_runtime_endpoint_cache import (
     FunctionRuntimeEndpoint,
     FunctionRuntimeEndpointCache,
+)
+from app.modules.function.application.function_runtime_invoker import (
+    runtime_gateway_url,
 )
 from app.modules.function.application.function_runtime_route_resolver import (
     SandboxClientFactory,
@@ -101,7 +103,7 @@ class FunctionSchemaDispatcher:
                         **endpoint.headers(),
                         "Authorization": f"Bearer {function_token.value}",
                         "If-Match": f'"{artifact.revision_hash}"',
-                        "X-Lemma-Gateway-Url": self._runtime_gateway_url(),
+                        "X-Lemma-Gateway-Url": runtime_gateway_url(),
                         **(
                             {"X-Lemma-Artifact-Generation": str(artifact.generation)}
                             if artifact.generation
@@ -185,11 +187,6 @@ class FunctionSchemaDispatcher:
             output=inspection.schemas.output,
             config=inspection.schemas.config,
         )
-
-    @staticmethod
-    def _runtime_gateway_url() -> str:
-        configured = function_settings.function_runtime_gateway_url or settings.api_url
-        return configured.rstrip("/")
 
     @staticmethod
     def _now() -> datetime:

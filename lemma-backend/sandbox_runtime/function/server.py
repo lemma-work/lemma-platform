@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -29,11 +30,13 @@ from .runner import (
 from .runtime_models import (
     FunctionArtifactManifest,
     RunAccepted,
+    RuntimeActivity,
     RuntimeFailure,
     RuntimeInvocation,
     SchemaInspection,
     TerminalReport,
     WorkerRequest,
+    runtime_abi,
 )
 from .trace_context import bind_trace_context
 from .worker_pool import RevisionWorkerRegistry
@@ -41,6 +44,14 @@ from .worker_pool import RevisionWorkerRegistry
 
 _MAX_INPUT_BYTES = 1024 * 1024
 _MAX_RUN_RECORDS = 4096
+
+
+class RuntimeDraining(Exception):
+    """This runtime agreed to stop and takes no new work.
+
+    Answered 503: refused before anything began, so the caller replays the
+    work on a fresh runtime.
+    """
 
 
 @dataclass(slots=True)
@@ -53,7 +64,16 @@ class _Run:
 class FunctionRuntimeService:
     """Resident, cache-backed runtime with no durable execution state."""
 
-    def __init__(self, *, max_workers: int, max_cached_revisions: int) -> None:
+    def __init__(
+        self,
+        *,
+        max_workers: int,
+        max_cached_revisions: int,
+        gateway_client: Callable[[str], GatewayClient] | None = None,
+    ) -> None:
+        # The client this runtime fetches artifacts and reports runs through;
+        # a test hands in one it can hold, to keep a run or inspection going.
+        self._gateway_client = gateway_client or GatewayClient
         self._workers = RevisionWorkerRegistry(
             max_workers=max_workers,
             max_cached_revisions=max_cached_revisions,
@@ -62,6 +82,8 @@ class FunctionRuntimeService:
         self._gateways: dict[str, GatewayClient] = {}
         self._lock = asyncio.Lock()
         self._eviction_lock = asyncio.Lock()
+        self._inspections = 0
+        self._draining = False
 
     async def invoke(
         self,
@@ -118,6 +140,11 @@ class FunctionRuntimeService:
 
         deadline_at = datetime.now(timezone.utc) + timedelta(seconds=60)
         gateway = await self._gateway(gateway_url)
+        # No await between the check and the count, so a drain sees either
+        # this inspection or the refusal, never neither.
+        if self._draining:
+            raise RuntimeDraining
+        self._inspections += 1
         try:
             root = await self._artifact_root(
                 gateway,
@@ -141,6 +168,33 @@ class FunctionRuntimeService:
                 ok=False,
                 error=RuntimeFailure(name=type(exc).__name__, message=str(exc)),
             )
+        finally:
+            self._inspections -= 1
+
+    async def activity(self) -> RuntimeActivity:
+        """Every run not yet settled, and every schema inspection under way."""
+        async with self._lock:
+            runs = tuple(
+                run_id for run_id, run in self._runs.items() if not run.task.done()
+            )
+        return RuntimeActivity(runs=runs, inspections=self._inspections)
+
+    async def drain(self) -> bool:
+        """Stop taking work, if there is none -- atomically.
+
+        The idle sweep's ``/activity`` answer is a snapshot: a run admitted
+        after it and before the stop would be cancelled by a release meant for
+        an idle runtime. Here the check and the refusal of everything after it
+        are one step under the admission lock, so a drain either finds work
+        and changes nothing, or finds none and no work can start.
+        """
+        async with self._lock:
+            if self._inspections or any(
+                not run.task.done() for run in self._runs.values()
+            ):
+                return False
+            self._draining = True
+            return True
 
     async def _start(
         self,
@@ -164,6 +218,8 @@ class FunctionRuntimeService:
             report_terminal=report_terminal,
         )
         async with self._lock:
+            if self._draining:
+                raise RuntimeDraining
             existing = self._runs.get(run_id)
             if existing is not None:
                 if (
@@ -227,7 +283,7 @@ class FunctionRuntimeService:
         async with self._lock:
             gateway = self._gateways.get(gateway_url)
             if gateway is None:
-                gateway = GatewayClient(gateway_url)
+                gateway = self._gateway_client(gateway_url)
                 self._gateways[gateway_url] = gateway
             return gateway
 
@@ -424,7 +480,7 @@ async def health(_request: Request) -> JSONResponse:
     return JSONResponse(
         {
             "ready": True,
-            "runtime_abi": "lemma-function-python-3.14-linux-x86_64-1",
+            "runtime_abi": runtime_abi(),
             "protocol_version": 2,
         }
     )
@@ -470,6 +526,8 @@ async def _invoke(request: Request) -> JSONResponse:
     # No overload answer here: capacity is waited for inside the run's task,
     # and a run that never gets a worker settles as a failed report that says
     # it never started. Nothing on this path can raise it.
+    except RuntimeDraining:
+        return _draining()
     except ValueError as exc:
         return JSONResponse({"error": str(exc)}, status_code=422)
     except Exception:
@@ -496,6 +554,8 @@ async def inspect_schemas(request: Request) -> JSONResponse:
                 result.model_dump(mode="json"),
                 status_code=200 if result.ok else 422,
             )
+        except RuntimeDraining:
+            return _draining()
         except ValueError as exc:
             return JSONResponse({"error": str(exc)}, status_code=422)
         except TimeoutError:
@@ -508,6 +568,22 @@ async def inspect_schemas(request: Request) -> JSONResponse:
                 {"error": "function schema inspection failed"},
                 status_code=500,
             )
+
+
+async def activity(request: Request) -> JSONResponse:
+    service: FunctionRuntimeService = request.app.state.runtime
+    return JSONResponse((await service.activity()).model_dump(mode="json"))
+
+
+async def drain(request: Request) -> JSONResponse:
+    """200 once this runtime takes no more work; 409 while it has some."""
+    service: FunctionRuntimeService = request.app.state.runtime
+    drained = await service.drain()
+    return JSONResponse({"drained": drained}, status_code=200 if drained else 409)
+
+
+def _draining() -> JSONResponse:
+    return JSONResponse({"error": "function runtime is stopping"}, status_code=503)
 
 
 async def cancel(request: Request) -> JSONResponse:
@@ -609,6 +685,8 @@ def create_app(
     app = Starlette(
         routes=[
             Route("/healthz", health, methods=["GET"]),
+            Route("/activity", activity, methods=["GET"]),
+            Route("/drain", drain, methods=["POST"]),
             # Before the run route, which would otherwise take it: `{run_id}`
             # matches `<uuid>:cancel`, fails to parse, and every cancellation
             # the backend sent was answered 422 without reaching `cancel`.

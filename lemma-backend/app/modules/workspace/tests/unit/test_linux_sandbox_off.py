@@ -328,10 +328,27 @@ def test_the_vm_off_check_and_routing_agree_on_every_fabric(vm_off):
     from app.modules.workspace.domain.fabric import SandboxFabric, fabric_of
     from app.modules.workspace.providers.host_routing import HostRoutingProvider
 
-    default, host = object(), object()
+    from app.modules.workspace.domain.host_functions import (
+        host_function_sandbox_id,
+    )
+
+    default, host, functions = object(), object(), object()
     routing = HostRoutingProvider.__new__(HostRoutingProvider)
-    routing.default, routing.host = default, host
-    for sandbox_id in (uuid4(), host_sandbox_id(uuid4()), my_mac_sandbox_id(uuid4())):
+    routing.default, routing.host, routing.functions = default, host, functions
+    expected = {
+        SandboxFabric.DEFAULT: default,
+        SandboxFabric.MAC_WORKSPACE: host,
+        SandboxFabric.MAC_FUNCTIONS: functions,
+    }
+    ids = (
+        uuid4(),
+        host_sandbox_id(uuid4()),
+        my_mac_sandbox_id(uuid4()),
+        host_function_sandbox_id(uuid4()),
+    )
+    assert {fabric_of(sandbox_id) for sandbox_id in ids} == set(SandboxFabric)
+    for sandbox_id in ids:
+        assert routing.for_sandbox(sandbox_id) is expected[fabric_of(sandbox_id)]
         on_mac = routing.for_sandbox(sandbox_id) is not default
         assert on_mac == (fabric_of(sandbox_id) is not SandboxFabric.DEFAULT)
         assert not (on_mac and in_absent_linux_sandbox(sandbox_id))

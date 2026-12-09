@@ -42,19 +42,35 @@ def _with_host_execution(provider):
     """On a Desktop install, put this Mac beside the configured fabric.
 
     Only host sandboxes -- ids minted by ``domain/host_execution`` for a run the
-    agent module chose to execute on the host -- ever reach the second
-    provider, so every other sandbox behaves exactly as before. Off Desktop
+    agent module chose to execute on the host, and by ``domain/host_functions``
+    for a pod's function runtime on the host -- ever reach the other
+    providers, so every other sandbox behaves exactly as before. Off Desktop
     there is no Mac beside the backend, and the configured provider is returned
-    as-is.
+    as-is -- unless functions were told to run on this machine
+    (``FUNCTION_RUNTIME_TARGET=host``, which tests use).
     """
     from app.modules.identity.contracts.installation import is_desktop_installation
+    from app.modules.workspace.services.function_runtime_target import (
+        functions_run_on_host,
+    )
 
-    if not is_desktop_installation():
+    desktop = is_desktop_installation()
+    if not desktop and not functions_run_on_host():
         return provider
     from app.modules.workspace.providers.host_routing import HostRoutingProvider
-    from app.modules.workspace.services.host_workspace import build_host_provider
+    from app.modules.workspace.services.host_function_runtime import (
+        build_host_function_provider,
+    )
 
-    return HostRoutingProvider(provider, build_host_provider())
+    host = None
+    if desktop:
+        from app.modules.workspace.services.host_workspace import build_host_provider
+
+        host = build_host_provider()
+    # Built on every Desktop install, whichever fabric functions use now: a
+    # host function sandbox made before the switch moved must still be
+    # releasable and destroyable.
+    return HostRoutingProvider(provider, host, build_host_function_provider())
 
 
 def _build_lemma_local_provider():
