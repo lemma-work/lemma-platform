@@ -185,14 +185,15 @@ for anyone who can call it:
   link. Run scratch it removes without following links; the runtime's own
   writes through a link are the kernel's to refuse.
 - **Network:** open to the internet, for now; outbound restriction is later
-  work. On this Mac's loopback, only the backend's gateway (`GATEWAY_PORT_n`,
-  the port of `FUNCTION_HOST_RUNTIME_GATEWAY_URL`, else `API_URL`): everything
-  else listening there acts for the person at the Mac -- the agent's browser,
-  whose gate forwards cookie reads and `Runtime.evaluate` and whose Chrome
-  port is unfiltered CDP, locald, their own dev servers. The browser's two
-  ports, read from the Agent Host's `browser/ports.json` at each launch, are
-  also refused on every address and for bind (`REFUSED_PORT_n`). Outbound connections to Unix-domain sockets are refused, except
-  DNS's.
+  work. On this Mac's loopback the profile allows the backend's gateway
+  (`GATEWAY_PORT_n`, the port of `FUNCTION_HOST_RUNTIME_GATEWAY_URL`, else
+  `API_URL`) and denies other ports at the addresses Seatbelt's `localhost`
+  matches: everything else listening there acts for the person at the Mac --
+  the agent's browser, whose gate forwards cookie reads and `Runtime.evaluate`
+  and whose Chrome port is unfiltered CDP, locald, their own dev servers. The
+  browser's two ports, read from the Agent Host's `browser/ports.json` at each
+  launch, are refused on every address and for bind (`REFUSED_PORT_n`).
+  Outbound connections to Unix-domain sockets are refused, except DNS's.
 
 `WORKSPACE_HOST_FUNCTION_CONFINEMENT=none` runs without it, for a platform
 that has no Seatbelt (a Linux CI runner running the host lane).
