@@ -235,7 +235,7 @@ class RevisionRetargeter:
             logger.warning(
                 "function.revision_retarget.cache_unavailable.degraded", exc_info=True
             )
-            outcome, _ttl = await self._attempt(dispatch, target)
+            outcome, _ttl = await self._rebuild_outcome(dispatch, target)
             return outcome
 
     async def _rebuilt_once_across_callers(
@@ -267,11 +267,11 @@ class RevisionRetargeter:
         published = await self._coordination.get_raw(outcome_key)
         if published is not None:
             return _Outcome.loads(published)
-        outcome, ttl = await self._attempt(dispatch, target)
+        outcome, ttl = await self._rebuild_outcome(dispatch, target)
         await self._set(outcome_key, outcome.dumps(), ttl_seconds=ttl)
         return outcome
 
-    async def _attempt(
+    async def _rebuild_outcome(
         self, dispatch: FunctionExecutionDispatch, target: str
     ) -> tuple[_Outcome, int]:
         """One rebuild, and how long its outcome may be believed."""
