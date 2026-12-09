@@ -29,6 +29,11 @@ class _Files:
     def __init__(self, size: int) -> None:
         self.size = size
 
+    async def roots(self, machine):
+        from app.modules.workspace.services.machine_roots import SANDBOX_ROOTS
+
+        return SANDBOX_ROOTS
+
     async def stat_file(self, machine_id, path, *, deadline_at):
         return SimpleNamespace(
             path=path,

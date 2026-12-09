@@ -41,10 +41,16 @@ for name in ('lemma-locald', 'lemma-agent-host', 'lemma-runtime'):
     executable.write_text('#!/bin/sh\\nexit 0\\n')
     executable.chmod(0o755)
 """,
+                # Swift 6.4's layout, which the old hard-coded path missed: the
+                # script must ask --show-bin-path rather than assume one.
                 "swift": """
-import pathlib
-out = pathlib.Path('desktop/local-runtime/macos-vz/.build/arm64-apple-macosx/release/lemma-vz')
-out.parent.mkdir(parents=True, exist_ok=True)
+import pathlib, sys
+bin_dir = pathlib.Path('desktop/local-runtime/macos-vz/.build/out/Products/Release').resolve()
+if '--show-bin-path' in sys.argv:
+    print(bin_dir)
+    raise SystemExit(0)
+bin_dir.mkdir(parents=True, exist_ok=True)
+out = bin_dir / 'lemma-vz'
 out.write_text('#!/bin/sh\\nexit 0\\n')
 out.chmod(0o755)
 """,

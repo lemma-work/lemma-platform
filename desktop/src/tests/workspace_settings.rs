@@ -131,6 +131,7 @@ fn every_this_mac_command_checks_its_caller_first() {
         "pub(crate) async fn set_start_at_login(",
         "pub(crate) async fn set_host_execution(",
         "pub(crate) async fn test_server_setup(",
+        "pub(crate) async fn owner_sign_in(",
     ] {
         let body = function_body(&source, command);
         assert!(
@@ -371,7 +372,7 @@ fn replacing_a_credential_is_asked_and_setting_a_first_one_is_not() {
 /// are broad, and only writes are confined.
 #[test]
 fn the_host_execution_consent_says_reads_are_broad_and_writes_are_not() {
-    let consent = host_execution_consent(true).expect("asks");
+    let consent = host_execution_consent(true, true).expect("asks");
     assert!(
         consent.message.contains("read most files"),
         "{}",
@@ -386,10 +387,80 @@ fn the_host_execution_consent_says_reads_are_broad_and_writes_are_not() {
     assert!(!consent.message.contains("to the folders you connect."));
 }
 
+/// With the Linux sandbox off there is no VM for commands to run "instead
+/// of", nor one teammates' runs stay in, and the question must not invent one.
+#[test]
+fn the_host_execution_consent_names_the_vm_only_while_it_runs() {
+    let with_vm = host_execution_consent(true, true).expect("asks").message;
+    assert!(with_vm.contains("Linux sandbox"), "{with_vm}");
+    assert!(with_vm.contains("Teammates"), "{with_vm}");
+    let without = host_execution_consent(true, false).expect("asks").message;
+    assert!(!without.contains("instead of in"), "{without}");
+    assert!(!without.contains("Teammates"), "{without}");
+    assert!(!without.contains("virtual machine"), "{without}");
+    assert!(!without.contains("Turn this off"), "{without}");
+    assert!(without.contains("read most files"), "{without}");
+}
+
+#[test]
+fn the_linux_sandbox_request_carries_a_boolean_or_nothing() {
+    let read = linux_sandbox_request(None);
+    assert_eq!(read["cmd"], "runtime.linux-sandbox");
+    assert!(read.get("enabled").is_none());
+    for enabled in [true, false] {
+        let request = linux_sandbox_request(Some(enabled));
+        assert_eq!(request["enabled"], enabled);
+        let mut keys: Vec<_> = request.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        assert_eq!(keys, ["cmd", "enabled", "id"]);
+    }
+}
+
+#[test]
+fn the_linux_sandbox_switch_and_its_restart_are_granted_and_registered() {
+    let capability = include_str!("../../capabilities/workspace.json").replace("\r\n", "\n");
+    let app = include_str!("../app.rs").replace("\r\n", "\n");
+    let build = include_str!("../../build.rs").replace("\r\n", "\n");
+    for command in ["set_linux_sandbox", "restart_local_stack"] {
+        let permission = format!("\"allow-{}\"", command.replace('_', "-"));
+        assert!(capability.contains(&permission), "{permission}");
+        assert!(
+            app.contains(&format!("workspace_settings::{command}")),
+            "{command}"
+        );
+        assert!(build.contains(&format!("\"{command}\"")), "{command}");
+    }
+    // Both refuse anywhere but this installation's own workspace.
+    let source = include_str!("../workspace_settings.rs").replace("\r\n", "\n");
+    for function in ["fn set_linux_sandbox(", "fn restart_local_stack("] {
+        assert!(
+            function_body(&source, function)
+                .contains("require_local_settings_caller(&window, &app)?"),
+            "{function}"
+        );
+    }
+}
+
+#[test]
+fn the_settings_view_narrows_the_linux_sandbox() {
+    let view = workspace_settings_view(&json!({
+        "linux_sandbox": {"enabled": false, "native": true, "vm_running": false, "path": "/secret"},
+    }));
+    assert_eq!(
+        view["linux_sandbox"],
+        json!({"enabled": false, "native": true, "vm_running": false})
+    );
+    assert_eq!(
+        workspace_settings_view(&json!({}))["linux_sandbox"],
+        Value::Null
+    );
+}
+
 #[test]
 fn turning_host_execution_on_is_asked_and_turning_it_off_is_not() {
-    assert!(host_execution_consent(true).is_some());
-    assert!(host_execution_consent(false).is_none());
+    assert!(host_execution_consent(true, true).is_some());
+    assert!(host_execution_consent(true, false).is_some());
+    assert!(host_execution_consent(false, true).is_none());
     let source = include_str!("../workspace_settings.rs").replace("\r\n", "\n");
     let body = function_body(&source, "fn set_host_execution_impl(");
     let asked = body.find("consent.ask(&app)?").expect("asks");
@@ -530,6 +601,39 @@ fn the_setup_test_is_granted_to_the_workspace_and_registered() {
     assert!(app.contains("workspace_settings::test_server_setup"));
     let build = include_str!("../../build.rs").replace("\r\n", "\n");
     assert!(build.contains("\"test_server_setup\""));
+}
+
+#[test]
+fn the_owner_sign_in_sends_only_a_request_id() {
+    let request = owner_sign_in_request("desktop-request-123456789").unwrap();
+    assert_eq!(request["cmd"], "owner.sign-in");
+    assert_eq!(request["request_id"], "desktop-request-123456789");
+    let mut keys: Vec<&str> = request
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["cmd", "id", "request_id"]);
+    for refused in [
+        "short",
+        "desktop-request-1234/../../x",
+        &"a".repeat(129),
+        "",
+    ] {
+        assert!(owner_sign_in_request(refused).is_err(), "{refused}");
+    }
+}
+
+#[test]
+fn the_owner_sign_in_is_granted_to_the_workspace_and_registered() {
+    let capability = include_str!("../../capabilities/workspace.json").replace("\r\n", "\n");
+    assert!(capability.contains("\"allow-owner-sign-in\""));
+    let app = include_str!("../app.rs").replace("\r\n", "\n");
+    assert!(app.contains("workspace_settings::owner_sign_in"));
+    let build = include_str!("../../build.rs").replace("\r\n", "\n");
+    assert!(build.contains("\"owner_sign_in\""));
 }
 
 #[test]

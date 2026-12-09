@@ -1,10 +1,11 @@
 """End-to-end pod bundle import from GitHub.
 
-The worker's zipball fetch is redirected (POD_BUNDLE_GITHUB_API_BASE, set in the
-conftest before the worker spawns) to a local threaded HTTP server that serves a
-``pack_bundle`` archive for any ``/repos/*/zipball*`` path. So the real
-``import_pod_github`` job runs — fetch → stage → plan — without touching the
-network.
+The worker's GitHub fetches are redirected (POD_BUNDLE_GITHUB_API_BASE and
+POD_BUNDLE_GITHUB_RAW_BASE, set in the conftest before the worker spawns) to a
+local threaded HTTP server. It serves a ``pack_bundle`` archive for any
+``/repos/*/zipball*`` path, and the same repository's commits, git trees and
+raw files for an import that names a folder. So the real ``import_pod_github``
+job runs — fetch → stage → plan — without touching the network.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from app.modules.test_support.e2e.waiters import wait_for_status
 from lemma_pod_bundle import pack_bundle
 
 from .conftest import GITHUB_FIXTURE_PORT
+from .github_stub import GithubFolderStub
 
 pytestmark = [pytest.mark.e2e, pytest.mark.worker]
 
@@ -82,6 +84,7 @@ def _serve_archive(state: dict, content: bytes) -> None:
         status=200,
         requests=0,
         declared_length=None,
+        folder=GithubFolderStub(content),
     )
 
 
@@ -134,15 +137,13 @@ class _MemoryGithubOps:
 @pytest.fixture(scope="session")
 def github_fixture_server():
     """A tiny server whose GitHub zipball response tests can replace."""
-    state = {
-        "zip_bytes": _fixture_zip(),
-        "status": 200,
-        "requests": 0,
-        "declared_length": None,
-    }
+    state: dict = {}
+    _serve_archive(state, _fixture_zip())
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
+            if "/zipball" not in self.path and state["folder"].serve(self):
+                return
             if "/zipball" in self.path:
                 state["requests"] += 1
                 response_status = int(state["status"])
@@ -569,3 +570,74 @@ async def test_github_import_refuses_a_folder_it_cannot_take(
         f"/pods/{test_pod['id']}/bundle/imports", json=body
     )
     assert res.status_code == status.HTTP_422_UNPROCESSABLE_ENTITY, res.text
+
+
+async def test_github_import_of_a_folder_never_downloads_the_rest_of_the_repository(
+    authenticated_client, test_pod, worker, github_fixture_server
+):
+    """A repository past the archive ceiling still installs one of its folders.
+
+    The zipball says it is over the ceiling, and the other template's media is
+    declared bigger than the ceiling in the tree too: the import downloads
+    neither, only the folder it names.
+    """
+    _serve_archive(github_fixture_server, _plugins_repository_zip())
+    huge = pod_bundle_settings.pod_bundle_max_archive_bytes + 1
+    github_fixture_server["declared_length"] = huge
+    folder = github_fixture_server["folder"]
+    folder.files["install/crm/.lemma/moments/demo.mp4"] = b"x"
+    folder.declared_sizes["install/crm/.lemma/moments/demo.mp4"] = huge
+    pod_id = test_pod["id"]
+    started = await authenticated_client.post(
+        f"/pods/{pod_id}/bundle/imports",
+        json={
+            "kind": "GITHUB",
+            "owner": "acme",
+            "repo": f"templates-{uuid4().hex[:6]}",
+            "path": "install/mail",
+        },
+    )
+    assert started.status_code == status.HTTP_202_ACCEPTED, started.text
+
+    planned = await _wait(
+        authenticated_client,
+        pod_id,
+        started.json()["import_id"],
+        until={"AWAITING_CONFIRMATION", "FAILED"},
+    )
+    assert planned["status"] == "AWAITING_CONFIRMATION", planned
+    assert planned["plan"]["bundle_name"] == "Mail"
+    assert github_fixture_server["requests"] == 0
+    assert folder.downloaded
+    assert all(p.startswith("install/mail/") for p in folder.downloaded)
+
+
+async def test_github_import_of_a_folder_past_the_ceiling_fails_before_downloading(
+    authenticated_client, test_pod, worker, github_fixture_server
+):
+    _serve_archive(github_fixture_server, _plugins_repository_zip())
+    folder = github_fixture_server["folder"]
+    folder.declared_sizes["install/mail/pod.json"] = (
+        pod_bundle_settings.pod_bundle_max_archive_bytes + 1
+    )
+    pod_id = test_pod["id"]
+    started = await authenticated_client.post(
+        f"/pods/{pod_id}/bundle/imports",
+        json={
+            "kind": "GITHUB",
+            "url": "https://github.com/acme/plugins",
+            "path": "install/mail",
+        },
+    )
+    assert started.status_code == status.HTTP_202_ACCEPTED, started.text
+
+    final = await _wait(
+        authenticated_client,
+        pod_id,
+        started.json()["import_id"],
+        until={"AWAITING_CONFIRMATION", "FAILED"},
+    )
+    assert final["status"] == "FAILED", final
+    assert final["error_code"] == "GITHUB_ARCHIVE_TOO_LARGE"
+    assert "install/mail" in final["error"]
+    assert folder.downloaded == []

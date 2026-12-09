@@ -12,7 +12,7 @@ import { groupSites, loginNote, saidSoFor } from "./logins";
 import type { WebLogin } from "./queries";
 import {
     cleanupScopes, computeLabel, groupMachines, isFinished, LINK_TTLS, previewLive, resetLines, SCOPE_WORDS,
-    sizeLabel, STATUS_WORD, totalFreed, usageSummary, validMachineName,
+    canResetHome, machineSizeLabel, sizeLabel, STATUS_WORD, totalFreed, usageSummary, validMachineName,
     type Machine, type MachinePolicy, type MachineTemplate, type ResetResult, type ResetScope,
 } from "./environments";
 import {
@@ -145,6 +145,7 @@ function RailRow({ machine, selected, onSelect, onDelete }: {
 }) {
     const [menu, setMenu] = useState(false);
     const compute = computeLabel(machine.compute_units_this_month);
+    const size = machineSizeLabel(machine);
     return (
         <div className={"envrow" + (selected ? " envrow--on" : "")}>
             <button className="envrow__main" aria-current={selected ? "true" : undefined} onClick={() => onSelect(machine.ref)}>
@@ -152,7 +153,8 @@ function RailRow({ machine, selected, onSelect, onDelete }: {
                 <span className="envrow__what">
                     <strong>{machine.display_name || machine.name}</strong>
                     <small>
-                        {STATUS_WORD[machine.status] ?? machine.status} · {sizeLabel(machine.size)}
+                        {STATUS_WORD[machine.status] ?? machine.status}
+                        {size && <> · {size}</>}
                         {compute && <> · {compute}</>}
                     </small>
                 </span>
@@ -299,7 +301,7 @@ export function CleanUp({ machine, podId }: { machine: Machine; podId: string })
             {open === "menu" && (
                 <div className="envmenu envmenu--right" role="menu" onKeyDown={(event) => { if (event.key === "Escape") setOpen(null); }}>
                     <button role="menuitem" onClick={() => setOpen("clean")}>Free up space…</button>
-                    <button role="menuitem" className="envmenu__danger" onClick={() => setOpen("home")}>Reset home…</button>
+                    {canResetHome(machine) && <button role="menuitem" className="envmenu__danger" onClick={() => setOpen("home")}>Reset home…</button>}
                 </div>
             )}
             {open === "clean" && <CleanDialog machine={machine} podId={podId} onClose={() => setOpen(null)} />}

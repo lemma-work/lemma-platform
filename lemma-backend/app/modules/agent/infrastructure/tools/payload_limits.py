@@ -22,12 +22,12 @@ import json
 from collections.abc import Sequence
 from typing import Any
 
-#: Roughly 12k tokens. `workspace_cli.helper` carried a constant of exactly this
-#: value, for exactly this purpose, that nothing ever referenced; it has been
-#: removed in favour of this one. Declared here rather than shared from there
-#: because the connector and function toolsets use this module, and reaching into
-#: workspace_cli would make an import cycle.
-DEFAULT_TOOL_PAYLOAD_LIMIT = 50_000
+#: Roughly 25k tokens: what one tool call may read, as Claude Code allows a
+#: single file read or MCP result. The same figure caps `exec_command`'s stdout,
+#: `pod_read_file` and `web_fetch`'s inline text. Declared here rather than in
+#: workspace_cli because the connector and function toolsets use this module,
+#: and reaching into workspace_cli would make an import cycle.
+DEFAULT_TOOL_PAYLOAD_LIMIT = 100_000
 
 
 def _describe(value: Any) -> str:

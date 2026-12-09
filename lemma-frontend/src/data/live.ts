@@ -6,6 +6,7 @@ import { NEW_CONVERSATION } from "./types";
 import { displayAgentName, initialsOf, isPodDefaultAgent } from "./agent-names";
 import { listStamp } from "./stamp";
 import { readableName } from "@/library/reading";
+import { MAC_OWNER_NAME, isStandInEmail } from "@/auth/stand-in";
 import { isForbidden } from "@/session/auth-state";
 import { heldPodRole, readPodRoles } from "./pod-roles";
 import { everyPage, readCap, readContact, readContacts, readOrigins, readWidget, type OutreachSent } from "./contacts";
@@ -132,7 +133,7 @@ async function membersOf(podId: string): Promise<Member[]> {
         return itemsOf(listed).map((raw) => {
             const m = raw as { pod_member_id?: string; user_id?: string; user_name?: string | null; email?: string; user_email?: string; roles?: string[] };
             const email = m.email ?? m.user_email ?? "";
-            const name = m.user_name?.trim() || email || "Member";
+            const name = m.user_name?.trim() || (isStandInEmail(email) ? MAC_OWNER_NAME : email) || "Member";
             return {
                 id: m.pod_member_id ?? m.user_id ?? name,
                 userId: m.user_id,
@@ -1424,6 +1425,22 @@ export const liveSource: PodSource = {
     async podConnections(podId: string) {
         /* By path: the SDK has no method for it yet. */
         return readPodConnections(await lemma(podId).request("GET", `/pods/${encodeURIComponent(podId)}/connections`));
+    },
+
+    async checkGithubAccount(orgId: string, accountId: string) {
+        await lemma().request(
+            "GET",
+            `/organizations/${encodeURIComponent(orgId)}/connectors/accounts/${encodeURIComponent(accountId)}/github/installations`,
+            { params: { refresh: true } },
+        );
+    },
+
+    async pickGithubInstallation(orgId: string, accountId: string, installationId: string) {
+        await lemma().request(
+            "POST",
+            `/organizations/${encodeURIComponent(orgId)}/connectors/accounts/${encodeURIComponent(accountId)}/github/installations`,
+            { body: { installation_id: installationId } },
+        );
     },
 
     async connectPodConnector(podId: string, platform: string, podConnector: string): Promise<Surface> {

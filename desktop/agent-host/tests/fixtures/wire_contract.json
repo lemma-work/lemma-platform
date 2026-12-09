@@ -441,7 +441,10 @@
       "file.write",
       "file.move",
       "file.delete",
-      "secret.deliver"
+      "secret.deliver",
+      "python.ensure",
+      "python.execute",
+      "python.delete"
     ],
     "failure_kinds": [
       "not_found",
@@ -469,7 +472,14 @@
         "enabled",
         "platform",
         "available",
-        "transfers"
+        "transfers",
+        "browser"
+      ],
+      "browser_keys": [
+        "cdp_port",
+        "version",
+        "installed",
+        "profile"
       ]
     }
   },

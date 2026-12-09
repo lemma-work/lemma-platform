@@ -25,12 +25,17 @@ from app.modules.test_support.e2e.runtime import (
     workspace_image,
 )
 
-# Point the worker subprocess's GitHub zipball fetch at the local fixture server
+# Point the worker subprocess's GitHub fetches (zipball, trees, raw files) at the local fixture server
 # (see test_import_github_e2e.py). Set at import time — BEFORE the session worker
 # subprocess is spawned — so it lands in the worker's inherited environment.
 GITHUB_FIXTURE_PORT = 8771
 os.environ.setdefault(
     "POD_BUNDLE_GITHUB_API_BASE", f"http://127.0.0.1:{GITHUB_FIXTURE_PORT}"
+)
+# A folder import downloads its files from GitHub's raw host, served by the
+# same fixture server under /raw.
+os.environ.setdefault(
+    "POD_BUNDLE_GITHUB_RAW_BASE", f"http://127.0.0.1:{GITHUB_FIXTURE_PORT}/raw"
 )
 
 pytestmark = pytest.mark.e2e

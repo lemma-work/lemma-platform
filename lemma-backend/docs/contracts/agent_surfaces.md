@@ -10,6 +10,7 @@ The table below is generated from the committed OpenAPI specification by `script
 
 | Operation | Method | Path | Summary |
 | --- | --- | --- | --- |
+| `agent.notice.get` | GET | `/pods/{pod_id}/members/{member}/notices/{message_id}` | Get Notice |
 | `agent.notice.send` | POST | `/pods/{pod_id}/members/{member}/notices` | Send Notice |
 | `agent.notice.send_self` | POST | `/pods/{pod_id}/members/me/notices` | Send Self Notice |
 | `agent.surface.available` | GET | `/pods/{pod_id}/available-surfaces` | List Available Surfaces |

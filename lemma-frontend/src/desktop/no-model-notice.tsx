@@ -6,13 +6,13 @@ import { source } from "@/data";
 import { CloseIcon, WarningIcon } from "@/ui/icons";
 import { openSettings } from "./open-settings";
 import { thisMac } from "./this-mac";
-import { checklistDismissed, noModelAnywhere } from "./server-setup";
+import { noModelAnywhere } from "./server-setup";
 import { useThisMacAvailability } from "./this-mac-settings";
 
 /** "No AI model is connected yet", for as long as that is true.
  *
- *  The first-run checklist asks once; this is what stays after it is put
- *  away, because nothing a teammate is asked to do works until a model is
+ *  The way in asks once (its "ai" step); this is what stays if it was
+ *  skipped, because nothing a teammate is asked to do works until a model is
  *  set up. Only where This Mac is shown, and only when neither this
  *  computer's server nor the organization has a model provider -- a model
  *  added on Models is one teammates can run on, and a notice about "no
@@ -29,7 +29,7 @@ export function NoModelNotice({ orgId }: { orgId: string | null }) {
         staleTime: 5 * 60_000,
     });
     const [hidden, setHidden] = useState(false);
-    if (hidden || !shown || !checklistDismissed()) return null;
+    if (hidden || !shown) return null;
     if (!noModelAnywhere(snapshot.data, runtimes.isSuccess ? runtimes.data : undefined)) return null;
     return (
         <div className="desk-notice" role="status" aria-live="polite" data-kind="failed">

@@ -17,6 +17,7 @@ from collections.abc import Collection
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.pod.infrastructure.models.pod_models import Pod
 
@@ -41,9 +42,22 @@ async def pod_organization_ids(
     A pod with no row is absent from the result rather than mapped to None, so a
     caller that wants "every pod answered" compares lengths.
     """
+    return await organizations_of_pods(uow.session, pod_ids)
+
+
+async def organizations_of_pods(
+    session: AsyncSession, pod_ids: Collection[UUID]
+) -> dict[UUID, UUID | None]:
+    """`pod_organization_ids` for a caller holding only the session.
+
+    Wrapping a request's session in a fresh unit of work just to ask this
+    would claim the session's unit-of-work slot (`active_uow`) from the one
+    the request will commit, and with it every `after_commit` registered
+    later in the request.
+    """
     if not pod_ids:
         return {}
-    rows = await uow.session.execute(
+    rows = await session.execute(
         select(Pod.id, Pod.organization_id).where(Pod.id.in_(list(pod_ids)))
     )
     return dict(rows.all())

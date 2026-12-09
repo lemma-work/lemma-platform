@@ -544,6 +544,23 @@ fn allowed_tools(traffic: &[Value]) -> Value {
         .unwrap_or(Value::Null)
 }
 
+/// The rules a run with the CLI at `binary` is given: the CLI by its path and
+/// by name, then the read-only output filters a `lemma ... | tail` may use.
+#[cfg(unix)]
+fn cli_rules(binary: &std::path::Path) -> Value {
+    let mut rules = vec![
+        format!("Bash({}:*)", binary.display()),
+        "Bash(lemma:*)".to_owned(),
+    ];
+    rules.extend(
+        [
+            "cat", "cut", "echo", "grep", "head", "jq", "ls", "pwd", "tail", "tr", "wc",
+        ]
+        .map(|filter| format!("Bash({filter}:*)")),
+    );
+    json!(rules)
+}
+
 #[cfg(unix)]
 fn first_on_path(traffic: &[Value]) -> PathBuf {
     let path = recorded_environment(traffic)["PATH"]
@@ -587,10 +604,7 @@ async fn claude_code_may_run_lemmas_cli_without_asking() {
 
     let traffic = read_traffic(&log);
     let binary = clis.named.join("bin/lemma");
-    assert_eq!(
-        allowed_tools(&traffic),
-        json!([format!("Bash({}:*)", binary.display()), "Bash(lemma:*)"])
-    );
+    assert_eq!(allowed_tools(&traffic), cli_rules(&binary));
     assert_eq!(first_on_path(&traffic).join("lemma"), binary);
 }
 
@@ -610,10 +624,7 @@ async fn a_hosted_run_may_run_the_cli_bundled_with_the_app() {
 
     let traffic = read_traffic(&log);
     let binary = clis.bundled.join("bin/lemma");
-    assert_eq!(
-        allowed_tools(&traffic),
-        json!([format!("Bash({}:*)", binary.display()), "Bash(lemma:*)"])
-    );
+    assert_eq!(allowed_tools(&traffic), cli_rules(&binary));
     assert_eq!(first_on_path(&traffic).join("lemma"), binary);
 }
 
@@ -715,8 +726,7 @@ async fn a_hosted_run_without_a_bundled_cli_may_run_the_downloaded_one() {
     let traffic = read_traffic(&log);
     let binary = downloaded.join("bin/lemma");
     assert!(binary.starts_with(std::fs::canonicalize(&data).unwrap()));
-    let rules = json!([format!("Bash({}:*)", binary.display()), "Bash(lemma:*)"]);
-    assert_eq!(allowed_tools(&traffic), rules);
+    assert_eq!(allowed_tools(&traffic), cli_rules(&binary));
     assert_eq!(first_on_path(&traffic).join("lemma"), binary);
 }
 

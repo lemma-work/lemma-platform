@@ -235,6 +235,7 @@ jobs:
               - 'desktop/runtime/frontend-launcher.mjs'
               - 'Makefile'
               - 'scripts/build_local_host_pack.py'
+              - 'scripts/build_native_infra.py'
               - 'scripts/build_local_guest_runtime.sh'
               - 'scripts/runtime_artifacts.py'
               - 'desktop/locald/src/native_host_pack.rs'
@@ -1694,6 +1695,10 @@ jobs:
           uv run --no-project python scripts/build_local_host_pack.py \
             --output host-pack-out/local-runtime \
             --release-manifest host-pack-out/host-release.json
+
+      # As the release builds it: locald runs these before migrations.
+      - name: Build native PostgreSQL and Valkey
+        run: uv run --no-project python scripts/build_native_infra.py --output host-pack-out/local-runtime/infra
 
       # And the same question asked of the frontend half, which the build does
       # not ask: a copied Node that cannot resolve its own standalone server is

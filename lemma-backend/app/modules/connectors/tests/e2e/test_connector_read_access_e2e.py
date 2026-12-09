@@ -6,7 +6,7 @@ offers -- an unlabelled operation included, and the raw passthrough whatever
 method it names. It is shown only what it could run, in the listing and the
 detail alike, the connector says so (``can_read`` without ``can_use``), and it
 can read the connector it was granted without ``pod.read``, never its sharer's
-email. An editor can move a connector to another installation of the same
+email -- an agent or a function run alike. An editor can move a connector to another installation of the same
 connector -- the same server, for an install that names one -- and its grants
 stay, but not while a schedule listens through it.
 """
@@ -30,6 +30,10 @@ from app.modules.connectors.tests.e2e.test_pod_connectors_e2e import (
     _connect,
     _echo_the_credential,
     _world,
+)
+from app.modules.identity.infrastructure.supertokens_auth.helpers import get_user_token
+from app.modules.identity.infrastructure.supertokens_auth.token_factory import (
+    build_delegation_claims,
 )
 from app.modules.schedule.infrastructure.models.schedule import Schedule
 
@@ -217,6 +221,80 @@ async def test_a_workload_reads_the_connector_it_was_granted(scenario, db_sessio
     assert listed.status_code == 200, listed.text
     assert [item["slug"] for item in listed.json()["items"]] == ["telemetry"]
     # Not granted, so not there: the same answer as a slug naming nothing.
+    other = await scenario.async_client.get(
+        f"/pods/{world.pod_id}/connectors/other", headers=headers
+    )
+    assert other.status_code == status.HTTP_403_FORBIDDEN, other.text
+
+
+async def _reader_function(world: World, slug: str) -> dict[str, str]:
+    """A function run's headers, its function granted only ``connector.read``
+    on ``slug`` -- what ``pod.connectors.get(slug)`` sends from inside it."""
+    owner = world.scenario.owner_client
+    name = f"reader-{uuid4().hex[:8]}"
+    created = await owner.post(
+        f"/pods/{world.pod_id}/functions",
+        json={"name": name, "description": "connector read access e2e"},
+    )
+    assert created.status_code == status.HTTP_201_CREATED, created.text
+    granted = await owner.put(
+        f"/pods/{world.pod_id}/functions/{name}/permissions",
+        json={
+            "grants": [
+                {
+                    "resource_type": "connector",
+                    "resource_name": slug,
+                    "permission_ids": ["connector.read"],
+                }
+            ]
+        },
+    )
+    assert granted.status_code == status.HTTP_200_OK, granted.text
+    claims = build_delegation_claims(
+        workload_type="function",
+        workload_id=UUID(created.json()["id"]),
+        workload_name=name,
+        pod_id=UUID(world.pod_id),
+        session_id=f"connector-read-{uuid4().hex}",
+        invoked_by_user_id=UUID(world.alice["id"]),
+    )
+    token = await get_user_token(UUID(world.alice["id"]), delegation_claims=claims)
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def test_a_function_reads_the_connector_it_may_only_read(scenario, db_session):
+    world = await _world(scenario, db_session)
+    alice_account = await _connect(db_session, world, world.alice, "alice-key")
+    shared = await world.call(
+        "POST",
+        f"/pods/{world.pod_id}/connector-accounts",
+        world.alice,
+        json={"account_id": alice_account, "visibility": "POD"},
+    )
+    assert shared.status_code == 201, shared.text
+    declared = await world.declare(
+        "telemetry", "SHARED", shared_pod_account_id=shared.json()["id"]
+    )
+    assert declared.status_code == 201, declared.text
+    assert (await world.declare("other", "PER_MEMBER")).status_code == 201
+    headers = await _reader_function(world, "telemetry")
+
+    one = await scenario.async_client.get(
+        f"/pods/{world.pod_id}/connectors/telemetry", headers=headers
+    )
+
+    assert one.status_code == 200, one.text
+    body = one.json()
+    assert body["slug"] == "telemetry"
+    assert body["can_read"] is True
+    assert body["can_use"] is False
+    account = body["shared_account"]
+    assert account["email"] is None and account["display_name"] is None
+    listed = await scenario.async_client.get(
+        f"/pods/{world.pod_id}/connectors", headers=headers
+    )
+    assert listed.status_code == 200, listed.text
+    assert [item["slug"] for item in listed.json()["items"]] == ["telemetry"]
     other = await scenario.async_client.get(
         f"/pods/{world.pod_id}/connectors/other", headers=headers
     )

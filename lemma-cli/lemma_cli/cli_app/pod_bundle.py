@@ -5,11 +5,13 @@ import json
 import subprocess
 import shutil
 import tempfile
-from collections.abc import Mapping
+import functools
+from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator, Protocol
+from typing import Any, Iterator, ParamSpec, Protocol
 from uuid import UUID
 from zipfile import ZIP_DEFLATED, ZipFile
 
@@ -71,7 +73,6 @@ from lemma_pod_bundle.layout import (
 )
 from lemma_pod_bundle.normalize import (
     _AGENT_CLEARABLE_SCHEMA_FIELDS,
-    _SEED_STRIP_COLUMNS,
     BundleValidationIssue,
     _attach_permissions_payload,
     _declared_reserved_columns,
@@ -96,6 +97,9 @@ from lemma_pod_bundle.normalize import (
     _validate_function_payload,
     _validate_machine_payload,
     referenced_connector_slugs,
+    reserved_column_message,
+    reserved_column_refusal,
+    seed_strip_columns,
 )
 from lemma_pod_bundle.portability import (
     _MEMBER_REF_FIELDS as _MEMBER_REF_FIELDS,
@@ -128,6 +132,7 @@ from .pod_bundle_installs import (
     overwrite_note,
     previous_install,
     record_install,
+    record_unfinished_import,
     recorded_origins,
     remove_dropped_parts,
 )
@@ -488,6 +493,17 @@ def _rows_typed_by_schema(
     return retyped
 
 
+def _bundled_table_columns(table_name: str, resource_dir: Path) -> list[Any]:
+    """The columns the bundle's own table manifest declares; none when it does
+    not load (the manifest pass reports that)."""
+    try:
+        payload = load_resource_payload(resource_dir, table_name)
+    except OSError, ValueError:
+        return []
+    columns = payload.get("columns") if isinstance(payload, dict) else None
+    return columns if isinstance(columns, list) else []
+
+
 def _import_table_data(pod_sdk: Any, table_name: str, resource_dir: Path) -> int:
     """Seed a table from a bundled ``data.{csv,jsonl,json}`` file via bulk create.
     Returns the number of rows sent (0 when there is no data file)."""
@@ -501,8 +517,9 @@ def _import_table_data(pod_sdk: Any, table_name: str, resource_dir: Path) -> int
     )
     if data_file is None:
         return 0
+    strip = seed_strip_columns(_bundled_table_columns(table_name, resource_dir))
     rows = [
-        {key: value for key, value in row.items() if key not in _SEED_STRIP_COLUMNS}
+        {key: value for key, value in row.items() if key not in strip}
         for row in read_record_rows(data_file, None)
     ]
     if data_file.suffix.lower() == ".csv":
@@ -1457,11 +1474,7 @@ def _build_import_plan(
                     issues.append(
                         BundleValidationIssue(
                             path=str(resource_dir / f"{resource_name}.json"),
-                            message=(
-                                f"Column '{column_name}' is system-managed and must not "
-                                "be declared explicitly — Lemma adds it automatically. "
-                                "Remove it from the table's columns."
-                            ),
+                            message=reserved_column_message(resource_name, column_name),
                         )
                     )
             manifest_path = str(resource_dir / f"{resource_name}.json")
@@ -1853,6 +1866,16 @@ def _bundle_file_keys(files_root: Path) -> set[str]:
 #: of its own, so "not in my listing" does not mean "not in the pod". A grant
 #: naming one is an advisory, not a failure; the server resolves the name
 #: without regard to who imports, and refuses it then if it really is missing.
+#: Refused before anything is written when the importer cannot see one, as
+#: the server's import refuses them: what is hidden from you is not yours to
+#: grant (the conferral bound), so the permissions step would fail anyway --
+#: last, with the pod already changed. No grant waits for one made later.
+_REFUSED_UNSEEN_TYPES = frozenset({"datastore_table", "function", "agent", "workflow"})
+_UNSEEN_NOTE = (
+    " If another bundle brings it, install that bundle first. If it exists but "
+    "is hidden from you, it is not yours to grant: ask its owner to share it."
+)
+
 _VISIBILITY_SCOPED_GRANT_TYPES = frozenset(
     {
         "datastore_table",
@@ -2131,7 +2154,7 @@ def _validate_grant_references(
                     continue
                 if found:
                     continue
-                if rtype in _VISIBILITY_SCOPED_GRANT_TYPES:
+                if rtype in _VISIBILITY_SCOPED_GRANT_TYPES - _REFUSED_UNSEEN_TYPES:
                     advisories.append(
                         f"{kind[:-1]} '{resource_dir.name}': grant names {rtype} "
                         f"'{rname}', which this bundle does not create and you "
@@ -2146,6 +2169,7 @@ def _validate_grant_references(
                         message=(
                             f"Grant references unknown {rtype} '{rname}' — not "
                             f"created by this bundle or present in the pod. {detail}"
+                            + (_UNSEEN_NOTE if rtype in _REFUSED_UNSEEN_TYPES else "")
                         ),
                     )
                 )
@@ -2907,6 +2931,50 @@ def _revision_number(pod_sdk: Any, name: str, revision_hash: str) -> int | None:
     return None
 
 
+#: The parts the running import has written so far (``record_part``), read
+#: by :func:`_records_what_it_wrote` when the import stops part-way.
+_WRITTEN: ContextVar[list[ImportedPart] | None] = ContextVar(
+    "lemma_pod_import_written", default=None
+)
+_ImportArgs = ParamSpec("_ImportArgs")
+
+
+def _records_what_it_wrote(
+    importer: Callable[_ImportArgs, dict[str, Any]],
+) -> Callable[_ImportArgs, dict[str, Any]]:
+    """Record what an import wrote before it stopped, as its bundle's.
+
+    An import applies one resource at a time and nothing undoes them, so one
+    that fails part-way -- a refused grant, a lost connection -- leaves its
+    parts in the pod. Unrecorded, the bundle's next import (by the CLI or the
+    server) found every one of them already there and kept it as the pod's
+    own: no upgrade, no grants, no uninstall. Recorded, it finishes them."""
+
+    @functools.wraps(importer)
+    def run(*args: _ImportArgs.args, **kwargs: _ImportArgs.kwargs) -> dict[str, Any]:
+        written: list[ImportedPart] = []
+        token = _WRITTEN.set(written)
+        try:
+            return importer(*args, **kwargs)
+        except Exception:
+            client = args[0] if args else kwargs.get("client")
+            source_dir = kwargs.get("source_dir")
+            if written and isinstance(source_dir, Path):
+                note = record_unfinished_import(
+                    client.pod(str(kwargs.get("pod_id"))),  # type: ignore[union-attr]
+                    _bundle_key_of(source_dir),
+                    [part.as_dict() for part in written],
+                )
+                if note:
+                    console.print(f"[bold red]warning[/bold red] {note}")
+            raise
+        finally:
+            _WRITTEN.reset(token)
+
+    return run
+
+
+@_records_what_it_wrote
 def import_pod_bundle(
     client: Lemma,
     *,
@@ -3072,7 +3140,8 @@ def import_pod_bundle(
     # What this import put into the pod, part by part: the record an install
     # keeps so an upgrade or uninstall knows what is the bundle's. Every
     # create/update below ends in exactly one `record_part` call.
-    parts: list[ImportedPart] = []
+    written = _WRITTEN.get()
+    parts: list[ImportedPart] = written if written is not None else []
     record_part = _part_recorder(parts)
 
     assert connector_plan is not None, "a failed connector plan is an issue above"
@@ -3093,13 +3162,9 @@ def import_pod_bundle(
     ):
         table_name = resource_dir.name
         raw_payload = load_resource_payload(resource_dir, table_name)
-        declared_reserved = _declared_reserved_columns(raw_payload)
-        if declared_reserved:
-            raise ValueError(
-                f"Table {table_name} declares system-managed column(s): "
-                f"{', '.join(declared_reserved)}. Lemma adds these automatically — "
-                "remove them from the table's columns."
-            )
+        refusal = reserved_column_refusal(table_name, raw_payload)
+        if refusal is not None:
+            raise ValueError(refusal)
         payload = _sanitize_table_payload_for_import(raw_payload)
         payload["columns"] = canonical_columns(payload.get("columns") or [])
         existing = existing_tables.get(table_name)
@@ -3668,26 +3733,16 @@ def import_pod_bundle(
         detail = f"replacing permissions ({len(grants)} grant(s)"
         detail += f": {targets})" if targets else ")"
         _progress_start(kind, resource_name, detail)
-        if kind == "function":
-            pod_sdk.functions.replace_permissions(
-                resource_name,
-                build_request(
-                    FunctionPermissionsReplaceRequest,
-                    permissions_payload,
-                    context=f"function {resource_name} permissions",
-                    strict=True,
-                ),
-            )
-        else:
-            pod_sdk.agents.replace_permissions(
-                resource_name,
-                build_request(
-                    AgentPermissionsReplaceRequest,
-                    permissions_payload,
-                    context=f"agent {resource_name} permissions",
-                    strict=True,
-                ),
-            )
+        request = build_request(
+            FunctionPermissionsReplaceRequest
+            if kind == "function"
+            else AgentPermissionsReplaceRequest,
+            permissions_payload,
+            context=f"{kind} {resource_name} permissions",
+            strict=True,
+        )
+        api = pod_sdk.functions if kind == "function" else pod_sdk.agents
+        api.replace_permissions(resource_name, request)
         summary[f"{kind}s"].append(f"permissions:{resource_name}:{len(grants)}")
         _progress_done(
             kind, resource_name, f"replaced permissions ({len(grants)} grant(s))"
@@ -3727,7 +3782,9 @@ def import_pod_bundle(
             upgrade = outcome.as_dict()
             late_notes.extend(outcome.warnings)
     for note in late_notes:
-        console.print(f"[yellow]warning[/yellow] {note}")
+        # A failed record is the one that costs later: say it in red.
+        colour = "bold red" if note.startswith("RECORDING FAILED") else "yellow"
+        console.print(f"[{colour}]warning[/{colour}] {note}")
     install_notes = [*([install_note] if install_note else []), *late_notes]
 
     return {

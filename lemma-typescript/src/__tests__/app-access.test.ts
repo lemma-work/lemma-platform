@@ -117,6 +117,16 @@ describe("app access sign-in page", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
+  it("tells an agent the rule it hit, not that the app isn't shared", async () => {
+    vi.mocked(fetch).mockResolvedValue(json({ message: "No", code: "APP_ACCESS_AGENT_REFUSED" }, 403));
+    await startAppAccess({ ...options, homeUrl: "https://workspace.example.test/" });
+    expect(titleText()).toBe("This agent can’t open this app");
+    expect(statusText()).toContain("only apps in the pod it’s working in");
+    expect(signIn().hidden).toBe(true);
+    expect(retry().hidden).toBe(true);
+    expect(reload).not.toHaveBeenCalled();
+  });
+
   it("treats a refused redemption as something to retry, not a sign-out", async () => {
     vi.mocked(fetch).mockResolvedValueOnce(issued()).mockResolvedValueOnce(refused(401));
     await startAppAccess(options);

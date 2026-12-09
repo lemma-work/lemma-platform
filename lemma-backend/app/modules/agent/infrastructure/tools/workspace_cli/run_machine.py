@@ -31,6 +31,16 @@ def _on_machine(session_id: str | None, machine_id) -> str | None:
     return f"{base}{_MACHINE_MARK}{machine_id}"
 
 
+#: How a call names the person's own machine: nothing, `me`, or `default`.
+_MY_MACHINE_REFS = ("", "me", "default")
+
+
+def names_my_machine(ref: str | None) -> bool:
+    """Whether a machine reference is the person's own -- My machine, which is
+    their Mac for a run that executes there, and the VM otherwise."""
+    return (ref or "").strip() in _MY_MACHINE_REFS
+
+
 async def resolve_run_machine(ctx: ToolContext, machine: str | None):
     """The machine a command goes to: the call's, else the agent's, else the
     person's own -- decided by the machine resolver, never assumed."""
@@ -68,7 +78,7 @@ async def _named_machine(ctx: ToolContext, machine: str | None):
     wrote, which holds it for their approval as a pod machine is held.
     """
     ref = (machine or getattr(ctx, "machine", None) or "").strip()
-    if ref in ("", "me", "default"):
+    if names_my_machine(ref):
         if await _reads_outside_text(ctx):
             await resolve_run_machine(ctx, "me")
         return None

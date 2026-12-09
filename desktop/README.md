@@ -17,7 +17,7 @@ The host runs:
 - one Next.js frontend;
 - `lemma-runtime` plus `lemma-vz` on macOS or WSL tooling on Windows.
 
-The private guest runs PostgreSQL, Redis, SuperTokens, containerd, and the sandbox runtime
+The private guest runs PostgreSQL, Redis, containerd, and the sandbox runtime
 sandboxes. There is no user-facing Docker/Podman dependency and no Kreuzberg
 container. PDF/document conversion runs in the backend.
 
@@ -613,8 +613,11 @@ Acceptance flow:
    without restarting Lemma; save a Telegram bot token and confirm the bot
    answers without a public link. Set up Email and confirm **Send a test
    email** arrives and an invitation is emailed. On a fresh install, confirm
-   the first-run checklist appears right after signup and leads to the same
-   cards.
+   the app opens signed in as this Mac's owner with no email or password to
+   make up; that the name and jobs answered while it downloaded are not asked
+   again; and that the way in's AI step offers a coding agent found on this
+   Mac, Ollama or LM Studio when one is running, or a pasted key, and that
+   choosing one lets a chat reply.
 9. With Ollama and LM Studio running, open **Settings → Models** and confirm
    each is offered as **Add as provider** with its models; add one and verify
    thinking and structured tool calls. If this install had an AI provider set

@@ -365,6 +365,7 @@ def _cache_entry(cache: Path, digest: str, *, size: int, age: float) -> Path:
     entry.mkdir(parents=True)
     (entry / "manifest.json").write_text("{}")
     (entry / "blob").write_bytes(b"x" * size)
+    (entry / runner._CACHE_FILES_FILE).write_text('["manifest.json", "blob"]')
     ready = entry / ".ready"
     ready.write_text(digest)
     stamp = time.time() - age

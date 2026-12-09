@@ -177,13 +177,4 @@
 /* Beside Server setup in Settings, while something required is missing. */
 .settings-nav__dot { width: 7px; height: 7px; margin-left: auto; border-radius: 999px; background: var(--wait); flex: none; }
 
-/* The first-run checklist. */
-.setup-checklist { display: flex; flex-direction: column; gap: 2px; }
-.setup-checklist__row { display: flex; align-items: center; gap: 10px 14px; padding: 12px 0; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-.setup-checklist__row .thismac-row__text { flex: 1 1 240px; }
-.setup-checklist__acts { display: flex; justify-content: flex-end; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
-
-@media (max-width: 620px) {
-    .setup-checklist .btn { min-height: 44px; }
-}
 

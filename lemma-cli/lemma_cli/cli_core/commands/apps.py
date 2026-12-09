@@ -26,7 +26,7 @@ from ..app_scaffold import (
     title_from_name,
 )
 from ..confirm import confirm_destructive
-from ..io import emit, to_plain
+from ..io import emit, hint, to_plain, warn
 from ..payload import build_request, read_json
 from ..sdk import pod_client
 from ..state import (
@@ -81,8 +81,7 @@ def _app_browser_url(url: str, *, env_key: str, log: bool = True) -> str:
         netloc = f"{netloc}:{parsed.port}"
     browser_url = urlunparse(parsed._replace(netloc=netloc))
     if log:
-        console.print(
-            "[yellow]Warning:[/yellow] "
+        warn(
             f"{env_key} uses {browser_url!r} because {url!r} is only reachable "
             "from inside Docker."
         )
@@ -403,14 +402,14 @@ def deploy_app(
         tier = classify_app_source(source_dir)
 
         if deploy_asks_first(yes=yes, interactive=sys.stdin.isatty()):
-            console.print("[bold]App deploy[/bold]")
-            console.print(f"App: {app}")
-            console.print(f"Pod: {pod_label}")
-            console.print(f"Source: {source_dir} ({tier})")
+            hint("[bold]App deploy[/bold]")
+            hint(f"App: {app}")
+            hint(f"Pod: {pod_label}")
+            hint(f"Source: {source_dir} ({tier})")
             # Pod context (pod id, API/auth URLs) is injected by the host as
             # window.__LEMMA_CONFIG__ at serve time, so the build carries no baked
             # pod and runs on whichever pod it's deployed to.
-            console.print(
+            hint(
                 "Pod context is injected by the host at serve time — the build is "
                 "pod-agnostic (VITE_LEMMA_* in .env.local is dev-only)."
             )
@@ -486,15 +485,12 @@ def pull_app(
     if result is None:
         return
     if result.get("archive") == "dist" and not dist:
-        console.print(
-            f"[yellow]Warning:[/yellow] {app} has no stored source — pulled its "
-            "built output instead. Redeploying it works, but it is not the code "
-            "you wrote."
+        warn(
+            f"{app} has no stored source — pulled its built output instead. "
+            "Redeploying it works, but it is not the code you wrote."
         )
     emit(state, result)
-    console.print(
-        f"Next: edit {written_to}, then `lemma apps deploy {app} {written_to}`"
-    )
+    hint(f"Next: edit {written_to}, then `lemma apps deploy {app} {written_to}`")
 
 
 @app.command("init")

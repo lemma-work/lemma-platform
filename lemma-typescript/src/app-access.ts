@@ -16,7 +16,7 @@ interface AppAccessTicket {
   expires_in_seconds: number;
 }
 
-type AccessFailure = "signed-out" | "denied" | "unavailable";
+type AccessFailure = "signed-out" | "denied" | "agent-denied" | "unavailable";
 type PageState = "checking" | AccessFailure | "blocked";
 
 /** One heading and one sentence per state, and the action that state offers. */
@@ -24,13 +24,20 @@ const COPY: Record<PageState, { title: string; message: string }> = {
   checking: { title: "Opening this app", message: "Checking that it’s shared with you." },
   "signed-out": { title: "Sign in to open this app", message: "This app is private. Sign in with the Lemma account it’s shared with, and you’ll come straight back here." },
   denied: { title: "This app isn’t shared with you", message: "You’re signed in, but this account can’t open it. Ask the person who shared the link to give you access." },
+  // An agent's browser. Its person can usually open the app, so "not shared
+  // with you" sent people hunting for a sharing problem that wasn't there.
+  "agent-denied": { title: "This agent can’t open this app", message: "An agent opens only apps in the pod it’s working in, and only ones it’s been given access to. Your own access is unchanged." },
   unavailable: { title: "We couldn’t check your access", message: "Something went wrong on our side. Try again in a moment." },
   blocked: { title: "Your browser blocked app access", message: "Allow cookies for this site, then try again." },
 };
 
+/** The API's refusal of an agent's login (``AppAgentAccessDeniedError``). */
+const AGENT_REFUSED = "APP_ACCESS_AGENT_REFUSED";
+
 function failureKind(error: unknown): AccessFailure {
   if (error instanceof HostRefusedError) return "denied";
   if (error instanceof ApiError && error.statusCode === 401) return "signed-out";
+  if (error instanceof ApiError && error.code === AGENT_REFUSED) return "agent-denied";
   if (error instanceof ApiError && [403, 404].includes(error.statusCode)) return "denied";
   return "unavailable";
 }

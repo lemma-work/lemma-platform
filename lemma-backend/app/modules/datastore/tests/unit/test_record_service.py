@@ -922,7 +922,7 @@ async def test_bulk_update_checks_permission_and_wakes_once(monkeypatch):
     service.authz = authz
     service.change_log.after_commit = AsyncMock()
 
-    updates = [{"id": str(uuid4()), "status": "done"} for _ in range(5)]
+    updates = [{"id": str(uuid4()), "merchant": "Acme"} for _ in range(5)]
     count = await service.bulk_update_records(ctx, updates, user_id)
 
     assert count == 5
@@ -1007,7 +1007,7 @@ async def test_a_single_update_still_checks_permission_and_wakes():
     service.authz = authz
     service.change_log.after_commit = AsyncMock()
 
-    await service.update_record(ctx, "row-1", {"status": "done"}, user_id)
+    await service.update_record(ctx, "row-1", {"merchant": "Acme"}, user_id)
 
     assert authz.require_record_write.await_count == 1
     assert service.change_log.after_commit.await_count == 1

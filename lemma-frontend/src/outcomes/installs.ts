@@ -5,6 +5,7 @@ import { useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstac
 import { sourceOfInstall } from "@/arrival/install-plan";
 import { runOf, type ServerInstall } from "@/arrival/install-state";
 import type { RunKind } from "@/arrival/stage-model";
+import { saidAboutSending } from "@/data/trouble";
 import { lemma } from "@/session/client";
 import { key } from "@/session/storage";
 
@@ -134,9 +135,35 @@ function statusKey(podId: string, installId: string | null): readonly unknown[] 
     return [STATUS, podId, installId];
 }
 
-/** The server's words for why it said no, or plain ones of ours. */
+/** The platform's sentence for why it said no, or plain ones of ours --
+ *  never an SDK stand-in or a transport's log line. */
 function wordsOf(failure: unknown, fallback: string): string {
-    return failure instanceof Error && failure.message.trim() ? failure.message : fallback;
+    return saidAboutSending(failure, fallback);
+}
+
+/** Keep the apps the way in queued, as if each had been added here: once the
+ *  way in is over, nothing else remembers them, and the Lemma's page showed
+ *  "Add an app" as though none had been picked -- with no way to see one had
+ *  stopped, or to try again. One install, so they share its id; trying any
+ *  of them again carries on all that stopped. */
+export function keepArrivalInstall(
+    client: QueryClient,
+    podId: string,
+    picks: readonly Addable[],
+    made: { installId: string | null; refused: string | null },
+): void {
+    const at = Date.now();
+    const kept = picks.filter((one): one is Addable & { install: string } => Boolean(one.install));
+    if (kept.length === 0) return;
+    const stopped = made.refused !== null;
+    change(client, (was) => [
+        ...was.filter((one) => !(one.podId === podId && kept.some((pick) => pick.slug === one.slug))),
+        ...kept.map((one) => ({
+            podId, slug: one.slug, name: one.name, install: one.install, at,
+            installId: made.installId, refused: made.refused,
+            settled: stopped ? ("stopped" as const) : null, settledAt: stopped ? at : null,
+        })),
+    ]);
 }
 
 /** A Lemma that just gained an app has new things everywhere -- the app,
@@ -197,7 +224,11 @@ function usePodInstalls(podId: string | null): { mine: readonly Started[]; rows:
         mine.forEach((one, index) => {
             const data = statuses[index]?.data;
             if (!data || !one.installId) return;
-            if (data.finished && one.settled === null) settle.set(one.installId, rows[index]?.kind === "added" ? "in" : "stopped");
+            /* Picks the way in queued share one install: it settles as
+               stopped if any of them did. */
+            if (data.finished && one.settled === null && settle.get(one.installId) !== "stopped") {
+                settle.set(one.installId, rows[index]?.kind === "added" ? "in" : "stopped");
+            }
             if (!data.finished && one.settled !== null) settle.set(one.installId, null);
         });
         if (settle.size === 0) return;
@@ -209,7 +240,8 @@ function usePodInstalls(podId: string | null): { mine: readonly Started[]; rows:
             if (!one.installId || !settle.has(one.installId)) return one;
             const settled = settle.get(one.installId) ?? null;
             if (one.settled === settled) return one;
-            if (settled === "in") landed = true;
+            /* Stopped can still mean some of a shared install went in. */
+            if (settled) landed = true;
             return { ...one, settled, settledAt: settled ? now : null };
         }));
         if (landed && podId) refreshLemma(client, podId);

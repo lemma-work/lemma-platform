@@ -195,7 +195,7 @@ async def _bind_browser(async_client: AsyncClient, origin: str) -> str:
         ("passwordless", "code"),
         ("absent", "code"),
         ("emailpassword", "password"),
-        ("thirdparty", "thirdparty"),
+        pytest.param("thirdparty", "thirdparty", marks=pytest.mark.supertokens_core),
     ],
 )
 async def test_continue_sends_each_account_to_the_door_that_opens(
