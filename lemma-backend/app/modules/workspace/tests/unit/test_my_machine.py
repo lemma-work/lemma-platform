@@ -128,7 +128,9 @@ def test_these_name_my_machine(ref):
     assert names_my_machine(ref)
 
 
-@pytest.mark.parametrize("ref", ["pod:qa", "mine:laptop", str(uuid4())])
+@pytest.mark.parametrize(
+    "ref", ["pod:qa", "mine:laptop", "0b6f3c2e-6a1d-4f7e-9c55-2d8a4e1b7f90"]
+)
 def test_these_name_another_machine(ref):
     assert not names_my_machine(ref)
 
