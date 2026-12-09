@@ -528,3 +528,46 @@ def test_renders_for_a_pinned_run_come_back_inline_from_the_macs_session():
 
     same, inline = web_fetch._render_target(own, ctx, inline=False)
     assert same is own and not inline
+
+
+class _SavedPage:
+    """The Mac session a render was saved in, as `_with_saved_text` reads it."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    async def exec_command(self, *, cmd: str, timeout: int) -> dict:
+        return {"stdout": self.text}
+
+
+async def test_text_the_run_cannot_read_elsewhere_says_it_was_cut_and_why():
+    from app.modules.agent.infrastructure.tools.web import web_fetch
+    from app.modules.agent.infrastructure.tools.web.models import WebFetchPage
+
+    page = WebFetchPage(
+        url="https://a.example", success=True, files={"markdown": "a.md"}
+    )
+    whole = await web_fetch._with_saved_text(_SavedPage("short"), page, limit=10)
+    assert whole.content == "short"
+
+    cut = await web_fetch._with_saved_text(_SavedPage("x" * 25), page, limit=10)
+    assert cut.content.startswith("x" * 10 + "\n")
+    assert "not readable from this run" in cut.content
+
+
+def test_the_reply_names_pages_whose_files_the_run_cannot_read():
+    from app.modules.agent.infrastructure.tools.web import web_fetch
+
+    batch = web_fetch._Batch(
+        out_dir="research",
+        formats=["markdown"],
+        render=True,
+        inline=False,
+        inline_limit=8_000,
+        can_render=True,
+        deadline=0.0,
+        rendered_inline={"https://a.example"},
+    )
+    message = web_fetch._message(batch, captured=2, total=2, cut_short=False)
+    assert "1 of them rendered on this Mac" in message
+    assert "their text is in `content`" in message
