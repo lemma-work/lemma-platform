@@ -297,3 +297,21 @@ async def test_a_runs_machine_brief_says_nothing_rather_than_failing_the_run(
         run_id=None,
     )
     assert brief is None
+
+
+def test_the_vm_off_check_and_routing_agree_on_every_fabric(vm_off):
+    """Whatever routes to the Mac is never refused for the VM being off.
+
+    Both ask `fabric_of`, so a fabric added there (a pod's functions on the
+    Mac, say) is exempt from the VM-off refusal the moment it is routed.
+    """
+    from app.modules.workspace.domain.fabric import SandboxFabric, fabric_of
+    from app.modules.workspace.providers.host_routing import HostRoutingProvider
+
+    default, host = object(), object()
+    routing = HostRoutingProvider.__new__(HostRoutingProvider)
+    routing.default, routing.host = default, host
+    for sandbox_id in (uuid4(), host_sandbox_id(uuid4())):
+        on_mac = routing.for_sandbox(sandbox_id) is not default
+        assert on_mac == (fabric_of(sandbox_id) is not SandboxFabric.DEFAULT)
+        assert not (on_mac and in_absent_linux_sandbox(sandbox_id))
