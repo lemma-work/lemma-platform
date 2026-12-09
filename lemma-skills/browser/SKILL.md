@@ -35,7 +35,9 @@ What is different about this browser:
   set for you: do not pass `--session` or `--profile` unless you genuinely
   need a second browser at the same time (see *Parallel isolated sessions*).
   Naming one by hand opens a different, empty Chrome — not the one that is
-  signed in, and not the one the person is watching.
+  signed in, and not the one the person is watching. The core reference
+  shipped with the CLI says to always pass your own `--session` (and
+  `--restore` to keep a login); on a Lemma machine, do neither.
 - **Sites stay signed in**, across your run and across conversations, the way
   they do in the browser on their desk. If one is not, `browser_sign_in` asks
   them; you never type a password. Never save session state to a file
@@ -110,7 +112,7 @@ Raw CSS selectors (`agent-browser click "#submit"`) are the last resort.
 | --- | --- |
 | Click that navigates | `wait --url "**/new-page"` |
 | Form submit | `wait --text "Success"` or `wait --url` |
-| SPA update, no URL change | `wait --load networkidle` |
+| SPA update, no URL change | `wait --text "..."` or `wait @e3` (not `--load networkidle`: polling, SSE and WebSockets keep the network busy, so it times out on a ready page) |
 | Element appears dynamically | `wait @e3` or `wait --text "..."` |
 | Custom readiness | `wait --fn "window.app.ready === true"` |
 | Nothing else fits | `wait 2000` (last resort — slow and flaky) |
@@ -177,7 +179,7 @@ It opens the site and looks. If the browser is already signed in — which it of
 
 A password is never yours to hold. `browser_sign_in` is the only sanctioned path, and what it produces is the person's own browser session, held by their browser — visible to them on the connectors page, where signing out really signs the browser out.
 
-**Tabs.** `agent-browser tab` (list), `tab new <url>`, `tab 2`, `tab close 2`. Refs are per-page — re-snapshot after switching.
+**Tabs.** `agent-browser tab` (list, with stable ids), `tab new <url>`, `tab t2`, `tab close t2`. A bare number (`tab 2`) is an error. Refs are per-page — re-snapshot after switching.
 
 **Parallel isolated sessions.** `agent-browser --session user-a --profile /tmp/lemma-browser/profile-user-a open ...` gives a separate browser with its own cookies, tabs and refs. Use it only when you genuinely need two at once — comparing two signed-in users, say.
 
