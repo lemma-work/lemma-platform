@@ -202,7 +202,8 @@ A **pod machine** has no spec type. Grant `machine.use` in the bundle JSON
 (`{"resource_type": "machine", "resource_name": "builder", "permission_ids": ["machine.use"]}`),
 by naming it as the agent's `machine` (which grants it), or on a live pod with
 `lemma machines grants set pod:builder --agent <name> --function <name>` (it
-replaces the whole list).
+replaces the whole list: read it with `lemma machines grants list pod:builder`
+and pass every agent and function that keeps it).
 
 The pod (`/`) takes only three grants: `channel.notify_self`,
 `channel.notify_member` and `agent.execute` (its assistant). Anything else a person does

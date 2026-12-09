@@ -38,6 +38,13 @@ What is different about this browser:
   signed in, and not the one the person is watching. The core reference
   shipped with the CLI says to always pass your own `--session` (and
   `--restore` to keep a login); on a Lemma machine, do neither.
+- **A saved flow that writes is not retried blindly.** The core reference says
+  to continue with the UI when a flow is marked unverified; that holds only
+  when no write went through. A run that returns `write_applied` already made
+  the change: never repeat it, through the flow or the page. `outcome_unknown`
+  means it may have: check the site for the change before doing anything
+  again. Fall back to the UI only for a failure that applied nothing (a 4xx,
+  `drifted` on a read, `auth_expired`).
 - **Sites stay signed in**, across your run and across conversations, the way
   they do in the browser on their desk. If one is not, `browser_sign_in` asks
   them; you never type a password. Never save session state to a file

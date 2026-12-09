@@ -42,7 +42,8 @@ ORGS=$($LEMMA org list)
 ORG_ID=$(echo "$ORGS" | python3 -c "
 import json, sys
 orgs = json.load(sys.stdin)
-items = orgs.get('items', [])
+# A bare list, or an {"items": [...]} envelope.
+items = orgs if isinstance(orgs, list) else orgs.get('items', [])
 print(items[0]['id'] if items else 'NO_ORG')
 ")
 
@@ -61,7 +62,7 @@ PODS=$($LEMMA pod list --org "$ORG_ID")
 POD_ID=$(echo "$PODS" | python3 -c "
 import json, sys
 pods = json.load(sys.stdin)
-for p in pods.get('items', []):
+for p in (pods if isinstance(pods, list) else pods.get('items', [])):
     if p.get('name') == 'todolist':
         print(p['id'])
         break

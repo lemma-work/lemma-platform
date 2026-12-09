@@ -138,7 +138,9 @@ Rules:
 // Who may use it: editors by role, an agent by naming it as its `machine` (which
 // grants it), a `{"resource_type": "machine", "resource_name": "builder",
 // "permission_ids": ["machine.use"]}` grant in an agent's or function's permissions,
-// or live: `lemma machines grants set pod:builder --agent <name> --function <name>`.
+// or live: `lemma machines grants set pod:builder --agent <name> --function <name>`,
+// which replaces the whole list: `lemma machines grants list pod:builder` first, and
+// pass every agent and function that should keep it.
 { "name": "builder", "display_name": "Builder",
   "template": "workspace-docker",   // workspace | workspace-docker (has Docker)
   "size": "4x8",                    // vCPU x GB; omit for the plan's default
@@ -459,7 +461,8 @@ lemma apps pull <app> [./dir] [--dist] [--force]   # download the deployed sourc
 # pod machines (bundle: machines/<name>/<name>.json)
 lemma machines list|create|update|delete|exec|shell|ps|kill|cp|reset|preview|logins|grants
 lemma machines create pod:builder --template workspace-docker --size 4x8
-lemma machines grants set pod:builder --agent triage --function score_ticket   # REPLACES who may use it
+lemma machines grants list pod:builder                                        # who may use it now
+lemma machines grants set pod:builder --agent triage --function score_ticket   # REPLACES that list: name everyone who keeps it
 lemma machines exec pod:builder 'make test'
 ```
 
