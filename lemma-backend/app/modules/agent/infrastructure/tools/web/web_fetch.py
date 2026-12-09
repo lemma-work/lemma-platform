@@ -1,10 +1,7 @@
 """Capture web pages into the agent's workspace.
 
-The capability already existed — `save-webpage` drives a headed
-Chrome in the sandbox and emits Readability→Turndown markdown, a PDF, and
-full-page screenshots — but it was reachable only by `exec_command` and
-advertised in ten lines of prose, one URL at a time. Research means reading ten
-sources, so it is a tool now, and it takes a list.
+`save-webpage` (a headed Chrome in the sandbox: markdown, a PDF, full-page
+screenshots) as a tool that takes a list, since research means ten sources.
 
 Two paths, because they cost very differently:
 
@@ -15,26 +12,15 @@ Two paths, because they cost very differently:
 * **browser** — `save-webpage` in the sandbox, for pages that only exist after
   JavaScript runs and for any request that wants a PDF or screenshot.
 
-Both write into the workspace and return *paths plus a preview*, never the page
-text. That is the whole point: twenty pages of article text would swamp the
-context this tool exists to protect. The agent greps what it saved, `view_image`s
-a screenshot, or runs `pod_view_document_pages` over a captured PDF.
+Both save into the workspace and return paths plus a preview, so twenty pages
+do not swamp the context; an agent that cannot read its files gets the text.
 
-Fetches on the http path run concurrently — they are independent network waits,
-and a research batch is the case this tool was built for. The browser path stays
-serialised on purpose, and that was re-measured rather than inherited. Every
-`agent-browser` command acts on its session's *active* tab -- `--session` can
-be targeted, a tab cannot -- so two captures sharing a session read each
-other's page. Giving each its own session sidesteps that and costs a cold
-Chrome apiece: measured on 1 vCPU / 2 GB, three pages, byte-identical
-markdown either way, serial 11.0s against parallel 75.4s.
-
-Memory is not the constraint, whatever the RSS sums elsewhere suggest: five
-concurrent tabs in one browser peaked at 1656 MiB of a 2048 MiB cgroup. The
-one vCPU is.
-
-A whole-batch deadline bounds the pathological case where most of the list
-needs rendering.
+Fetches on the http path run concurrently; the browser path stays serial.
+Every `agent-browser` command acts on its session's active tab, so two
+captures sharing a session read each other's page, and a session apiece
+costs a cold Chrome each (measured on 1 vCPU: 11.0s serial against 75.4s
+parallel for three pages). A whole-batch deadline bounds the case where
+most of the list needs rendering.
 
 Every URL is checked against `assert_safe_url` before *either* path runs. The
 in-process fetch reaches the network from the backend, and the browser reaches
@@ -48,7 +34,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import AsyncExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import shlex
 from urllib.parse import urlparse
 
@@ -56,7 +42,13 @@ from app.core.log.log import get_logger
 from app.core.net.impersonating_client import web_page_policy
 from app.core.net.url_guard import UnsafeUrlError, assert_safe_url
 from app.modules.agent.domain.context import ToolContext
-from app.modules.agent.infrastructure.tools.payload_limits import bounded_tool_text
+from app.modules.agent.infrastructure.tools.browser.placement import (
+    host_browser_of_run,
+)
+from app.modules.workspace.contracts.linux_sandbox import (
+    LINUX_SANDBOX_OFF,
+    linux_sandbox_off,
+)
 from app.modules.agent.infrastructure.tools.web.browser_capture import (
     MAX_BROWSER_RENDERS,
     capture_with_browser,
@@ -118,6 +110,21 @@ _INLINE_PAGE_FLOOR_CHARS = 20_000
 
 _ALLOWED_SCHEMES = {"http", "https"}
 
+#: A page only a browser can read, on a run with nowhere to run one.
+_NO_RENDER = (
+    "Not captured: this page needs a browser to render (or a PDF or screenshot "
+    f"was asked for), and this run has none. {LINUX_SANDBOX_OFF}"
+)
+
+#: A page only a browser can read, on a run working on the Mac whose browser
+#: is not there: the VM's saves where this run's commands cannot read it.
+_NO_MAC_RENDER = (
+    "Not captured: this page needs a browser to render (or a PDF or screenshot "
+    "was asked for), and this run works on the Mac while the browser it can use "
+    "is in the Linux sandbox, where its commands could not read what it saved. "
+    "Open the page with the `browser` tool instead."
+)
+
 
 def _validate(url: str) -> str | None:
     """Reject anything that is not an ordinary web URL."""
@@ -139,21 +146,21 @@ class _Workspace:
     """
 
     def __init__(self, ctx: ToolContext, stack: AsyncExitStack) -> None:
-        self._ctx = ctx
-        self._stack = stack
+        self.ctx = ctx
+        self.stack = stack
         self._session = None
         self._opening = asyncio.Lock()
 
     async def session(self):
         async with self._opening:
             if self._session is None:
-                runtime_context = workspace_runtime_context(self._ctx)
+                runtime_context = workspace_runtime_context(self.ctx)
                 opened = await get_workspace_session(
-                    self._ctx,
+                    self.ctx,
                     session_id=runtime_context.default_shell_session_id,
                     close_on_exit=False,
                 )
-                self._session = await self._stack.enter_async_context(opened)
+                self._session = await self.stack.enter_async_context(opened)
         return self._session
 
 
@@ -168,8 +175,14 @@ class _Batch:
     inline: bool
     #: Characters of each page's text handed back inline.
     inline_limit: int
+    #: Whether a page that needs a browser can be rendered at all: not when
+    #: the run has no workspace (Desktop's Linux sandbox off, nothing on the
+    #: Mac), which would only fail in the workspace's words.
+    can_render: bool
     #: When the call's budget runs out, on the event loop's clock.
     deadline: float
+    #: Mac renders for a run that cannot read the Mac's files: text inline.
+    rendered_inline: set[str] = field(default_factory=set)
 
 
 async def web_fetch_internal(
@@ -178,14 +191,16 @@ async def web_fetch_internal(
     urls = list(dict.fromkeys(request.urls))
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _BATCH_BUDGET_SECONDS
+    no_workspace = ctx.host_workspace is None and linux_sandbox_off()
     batch = _Batch(
         out_dir=request.out_dir.strip().strip("/") or "research",
         formats=list(dict.fromkeys(request.formats)) or ["markdown"],
         render=request.render,
-        inline=not ctx.workspace_readable,
+        inline=not ctx.workspace_readable or no_workspace,
         inline_limit=max(
             _INLINE_PAGE_FLOOR_CHARS, _INLINE_BUDGET_CHARS // max(1, len(urls))
         ),
+        can_render=not no_workspace,
         deadline=deadline,
     )
     pages: dict[str, WebFetchPage] = {}
@@ -252,12 +267,7 @@ async def web_fetch_internal(
 
 
 def _message(batch: _Batch, *, captured: int, total: int, cut_short: bool) -> str:
-    """What to do with the result, in terms of the tools this agent has.
-
-    It used to say "read them with `exec_command`" to every agent, including
-    the ones web_fetch is given by default and `exec_command` is not, which
-    could then see only a preview of each page and fetched it again.
-    """
+    """What to do with the result, in terms of the tools this agent has."""
     if not captured:
         return "No pages could be captured."
     if batch.inline:
@@ -281,7 +291,17 @@ def _message(batch: _Batch, *, captured: int, total: int, cut_short: bool) -> st
             " The call hit its time budget before finishing; re-request the "
             "pages marked not attempted."
         )
-    return message
+    return message + _rendered_inline_note(batch)
+
+
+def _rendered_inline_note(batch: _Batch) -> str:
+    if not batch.rendered_inline or batch.inline:
+        return ""
+    return (
+        f" {len(batch.rendered_inline)} of them rendered on this Mac, which "
+        "this run's `exec_command` cannot read: their text is in `content` "
+        "instead, and their saved files are out of reach."
+    )
 
 
 async def _reject_unsafe_urls(urls: list[str], pages: dict[str, WebFetchPage]) -> None:
@@ -342,8 +362,18 @@ async def _capture_batch(
             workspace, cheap, batch=batch, pages=pages, to_render=to_render
         )
     to_render.extend(url for url in urls if url not in pages and url not in to_render)
+    if not batch.can_render:
+        for url in to_render:
+            pages[url] = WebFetchPage(url=url, success=False, error=_NO_RENDER)
+        return
 
     loop = asyncio.get_running_loop()
+    renders, host_browser, render_ctx = await _where_to_render(
+        workspace.ctx, to_render, pages
+    )
+    if not renders:
+        return
+    workspace, inline = _render_target(workspace, render_ctx, inline=batch.inline)
     for index, url in enumerate(to_render):
         if index >= MAX_BROWSER_RENDERS:
             pages[url] = WebFetchPage(
@@ -373,13 +403,68 @@ async def _capture_batch(
             continue
         session = await workspace.session()
         page = await capture_with_browser(
-            session, url=url, out_dir=batch.out_dir, formats=batch.formats
+            session,
+            url=url,
+            out_dir=batch.out_dir,
+            formats=batch.formats,
+            host_browser=host_browser,
         )
-        pages[url] = (
-            await _with_saved_text(session, page, limit=batch.inline_limit)
-            if batch.inline
-            else page
-        )
+        pages[url] = await _for_the_agent(batch, session, page, inline=inline)
+
+
+async def _for_the_agent(batch: _Batch, session, page: WebFetchPage, *, inline: bool):
+    """The page as returned: its saved text attached where the agent cannot
+    read the file. Text the Mac saved for a run that reads elsewhere has no
+    other way out, so it gets the whole call's budget, not a page's share."""
+    if not inline:
+        return page
+    if batch.inline:
+        return await _with_saved_text(session, page, limit=batch.inline_limit)
+    batch.rendered_inline.add(page.url)
+    return await _with_saved_text(session, page, limit=_INLINE_BUDGET_CHARS)
+
+
+def _render_target(
+    workspace: _Workspace, render_ctx: ToolContext, *, inline: bool
+) -> tuple[_Workspace, bool]:
+    """Where the renders are saved, and whether their text comes back inline.
+
+    The Mac's copy of the context drops the agent's `machine:`, so its session
+    is the one the Mac's browser saves into; the run's own (routed to that
+    machine) cannot read those files, so their text is inline.
+    """
+    if render_ctx is workspace.ctx:
+        return workspace, inline
+    return _Workspace(render_ctx, workspace.stack), True
+
+
+async def _where_to_render(
+    ctx: ToolContext,
+    to_render: list[str],
+    pages: dict[str, WebFetchPage],
+    *,
+    place=None,
+):
+    """``(renders, host_browser, ctx)``: whether ``to_render`` can be
+    rendered, the Mac's browser to render them in, if any, and the context
+    whose session the renders are saved in -- the Mac's when it is the Mac's.
+
+    Only a run whose own workspace is on the Mac renders on the Mac: the files
+    are written into the session the workspace opened, and a coding-agent
+    run's is not. Such a run whose browser is not the Mac's cannot render at
+    all -- its session is the Mac's, and `save-webpage` is the VM image's, a
+    script the Mac has never had -- so each page says why instead.
+    """
+    if not to_render or ctx.host_workspace is None:
+        return True, None, ctx
+    placed = await (place or host_browser_of_run)(ctx)
+    if placed is not None:
+        browser, placed_ctx = placed
+        return True, browser, (placed_ctx if ctx.machine else ctx)
+    error = _NO_RENDER if linux_sandbox_off() else _NO_MAC_RENDER
+    for url in to_render:
+        pages[url] = WebFetchPage(url=url, success=False, error=error)
+    return False, None, ctx
 
 
 async def _capture_cheap(
@@ -454,14 +539,17 @@ async def _with_saved_text(session, page: WebFetchPage, *, limit: int) -> WebFet
     path = page.files.get("markdown")
     if not page.success or path is None:
         return page
-    # Bytes, not characters; four per character covers any UTF-8 text.
+    # Bytes: four per UTF-8 character, plus one character to see if more.
     read = await session.exec_command(
-        cmd=f"head -c {limit * 4} {shlex.quote(path)}", timeout=20
+        cmd=f"head -c {(limit + 1) * 4} {shlex.quote(path)}", timeout=20
     )
     text = str(read.get("stdout") or "")
-    return page.model_copy(
-        update={"content": bounded_tool_text(text, limit=limit, what="page")}
-    )
+    if len(text) > limit:
+        text = (
+            f"{text[:limit]}\n\n[Cut at {limit} characters; the rest is not "
+            "readable from this run. Fetch a narrower page if you need more.]"
+        )
+    return page.model_copy(update={"content": text})
 
 
 async def _clean_or_none(

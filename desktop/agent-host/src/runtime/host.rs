@@ -334,6 +334,7 @@ impl HostRuntime {
                 tracing::warn!(%target_id, %error, "target worker failed during shutdown");
             }
         }
+        crate::host_browser::HostBrowser::stop_shared(&self.paths.root).await;
         Ok(())
     }
 

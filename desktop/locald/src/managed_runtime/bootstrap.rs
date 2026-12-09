@@ -229,6 +229,15 @@ pub(crate) fn validate_secret(name: &str, value: &str) -> io::Result<()> {
     Ok(())
 }
 
+/// What the backend sends to the Linux sandbox VM, decided by whether this
+/// start booted it: sandbox work, and the agent's browser. With the VM off the
+/// browser is the Agent Host's headless Chrome on the Mac; with it on, the
+/// browser stays in the VM beside the sandbox the agent's commands run in.
+pub(crate) fn insert_vm_placement(environment: &mut HashMap<String, String>, vm: bool) {
+    environment.insert("WORKSPACE_LOCAL_VM_ENABLED".into(), vm.to_string());
+    environment.insert("WORKSPACE_BROWSER_IN_LINUX_SANDBOX".into(), vm.to_string());
+}
+
 impl ManagedRuntimeController {
     pub fn backend_environment(&self) -> io::Result<HashMap<String, String>> {
         if let Some(native) = self.native.as_ref() {
@@ -237,10 +246,7 @@ impl ManagedRuntimeController {
             // saying so rather than reaching for a bridge it was never told of.
             let mut environment = native.backend_environment()?;
             environment.extend(self.guest_bridge_environment()?);
-            environment.insert(
-                "WORKSPACE_LOCAL_VM_ENABLED".into(),
-                self.vm_active().to_string(),
-            );
+            insert_vm_placement(&mut environment, self.vm_active());
             return Ok(environment);
         }
         let status = self.status().ok_or_else(|| {

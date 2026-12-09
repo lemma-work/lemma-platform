@@ -1351,6 +1351,8 @@ EVENT_CATALOG: dict[str, EventSpec] = {
     'workspace.e2b.path_not_resolved.degraded': EventSpec('warning', frozenset({'error_type', 'path'})),
     'workspace.e2b.process_table_unreadable.degraded': EventSpec('warning', frozenset({'error_type', 'sandbox_id'})),
     'workspace.e2b.size_template_missing.degraded': EventSpec('warning', frozenset({'sandbox_id', 'size'})),
+    'workspace.host_browser.cdp_listener.failed': EventSpec('error', frozenset({'method'})),
+    'workspace.host_browser.screencast_failed.degraded': EventSpec('warning', frozenset({'target'})),
     'workspace.host_workspace.opened': EventSpec('info', frozenset({'bound_folder', 'host_id', 'sandbox_id'})),
     'workspace.local_sandbox_client.adopted_sandbox_not_serving': EventSpec('warning', frozenset({'error_type', 'kind', 'sandbox_id'})),
     'workspace.login_backup.object_delete.degraded': EventSpec('warning', frozenset()),
