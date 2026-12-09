@@ -1,0 +1,131 @@
+---
+title: 0.11.0
+description: Desktop runs natively on the Mac, machines for people, Lemmas and agents, a Lemma that owns a result, work in GitHub repositories, and webhooks into tables.
+published: 2026-12-09
+breaking: true
+desktop: true
+tags:
+  - release
+---
+
+## What changes for API, SDK and CLI users
+
+This is what makes 0.11 a minor rather than a patch: the workspace routes are
+replaced by machines, one pod route changes its method, and three channel
+routes are gone.
+
+**The workspace is a machine.** `/workspace/status`, `/workspace/files`,
+`/workspace/files:content`, `/workspace/files:stat`, the
+`/workspace/browser/*` routes and `POST /workspace/apps/browser/access` answer
+`410` with `WORKSPACE_ROUTE_RETIRED`, naming their replacement under
+`/machines/me/...`. One API, `/machines/{ref}`, now covers a person's own
+machine (`me`) and a pod's named machines (`pod:<pod>:<name>`): processes,
+files, previews, reset and the browser. Pods create and grant their machines
+with `/pods/{pod_id}/machines`. `client.workspace` is gone from the TypeScript
+SDK; use `client.machines` in either SDK, `ctx.machines` in a function, or
+`lemma machine` on the command line. `PUT /machines/{ref}/files/content` is
+deprecated in favour of `PUT /machines/{ref}/files:content`.
+
+**Updating a pod is a `PATCH`.** `PUT /pods/{pod_id}` is removed; send the
+same body to `PATCH /pods/{pod_id}`.
+
+**Channel routes that nobody read are gone.** `GET /pods/{pod_id}/channels/me`,
+`GET /pods/{pod_id}/channels/{channel_id}/cases` and
+`GET /pods/{pod_id}/channels/{channel_id}/members` are removed with their
+schemas (`CaseResponse`, `CaseEventResponse`, `ChannelCasesResponse`,
+`ChannelMemberListResponse`), and the Python SDK's `channels.mine()`,
+`channels.cases()` and `channels.members()` with them.
+
+**A renamed request model.** The pod connector execute route,
+`POST /pods/{pod_id}/connectors/{slug}/operations/{operation_name}/execute`,
+takes `PodOperationExecutionRequest`. The body is unchanged; code that imports
+the generated `OperationExecutionRequest` model by name needs the new name.
+
+New, and compatible: a pod's outcome (`/pods/{pod_id}/outcome`, with
+`standing` and `history`), webhook hooks whose deliveries become table rows,
+table grants on a channel, reporting a message, Telegram identity links, join
+requests, bundle installs from a repository folder, and account deletion. In
+the CLI, `lemma pods members`, `roles` and `join-requests` manage people,
+`lemma contacts` and `lemma hooks` are new, and the arrow-key selector filters
+as you type.
+
+If you use `lemma-sdk` for Python or TypeScript, or the `lemma` CLI, upgrade the
+package; the generated clients carry every change above.
+
+If you host Lemma yourself: migrations run on start as always. Two settings are
+new and optional: `REPORTS_EMAIL`, the inbox that receives reports people file
+about a message, and `LEMMA_GOOGLE_*` with `LEMMA_DEFAULT_MODEL_TYPE=google_genai`
+to run on Gemini. The Compose and Railway files now start the API with
+`--ws-per-message-deflate false`; a deployment of your own should do the same.
+
+## Desktop on the Mac itself
+
+Lemma Desktop runs its core natively: the API answers sign-in itself, and
+Postgres and Valkey run on the Mac from a bundle built for Desktop. Agents'
+commands, Python sessions, the workspace toolchain, dev-server previews and a
+pod's functions run on the Mac too. The Linux VM is now the Linux sandbox, off
+by default, with a switch and a Restart button in Settings › This Mac. You can
+set Lemma up on a Mac with no account, and it asks its questions while it
+downloads.
+
+Claude Code sessions start in auto mode, and a coding agent can check a
+repository conversation out on your own computer.
+
+## Machines
+
+Every person, Lemma and agent works on machines: your own, which every run you
+own uses, and named machines a Lemma shares like any other resource. A machine
+has processes with named services that outlive a run, files, previews on their
+own address, and a browser you can watch and drive live. Agents expose ports,
+sync files and start services from their tools.
+
+## A Lemma owns a result
+
+A Lemma can hold one thing a person can check: a bar it keeps every week
+("every customer hears back within a day") or a finish line by a date. It is
+counted by one query over the Lemma's tables, so everyone sees the same number,
+week by week. A new Lemma is a name and its people; the header, About and
+History pages show what it is for and what it did.
+
+## Work in GitHub repositories
+
+Pick a repository when you start a chat, from every GitHub installation the
+organization holds. A conversation opens its own worktree from a branch, a tag,
+a commit or a pull request, and shows its changes before anything is pushed. A
+Lemma can work as the organization's GitHub App: post as it, push workflow
+files, read Dependabot alerts and wake on them. One App installation can serve
+several organizations, each on its own proof.
+
+## Ways in
+
+Each Lemma can have webhook addresses: Typeform, Tally, Webflow, Framer, Zapier
+and Make post to them, and each delivery becomes a row a schedule can watch.
+A message in a connected Slack channel can start a schedule. Forms ask a
+proof-of-work of every unconfirmed answer, and a person outside can attach a
+file.
+
+Agents run on Gemini, through Vertex AI or the Gemini API, decide with Google's
+decision model, and can draw images. Calls get live chat beside them, Hindi on
+calls and voice notes, WhatsApp voice notes, and can put an agent or decisions
+behind the voice. One tool call can read about 25,000 tokens.
+
+## One Lemma, one look
+
+The product calls a pod a Lemma. The way in, sign-in and every page share one
+design kit; the app opens on a Lemma's apps and keeps your place in an app in a
+readable address. First run starts from a shelf of templates and sets up in a
+chat. Chats are one list on the web and the phone, a person's WhatsApp, email
+and Lemma chats with an agent stay separate conversations, and you can report a
+message or block a person in a shared chat.
+
+Sign in with Apple is offered, plans are chosen from their own card with the
+team's total shown before paying, and a person can delete their own account —
+from Settings or from `/delete-account` — while the work they shared stays.
+
+## Groups
+
+A member proves their Telegram account from Lemma and is a member in its
+groups; a guest who proves to be a member becomes one. A member's run reads the
+whole room and asks before acting on a stranger's words, a guest's run is told
+only what it can do, and a member can give a group a table its guests read and
+add to.
