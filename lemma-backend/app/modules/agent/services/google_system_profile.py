@@ -2,7 +2,9 @@
 
 Built from `LEMMA_GOOGLE_*` the way the other protocols' system profiles are
 built from theirs (`runtime_system_profiles`), which hands over to this module
-when `LEMMA_DEFAULT_MODEL_TYPE=google_genai`.
+when `LEMMA_DEFAULT_MODEL_TYPE=google_genai`. The same settings can instead
+build `system:google`, a second built-in profile beside a `system:lemma` of
+another protocol (``LEMMA_ADDITIONAL_SYSTEM_MODEL_TYPES=google_genai``).
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from app.core.domain.errors import DomainError
 from app.modules.agent.config import agent_settings
 from app.modules.agent.domain.google_genai_catalog import google_genai_catalog
 from app.modules.agent.domain.runtime_profiles import (
+    SYSTEM_GOOGLE_PROFILE_ID,
     SYSTEM_LEMMA_PROFILE_ID,
     AgentRuntimeProfile,
     ApiKeyRuntimeCredentials,
@@ -35,13 +38,51 @@ from app.modules.agent.services.runtime_system_profiles import (
     _display_model_name,
     _env_or_setting,
     _no_models_configured,
+    additional_system_model_types,
+    default_system_model_type,
     system_lemma_profile,
     system_profile_configured,
 )
 
 
 def system_lemma_google_profile() -> AgentRuntimeProfile | None:
-    """The deployment's own Google Gen AI profile, on Vertex AI or the Gemini API.
+    """`system:lemma` when the deployment's default model type is Google's."""
+    return _google_profile(
+        profile_id=SYSTEM_LEMMA_PROFILE_ID,
+        name="Lemma",
+        description="System Lemma model provider",
+        with_image_models=True,
+    )
+
+
+def system_google_profile() -> AgentRuntimeProfile | None:
+    """`system:google`: the deployment's Google models beside `system:lemma`.
+
+    Only when the operator asked for it, and never when `system:lemma` is
+    already Google -- the same models twice, under two ids, would split the
+    agents pinned to them for no reason.
+
+    Chat models only. The image generator draws with `system:lemma`'s image
+    model (`system_image_model_name`), so an image model here would be used
+    by nothing -- and the model picker lists every catalog entry, so it would
+    show as a chat model that every run then refuses.
+    """
+    if "google_genai" not in additional_system_model_types():
+        return None
+    if default_system_model_type() == "google_genai":
+        return None
+    return _google_profile(
+        profile_id=SYSTEM_GOOGLE_PROFILE_ID,
+        name="Google",
+        description="System Google Gemini models",
+        with_image_models=False,
+    )
+
+
+def _google_profile(
+    *, profile_id: str, name: str, description: str, with_image_models: bool
+) -> AgentRuntimeProfile | None:
+    """A Google Gen AI system profile, on Vertex AI or the Gemini API.
 
     A Vertex project makes it Vertex, signed in as a service account: the
     configured key file, else the identity the server already runs as. Without
@@ -95,17 +136,21 @@ def system_lemma_google_profile() -> AgentRuntimeProfile | None:
             names_setting="LEMMA_GOOGLE_MODEL_NAMES",
             default_setting="LEMMA_GOOGLE_DEFAULT_MODEL",
         )
-    image_model_names = _csv_setting_or_empty(
-        os.getenv("LEMMA_GOOGLE_IMAGE_MODEL_NAMES")
-        or agent_settings.lemma_google_image_model_names
+    image_model_names = (
+        _csv_setting_or_empty(
+            os.getenv("LEMMA_GOOGLE_IMAGE_MODEL_NAMES")
+            or agent_settings.lemma_google_image_model_names
+        )
+        if with_image_models
+        else []
     )
     return AgentRuntimeProfile(
-        id=SYSTEM_LEMMA_PROFILE_ID,
+        id=profile_id,
         scope=RuntimeProfileScope.SYSTEM,
         kind=RuntimeProfileKind.MODEL_PROVIDER,
         protocol=RuntimeProfileProtocol.GOOGLE_GENAI,
-        name="Lemma",
-        description="System Lemma model provider",
+        name=name,
+        description=description,
         default_model_name=default_model_name or model_names[0],
         model_catalog=google_genai_catalog(
             model_names,

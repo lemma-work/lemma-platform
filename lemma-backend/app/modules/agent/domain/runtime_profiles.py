@@ -41,6 +41,7 @@ from app.modules.agent.domain.value_objects import HarnessKind, JsonObject
 #: stored. Bare string ids name a runtime in several places (agents,
 #: conversations, runs, pod config), so this one is spelled once, here.
 SYSTEM_LEMMA_PROFILE_ID = "system:lemma"
+SYSTEM_GOOGLE_PROFILE_ID = "system:google"
 
 #: The metadata key an owner's "every teammate runs on this" mark is kept
 #: under (`organization_default`).

@@ -38,6 +38,7 @@ from app.modules.agent.domain.runtime_profiles import (
     RuntimeProfileKind,
     RuntimeProfileProtocol,
     RuntimeProfileScope,
+    SYSTEM_GOOGLE_PROFILE_ID as SYSTEM_GOOGLE_PROFILE_ID,
     SYSTEM_LEMMA_PROFILE_ID as SYSTEM_LEMMA_PROFILE_ID,
 )
 
@@ -242,11 +243,50 @@ def _openai_compat_model_capabilities(
     return capabilities
 
 
-def system_lemma_profile() -> AgentRuntimeProfile | None:
+def default_system_model_type() -> str:
+    """The protocol `system:lemma` speaks (``LEMMA_DEFAULT_MODEL_TYPE``)."""
     _ensure_runtime_env_loaded()
-    model_type = (
+    return (
         os.getenv("LEMMA_DEFAULT_MODEL_TYPE") or agent_settings.lemma_default_model_type
     ).strip()
+
+
+#: The model types that can be offered as a built-in profile of their own,
+#: beside `system:lemma`, and the id each is offered under.
+_ADDITIONAL_SYSTEM_PROFILE_IDS = {"google_genai": SYSTEM_GOOGLE_PROFILE_ID}
+
+
+def additional_system_model_types() -> list[str]:
+    """The model types offered beside `system:lemma`
+    (``LEMMA_ADDITIONAL_SYSTEM_MODEL_TYPES``), unknown ones dropped and logged."""
+    _ensure_runtime_env_loaded()
+    raw = (
+        os.getenv("LEMMA_ADDITIONAL_SYSTEM_MODEL_TYPES")
+        or agent_settings.lemma_additional_system_model_types
+    )
+    named = _csv_setting_or_empty(raw)
+    unknown = [kind for kind in named if kind not in _ADDITIONAL_SYSTEM_PROFILE_IDS]
+    if unknown:
+        logger.warning(
+            "agent.runtime_profile.additional_system_model_type_unknown.degraded",
+            unknown=",".join(unknown),
+            supported=",".join(sorted(_ADDITIONAL_SYSTEM_PROFILE_IDS)),
+        )
+    return [kind for kind in named if kind in _ADDITIONAL_SYSTEM_PROFILE_IDS]
+
+
+def system_profile_ids() -> list[str]:
+    """Every id a built-in profile can have on this deployment, configured or
+    not -- `system:lemma` first."""
+    return [SYSTEM_LEMMA_PROFILE_ID, *_ADDITIONAL_SYSTEM_PROFILE_IDS.values()]
+
+
+def is_system_profile_id(profile_id: str) -> bool:
+    return profile_id in system_profile_ids()
+
+
+def system_lemma_profile() -> AgentRuntimeProfile | None:
+    model_type = default_system_model_type()
     if model_type == "anthropic_compat":
         return _system_lemma_anthropic_profile()
     if model_type == "google_genai":
@@ -364,6 +404,12 @@ def _system_lemma_anthropic_profile() -> AgentRuntimeProfile | None:
 def system_profile_by_id(profile_id: str) -> AgentRuntimeProfile | None:
     if profile_id == SYSTEM_LEMMA_PROFILE_ID:
         return system_lemma_profile()
+    if profile_id == SYSTEM_GOOGLE_PROFILE_ID:
+        from app.modules.agent.services.google_system_profile import (
+            system_google_profile,
+        )
+
+        return system_google_profile()
     return None
 
 

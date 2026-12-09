@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Iterable, Mapping
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from app.core.log.log import get_logger
@@ -148,3 +150,26 @@ class UsagePricing:
             except TypeError, ValueError:
                 continue
         return 0
+
+
+def unpriceable_runtime_models(
+    runtimes: Iterable[Mapping[str, object]],
+) -> list[str]:
+    """The models among ``runtimes`` that metering could not price.
+
+    Each runtime is the payload metering itself is handed (``model_name``,
+    ``provider_model_name``, ``protocol``, ``config``), and is judged the way
+    a request on it would be -- a registered rate, else the bundled card for
+    the endpoint it reaches -- so the answer at boot is the answer a run gets.
+    """
+    from app.modules.usage.infrastructure.price_catalog import resolve_rate_card
+    from app.modules.usage.services.usage_service import UsageService
+
+    UsageService._load_environment_metadata()
+    registered = UsageService._SYSTEM_MODEL_PRICING
+    now = datetime.now(timezone.utc)
+    return [
+        str(runtime.get("model_name") or runtime.get("provider_model_name"))
+        for runtime in runtimes
+        if not resolve_rate_card(runtime, registered, now).priceable
+    ]

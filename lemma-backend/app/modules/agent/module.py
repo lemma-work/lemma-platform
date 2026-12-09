@@ -26,6 +26,7 @@ async def _report_system_model_pricing(
     UsageService._load_environment_metadata()
     catalog = system_lemma_openai_catalog_model_names()
     unpriced = assert_system_pricing_covers_catalog(catalog)
+    unpriced.extend(_unpriceable_google_system_models())
     if unpriced and usage_limits_are_possible():
         # This check has always run and has always known the answer. It
         # reported it at `debug` with no fields, which `LOG_LEVEL=INFO` drops
@@ -45,6 +46,38 @@ async def _report_system_model_pricing(
     elif unpriced:
         logger.debug("agent.module.system_lemma_models_will_be.observed")
     yield
+
+
+def _unpriceable_google_system_models() -> list[str]:
+    """`system:google`'s chat models that metering could not price.
+
+    Judged against the bundled rate card for the Vertex or Gemini API endpoint
+    the profile reaches, as a request would be, not only against registered
+    rates: Google's list prices are in that card, with their dated changes,
+    and copying them into a registered table would freeze them.
+    """
+    from app.core.domain.errors import DomainError
+    from app.modules.agent.services.google_system_profile import (
+        system_google_profile,
+    )
+    from app.modules.usage.contracts.execution import unpriceable_runtime_models
+
+    try:
+        profile = system_google_profile()
+    except DomainError:
+        return []
+    if profile is None:
+        return []
+    config = profile.config.model_dump(mode="json") if profile.config else {}
+    return unpriceable_runtime_models(
+        {
+            "model_name": entry.name,
+            "provider_model_name": entry.provider_model_name,
+            "protocol": profile.protocol.value,
+            "config": config,
+        }
+        for entry in profile.model_catalog
+    )
 
 
 @asynccontextmanager

@@ -942,6 +942,12 @@ LEMMA_GOOGLE_DEFAULT_MODEL=gemini-4-hydrogen
 LEMMA_GOOGLE_MODEL_NAMES=gemini-4-hydrogen,gemini-4-argon,gemini-4-carbon,gemini-3.8-flash
 # Image models, for the generate_image tool. Never an agent's chat model.
 LEMMA_GOOGLE_IMAGE_MODEL_NAMES=gemini-3.1-flash-image
+# Offer the Google models above BESIDE the default profile instead of as it:
+# they appear as a second built-in profile, `system:google`, so agents can pick
+# Gemini without moving the ones pinned to LEMMA_DEFAULT_MODEL_TYPE's models.
+# Opt-in, because LEMMA_GOOGLE_API_KEY alone also answers decisions. Chat
+# models only there; image generation still uses the default profile.
+LEMMA_ADDITIONAL_SYSTEM_MODEL_TYPES=
 
 # Embeddings and reranking for datastore search. `local` runs in-process and
 # needs no key; the dimension must match what your index was built with.
