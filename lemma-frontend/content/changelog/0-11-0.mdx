@@ -23,8 +23,7 @@ machine (`me`) and a pod's named machines (`pod:<pod>:<name>`): processes,
 files, previews, reset and the browser. Pods create and grant their machines
 with `/pods/{pod_id}/machines`. `client.workspace` is gone from the TypeScript
 SDK; use `client.machines` in either SDK, `ctx.machines` in a function, or
-`lemma machine` on the command line. `PUT /machines/{ref}/files/content` is
-deprecated in favour of `PUT /machines/{ref}/files:content`.
+`lemma machine` on the command line.
 
 **Updating a pod is a `PATCH`.** `PUT /pods/{pod_id}` is removed; send the
 same body to `PATCH /pods/{pod_id}`.
