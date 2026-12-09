@@ -6,7 +6,7 @@ dependencies = [
     "httpx>=0.28.1",
     "lemma-sdk",
     "opentelemetry-api>=1.42.0",
-    "pydantic>=2.14.1",
+    "pydantic>=2.14.4",
     "starlette>=1.10.0",
     "uvicorn>=0.54.0",
 ]
