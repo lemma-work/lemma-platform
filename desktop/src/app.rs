@@ -74,6 +74,7 @@ pub(crate) fn run() {
             conversation_folders::bind_conversation_folder,
             conversation_folders::unbind_conversation_folder,
             conversation_folders::adopt_conversation_folder,
+            conversation_folders::reveal_conversation_folder,
             agent_host_ui::agent_host_start,
             agent_host_ui::agent_host_pair,
             agent_host_ui::agent_host_session,
@@ -101,7 +102,13 @@ pub(crate) fn run() {
             workspace_settings::local_sharing,
             workspace_settings::set_start_at_login,
             workspace_settings::set_host_execution,
+            workspace_settings::set_linux_sandbox,
+            workspace_settings::restart_local_stack,
             workspace_settings::test_server_setup,
+            workspace_settings::owner_sign_in,
+            first_run::remember_first_run,
+            first_run::hold_first_run_open,
+            first_run::first_run_answers,
             disk_space::delete_update_backup,
             disk_space::free_up_disk_space
         ])

@@ -84,6 +84,12 @@ pub struct Confinement {
     /// `bin/` goes first on `PATH`, readable even where Lemma's data is not
     /// (`lemma_cli_root`).
     pub lemma_cli: Option<PathBuf>,
+    /// How this workspace's commands reach the agent's browser, which runs
+    /// outside this confinement (`host_browser`): the gate's loopback port,
+    /// Chrome's own debugging port, which commands may not connect to or bind
+    /// (`BROWSER_CHROME_PORT`), and the one folder a command may connect a
+    /// Unix socket in, for `agent-browser`'s own daemon (`BROWSER_SOCKETS`).
+    pub browser: Option<crate::host_browser::Wiring>,
 }
 
 impl Confinement {
@@ -118,26 +124,91 @@ impl Confinement {
         for (index, resolved) in resolved_credentials(&self.home).iter().enumerate() {
             define(&format!("RESOLVED_{index}"), resolved);
         }
+        if let Some(registry) = registry_inside(&self.root) {
+            define("REGISTRY", &registry);
+        }
         if let Some(cli) = &self.lemma_cli {
             define("LEMMA_CLI", cli);
+        }
+        if let Some(browser) = &self.browser {
+            define("BROWSER_SOCKETS", &browser.sockets);
+            if let Some(commands) = &browser.commands {
+                define("BROWSER_COMMANDS", commands);
+            }
+        }
+        if let Some(browser) = &self.browser {
+            arguments.push("-D".into());
+            arguments.push(format!("BROWSER_CHROME_PORT={}", browser.chrome_port).into());
         }
         arguments
     }
 
     /// `PATH` for this workspace's commands: Lemma's CLI first, then the
-    /// owner's own. First, so the `lemma` a command runs is the one this
-    /// Lemma shipped -- the same release as the server it talks to -- rather
-    /// than whatever version the owner installed themselves, if any.
+    /// pack's workspace toolchain when it ships one, then the agent's
+    /// browser's `agent-browser`, then the owner's own. First, so the `lemma`
+    /// a command runs is the one this Lemma shipped -- the same release as the
+    /// server it talks to -- rather than whatever version the owner installed
+    /// themselves, if any. The toolchain (`tools/bin`: `python3` with pandas
+    /// and matplotlib, `lit`, `pnpm`, ...) is the VM sandbox's, so an agent
+    /// finds the libraries it was told about; it sits inside the CLI root,
+    /// which is already readable to commands. The `agent-browser` is the one
+    /// pointed at the agent's browser, not an owner's own driving their Chrome.
     #[must_use]
     pub fn path_with_cli(&self, owners: Option<&std::ffi::OsStr>) -> Option<OsString> {
-        let cli = self.lemma_cli.as_ref()?.join("bin");
-        let mut entries = vec![cli];
+        let root = self.lemma_cli.as_ref();
+        let commands = self
+            .browser
+            .as_ref()
+            .and_then(|browser| browser.commands.clone());
+        if root.is_none() && commands.is_none() {
+            return None;
+        }
+        let mut entries: Vec<PathBuf> = Vec::new();
+        if let Some(root) = root {
+            entries.push(root.join("bin"));
+            let tools = root.join(TOOLS_BIN);
+            if tools.is_dir() {
+                entries.push(tools);
+            }
+        }
+        entries.extend(commands);
         if let Some(owners) = owners {
             entries.extend(std::env::split_paths(owners));
         }
+        // Last: the pack's `node`, for a Mac without one. An owner's own Node
+        // -- the version their projects pin -- wins.
+        if let Some(fallback) = root.map(|root| root.join(TOOLS_FALLBACK_BIN))
+            && fallback.is_dir()
+        {
+            entries.push(fallback);
+        }
         std::env::join_paths(entries).ok()
     }
+
+    /// What else the toolchain needs in a command's environment: the pack's
+    /// Node libraries (readability, turndown, jsdom) on `NODE_PATH`, so a
+    /// script run by whichever `node` resolves can `require` them, as in the
+    /// VM sandbox.
+    #[must_use]
+    pub fn tools_environment(&self) -> Vec<(&'static str, PathBuf)> {
+        let Some(root) = &self.lemma_cli else {
+            return Vec::new();
+        };
+        let modules = root.join(TOOLS_NODE_MODULES);
+        if modules.is_dir() {
+            vec![("NODE_PATH", modules)]
+        } else {
+            Vec::new()
+        }
+    }
 }
+
+/// The pack's workspace toolchain inside a CLI root: see `path_with_cli`.
+pub const TOOLS_BIN: &str = "tools/bin";
+/// The toolchain's commands that give way to the owner's own.
+pub const TOOLS_FALLBACK_BIN: &str = "tools/fallback-bin";
+/// The toolchain's Node libraries.
+pub const TOOLS_NODE_MODULES: &str = "tools/node/node_modules";
 
 /// Where Lemma's own data sits under the owner's home that a CLI root may
 /// be in: the host packs, which hold code and nothing secret. The rest of
@@ -174,6 +245,19 @@ pub fn lemma_cli_root(raw: &str, home: &Path) -> Option<PathBuf> {
         .iter()
         .any(|exception| root.starts_with(home.join(exception)));
     (!denied || excepted).then_some(root)
+}
+
+/// The conversation directory registry, when the root holds it: a root that
+/// is the whole root base (`OpenParams::machine`). Which folder each paired
+/// workspace owns is the host's record, not a command's to rewrite, so the
+/// profile keeps it read-only there. Read from the disk when the exec-server
+/// starts, as `existing_repositories` is; the relay makes the registry before
+/// it starts one on the root base.
+fn registry_inside(root: &Path) -> Option<PathBuf> {
+    let folder = crate::conversation_directory::registry_folder(root);
+    std::fs::symlink_metadata(folder.join("directories.sqlite3"))
+        .is_ok_and(|metadata| metadata.is_file())
+        .then_some(folder)
 }
 
 /// The `.git` of the root and of each grant, where one exists now.
@@ -237,6 +321,11 @@ pub fn cache_environment(cache: &Path) -> Vec<(&'static str, PathBuf)> {
         ("GOCACHE", cache.join("go/build")),
         ("GRADLE_USER_HOME", cache.join("gradle")),
         ("CLANG_MODULE_CACHE_PATH", cache.join("clang")),
+        // `pip install --user` lands here, and the pack's `python3` imports
+        // it: the pack itself is read-only to commands.
+        ("PYTHONUSERBASE", cache.join("python-user")),
+        // matplotlib writes its font cache on first import.
+        ("MPLCONFIGDIR", cache.join("matplotlib")),
         // `git init` copies its template's hooks into `.git/hooks`, which the
         // profile keeps read-only; an empty template makes none.
         ("GIT_TEMPLATE_DIR", cache.join("git-template")),
@@ -246,6 +335,40 @@ pub fn cache_environment(cache: &Path) -> Vec<(&'static str, PathBuf)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_registry_is_kept_only_where_the_root_holds_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().to_path_buf();
+        let confinement = |root: &Path| Confinement {
+            root: root.to_path_buf(),
+            home: "/h".into(),
+            tmp: "/t".into(),
+            user_tmp: "/u".into(),
+            cache: "/c".into(),
+            grants: Vec::new(),
+            lemma_cli: None,
+            browser: None,
+        };
+        let defines = |confinement: Confinement| -> Vec<String> {
+            confinement
+                .sandbox_arguments()
+                .iter()
+                .filter_map(|argument| argument.to_str().map(str::to_owned))
+                .filter(|argument| argument.starts_with("REGISTRY="))
+                .collect()
+        };
+        // A conversation's folder, even one with a `.lemma` of its own.
+        std::fs::create_dir_all(root.join(".lemma")).unwrap();
+        assert!(defines(confinement(&root)).is_empty());
+        // The root base, which holds the host's registry.
+        crate::conversation_directory::ensure_registry(&root).unwrap();
+        assert_eq!(
+            defines(confinement(&root)),
+            vec![format!("REGISTRY={}", root.join(".lemma").display())]
+        );
+        assert!(PROFILE.contains("(param \"REGISTRY\")"));
+    }
 
     #[test]
     fn every_grant_the_profile_can_express_is_passed_and_no_more() {
@@ -259,6 +382,7 @@ mod tests {
                 .map(|index| PathBuf::from(format!("/g{index}")))
                 .collect(),
             lemma_cli: Some("/cli".into()),
+            browser: None,
         };
         let arguments = confinement.sandbox_arguments();
         let defines: Vec<_> = arguments
@@ -366,6 +490,7 @@ mod tests {
             cache: "/c".into(),
             grants: Vec::new(),
             lemma_cli: Some("/pack/backend".into()),
+            browser: None,
         };
         assert_eq!(
             confinement.path_with_cli(Some(std::ffi::OsStr::new("/opt/homebrew/bin:/usr/bin"))),
@@ -373,6 +498,58 @@ mod tests {
                 "/pack/backend/bin:/opt/homebrew/bin:/usr/bin"
             ))
         );
+        let browser = crate::host_browser::Wiring {
+            cdp_port: 4242,
+            chrome_port: 4243,
+            sockets: "/u/lemma-ab/abc".into(),
+            commands: Some("/data/browser/agent-browser/0.44.0".into()),
+        };
+        let with_browser = Confinement {
+            browser: Some(browser.clone()),
+            ..confinement.clone()
+        };
+        assert_eq!(
+            with_browser.path_with_cli(Some(std::ffi::OsStr::new("/usr/bin"))),
+            Some(OsString::from(
+                "/pack/backend/bin:/data/browser/agent-browser/0.44.0:/usr/bin"
+            ))
+        );
+        let browser_only = Confinement {
+            lemma_cli: None,
+            browser: Some(browser),
+            ..confinement.clone()
+        };
+        assert_eq!(
+            browser_only.path_with_cli(Some(std::ffi::OsStr::new("/usr/bin"))),
+            Some(OsString::from(
+                "/data/browser/agent-browser/0.44.0:/usr/bin"
+            ))
+        );
+        // A pack that ships the workspace toolchain puts it right after.
+        let directory = tempfile::tempdir().unwrap();
+        let pack = directory.path().join("backend");
+        std::fs::create_dir_all(pack.join(TOOLS_BIN)).unwrap();
+        std::fs::create_dir_all(pack.join(TOOLS_FALLBACK_BIN)).unwrap();
+        std::fs::create_dir_all(pack.join(TOOLS_NODE_MODULES)).unwrap();
+        let with_tools = Confinement {
+            lemma_cli: Some(pack.clone()),
+            ..confinement.clone()
+        };
+        assert_eq!(
+            with_tools.path_with_cli(Some(std::ffi::OsStr::new("/usr/bin"))),
+            std::env::join_paths([
+                pack.join("bin"),
+                pack.join(TOOLS_BIN),
+                "/usr/bin".into(),
+                pack.join(TOOLS_FALLBACK_BIN),
+            ])
+            .ok()
+        );
+        assert_eq!(
+            with_tools.tools_environment(),
+            [("NODE_PATH", pack.join(TOOLS_NODE_MODULES))]
+        );
+        assert!(confinement.tools_environment().is_empty());
         let without = Confinement {
             lemma_cli: None,
             ..confinement

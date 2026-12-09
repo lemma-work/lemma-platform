@@ -1,4 +1,5 @@
 import { MATES, ORG } from "@/copy";
+import { isStandInEmail } from "@/auth/stand-in";
 
 /** Deleting your own account, said before it happens and read after it is refused.
  *
@@ -60,10 +61,20 @@ export const DELETION_CONSEQUENCES: readonly string[] = [
     "This cannot be undone. You can sign up again with the same email address later, as a new, empty account.",
 ];
 
-/** Whether what was typed is this account's address: the same address, in
- *  whatever case, with stray spaces around it. The API compares the same way. */
+/** What the person types to confirm: their address, or for a Mac's owner
+ *  with no real one, a phrase. Typing the stand-in would mean reading it, and
+ *  it is never shown (`auth/stand-in.ts`). */
+export const OWNER_CONFIRMATION = "delete my account";
+
+export function confirmationFor(email: string): string {
+    return isStandInEmail(email) ? OWNER_CONFIRMATION : email;
+}
+
+/** Whether what was typed confirms this account: its address, or the phrase
+ *  `confirmationFor` asked for, in whatever case, with stray spaces around it.
+ *  The API compares the address the same way. */
 export function confirmsAccount(typed: string, email: string): boolean {
-    const wanted = email.trim().toLowerCase();
+    const wanted = confirmationFor(email).trim().toLowerCase();
     return wanted.length > 0 && typed.trim().toLowerCase() === wanted;
 }
 

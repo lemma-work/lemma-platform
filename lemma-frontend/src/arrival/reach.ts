@@ -54,6 +54,19 @@ export function placesFrom({ connectable, surfaces, slack, team }: {
     return [...places.filter((one) => one.state !== "missing"), ...places.filter((one) => one.state === "missing")];
 }
 
+/** What a `missing` place's row says. Never "server": the person signing up
+ *  has no idea there is one, and "not one tap on this server" read as
+ *  something broken. "later" names what they can do themselves; otherwise
+ *  it is their Lemma that has not got it, and whoever runs it who can. */
+export function missingLine(place: Pick<Place, "why">, name: string, lemmaName: string): string {
+    return place.why === "later"
+        ? `${name} isn’t a one-tap setup here yet. You can connect it yourself from ${lemmaName} later.`
+        : `${name} isn’t switched on for your Lemma yet. Whoever runs your Lemma can turn it on.`;
+}
+
+/** The intro above the places, when none of them can be used yet. */
+export const NOTHING_REACHABLE_YET = "Once these are switched on for your Lemma, you can talk to me from any of them and I’ll answer right where you write. Until then, talk to me inside Lemma.";
+
 /** The link that opens a chat with it, a hello already typed where the app
  *  allows one. Email has no link worth giving; its address is copied. */
 export function helloLink(key: PlaceKey, handle: string | null, lemmaName: string): string | null {

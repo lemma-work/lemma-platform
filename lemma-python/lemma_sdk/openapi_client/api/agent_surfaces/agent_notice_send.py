@@ -48,6 +48,11 @@ def _parse_response(
 
         return response_201
 
+    if response.status_code == 403:
+        response_403 = ErrorResponse.from_dict(response.json())
+
+        return response_403
+
     if response.status_code == 404:
         response_404 = ErrorResponse.from_dict(response.json())
 
@@ -90,10 +95,14 @@ def sync_detailed(
 ) -> Response[ErrorResponse | NoticeResponse]:
     """Send Notice
 
-     Tell another member of the pod something, in their own channel. The
-    same `Idempotency-Key` from the same member is the same notice; sent with
-    other text, it is refused (422). A member sends at most
-    `NOTICES_PER_MINUTE` a minute (429).
+     Tell another member of the pod something, in their own channel. A
+    member holds `channel.notify_member` with `channel.write`; a function or
+    agent needs it granted on the pod (`resource_type` `pod`, `resource_name`
+    `/`), and says the line as an agent for the person it runs as. The same
+    `Idempotency-Key` from the same person is the same notice; sent with other
+    text, it is refused (422). At most `NOTICES_PER_MINUTE` a minute for the
+    person, and fewer for one function or agent, whoever it runs for (429,
+    with Retry-After).
 
     Args:
         pod_id (UUID):
@@ -133,10 +142,14 @@ def sync(
 ) -> ErrorResponse | NoticeResponse | None:
     """Send Notice
 
-     Tell another member of the pod something, in their own channel. The
-    same `Idempotency-Key` from the same member is the same notice; sent with
-    other text, it is refused (422). A member sends at most
-    `NOTICES_PER_MINUTE` a minute (429).
+     Tell another member of the pod something, in their own channel. A
+    member holds `channel.notify_member` with `channel.write`; a function or
+    agent needs it granted on the pod (`resource_type` `pod`, `resource_name`
+    `/`), and says the line as an agent for the person it runs as. The same
+    `Idempotency-Key` from the same person is the same notice; sent with other
+    text, it is refused (422). At most `NOTICES_PER_MINUTE` a minute for the
+    person, and fewer for one function or agent, whoever it runs for (429,
+    with Retry-After).
 
     Args:
         pod_id (UUID):
@@ -171,10 +184,14 @@ async def asyncio_detailed(
 ) -> Response[ErrorResponse | NoticeResponse]:
     """Send Notice
 
-     Tell another member of the pod something, in their own channel. The
-    same `Idempotency-Key` from the same member is the same notice; sent with
-    other text, it is refused (422). A member sends at most
-    `NOTICES_PER_MINUTE` a minute (429).
+     Tell another member of the pod something, in their own channel. A
+    member holds `channel.notify_member` with `channel.write`; a function or
+    agent needs it granted on the pod (`resource_type` `pod`, `resource_name`
+    `/`), and says the line as an agent for the person it runs as. The same
+    `Idempotency-Key` from the same person is the same notice; sent with other
+    text, it is refused (422). At most `NOTICES_PER_MINUTE` a minute for the
+    person, and fewer for one function or agent, whoever it runs for (429,
+    with Retry-After).
 
     Args:
         pod_id (UUID):
@@ -212,10 +229,14 @@ async def asyncio(
 ) -> ErrorResponse | NoticeResponse | None:
     """Send Notice
 
-     Tell another member of the pod something, in their own channel. The
-    same `Idempotency-Key` from the same member is the same notice; sent with
-    other text, it is refused (422). A member sends at most
-    `NOTICES_PER_MINUTE` a minute (429).
+     Tell another member of the pod something, in their own channel. A
+    member holds `channel.notify_member` with `channel.write`; a function or
+    agent needs it granted on the pod (`resource_type` `pod`, `resource_name`
+    `/`), and says the line as an agent for the person it runs as. The same
+    `Idempotency-Key` from the same person is the same notice; sent with other
+    text, it is refused (422). At most `NOTICES_PER_MINUTE` a minute for the
+    person, and fewer for one function or agent, whoever it runs for (429,
+    with Retry-After).
 
     Args:
         pod_id (UUID):

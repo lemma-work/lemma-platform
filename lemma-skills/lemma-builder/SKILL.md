@@ -55,6 +55,8 @@ designing or changing what it is built from.
 5. **Occam's razor.** Build the fewest agents and nodes that satisfy the use case.
 6. **Reach for the most direct primitive.** A single record write is a direct records-API call, not a function; a bare agent is called directly or granted as a tool — never wrapped. A function earns its place only for deterministic multi-step work (coordinated writes, write + compute, or a connector call).
 
+For a concrete need ("wait five minutes, then escalate", "number the invoices", "tell the on-call") look it up in `references/modelling-patterns.md` before designing around it. A schedule never targets a function, a recurring schedule has a 15-minute floor by default, and a function or named agent cannot create schedules; the patterns there show what to use instead.
+
 ## The Build Loop
 
 Pods are built as local directory bundles and imported with upsert. This is the primary path — inline `lemma <resource> create --data ...` is only for quick experiments.
@@ -148,6 +150,7 @@ Read what the task needs:
 - `references/pod-model.md` — **the canonical model. Read this first.** Identity & permissions, the data/automation/interface layers, how the resources interact, how a pod is authored.
 - `references/authorization-model.md` — the two ledgers, the grants ∩ invoker rule, delegated identity, destructive-action gate + session approvals, the 403-code decoder, agent/function-as-tool grants, connector account modes, import/export grant semantics. Read when a workload hits a 403 or you're wiring grants.
 - `references/pod-design.md` — problem statement → pod architecture; decision tables; worked example; testing strategy. **Start here for new pods.**
+- `references/modelling-patterns.md` — a need mapped to the primitive that meets it, with worked examples: events vs the clock (and what a schedule cannot target), waiting and escalation in a workflow, notifying people, numbering rows, function scratch files and deadlines, a GitHub bot, installing and upgrading bundles. **Read it before you reach for a primitive you have not used.**
 - `references/cli-and-bundles.md` — auth/context, exact bundle format, a minimal quickstart bundle, import/export semantics and limits, command cheatsheet.
 - `references/tables.md` — column types, schema JSON, records, RLS, design guidance.
 - `references/files.md` — shared `/…` vs personal `/me`, search, converted markdown, file+table patterns.

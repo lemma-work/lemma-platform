@@ -1,4 +1,8 @@
-"""One live call: the caller's socket, a voice engine, and the agents behind it.
+"""One live call: the caller's socket, a voice engine, and the team behind it.
+
+What a turn becomes and what a task's report becomes are the coordinator's
+(``services/coordinator``): an agent, or decisions. Everything here is the same
+for either.
 
 Five loops run until any of them ends the call:
 
@@ -7,7 +11,8 @@ Five loops run until any of them ends the call:
 - **voice** -- the engine's audio back to the caller, transcripts both ways,
   barge-ins; a finished caller turn is routed.
 - **agents** -- what the coordinator relays, what anyone in the call shows on
-  the canvas, and whether anyone is working, failed or finished.
+  the canvas, whether anyone is working, failed or finished, and each task's
+  progress, kept on a board the voice is told whenever it changes.
 - **floor** -- speaks queued relays at the next pause.
 - **guard** -- that this connection still holds the call, that the person's
   budget still allows it, and that a run the streams lost track of is not
@@ -17,9 +22,10 @@ Routing never blocks the voice: the gate and the dispatch run beside it, in
 order, so the person is answered at voice latency whatever the agents are doing.
 
 The voice is told facts, never left to infer them: that a request reached the
-team, that the team is working or not, that it finished or failed, what is on
-the screen (``narration``). A loop that fails ends the call with a reason, and
-every task the call starts is finished or cancelled before it is over.
+team, that the team is working or not, that it finished or failed, what each
+task is doing (``domain/board``), what is on the screen (``narration``). A
+loop that fails ends the call with a reason, and every task the call starts is
+finished or cancelled before it is over.
 """
 
 from __future__ import annotations
@@ -28,8 +34,6 @@ import asyncio
 import contextlib
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Sequence
-from dataclasses import dataclass
-from typing import Protocol
 
 from pydantic import JsonValue
 from redis.exceptions import RedisError
@@ -38,6 +42,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from app.core.domain.errors import DomainError
 from app.core.log.log import get_logger
 from app.core.request_context import create_inherited_task
+from app.modules.calls.domain.board import Board, TaskState
 from app.modules.calls.domain.floor import Floor, Urgency
 from app.modules.calls.domain.frames import decode, encode
 from app.modules.calls.domain.voice import (
@@ -55,15 +60,23 @@ from app.modules.calls.domain.voice import (
 from app.modules.calls.domain.voice_brief import TEAM_NOTE
 from app.modules.calls.services import narration
 from app.modules.calls.services.agents import CallAgents
+from app.modules.calls.services.coordinator import Coordinator, Handled, Turn
+from app.modules.calls.services.screen import Screen
+from app.modules.calls.services.session_ports import (
+    CallLimits,
+    CallSocket,
+    CallStats,
+    Holding,
+)
 from app.modules.calls.services.signals import (
     Failed,
     Finished,
     Relay,
     RunStarted,
     Shown,
+    TaskUpdate,
     Working,
 )
-from app.modules.calls.services.gate import Route
 from app.modules.calls.services.transcript import Transcript
 
 logger = get_logger(__name__)
@@ -88,42 +101,7 @@ _EARLIER_LINES = 12
 _RECENT_LINES = 10
 _MAX_CONTROL_CHARS = 8000
 
-type Gate = Callable[[str, Sequence[str]], Awaitable[Route]]
 type Frame = dict[str, JsonValue]
-
-
-class CallSocket(Protocol):
-    async def send_bytes(self, data: bytes) -> None: ...
-
-    async def send_text(self, data: str) -> None: ...
-
-    async def receive_message(self) -> bytes | str | None:
-        """The next frame, or None once the caller has gone."""
-        ...
-
-
-class Holding(Protocol):
-    """Whether this connection still holds the call (``lease.CallLease``)."""
-
-    async def still_held(self) -> bool: ...
-
-
-@dataclass(frozen=True, slots=True)
-class CallLimits:
-    #: What is left of the call's time, over all its connections.
-    max_seconds: float
-    quiet_window_ms: int
-
-
-@dataclass(slots=True)
-class CallStats:
-    """What a call carried, for the log line that says how it ended: a call
-    that "stopped answering" reads differently with no audio arriving than
-    with audio and no turns heard."""
-
-    audio_in_bytes: int = 0
-    caller_turns: int = 0
-    voice_lines: int = 0
 
 
 class CallSession:
@@ -133,7 +111,7 @@ class CallSession:
         socket: CallSocket,
         engine: VoiceEngine,
         agents: CallAgents,
-        gate: Gate,
+        coordinator: Coordinator,
         limits: CallLimits,
         holding: Holding | None = None,
         check_budget: Callable[[], Awaitable[None]] | None = None,
@@ -144,7 +122,9 @@ class CallSession:
         self._socket = socket
         self._engine = engine
         self._agents = agents
-        self._gate = gate
+        self._coordinator = coordinator
+        self._board = Board()
+        self._screen = Screen()
         self._limits = limits
         self._holding = holding
         self._check_budget = check_budget
@@ -161,12 +141,6 @@ class CallSession:
         self._unsent: list[tuple[int, str]] = []
         self._said_count = 0
         self._routing = asyncio.Lock()
-        self._titles: dict[str, str] = {}
-        #: Canvas items this connection has put on the screen.
-        self._on_canvas: set[str] = set()
-        #: Of those, the ones replayed from before it connected.
-        self._replayed: set[str] = set()
-        self._failures_reported: set[str] = set()
         #: Refusals already written into the conversation, so a call refused
         #: on every turn says so once rather than after each.
         self._noted: set[str] = set()
@@ -200,7 +174,8 @@ class CallSession:
         # Subscribed before anything is read back, so what is shown or relayed
         # in between is not lost to the gap.
         try:
-            await self._agents.start()
+            if self._board.apply(await self._agents.start() or ()):
+                await self._engine.inject(self._board.note(), Inject.CONTEXT)
             await self._replay_canvas()
         except DomainError, SQLAlchemyError, RedisError, OSError:
             # A call whose team cannot be reached would only promise work: it
@@ -302,7 +277,7 @@ class CallSession:
                     await self._engine.inject(f"The person typed: {text}", Inject.SPEAK)
                     self._finished_turn(text)
             case "canvas.focus":
-                title = self._titles.get(str(control.get("tool_call_id")), "")
+                title = self._screen.title(str(control.get("tool_call_id")))
                 if title:
                     await self._engine.inject(
                         narration.looking_at(title), Inject.CONTEXT
@@ -316,22 +291,19 @@ class CallSession:
         return False
 
     async def _render_failed(self, control: dict[str, JsonValue]) -> None:
-        item = str(control.get("tool_call_id") or "")
         error = str(control.get("error") or "")[:500]
-        # Once per item, and never for one replayed from before this
-        # connection: that one was reported when it was first drawn, and each
-        # reconnect would otherwise start another coordinator run for it.
-        if not item or item in self._failures_reported or item in self._replayed:
+        failed = self._screen.failed_to_draw(str(control.get("tool_call_id") or ""))
+        if failed is None:
             return
-        self._failures_reported.add(item)
-        title = self._titles.get(item, "an item")
+        title, owner = failed
         # In order with the person's turns: a repair must not overtake them.
         async with self._routing:
             try:
                 async with asyncio.timeout(_DISPATCH_SECONDS):
-                    await self._agents.send_turn(
+                    await self._coordinator.repair(
                         f"[canvas] '{title}' could not be drawn on the person's "
-                        f"screen: {error}. Show a corrected one, or something else."
+                        f"screen: {error}. Show a corrected one, or something else.",
+                        owner=owner,
                     )
             except DomainError, SQLAlchemyError, OSError, TimeoutError:
                 logger.warning("calls.session.render_failed.undelivered", exc_info=True)
@@ -396,28 +368,25 @@ class CallSession:
     async def _route(self, text: str, recent: Sequence[str], number: int) -> None:
         # In order: a correction must not overtake the request it corrects.
         async with self._routing:
-            route = await self._gate(text, recent)
-            if route is Route.VOICE:
-                return
             # Only what was said before this turn is its context. A turn heard
             # while this one was being routed is still to come, as its own.
-            earlier = [line for seq, line in self._unsent if seq < number]
-            self._unsent = [(seq, line) for seq, line in self._unsent if seq > number]
-            content = f"[caller] {text}"
-            if earlier:
-                content += (
-                    "\n\nSaid on the call since your last turn (not sent to you):\n"
-                    + "\n".join(earlier)
-                )
+            turn = Turn(
+                text=text,
+                recent=recent,
+                unsent=[line for seq, line in self._unsent if seq < number],
+                status=self._board.note(),
+                tasks=self._board.views(),
+            )
             try:
                 async with asyncio.timeout(_DISPATCH_SECONDS):
-                    await self._agents.send_turn(content)
+                    handled = await self._coordinator.take(turn)
             except DomainError as exc:
                 # Refused for a reason that saying it again will not change --
                 # a model this person cannot use, a spending limit. The voice
                 # is told the reason to pass on; asked only to "say it again",
                 # it had a person repeat themselves for a whole call.
                 logger.warning("calls.session.dispatch.failed", exc_info=True)
+                self._sent_up_to(number)
                 await self._refused(exc.message)
                 await self._note(
                     f"Your team could not take requests on this call: {exc.message}",
@@ -425,16 +394,26 @@ class CallSession:
                 )
                 return
             except SQLAlchemyError, OSError, TimeoutError:
-                # The agents did not get it, this once. The voice is told, so
-                # it does not promise work nobody is doing.
+                # Not received, this once: the voice is told; what was said stays.
                 logger.warning("calls.session.dispatch.failed", exc_info=True)
                 await self._engine.inject(narration.not_received(), Inject.CONTEXT)
                 await self._note(
                     f'A request on this call did not reach your team: "{text}"'
                 )
                 return
+            if handled is Handled.VOICE:
+                return
+            if handled is Handled.CLARIFY:
+                await self._engine.inject(narration.which_task(text), Inject.CONTEXT)
+                return
+            self._sent_up_to(number)
             # Now, and only now, may the voice say it is being looked into.
             await self._engine.inject(narration.passed_on(text), Inject.CONTEXT)
+
+    def _sent_up_to(self, number: int) -> None:
+        """What was said up to this turn went with it: the next turn the
+        team gets carries only what came after."""
+        self._unsent = [(seq, line) for seq, line in self._unsent if seq > number]
 
     async def _note(self, text: str, *, once: str | None = None) -> None:
         """Write what went wrong into the call's conversation, to read later."""
@@ -481,25 +460,14 @@ class CallSession:
     async def _signals(self) -> None:
         async for signal in self._agents.signals():
             match signal:
-                case Relay(text=text, urgency="context"):
-                    await self._engine.inject(f"{TEAM_NOTE} {text}", Inject.CONTEXT)
                 case Relay(text=text, urgency=urgency):
-                    self._queue(
-                        f"{TEAM_NOTE} {text}",
-                        Urgency.NOW if urgency == "now" else Urgency.WHEN_IDLE,
-                    )
+                    await self._relay(text, urgency)
                 case Shown():
                     await self._shown(signal)
-                case Working(running=running) if running != self._working:
-                    first = self._working is None
-                    self._working = running
-                    await self.send({"type": "work", "running": running})
-                    # Not for the first word that nothing runs: the voice
-                    # assumes nothing until a note says otherwise.
-                    if not (first and not running):
-                        await self._engine.inject(
-                            narration.team_working(running), Inject.CONTEXT
-                        )
+                case TaskUpdate():
+                    await self._task(signal)
+                case Working(running=running):
+                    await self._working_changed(running)
                 case RunStarted(agent_run_id=run_id):
                     # The chat beside the call follows each run, whether or
                     # not the call was already working.
@@ -511,46 +479,77 @@ class CallSession:
                 case Finished(answer=answer):
                     self._queue(narration.team_finished(answer), Urgency.WHEN_IDLE)
 
+    async def _working_changed(self, running: bool) -> None:
+        if not running and self._board.idle():
+            # Nothing runs, so no task is still working: a lost end is shown
+            # as one, or the voice would say a task is going that is not.
+            await self._engine.inject(self._board.note(), Inject.CONTEXT)
+        if running == self._working:
+            return
+        first = self._working is None
+        self._working = running
+        await self.send({"type": "work", "running": running})
+        # Not for the first word that nothing runs: the voice assumes nothing
+        # until a note says otherwise.
+        if not (first and not running):
+            await self._engine.inject(narration.team_working(running), Inject.CONTEXT)
+
+    async def _relay(self, text: str, urgency: str) -> None:
+        if urgency == "context":
+            await self._engine.inject(f"{TEAM_NOTE} {text}", Inject.CONTEXT)
+            return
+        self._queue(
+            f"{TEAM_NOTE} {text}",
+            Urgency.NOW if urgency == "now" else Urgency.WHEN_IDLE,
+        )
+
+    async def _task(self, update: TaskUpdate) -> None:
+        """A task moved: the voice is told the board, and a finished one goes
+        to the coordinator, beside the loop: a decision about one report
+        holds up no other signal."""
+        changed = self._board.update(
+            update.conversation_id,
+            state=update.state,
+            label=update.label,
+            report=update.report,
+        )
+        if changed:
+            await self._engine.inject(self._board.note(), Inject.CONTEXT)
+        task = self._board.get(update.conversation_id)
+        if update.state is not TaskState.WORKING and task and not update.restored:
+            self._spawn(self._reported(update, task.label), name="calls.session.report")
+
+    async def _reported(self, update: TaskUpdate, label: str) -> None:
+        says = await self._coordinator.reported(
+            update,
+            label=label,
+            status=self._board.note(),
+            recent=self._lines[-_RECENT_LINES:],
+        )
+        for say in says:
+            await self._relay(say.text, say.urgency)
+
     def _queue(self, text: str, urgency: Urgency) -> None:
         for dropped in self._floor.queue(text, urgency, self._now_ms()):
             logger.warning("calls.session.update.dropped", update=dropped[:200])
 
     async def _shown(self, shown: Shown) -> None:
-        if shown.tool_call_id in self._on_canvas:
-            # Replayed already, and heard again on the stream it was shown on.
+        drawn = self._screen.show(shown)
+        if drawn is None:
             return
-        self._on_canvas.add(shown.tool_call_id)
-        title, caption = narration.describe(shown.args)
-        self._titles[shown.tool_call_id] = title
-        await self.send({"type": "canvas.item", "item": shown.as_frame()})
-        await self._engine.inject(
-            narration.now_on_screen(title, caption), Inject.CONTEXT
-        )
+        frame, note = drawn
+        await self.send(frame)
+        await self._engine.inject(note, Inject.CONTEXT)
 
     async def _replay_canvas(self) -> None:
         """A caller reconnecting gets the canvas as it stands, and the voice is
-        told what that screen now shows -- the newest item, with the rest a
-        page back -- so it never speaks of a screen the person is not seeing."""
-        items = await self._agents.canvas()
-        described: list[tuple[str, str]] = []
-        for item in items:
-            shown = Shown(
-                conversation_id=item.conversation_id,
-                tool_call_id=item.tool_call_id,
-                tool_name=item.tool_name,
-                args=item.args,
-                result=item.result,
-            )
-            title, caption = narration.describe(shown.args)
-            self._titles[item.tool_call_id] = title
-            self._on_canvas.add(item.tool_call_id)
-            self._replayed.add(item.tool_call_id)
-            described.append((title, caption))
-            await self.send(
-                {"type": "canvas.item", "item": shown.as_frame(), "replay": True}
-            )
-        if described:
-            await self._engine.inject(narration.on_screen(described), Inject.CONTEXT)
+        told what that screen now shows, so it never speaks of a screen the
+        person is not seeing."""
+        frames, note = self._screen.replay(await self._agents.canvas())
+        for frame in frames:
+            await self.send(frame)
+        if note is not None:
+            await self._engine.inject(note, Inject.CONTEXT)
 
     # -- the floor -----------------------------------------------------------
 
@@ -592,6 +591,8 @@ class CallSession:
         except DomainError, SQLAlchemyError, OSError, RedisError:
             logger.warning("calls.session.recheck.failed", exc_info=True)
             return
+        if not running and self._board.idle():
+            await self._engine.inject(self._board.note(), Inject.CONTEXT)
         if running == bool(self._working):
             return
         self._working = running

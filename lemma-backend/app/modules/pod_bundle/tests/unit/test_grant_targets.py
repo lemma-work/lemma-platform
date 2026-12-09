@@ -16,9 +16,7 @@ from app.modules.pod_bundle.domain.state import (
 from app.modules.pod_bundle.infrastructure.grant_targets import (
     plan_grant_targets,
     refuse_unresolved_grants,
-    split_waiting_grants,
 )
-from app.modules.pod_bundle.infrastructure.grants import GrantInput
 
 
 class FakeTargets:
@@ -42,7 +40,7 @@ def _grant(resource_type: str, name: str) -> dict[str, object]:
     }
 
 
-async def test_missing_tables_wait_and_missing_functions_refuse(tmp_path):
+async def test_missing_tables_and_functions_refuse(tmp_path):
     root = tmp_path / "bundle"
     _write(
         root / "functions" / "score" / "score.json",
@@ -73,22 +71,14 @@ async def test_missing_tables_wait_and_missing_functions_refuse(tmp_path):
 
     warnings = await plan_grant_targets(root, steps, targets)
 
-    assert steps[1].detail["waiting"] == ["datastore_table 'elsewhere'"]
-    assert steps[1].detail["unresolved"] == ["function 'nowhere'"]
-    assert len(warnings) == 2
+    # "here" is in the pod and "bundled" in the bundle; the rest refuse.
+    assert steps[1].detail["unresolved"] == [
+        "datastore_table 'elsewhere'",
+        "function 'nowhere'",
+    ]
+    assert "waiting" not in steps[1].detail
+    assert len(warnings) == 1
     with pytest.raises(BundleGrantTargetsMissingError) as refused:
         refuse_unresolved_grants(ImportPlan(format_version=2, steps=steps))
+    assert "datastore_table 'elsewhere'" in refused.value.message
     assert "function 'nowhere'" in refused.value.message
-
-
-async def test_only_grants_on_absent_tables_are_held():
-    ready, waiting = await split_waiting_grants(
-        FakeTargets({(ResourceType.DATASTORE_TABLE, "here")}),
-        [
-            GrantInput(ResourceType.DATASTORE_TABLE, "here", ["datastore.table.read"]),
-            GrantInput(ResourceType.DATASTORE_TABLE, "later", ["datastore.table.read"]),
-            GrantInput(ResourceType.FUNCTION, "score", ["function.execute"]),
-        ],
-    )
-    assert [g.resource_name for g in ready] == ["here", "score"]
-    assert [g.resource_name for g in waiting] == ["later"]

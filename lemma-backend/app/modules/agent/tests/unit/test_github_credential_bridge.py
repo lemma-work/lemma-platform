@@ -781,3 +781,206 @@ async def test_the_project_step_shows_the_credential_refusal_too(
     )
 
     assert notice == expected
+
+
+# --------------------------------------------------------------------------
+# A pod whose `github` runs as the organization's GitHub App (APP mode). There
+# is no account to lend, and no installation-wide token is written either: the
+# session's git gets a helper that asks Lemma for the App's token on each
+# repository it reaches, and `gh` the App's token on the conversation's
+# repository when it names one.
+
+_APP_EXPIRES = datetime(2030, 1, 1, tzinfo=timezone.utc)
+
+
+def _app_connector():
+    from app.modules.connectors.contracts.app_connectors import PodConnectorApp
+    from app.modules.connectors.domain.app_installation import AppInstallation
+
+    return PodConnectorApp(
+        pod_id=uuid4(),
+        slug="github",
+        auth_config_id=uuid4(),
+        connector_id="github",
+        organization_id=uuid4(),
+        installations=(AppInstallation("202", "acme", "Organization", "all", True),),
+    )
+
+
+class _AppResolved:
+    def __init__(self) -> None:
+        self.app = _app_connector()
+        self.calls: list[str] = []
+
+    async def __call__(self, uow, auth_ctx, *, pod_id, slug):
+        del uow, auth_ctx, pod_id
+        self.calls.append(slug)
+        return self.app
+
+
+class _AppMint:
+    def __init__(self) -> None:
+        self.grants: list[object] = []
+
+    async def __call__(self, grant):
+        from app.modules.connectors.contracts.git_credentials import GitCredential
+
+        self.grants.append(grant)
+        return GitCredential(
+            access_token="ghs_one_repo",
+            login=None,
+            email=None,
+            expires_at=_APP_EXPIRES,
+            installation_id=grant.installation_id,
+            connector_id="github",
+        )
+
+
+async def _resolve_as_app(ctx, mint):
+    from app.modules.connectors.services.auth.github_app import BotIdentity
+
+    async def _identity():
+        return BotIdentity(login="lemma-dev[bot]", user_id="4242")
+
+    connector = _AppResolved()
+    helper = await bridge._resolve_github_credential(
+        ctx,
+        uow_factory=_uow_factory(),
+        delegated_context=_fake_tool_authorization_context,
+        resolve_connector=connector,
+        refresh_credentials=_passthrough_refresh,
+        mint_app_git=mint,
+        identify_app=_identity,
+    )
+    return helper, connector
+
+
+@pytest.mark.asyncio
+async def test_an_app_connector_gives_git_a_helper_and_mints_nothing_wide():
+    mint = _AppMint()
+
+    helper, connector = await _resolve_as_app(_context(), mint)
+
+    assert connector.calls == ["github"]
+    assert isinstance(helper, bridge.AppGitHelper)
+    assert mint.grants == [], "no token on every repository of the installation"
+    assert helper.gh is None
+    assert (helper.login, helper.user_id) == ("lemma-dev[bot]", "4242")
+
+
+@pytest.mark.asyncio
+async def test_gh_gets_the_apps_token_on_the_conversations_repository():
+    mint = _AppMint()
+    ctx = ToolContext(
+        user_id=uuid4(),
+        pod_id=uuid4(),
+        conversation_id=uuid4(),
+        workspace_repo=ProjectRepo(owner="acme", repo="web"),
+    )
+
+    helper, _ = await _resolve_as_app(ctx, mint)
+
+    [grant] = mint.grants
+    assert (grant.installation_id, grant.repositories, grant.access) == (
+        "202",
+        ("web",),
+        "write",
+    )
+    assert helper.gh is not None
+
+
+def _helper(*, gh=None):
+    from app.modules.connectors.contracts.git_app_credentials import AppGitHelper
+
+    return AppGitHelper(
+        pod_id=uuid4(), slug="github", login="lemma-dev[bot]", user_id="4242", gh=gh
+    )
+
+
+@pytest.mark.asyncio
+async def test_the_session_holds_a_helper_and_no_token_for_git():
+    redis = _FakeRedis()
+    session = _FakeCredentialSession()
+
+    async def _resolve(_ctx):
+        return _helper()
+
+    notice = await bridge.ensure_github_credentials(
+        _context(), session, redis=redis, resolve_credential=_resolve
+    )
+
+    written = dict(session.written)
+    script = written["/tmp/lemma-sess/session-1/git-credential-lemma-app.py"]
+    assert b"/git-credential" in script
+    gitconfig = written["/tmp/lemma-sess/session-1/gitconfig"].decode()
+    assert "!python3 -I /tmp/lemma-sess/session-1/git-credential-lemma-app.py" in (
+        gitconfig
+    )
+    assert "useHttpPath = true" in gitconfig
+    assert '\temail = "4242+lemma-dev[bot]@users.noreply.github.com"' in gitconfig
+    # What an account wrote earlier in the session is emptied, not left behind.
+    assert written["/tmp/lemma-sess/session-1/git-credentials"] == b""
+    assert written["/tmp/lemma-sess/session-1/gh/hosts.yml"] == b""
+    assert not any(b"ghs_" in data for _, data in session.written)
+    [cmd] = session.commands
+    assert "chmod 600 /tmp/lemma-sess/session-1/git-credential-lemma-app.py" in cmd
+    assert notice is not None and "gh" in notice
+    assert redis.values[_MARKER_KEY] == "provisioned"
+
+
+@pytest.mark.asyncio
+async def test_gh_is_written_the_repository_token_and_rewritten_before_it_dies():
+    from datetime import timedelta
+
+    from app.modules.connectors.contracts.git_credentials import GitCredential
+
+    redis = _FakeRedis()
+    session = _FakeCredentialSession()
+    gh = GitCredential(
+        access_token="ghs_one_repo",
+        login=None,
+        email=None,
+        expires_at=datetime.now(timezone.utc) + timedelta(minutes=30),
+        installation_id="202",
+        connector_id="github",
+    )
+
+    async def _resolve(_ctx):
+        return _helper(gh=gh)
+
+    notice = await bridge.ensure_github_credentials(
+        _context(), session, redis=redis, resolve_credential=_resolve
+    )
+
+    hosts = dict(session.written)["/tmp/lemma-sess/session-1/gh/hosts.yml"]
+    assert b"oauth_token: ghs_one_repo" in hosts
+    assert notice is None
+    [(_, _, _, ttl)] = [call for call in redis.calls if call[0] == "set"]
+    assert ttl < bridge._PROVISIONED_TTL_SECONDS, "bounded by the token's hour"
+
+
+@pytest.mark.asyncio
+async def test_a_caller_that_needs_a_persons_github_mints_nothing_for_the_app():
+    """The repository picker asks GitHub as a person (`/user/installations`);
+    an App token cannot answer that, so it is refused before one is minted."""
+    from app.modules.agent.infrastructure.tools.workspace_cli.github_credential import (
+        github_credential_as,
+    )
+
+    mint, connector = _AppMint(), _AppResolved()
+    ctx = _context()
+
+    refused = await github_credential_as(
+        SimpleNamespace(session=None),
+        await _fake_tool_authorization_context(None, ctx),
+        pod_id=ctx.pod_id,
+        user_id=ctx.user_id,
+        resolve_connector=connector,
+        refresh_credentials=_passthrough_refresh,
+        mint_app_git=mint,
+        as_app=False,
+    )
+
+    assert isinstance(refused, bridge.GithubRefusal)
+    assert refused.code == "APP_CONNECTOR_UNSUPPORTED"
+    assert mint.grants == []

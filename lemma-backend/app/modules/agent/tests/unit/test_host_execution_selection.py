@@ -38,6 +38,7 @@ from app.modules.agent.agent_host.control.host_execution_selection import (
     host_runs_native_commands,
     recorded_host_workspace,
     triggered_by_run_user,
+    workspace_from_choice,
 )
 from app.modules.agent.domain.context import ToolContext
 from app.modules.agent.domain.tools import ToolGroup
@@ -523,7 +524,18 @@ def _ctx(**fields) -> ToolContext:
     )
 
 
-def test_a_host_run_is_told_it_is_on_the_users_mac_and_where():
+@pytest.mark.parametrize("browser_in_vm", [True, False])
+def test_a_host_run_is_told_it_is_on_the_users_mac_and_where(
+    browser_in_vm: bool, monkeypatch
+):
+    """And where the browser is: the VM's only with the Linux sandbox on --
+    otherwise the Mac's, whose screenshots land in the folder, not under a
+    `/home/user/` that does not exist on a Mac."""
+    from app.modules.workspace.config import workspace_settings
+
+    monkeypatch.setattr(
+        workspace_settings, "browser_in_linux_sandbox", bool(browser_in_vm)
+    )
     ctx = _ctx(host_workspace=HostWorkspace(sandbox_id=uuid4(), root=ROOT))
     sections = _directory_sections(
         ctx=ctx,
@@ -535,7 +547,9 @@ def test_a_host_run_is_told_it_is_on_the_users_mac_and_where():
 
     assert "on the user's own Mac" in text
     assert f"`{ROOT}`" in text
-    assert "separate machine" in text and "localhost" in text
+    assert "localhost" in text
+    assert ("separate machine" in text) is browser_in_vm
+    assert ("/home/user/" in sections[0]) is browser_in_vm
     assert "/home/user/lemma" not in sections[0]
     assert ctx.get_workspace_cwd() == ROOT
 
@@ -613,6 +627,28 @@ async def test_the_choice_is_recorded_on_the_run_either_way():
         "root": ROOT,
     }
     assert facts.records[in_vm.id] == {"target": "vm"}
+
+
+async def test_with_the_linux_sandbox_off_a_run_off_the_mac_records_no_machine(
+    monkeypatch,
+):
+    """No VM to have chosen, and no widening of who runs on the Mac to make up
+    for it: a teammate's reply still does not run there. It records no
+    machine, and reads back as no host workspace."""
+    from app.modules.workspace.config import workspace_settings
+
+    monkeypatch.setattr(workspace_settings, "provider", "lemma_local")
+    monkeypatch.setattr(workspace_settings, "local_vm_enabled", False)
+    facts = Facts()
+    conversation = _conversation()
+    on_host, elsewhere = _run(conversation), _run(conversation, RunTrigger.REPLIES)
+
+    assert await _choose(facts, conversation=conversation, run=on_host) is not None
+    assert await _choose(facts, conversation=conversation, run=elsewhere) is None
+
+    assert facts.records[on_host.id]["target"] == "host"
+    assert facts.records[elsewhere.id] == {"target": "none"}
+    assert workspace_from_choice(facts.records[elsewhere.id]) is None
 
 
 async def test_a_reclaimed_run_reuses_its_choice_even_with_the_mac_gone():

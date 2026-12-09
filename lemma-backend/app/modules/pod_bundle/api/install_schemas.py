@@ -20,6 +20,7 @@ from app.modules.pod_bundle.domain.plugin_install import (
     MAX_BUNDLES_PER_INSTALL,
     PluginInstallState,
     bundle_name,
+    failure_reason,
     installed_app,
     outcome_of,
     settled,
@@ -171,7 +172,7 @@ class PluginInstallItemResponse(BaseModel):
         reason = (
             state.install.asks
             if outcome is PluginInstallState.NEEDS_ANSWER
-            else state.error
+            else failure_reason(state)
             if outcome is PluginInstallState.FAILED
             else None
         )

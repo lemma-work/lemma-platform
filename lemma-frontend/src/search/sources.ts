@@ -1,4 +1,5 @@
 import type { Candidate } from "./matching";
+import { MAC_OWNER_NAME, isStandInEmail, realEmail } from "@/auth/stand-in";
 
 /** Turning what each API returns into something rankable.
  *
@@ -171,8 +172,11 @@ export function tableCandidates(raw: unknown): Candidate[] {
  */
 export function personCandidates(raw: unknown): Candidate[] {
     return itemsOf(raw).map((item, index) => {
-        const full = text(item.user_name);
-        const email = text(item.user_email) || text(item.email);
+        const stored = text(item.user_email) || text(item.email);
+        /* A Mac's owner with no name is called that, and their stand-in
+           address is neither shown nor searched. */
+        const full = text(item.user_name) || (isStandInEmail(stored) ? MAC_OWNER_NAME : "");
+        const email = realEmail(stored);
         const roles = Array.isArray(item.roles)
             ? (item.roles as unknown[]).map((role) => text(role).replace(/^POD_/, "").toLowerCase()).filter(Boolean)
             : [];

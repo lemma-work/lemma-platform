@@ -309,3 +309,31 @@ def test_a_body_is_forwarded_when_one_was_sent_whatever_the_method(
 
     request = Request({"type": "http", "method": method, "headers": headers})
     assert _has_body(request) is expected
+
+
+async def test_a_server_on_another_mac_is_a_refusal_not_a_server_error() -> None:
+    """The Agent Host provider refuses to reach a server on another Mac
+    (`SandboxRejected`). Both proxy halves decide through `reach_grant`: a
+    404, as for any grant with nothing at its end, not an unhandled error."""
+    from types import SimpleNamespace
+
+    from sandbox_runtime.errors import SandboxRejected
+
+    from app.modules.workspace.api.controllers.port_proxy_controller import (
+        reach_grant,
+    )
+    from app.modules.workspace.providers.base import ProviderCapability
+
+    class _ElsewhereProvider:
+        capabilities = frozenset({ProviderCapability.PORT_REACH})
+
+        async def reach_port(self, *_args, **_kwargs):
+            raise SandboxRejected("That server runs on another Mac.")
+
+    class _Service:
+        _provider = _ElsewhereProvider()
+
+        async def ensure(self, _sandbox_id):
+            return SimpleNamespace(provider_id="lemma-host-x")
+
+    assert await reach_grant(_grant(), _Service()) == 404

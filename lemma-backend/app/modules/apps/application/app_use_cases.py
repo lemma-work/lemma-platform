@@ -14,9 +14,10 @@ pooled DB connection is ever held across non-DB work.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from uuid import UUID
 
 from fastapi import Request
@@ -24,7 +25,17 @@ from fastapi import Request
 from app.core.authorization.context import ResourceRef
 from app.core.authorization.permissions import Permissions
 from app.core.authorization.factory import create_authorization_data_service
-from app.core.authorization.scope import pod_context_scope, uow_scope
+from app.core.authorization.delegation_revocation import is_delegation_revoked
+from app.core.authorization.delegation import (
+    DelegationClaims,
+    is_default_pod_agent_claims,
+)
+from app.core.authorization.scope import (
+    UowContext,
+    context_scope,
+    pod_context_scope,
+    uow_scope,
+)
 from app.core.domain.errors import DomainError
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.core.security import account_may_sign_in
@@ -243,19 +254,32 @@ class AppUseCases:
         return await service.read_app_asset(resolved)
 
     async def authorize_host_access(
-        self, *, slug: str, release_ref: str | None, request: Request, user_id: UUID
+        self,
+        *,
+        slug: str,
+        release_ref: str | None,
+        request: Request,
+        user_id: UUID,
+        delegation: DelegationClaims | None = None,
     ) -> UUID:
         """The id of the app at ``slug`` if ``user_id`` may open its host.
 
         Reading the live host takes read permission; a preview host takes edit
         permission too, since it shows a build nobody has published.
+
+        With ``delegation`` the question is the agent's, not the person's: the
+        app must be in the pod the agent was delegated to, and the agent's own
+        grants must reach it. Passed explicitly rather than read from the
+        request, because the app host's requests carry only the cookie.
         """
         async with uow_scope(self._uow_factory) as uow:
             app = await self._build(uow).repository.get_by_public_slug(slug)
         if app is None or app.id is None:
             raise AppNotFoundError()
-        async with pod_context_scope(
-            self._uow_factory, request=request, user_id=user_id, pod_id=app.pod_id
+        if delegation is not None and delegation.pod_id != app.pod_id:
+            raise AppNotFoundError()
+        async with self._host_access_scope(
+            request=request, user_id=user_id, pod_id=app.pod_id, delegation=delegation
         ) as scope:
             service = self._build(scope.uow)
             authorized = await service.get_app_by_name(
@@ -271,6 +295,32 @@ class AppUseCases:
                     authorized, release_ref
                 )
         return app.id
+
+    @asynccontextmanager
+    async def _host_access_scope(
+        self,
+        *,
+        request: Request,
+        user_id: UUID,
+        pod_id: UUID,
+        delegation: DelegationClaims | None,
+    ) -> AsyncIterator[UowContext]:
+        if delegation is None:
+            async with pod_context_scope(
+                self._uow_factory, request=request, user_id=user_id, pod_id=pod_id
+            ) as scope:
+                yield scope
+            return
+        async with uow_scope(self._uow_factory) as uow:
+            ctx = await create_authorization_data_service(
+                uow
+            ).build_context_from_delegation_claims(
+                user_id=user_id,
+                claims=delegation,
+                is_default_pod_agent=is_default_pod_agent_claims(delegation),
+            )
+            async with context_scope(ctx):
+                yield UowContext(uow=uow, ctx=ctx)
 
     async def authorize_person_for_app(self, *, slug: str, user_id: UUID) -> AppEntity:
         """The live app at ``slug``, if ``user_id`` may open it -- asked with no
@@ -312,6 +362,12 @@ class AppUseCases:
         the session service cannot answer, that error propagates: unknown is
         not a refusal, and must not clear a valid cookie.
         """
+        # Before the cache: revoking an agent (deleting it, say) has to end its
+        # cookie as it ends its bearer token, and a cached yes predates it.
+        if claims.delegation is not None and await is_delegation_revoked(
+            actor_id=claims.delegation.actor_id
+        ):
+            return False
         if await host_access_is_cached(claims):
             return True
         if not await session_is_live_for(
@@ -328,6 +384,7 @@ class AppUseCases:
                 release_ref=release_ref,
                 request=request,
                 user_id=claims.user_id,
+                delegation=claims.delegation,
             )
         except DomainError as error:
             if error.status_code in {401, 403, 404, 410}:

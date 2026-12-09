@@ -24,6 +24,7 @@ The table below is generated from the committed OpenAPI specification by `script
 | `pod.bundle.install.start` | POST | `/pods/{pod_id}/bundle/installs` | Install Plugins |
 | `pod.bundle.installed.get` | GET | `/pods/{pod_id}/bundle/installed/{bundle_key}` | Get Installed Bundle |
 | `pod.bundle.installed.list` | GET | `/pods/{pod_id}/bundle/installed` | List Installed Bundles |
+| `pod.bundle.installed.parts.claim` | POST | `/pods/{pod_id}/bundle/installed/{bundle_key}/claim` | Claim Installed Bundle Parts |
 | `pod.bundle.installed.parts.record` | PUT | `/pods/{pod_id}/bundle/installed/{bundle_key}/parts` | Record Installed Bundle Parts |
 | `pod.bundle.installed.uninstall` | POST | `/pods/{pod_id}/bundle/installed/{bundle_key}/uninstall` | Uninstall Bundle |
 | `pod.bundle.publish.events` | GET | `/pods/{pod_id}/bundle/publishes/{publish_id}/events` | Stream Pod Publish Progress |

@@ -102,6 +102,11 @@ pub(crate) fn source_bindings_with(root: &Path, uv: &Path, node: &Path) -> io::R
             "run".to_owned(),
             "--project".to_owned(),
             path_text(&backend_dir)?,
+            // What the pack installs: the document processor and the rest of
+            // the backend's `local` extra. Without it a checkout's venv has
+            // no `xberg`, and every agent run fails building its file list.
+            "--extra".to_owned(),
+            "local".to_owned(),
             "python".to_owned(),
         ],
         frontend_command: vec![

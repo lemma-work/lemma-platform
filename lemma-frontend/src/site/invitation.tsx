@@ -8,6 +8,7 @@ import { POD_ROLES } from "@/data";
 import { MATE } from "@/copy";
 import { isForbidden, isMissing } from "@/session/auth-state";
 import { roleLabel } from "@/org/membership";
+import { shownEmail } from "@/auth/stand-in";
 
 /** What a pod role lets you do, in the words the roster uses. */
 function podCan(role: string | null | undefined): string | null {
@@ -88,7 +89,7 @@ export function InvitationDecision({
             <section className="site-card">
                 <h2>This invitation isn’t open to this account</h2>
                 <p>
-                    {signedInAs ? <>You’re signed in as {signedInAs}. </> : null}
+                    {signedInAs ? <>You’re signed in as {shownEmail(signedInAs)}. </> : null}
                     Invitations open only for the address they were sent to. It may also have
                     expired or been withdrawn — if so, ask whoever invited you to send another.
                 </p>

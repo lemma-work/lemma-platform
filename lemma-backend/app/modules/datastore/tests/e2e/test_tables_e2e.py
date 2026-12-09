@@ -57,7 +57,9 @@ class TestDatastoreTableLifecycle:
             },
         )
         assert invalid_table.status_code == status.HTTP_400_BAD_REQUEST
-        assert "System-managed columns" in invalid_table.text
+        assert "Column 'created_at' on table 'invalid_timestamps' is reserved" in (
+            invalid_table.text
+        )
 
     @pytest.mark.asyncio
     async def test_tables_can_be_created_and_listed_with_pagination(

@@ -6,6 +6,7 @@ import { Screen } from "@/auth/screens";
 import { source } from "@/data";
 import type { SlackPersonLink } from "@/data";
 import { SessionGate, useSession } from "@/session/session";
+import { realEmail } from "@/auth/stand-in";
 
 /** Where "Connect your Lemma account" in Slack lands, and where Sign in with
  *  Slack comes back to.
@@ -73,7 +74,7 @@ function Connecting() {
     return (
         <Screen
             title="Connect your Slack account"
-            lead={`Sign in with Slack to show Lemma that this Slack account is yours${user?.email ? ` (${user.email})` : ""}. Slack says who you are; nothing else is asked for.`}
+            lead={`Sign in with Slack to show Lemma that this Slack account is yours${realEmail(user?.email) ? ` (${user?.email})` : ""}. Slack says who you are; nothing else is asked for.`}
             looking={false}
         >
             {signIn.isError && <p className="auth__problem" role="alert">{signIn.error.message}</p>}

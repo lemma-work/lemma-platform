@@ -102,6 +102,50 @@ def check_numbered_column(column: ColumnSchema) -> None:
         )
 
 
+def sequence_backed(column: ColumnSchema) -> bool:
+    """Whether the column is a database sequence (``SERIAL``) underneath.
+
+    A SERIAL column, or an auto INTEGER, which the schema manager also creates
+    as SERIAL. A value written into one by hand is kept, and the sequence is
+    moved past it before the write (``record_sequences.advance_serials``).
+    """
+    return column.type == DatastoreDataType.SERIAL or (
+        column.type == DatastoreDataType.INTEGER and column.auto
+    )
+
+
+def settle_serial(column: ColumnSchema) -> None:
+    """Mark a SERIAL column ``auto``: its sequence fills every row.
+
+    A SERIAL column is ``NOT NULL DEFAULT nextval(...)`` in the database
+    whatever the definition says, so ``auto`` is the only thing it can be.
+    Without it the column was declared ``SERIAL NULL``, which PostgreSQL
+    refuses, or -- with ``required`` -- every create had to carry a value the
+    sequence was there to provide. Set on every parse, so a SERIAL column
+    stored before this rule reads as auto too, with no migration. ``required``
+    is left as sent: a bundle's columns are compared with what was stored.
+    """
+    if column.type == DatastoreDataType.SERIAL and not column.computed:
+        column.auto = True
+
+
+def check_serial_defaults(columns: Sequence[ColumnSchema]) -> None:
+    """Refuse a default on a SERIAL column being defined.
+
+    Checked when a table or column is defined rather than on every parse: a
+    SERIAL column stored with a default (which the DDL dropped) must still
+    read back.
+    """
+    for column in columns:
+        if column.type == DatastoreDataType.SERIAL and column.default is not None:
+            raise DatastoreValidationError(
+                f"Column '{column.name}' is SERIAL: its sequence numbers every "
+                "row, so it cannot have a default. Remove the default, or make "
+                "it an INTEGER column if it should start from a fixed value.",
+                details={"errors": [{"field": column.name, "reason": "default"}]},
+            )
+
+
 #: Column types a scope can be. Each has one text form per value, so the
 #: counter's scope key and the unique index agree on what one scope is: a
 #: NUMERIC ``1`` and ``1.0``, or two spellings of one timestamp, would be two
@@ -285,6 +329,7 @@ __all__ = [
     "check_numbered_column",
     "check_numbered_scopes",
     "check_scope_removal",
+    "check_serial_defaults",
     "format_number",
     "is_numbered_index",
     "numbered_columns",
@@ -292,4 +337,6 @@ __all__ = [
     "numbered_index_sql",
     "parse_number",
     "scope_key",
+    "sequence_backed",
+    "settle_serial",
 ]

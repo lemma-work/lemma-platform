@@ -145,6 +145,7 @@ class TableService:
             entity.primary_key_column,
             with_contact_column(entity.columns) if contact_owned else entity.columns,
             enable_rls=entity.enable_rls,
+            table_name=entity.table_name,
         )
         entity.validate_structure()
         # Recorded with the rest of the row, so the metadata over-reports if

@@ -1583,13 +1583,13 @@ var LemmaClient = (() => {
               timeout = 5e3;
             }
             return __awaiter(this, void 0, void 0, function() {
-              var iat, MAX_TIME, STORAGE_KEY, STORAGE, lockObj, TIMEOUT_KEY, lockObjPostDelay, parsedLockObjPostDelay;
+              var iat, MAX_TIME, STORAGE_KEY2, STORAGE, lockObj, TIMEOUT_KEY, lockObjPostDelay, parsedLockObjPostDelay;
               return __generator(this, function(_a) {
                 switch (_a.label) {
                   case 0:
                     iat = Date.now() + generateRandomString(4);
                     MAX_TIME = Date.now() + timeout;
-                    STORAGE_KEY = LOCK_STORAGE_KEY + "-" + lockKey;
+                    STORAGE_KEY2 = LOCK_STORAGE_KEY + "-" + lockKey;
                     STORAGE = this.storageHandler === void 0 ? DEFAULT_STORAGE_HANDLER : this.storageHandler;
                     _a.label = 1;
                   case 1:
@@ -1597,13 +1597,13 @@ var LemmaClient = (() => {
                     return [4, delay(30)];
                   case 2:
                     _a.sent();
-                    lockObj = STORAGE.getItemSync(STORAGE_KEY);
+                    lockObj = STORAGE.getItemSync(STORAGE_KEY2);
                     if (!(lockObj === null)) return [3, 5];
                     TIMEOUT_KEY = this.id + "-" + lockKey + "-" + iat;
                     return [4, delay(Math.floor(Math.random() * 25))];
                   case 3:
                     _a.sent();
-                    STORAGE.setItemSync(STORAGE_KEY, JSON.stringify({
+                    STORAGE.setItemSync(STORAGE_KEY2, JSON.stringify({
                       id: this.id,
                       iat,
                       timeoutKey: TIMEOUT_KEY,
@@ -1613,12 +1613,12 @@ var LemmaClient = (() => {
                     return [4, delay(30)];
                   case 4:
                     _a.sent();
-                    lockObjPostDelay = STORAGE.getItemSync(STORAGE_KEY);
+                    lockObjPostDelay = STORAGE.getItemSync(STORAGE_KEY2);
                     if (lockObjPostDelay !== null) {
                       parsedLockObjPostDelay = JSON.parse(lockObjPostDelay);
                       if (parsedLockObjPostDelay.id === this.id && parsedLockObjPostDelay.iat === iat) {
                         this.acquiredIatSet.add(iat);
-                        this.refreshLockWhileAcquired(STORAGE_KEY, iat);
+                        this.refreshLockWhileAcquired(STORAGE_KEY2, iat);
                         return [2, true];
                       }
                     }
@@ -1767,13 +1767,13 @@ var LemmaClient = (() => {
           };
           SuperTokensLock2.prototype.releaseLock__private__ = function(lockKey) {
             return __awaiter(this, void 0, void 0, function() {
-              var STORAGE, STORAGE_KEY, lockObj, parsedlockObj;
+              var STORAGE, STORAGE_KEY2, lockObj, parsedlockObj;
               return __generator(this, function(_a) {
                 switch (_a.label) {
                   case 0:
                     STORAGE = this.storageHandler === void 0 ? DEFAULT_STORAGE_HANDLER : this.storageHandler;
-                    STORAGE_KEY = LOCK_STORAGE_KEY + "-" + lockKey;
-                    lockObj = STORAGE.getItemSync(STORAGE_KEY);
+                    STORAGE_KEY2 = LOCK_STORAGE_KEY + "-" + lockKey;
+                    lockObj = STORAGE.getItemSync(STORAGE_KEY2);
                     if (lockObj === null) {
                       return [
                         2
@@ -1786,7 +1786,7 @@ var LemmaClient = (() => {
                   case 1:
                     _a.sent();
                     this.acquiredIatSet.delete(parsedlockObj.iat);
-                    STORAGE.removeItemSync(STORAGE_KEY);
+                    STORAGE.removeItemSync(STORAGE_KEY2);
                     processLock_1.default().unlock(parsedlockObj.iat);
                     SuperTokensLock2.notifyWaiters();
                     _a.label = 2;
@@ -9499,6 +9499,47 @@ var LemmaClient = (() => {
     }
   }
 
+  // src/dev-token.ts
+  var DEV_TOKEN_PATH = "/__lemma/dev-token";
+  var STORAGE_KEY = "lemma_token";
+  function devTokenSource(path = DEV_TOKEN_PATH, options = {}) {
+    var _a;
+    let token = (_a = options.initialToken) != null ? _a : readStoredToken();
+    return {
+      async current() {
+        return token;
+      },
+      async renew() {
+        const response = await fetch(path, { cache: "no-store", credentials: "same-origin" });
+        if (!response.ok) {
+          throw new Error(
+            `The dev server could not get a token (${response.status}); run \`lemma auth login\`.`
+          );
+        }
+        token = (await response.text()).trim();
+        try {
+          localStorage.setItem(STORAGE_KEY, token);
+        } catch {
+        }
+        return token;
+      }
+    };
+  }
+  function detectDevTokenSource(initialToken) {
+    if (typeof window === "undefined") return null;
+    const path = window.__LEMMA_DEV_TOKEN_PATH__;
+    if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) return null;
+    return devTokenSource(path, { initialToken });
+  }
+  function readStoredToken() {
+    var _a;
+    try {
+      return (_a = localStorage.getItem(STORAGE_KEY)) != null ? _a : "";
+    } catch {
+      return "";
+    }
+  }
+
   // src/auth.ts
   var DEFAULT_BLOCKED_REDIRECT_PATHS = ["/login", "/signup", "/auth"];
   var SUPERTOKENS_FRONTEND_MARKER_KEYS = [
@@ -9752,6 +9793,8 @@ var LemmaClient = (() => {
      *   than left lying in shared state.
      * @param tokenSource The current token and a renewed one, for a caller that
      *   refreshes its own session (`LemmaConfig.tokenSource`). Only with `token`.
+     *   Without one, a page served by `lemmaDevAuth` under `vite dev` renews
+     *   from its dev server.
      */
     constructor(apiUrl, authUrl, token, tokenSource) {
       __publicField(this, "apiUrl");
@@ -9769,7 +9812,7 @@ var LemmaClient = (() => {
       this.apiUrl = apiUrl;
       this.authUrl = authUrl;
       this.injectedToken = (token == null ? void 0 : token.trim()) || detectInjectedToken();
-      this.tokenSource = this.injectedToken ? tokenSource != null ? tokenSource : null : null;
+      this.tokenSource = this.injectedToken ? tokenSource != null ? tokenSource : detectDevTokenSource(this.injectedToken) : null;
       this.embedded = !this.injectedToken && isEmbeddedInHost() ? new EmbeddedCredentials() : null;
       if (!this.injectedToken && !this.embedded) {
         ensureCookieSessionSupport(this.apiUrl, this.onUnauthorised);
@@ -14294,7 +14337,7 @@ var LemmaClient = (() => {
     }
     /**
      * Bind Account Installation
-     * Bind an account to one of the installations it can reach.
+     * Bind an account to one of the installations it can reach. An installation no organization holds yet needs GitHub's proof that the caller controls it: refused with `GITHUB_INSTALLATION_NOT_ADMINISTERED` (`details.reason`, `details.owner`) when GitHub says otherwise, and `GITHUB_INSTALLATION_MISSING_PERMISSION` (`details.permission`) when the installation has not granted the App `members: read`, so GitHub cannot say.
      * @param organizationId
      * @param accountId
      * @param requestBody
@@ -14491,6 +14534,81 @@ var LemmaClient = (() => {
       });
     }
     /**
+     * Stop Using A GitHub Installation
+     * This organization lets go of a GitHub App installation it holds. Other organizations holding the same installation keep theirs. Its accounts naming the installation forget it, and its schedules on it are switched off, with the reason. Only connecting through it again, or picking it on an account, takes it back, and that switches those schedules on again. Needs `org.installation.manage`.
+     * @param organizationId
+     * @param installationId
+     * @returns MessageResponseSchema Successful Response
+     * @throws ApiError
+     */
+    static connectorGithubInstallationRelease(organizationId, installationId) {
+      return request(OpenAPI, {
+        method: "DELETE",
+        url: "/organizations/{organization_id}/connectors/github/installations/{installation_id}",
+        path: {
+          "organization_id": organizationId,
+          "installation_id": installationId
+        },
+        errors: {
+          404: `That organization does not hold that installation`,
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * Organizations Using A GitHub Installation
+     * Every Lemma organization holding this GitHub App installation, for an admin of it on GitHub: its GitHub user, or an admin of the GitHub organization it is installed on. GitHub is asked with `account_id`'s token; anyone else is refused.
+     * @param organizationId
+     * @param installationId
+     * @param accountId A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.
+     * @returns GithubInstallationHoldersSchema Successful Response
+     * @throws ApiError
+     */
+    static connectorGithubInstallationHolders(organizationId, installationId, accountId) {
+      return request(OpenAPI, {
+        method: "GET",
+        url: "/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders",
+        path: {
+          "organization_id": organizationId,
+          "installation_id": installationId
+        },
+        query: {
+          "account_id": accountId
+        },
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * End An Organization's Use Of A GitHub Installation
+     * An admin of this GitHub App installation on GitHub ends one Lemma organization's use of it, without uninstalling the App: that organization's accounts forget it and its schedules on it are switched off; every other organization keeps its own. GitHub is asked with `account_id`'s token. The organization can connect it again only on fresh proof.
+     * @param organizationId
+     * @param installationId
+     * @param holderOrganizationId
+     * @param accountId A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.
+     * @returns MessageResponseSchema Successful Response
+     * @throws ApiError
+     */
+    static connectorGithubInstallationRevokeHolder(organizationId, installationId, holderOrganizationId, accountId) {
+      return request(OpenAPI, {
+        method: "DELETE",
+        url: "/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders/{holder_organization_id}",
+        path: {
+          "organization_id": organizationId,
+          "installation_id": installationId,
+          "holder_organization_id": holderOrganizationId
+        },
+        query: {
+          "account_id": accountId
+        },
+        errors: {
+          404: `That organization does not hold that installation`,
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
      * Get Connector Status
      * @param organizationId
      * @returns ConnectorStatusResponse Successful Response
@@ -14677,7 +14795,7 @@ var LemmaClient = (() => {
     }
     /**
      * My Connections Here
-     * One row per pod connector, judged for the caller: whose account a call by them runs as (`runs_as`), and what they can do about it (`me.standing`: ready, connect, use_existing, reconnect, waiting or not_allowed). `coverage` is filled for PER_MEMBER connectors when the caller may manage the pod's connectors; `github_bot` names the organization's GitHub App installations an APP connector can use. Read-only: it declares and adds nothing.
+     * One row per pod connector, judged for the caller: whose account a call by them runs as (`runs_as`), and what they can do about it (`me.standing`: ready, install, connect, use_existing, reconnect, waiting or not_allowed). `install` is GitHub's: the account in use reaches no GitHub App installation this organization holds, and `me.github` says why and who can fix it. `coverage` is filled for PER_MEMBER connectors when the caller may manage the pod's connectors; `github_bot` names the organization's GitHub App installations an APP connector can use. It declares no connector and adds no account. For a GitHub account the caller owns it asks GitHub where the account stands, as the account page does, and may bind the installation it reaches to the organization when GitHub says the caller administers it and they may install apps here. For anyone else's account it binds no new installation; it may record on the account one the organization already holds and the account's token reaches.
      * @param podId
      * @returns PodConnectionsResponse Successful Response
      * @throws ApiError
@@ -14950,6 +15068,30 @@ var LemmaClient = (() => {
       });
     }
     /**
+     * Get An App Git Token For One Repository
+     * For a connector that acts as the organization's GitHub App: an installation token on one repository, to read code or (with `write`) to push and open pull requests, lasting at most an hour. The installation is the one the organization holds on the repository's owner. A sandbox's git asks for it on every fetch and push. Typed refusals: `GIT_CREDENTIAL_APP_ONLY` (the connector runs as a person's account), `GIT_CREDENTIALS_REPOSITORY_INVALID`, `APP_NOT_INSTALLED`, `GITHUB_APP_UNAVAILABLE`.
+     * @param podId
+     * @param slug
+     * @param requestBody
+     * @returns GitCredentialResponse Successful Response
+     * @throws ApiError
+     */
+    static podConnectorGitCredentialCreate(podId, slug, requestBody) {
+      return request(OpenAPI, {
+        method: "POST",
+        url: "/pods/{pod_id}/connectors/{slug}/git-credential",
+        path: {
+          "pod_id": podId,
+          "slug": slug
+        },
+        body: requestBody,
+        mediaType: "application/json",
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
      * Discover Pod Connector Operations
      * @param podId
      * @param slug
@@ -14999,7 +15141,7 @@ var LemmaClient = (() => {
     }
     /**
      * Execute Pod Connector Operation
-     * Run an operation through a pod connector. The account it runs as is decided by the connector: the caller's own for a PER_MEMBER connector, the shared one for a SHARED connector, the organization's GitHub App for an APP connector (whatever `act_as` says; the installation is picked by the payload's `owner`, `org`, or the owner half of `repository`). Typed refusals: `CONNECTION_REQUIRED` and `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with `act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and `APP_IDENTITY_UNAVAILABLE`; on APP, `APP_NOT_INSTALLED`, `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with `details.reason: user_only_operation`.
+     * Run an operation through a pod connector. The account it runs as is decided by the connector: the caller's own for a PER_MEMBER connector, the shared one for a SHARED connector, the organization's GitHub App for an APP connector (whatever `act_as` says; the installation is picked by the payload's `owner`, `org`, or the owner half of `repository`). Typed refusals: `CONNECTION_REQUIRED` and `REAUTH_REQUIRED` (with `connect_url`), `CONNECTOR_NEEDS_ACCOUNT`, `CONNECTOR_UNAVAILABLE`; with `act_as: app`, `APP_IDENTITY_FUNCTIONS_ONLY` and `APP_IDENTITY_UNAVAILABLE`; on APP, `APP_NOT_INSTALLED`, `APP_INSTALLATION_UNPROVEN` (installed on that owner, but an admin of it has to bind the installation), `APP_INSTALLATION_AMBIGUOUS` and `APP_IDENTITY_UNAVAILABLE` with `details.reason: user_only_operation`.
      * @param podId
      * @param slug
      * @param operationName
@@ -15101,6 +15243,13 @@ var LemmaClient = (() => {
        */
       __publicField(this, "pod", {
         list: () => this.client.request(() => ConnectorsService.podConnectorList(this.podId())),
+        /**
+         * One of the pod's connectors, by slug: its mode and status, and what the
+         * caller may do with it -- `can_use` (run every operation) and `can_read`
+         * (at least its read-only ones). Answers a run granted only the connector
+         * (`connector.read` / `connector.use`), so it can look before it calls.
+         * Not `connectors.get`, which reads the org-wide catalog.
+         */
         get: (slug) => this.client.request(() => ConnectorsService.podConnectorGet(this.podId(), slug)),
         create: (payload) => this.client.request(() => ConnectorsService.podConnectorCreate(this.podId(), payload)),
         update: (slug, payload) => this.client.request(() => ConnectorsService.podConnectorUpdate(this.podId(), slug, payload)),
@@ -16762,6 +16911,30 @@ var LemmaClient = (() => {
       });
     }
     /**
+     * Claim Installed Bundle Parts
+     * Record parts as made by this bundle (origin=created), fingerprinted now, whatever they were recorded as. The repair for a part an import kept as the pod's own when it was the bundle's -- one a failed import made, found already there by the next import of the bundle. Once claimed, an upgrade rewrites the part and sets its access, and an uninstall removes it. Name the parts, or set all_adopted to claim every part the install records as adopted. 400 names any part the pod lacks; 409 any another installed bundle made; all_adopted on a bundle not installed is 404. Writes nothing when it refuses.
+     * @param podId
+     * @param bundleKey
+     * @param requestBody
+     * @returns InstalledBundleResponse Successful Response
+     * @throws ApiError
+     */
+    static podBundleInstalledPartsClaim(podId, bundleKey, requestBody) {
+      return request(OpenAPI, {
+        method: "POST",
+        url: "/pods/{pod_id}/bundle/installed/{bundle_key}/claim",
+        path: {
+          "pod_id": podId,
+          "bundle_key": bundleKey
+        },
+        body: requestBody,
+        mediaType: "application/json",
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
      * Record Installed Bundle Parts
      * Record parts a bundle brought into this pod, for an import done outside the server's import job. Idempotent and additive: a part already recorded is never removed. origin=created (the import made or wrote the part) records it with its fingerprint now; origin=adopted records it only when it is not recorded yet. The server resolves each part by name and fingerprints it; 400 names any part the pod lacks. `forget` drops the records of parts no longer the bundle's (removed or detached by an upgrade); only forgetting on a bundle not installed is 404.
      * @param podId
@@ -17587,10 +17760,14 @@ var LemmaClient = (() => {
     }
     /**
      * Send Notice
-     * Tell another member of the pod something, in their own channel. The
-     * same `Idempotency-Key` from the same member is the same notice; sent with
-     * other text, it is refused (422). A member sends at most
-     * `NOTICES_PER_MINUTE` a minute (429).
+     * Tell another member of the pod something, in their own channel. A
+     * member holds `channel.notify_member` with `channel.write`; a function or
+     * agent needs it granted on the pod (`resource_type` `pod`, `resource_name`
+     * `/`), and says the line as an agent for the person it runs as. The same
+     * `Idempotency-Key` from the same person is the same notice; sent with other
+     * text, it is refused (422). At most `NOTICES_PER_MINUTE` a minute for the
+     * person, and fewer for one function or agent, whoever it runs for (429,
+     * with Retry-After).
      * @param podId
      * @param member The member to tell: a pod member id, user id, or email address.
      * @param requestBody
@@ -17612,9 +17789,37 @@ var LemmaClient = (() => {
         body: requestBody,
         mediaType: "application/json",
         errors: {
+          403: `The request acts for nobody in this pod.`,
           404: `Nobody in this pod is that member.`,
           422: `Validation Error`,
           429: `Too many notices this minute; see Retry-After.`
+        }
+      });
+    }
+    /**
+     * Get Notice
+     * A notice the caller sent a member, and where it has gone outside
+     * Lemma: each push with its platform and status. Only a notice said for the
+     * person the request acts for is found; anybody else's is a 404, like one
+     * that does not exist.
+     * @param podId
+     * @param member The member to tell: a pod member id, user id, or email address.
+     * @param messageId
+     * @returns NoticeResponse Successful Response
+     * @throws ApiError
+     */
+    static agentNoticeGet(podId, member, messageId) {
+      return request(OpenAPI, {
+        method: "GET",
+        url: "/pods/{pod_id}/members/{member}/notices/{message_id}",
+        path: {
+          "pod_id": podId,
+          "member": member,
+          "message_id": messageId
+        },
+        errors: {
+          404: `No notice of the caller's to that member.`,
+          422: `Validation Error`
         }
       });
     }
@@ -24205,12 +24410,17 @@ var LemmaClient = (() => {
     checking: { title: "Opening this app", message: "Checking that it\u2019s shared with you." },
     "signed-out": { title: "Sign in to open this app", message: "This app is private. Sign in with the Lemma account it\u2019s shared with, and you\u2019ll come straight back here." },
     denied: { title: "This app isn\u2019t shared with you", message: "You\u2019re signed in, but this account can\u2019t open it. Ask the person who shared the link to give you access." },
+    // An agent's browser. Its person can usually open the app, so "not shared
+    // with you" sent people hunting for a sharing problem that wasn't there.
+    "agent-denied": { title: "This agent can\u2019t open this app", message: "An agent opens only apps in the pod it\u2019s working in, and only ones it\u2019s been given access to. Your own access is unchanged." },
     unavailable: { title: "We couldn\u2019t check your access", message: "Something went wrong on our side. Try again in a moment." },
     blocked: { title: "Your browser blocked app access", message: "Allow cookies for this site, then try again." }
   };
+  var AGENT_REFUSED = "APP_ACCESS_AGENT_REFUSED";
   function failureKind(error) {
     if (error instanceof HostRefusedError) return "denied";
     if (error instanceof ApiError && error.statusCode === 401) return "signed-out";
+    if (error instanceof ApiError && error.code === AGENT_REFUSED) return "agent-denied";
     if (error instanceof ApiError && [403, 404].includes(error.statusCode)) return "denied";
     return "unavailable";
   }

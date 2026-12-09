@@ -158,6 +158,13 @@ export class ConnectorsNamespace {
   readonly pod = {
     list: () =>
       this.client.request(() => ConnectorsService.podConnectorList(this.podId())),
+    /**
+     * One of the pod's connectors, by slug: its mode and status, and what the
+     * caller may do with it -- `can_use` (run every operation) and `can_read`
+     * (at least its read-only ones). Answers a run granted only the connector
+     * (`connector.read` / `connector.use`), so it can look before it calls.
+     * Not `connectors.get`, which reads the org-wide catalog.
+     */
     get: (slug: string) =>
       this.client.request(() => ConnectorsService.podConnectorGet(this.podId(), slug)),
     create: (payload: PodConnectorCreateRequest) =>

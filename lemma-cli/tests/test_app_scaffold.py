@@ -174,9 +174,9 @@ def test_scaffold_app_client_reads_runtime_config(tmp_path):
     scaffold_app(_options(target))
 
     client = (target / "src" / "lemma-client.ts").read_text(encoding="utf-8")
-    # Only a dev-time token source is passed; no pod or server is baked in.
-    assert "new LemmaClient({ tokenSource: devTokenSource() })" in client
-    assert "if (!import.meta.env.DEV) return undefined" in client
+    # Nothing is passed: no pod or server is baked in, and the dev-time token
+    # renewal is the SDK's own under `lemmaDevAuth`.
+    assert "export const lemmaClient = new LemmaClient()" in client
     assert "import.meta.env.VITE_LEMMA_POD_ID" not in client
     # .env.local is still written so `vite dev` has a fallback.
     assert (target / ".env.local").exists()
@@ -186,17 +186,20 @@ def test_scaffold_app_dev_server_renews_the_cli_token(tmp_path):
     """The seeded dev token expired under an open tab: the socket closed 4401
     and every request 401'd until a reload. The dev server now answers
     `GET /__lemma/dev-token` -- serve mode only, its own page only -- and the
-    starter client renews from it."""
+    client renews from it. Both halves live in the SDK (`lemma-sdk/vite` and
+    the client's own token handling, tested there), so the template only
+    wires the plugin in and keeps no copy of its own to drift."""
     target = tmp_path / "app"
     scaffold_app(_options(target))
 
     config = (target / "vite.config.ts").read_text(encoding="utf-8")
-    assert "apply: 'serve'" in config
-    assert "configureServer(server)" in config
-    assert "const DEV_TOKEN_PATH = '/__lemma/dev-token'" in config
-    assert "isOwnRequest(req, port)" in config
+    assert "import { lemmaDevAuth } from 'lemma-sdk/vite'" in config
+    assert "lemmaDevAuth({ command: env.VITE_LEMMA_DEV_TOKEN_CMD })" in config
+    assert "configureServer" not in config
+    assert "DEV_TOKEN_PATH" not in config
     client = (target / "src" / "lemma-client.ts").read_text(encoding="utf-8")
-    assert "fetch('/__lemma/dev-token'" in client
+    assert "devTokenSource" not in client
+    assert "/__lemma/dev-token" not in client
 
 
 def test_scaffold_app_proxy_keeps_real_api_url_in_env_local(tmp_path):

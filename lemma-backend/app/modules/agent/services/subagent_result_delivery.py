@@ -23,6 +23,7 @@ from app.core.authorization.factory import create_authorization_data_service
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.core.log.log import get_logger
+from app.modules.agent.domain.calls import VOICED_KEY, VOICED_LEAD, voiceable_report
 from app.modules.agent.domain.entities import AgentRun, Conversation
 from app.modules.agent.domain.subagent_results import (
     DELIVERED_STATUSES,
@@ -30,11 +31,14 @@ from app.modules.agent.domain.subagent_results import (
     combined_results,
     result_message,
     result_metadata,
+    result_text,
 )
 from app.modules.agent.domain.value_objects import (
     ACTIVE_AGENT_RUN_STATUSES,
+    AgentRunStatus,
     ConversationStatus,
 )
+from app.modules.agent.infrastructure.db.calls import Calls
 from app.modules.agent.infrastructure.db.conversations import Conversations
 from app.modules.agent.infrastructure.repositories import (
     AgentRepository,
@@ -57,6 +61,8 @@ MAX_PAGES = 20
 class _Owed:
     content: str
     metadata: dict[str, object]
+    #: What a live call may say of it to the person straight away, if anything.
+    voice: str | None = None
 
 
 async def mark_collected(uow: SqlAlchemyUnitOfWork, run_id: UUID) -> bool:
@@ -104,16 +110,20 @@ class SubagentResultDelivery:
                 )
             )
             try:
+                content = combined_results([result.content for result in owed])
+                metadata = combined_metadata([result.metadata for result in owed])
+                voiced = await _said_by_the_call(uow, parent, owed)
+                if voiced is not None:
+                    content = f"{VOICED_LEAD}\n\n{content}"
+                    metadata[VOICED_KEY] = voiced
                 # One message, however many finished: one turn reads them all
                 # together, instead of a turn -- and a full replay -- each.
                 await AdmitMessage.build(uow).admit(
                     parent,
                     user_id=parent.user_id,
-                    content=combined_results([result.content for result in owed]),
+                    content=content,
                     agent_name=None,
-                    message_metadata=combined_metadata(
-                        [result.metadata for result in owed]
-                    ),
+                    message_metadata=metadata,
                     # Continues the run it answers.
                     kind=None,
                     supersede_pauses=False,
@@ -175,9 +185,38 @@ class SubagentResultDelivery:
                     metadata=result_metadata(
                         child_conversation_id=child.id, child_run_id=latest.id
                     ),
+                    voice=voiceable_report(result_text(latest.output_data))
+                    if latest.status is AgentRunStatus.COMPLETED
+                    else None,
                 )
             )
         return owed
+
+
+async def _said_by_the_call(
+    uow: SqlAlchemyUnitOfWork, parent: Conversation, owed: list[_Owed]
+) -> str | None:
+    """What a live call says to the person itself, without its coordinator.
+
+    Only a lone short report, and only while nothing in the call is working
+    -- the coordinator included, which may be relaying something else: then
+    the report is the whole news, and waiting for the
+    coordinator to read it and relay it costs the person a model step of
+    silence. With other work going, or a long report, the coordinator is the
+    editor that turns it into a sentence or two. Decided here, as the report
+    is delivered, so the coordinator reads it already marked as heard -- a
+    call that said it on its own would race the coordinator saying it again.
+    """
+    mark = parent.call
+    if mark is None or not mark.live_coordinator or len(owed) != 1:
+        return None
+    if owed[0].voice is None:
+        return None
+    # The child that reported has ended, so only other work counts here: the
+    # coordinator and every other conversation in the call, however many.
+    if await Calls(uow).call_working(parent.id):
+        return None
+    return owed[0].voice
 
 
 def _finished_and_owed(

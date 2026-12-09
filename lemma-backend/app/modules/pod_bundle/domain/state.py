@@ -128,6 +128,19 @@ def part_key(kind: StepKind, name: str) -> str:
     return f"{kind.value}:{name}"
 
 
+def record_name(step: PlanStep) -> str:
+    """The name an install records this step's part under.
+
+    A surface's step is named by its bundle directory, which the applier
+    loads its manifest by; the surface lives under its resolved name
+    (``detail["surface_name"]``), which is what the CLI records it as too.
+    Every other part is recorded by its step's name."""
+    surface_name = step.detail.get("surface_name")
+    if step.kind is StepKind.SURFACE and isinstance(surface_name, str):
+        return surface_name
+    return step.name
+
+
 #: The steps that create one named part. A FILE step is left out: a file has
 #: no later step that writes to it, and a bundle may carry thousands.
 CREATING_KINDS = frozenset(
@@ -377,8 +390,10 @@ class ImportState(_BundleJobState):
         rollback, so a failure part-way through an approved plan leaves the pod
         changed. Telling the person only "Step X failed" leaves them with half a
         pod, no idea that it is half a pod, and no stated way forward -- while
-        re-applying does in fact resume from the failed step rather than
-        duplicating the work already done.
+        trying the import again does in fact resume from the failed step rather
+        than duplicating the work already done. Worded for every surface that
+        shows it (the import page, an app install, the CLI): it names no page
+        or button, only the import.
         """
         applied = len(self.committed_steps)
         total = len(self.plan.steps) if self.plan else 0
@@ -387,24 +402,23 @@ class ImportState(_BundleJobState):
             return f"{head} Nothing was applied to the pod."
         return (
             f"{head} {applied} of {total} steps were already applied to this pod "
-            f"and were not undone; apply this import again to continue from step "
+            f"and were not undone; trying this import again continues from step "
             f"'{step.name}'."
         )
 
     def cancelled_part_way_message(self) -> str:
         """What a person who cancelled mid-apply is told: the steps that
-        landed were not undone, and importing again will not finish them.
+        landed were not undone, and importing the bundle again finishes them.
 
-        A new import keeps everything already there, this one's half-made
-        parts included, and plans its grants and rows only for what it creates.
+        What landed is recorded as the bundle's, and a new import of it takes
+        over the parts this one made (``unfinished_imports``).
         """
         applied = len(self.committed_steps)
         total = len(self.plan.steps) if self.plan else 0
         return (
             f"Cancelled after {applied} of {total} steps had been applied to this "
-            "pod. Those changes were not undone, and importing the bundle again "
-            "adds only what is still missing: to start clean, remove what this "
-            "import created first."
+            "pod. Those changes were not undone; importing the bundle again "
+            "finishes them, and uninstalling it removes what this import made."
         )
 
     def remember_finished_creates(self) -> None:

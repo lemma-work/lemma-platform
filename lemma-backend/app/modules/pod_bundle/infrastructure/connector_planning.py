@@ -33,6 +33,7 @@ from app.modules.pod_bundle.domain.connector_plan import (
     DeclaredConnector,
     InstallationOption,
     declared_conflict,
+    declared_kept,
     waiting_for,
 )
 from app.modules.pod_bundle.domain.errors import BundleInvalidError
@@ -298,10 +299,7 @@ async def _plan_one(
                 if conflict
                 else ConnectorPlanStatus.EXISTS,
                 "message": conflict
-                or (
-                    "This pod already declares it; the pod's own installation "
-                    "and account are kept."
-                ),
+                or declared_kept(connector.slug, mode=plan.mode, declared=existing),
             }
         )
     can_create = (

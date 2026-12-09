@@ -10,10 +10,24 @@ its parent ended and while another run is live.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from uuid import UUID
 
 #: Sub-agents of sub-agents are followed up this many levels.
 _MAX_DEPTH = 8
+
+
+@dataclass(slots=True)
+class RunState:
+    """What one coordinator run has done that the call can hear of."""
+
+    updated: bool = False
+    answer: str | None = None
+    #: It started sub-agents: their reports come back to it, so its own end
+    #: is not the end of the work.
+    spawned: bool = False
+    #: A child run heard starting was taken as this run's own.
+    has_child: bool = False
 
 
 class Lineage:

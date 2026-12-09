@@ -17,8 +17,10 @@ and the VM cannot see any of them.
 Host execution runs a user's agent commands **on their own Mac** -- the one
 whose Agent Host is paired to them -- inside an OS
 sandbox modelled on Claude Code's, so `gh pr create` or `npm run dev` just
-works. The browser stays in the VM. The VM reaching a server the agent started
-on the Mac is a separate piece, the
+works. The agent's browser runs on the Mac too, headless, outside the
+sandbox ([§10](#10-the-agents-browser-on-the-mac)). An install that keeps the
+browser in the Linux VM instead reaches a server the agent started on the Mac
+through a separate piece, the
 [loopback relay](desktop-security.md#the-loopback-relay): the VM browser of
 the user this Mac's Agent Host is paired to asks for `localhost:3000`, and when nothing in the sandbox serves it
 the request reaches port 3000 on the Mac's own loopback.
@@ -197,7 +199,7 @@ output then says where something was dropped (`process_output`).
 
 | `method` | `params` | `result` |
 |---|---|---|
-| `workspace.open` | `conversation_id` (uuid \| null), `root_hint` (host folder \| null), `slug` \| null, `date` (`yyyy-mm-dd`) \| null, `grants` `[path]` (≤ 8), `lemma_cli` (folder \| absent; §6) | `root` (host absolute path), `home`, `platform` |
+| `workspace.open` | `conversation_id` (uuid \| null), `root_hint` (host folder \| null), `slug` \| null, `date` (`yyyy-mm-dd`) \| null, `grants` `[path]` (≤ 8), `lemma_cli` (folder \| absent; §6), `machine` (bool, default false; below) | `root` (host absolute path), `home`, `platform` |
 | `workspace.close` | — | `{}` |
 | `process.start` | `operation_id`, `shell_command` \| `argv`, `cwd`, `environment` `[{name,value}]`, `tty` `{rows,cols}` \| null, `output_limit_bytes`, `initial_input` (b64) \| null | `process_id` |
 | `process.read` | `process_id`, `after_sequence`, `wait_ms` (≤ 30 000), `max_bytes` (≤ 1 MiB; Lemma sends 256 KiB) | `chunks` `[{sequence, stream: stdout\|stderr\|pty, data}]`, `next_sequence`, `truncated_before_sequence`, `state` (`running`\|`exited`\|`killed`), `exit_code` |
@@ -213,6 +215,9 @@ output then says where something was dropped (`process_output`).
 | `file.move` | `source`, `destination` | `{}` |
 | `file.delete` | `path`, `recursive` | `existed` |
 | `secret.deliver` | `path`, `data` | `{}` (written 0600, parent 0700) |
+| `python.ensure` | `session_id`, `cwd`, `interpreter` `[program, args…]` | `created` |
+| `python.execute` | `session_id`, `cwd`, `interpreter`, `operation_id`, `code` (≤ 256 KiB), `environment` `[{name,value}]`, `output_limit_bytes` (≤ 256 KiB), `timeout_ms` | the worker's `PythonResult`: `operation_id`, `state` (`succeeded`\|`failed`\|`timed_out`), `stdout`, `stderr`, `result`, `error_name`, `error_message`, `traceback`, `output_truncated` |
+| `python.delete` | `session_id` | `existed` |
 
 `file.write` writes each chunk to a temporary sibling. `final` verifies the
 digest, `fsync`s and renames it into place, so a reader never sees a partial
@@ -262,11 +267,38 @@ An op carries `deadline_ms` (default 120 s); past it the host answers
 `exec_server_unavailable` and `timeout` only. The methods and kinds are listed
 in `wire_contract.json` under `host_execution`, which both sides test against.
 
-**Not offered on the host.** The provider does not declare
-`ProviderCapability.PORT_REACH`. Persistent Python sessions raise
-`SandboxCapabilityUnsupported` with a sentence that tells the agent to run
-`python3` through `exec_command`. There is no Python runtime we can rely on on
-the user's Mac.
+**Python sessions.** A persistent session is one interpreter per
+`session_id`, its namespace kept between `python.execute` calls, as the VM
+runtime's `python_session_manager` keeps one. The interpreter is the same
+stdlib-only worker (`sandbox_runtime/workspace/python_worker.py`, copied into
+the host pack as `tools/python_worker.py`) run by the pack's `tools/bin/python3`
+(§6); the backend names the command in `interpreter`, because the pack is its
+own release on the same Mac (`providers/host_tools.py`). The exec-server
+(`host_exec/python.rs`) starts it in `cwd`, with its scrubbed environment,
+inside the same Seatbelt confinement, leading its own process group (reported
+as `group`, like `process.start`'s). Every `python.execute` carries `cwd` and
+`interpreter`, so a session the Mac lost -- the Agent Host restarted, the
+worker died -- is started again with an empty namespace rather than refused.
+`timeout_ms` is the op's deadline less a margin: past it the worker's group is
+killed and the answer is `timed_out`, in time to arrive. A call cut off before
+its answer leaves the worker owing a line nobody will read, so the next call
+replaces that worker. The last 16 answers are kept, so a retried
+`operation_id` is answered again rather than run twice. A backend without a
+host pack (development) raises `SandboxCapabilityUnsupported` with a sentence
+that tells the agent to run `python3` through `exec_command`.
+
+**Ports.** The provider declares `ProviderCapability.PORT_REACH`: Desktop's
+backend runs on the same Mac, so a server a host command started is reached
+at `http://127.0.0.1:<port>` with nothing in front of it, and the port proxy
+and machine previews work on a host sandbox as on a VM machine
+(`require_capability(..., sandbox_id=)` asks the fabric that sandbox is on).
+`exec_command(service=...)` starts a named service on the host sandbox, on the
+Mac the run recorded. `expose_port` on a host run with no machine named answers
+the Mac's own `http://localhost:<port>/` -- Desktop sets no preview domain, and
+the person is at that Mac -- or, where a preview domain is configured, a
+preview of the host sandbox. DevTools' ports and the ports Lemma itself listens
+on (its API and its app) are refused: a preview of either would hand Lemma or
+the person's browser to whoever holds the link.
 
 ## 5. Paths
 
@@ -314,6 +346,15 @@ folder included -- is claimed for this paired workspace as it opens, and one
 another paired workspace owns is refused (`permission_denied`) rather than
 shared. Any other `root_hint` is ignored in favour of the default root,
 which `workspace.open`'s `root` reports; any other grant is dropped.
+
+`machine: true` opens the root base itself, `~/lemma`, with no grants and
+nothing claimed: My machine while the Linux sandbox is off, whose Terminal,
+Files and Processes tabs see every conversation's folder. Lemma sends it only
+for the person's own host sandbox (`my_mac_sandbox_id`), never for a
+conversation's. It runs under the same profile as any other workspace; the
+relay makes the directory registry before starting it, and the profile keeps
+the registry's folder read-only (`REGISTRY`), so a command there cannot
+rewrite which workspace owns which folder.
 
 A path in a file op must resolve, after following symlinks, inside the root,
 `$TMPDIR`, or a folder the user granted; otherwise `outside_workspace`. This
@@ -379,6 +420,23 @@ sandbox.
   whatever the owner installed, if anything. The launcher finds its Python
   from `$0`, never `cd ..`: under the profile the pack's parents are denied,
   and `cd` through them fails.
+- **The workspace toolchain.** The VM's image carries Python with NumPy,
+  pandas, matplotlib, openpyxl, Pillow, ipykernel and the rest
+  (`sandbox-images/templates/workspace-python`), and Node packages --
+  liteparse's `lit`, readability, jsdom, turndown, pnpm
+  (`templates/workspace-node`). A macOS host pack ships the same locked sets
+  under the CLI root, `backend/tools/` (`install_host_tools` in
+  `scripts/build_local_host_pack.py`), so it is readable exactly where `lemma`
+  is and nothing is installed on the Mac: `tools/python` (the image's closure,
+  installed `--target`), `tools/node` (the pack's Node and a hoisted
+  `node_modules`, the browser excluded -- it is its own piece), and launchers.
+  `tools/bin` -- `python3`, `python`, `pip`, `pip3`, `lit`, `pnpm` -- goes on
+  `PATH` right after `bin/`; `tools/fallback-bin/node` goes last, so an owner's
+  own Node, the version their projects pin, wins. The Python launcher runs the
+  pack's interpreter with `tools/python` and the CLI's packages on
+  `PYTHONPATH` (a venv names its base by absolute path, and the pack is
+  unpacked wherever the app keeps it). `NODE_PATH` names the toolchain's
+  `node_modules`, so a script run by any `node` can `require` readability.
 - **What is deliberately readable:** the login keychain file
   (`~/Library/Keychains/login.keychain-db`) and `~/.config/gh`. `gh` and git's
   osxkeychain helper open the keychain file in-process to find their item and
@@ -406,7 +464,9 @@ sandbox.
     `npm_config_devdir`, `YARN_CACHE_FOLDER`, `BUN_INSTALL_CACHE_DIR`,
     `COREPACK_HOME`, `DENO_DIR`, `PIP_CACHE_DIR`, `UV_CACHE_DIR`,
     `POETRY_CACHE_DIR`, `CARGO_HOME`, `GOMODCACHE`, `GOCACHE`,
-    `GRADLE_USER_HOME` and `CLANG_MODULE_CACHE_PATH`. It is outside every root
+    `GRADLE_USER_HOME`, `CLANG_MODULE_CACHE_PATH`, `PYTHONUSERBASE` (where
+    `pip install` lands, the pack being read-only) and `MPLCONFIGDIR`
+    (matplotlib's font cache). It is outside every root
     so a bound project does not fill up with caches. Maven's
     `~/.m2/repository` has no environment variable and is not redirected, so
     Maven downloads fail on the host.
@@ -430,6 +490,9 @@ sandbox.
   `/private/var/run/mDNSResponder`, through which every `getaddrinfo` goes.
   Listening is not limited to loopback: a dev server bound to `0.0.0.0` is
   reachable from the local network, as it would be from the user's terminal.
+  One loopback port is closed: the agent's browser's own debugging port
+  (`BROWSER_CHROME_PORT`), which a command may neither connect to nor bind,
+  so it drives the browser only through the gate ([§10](#10-the-agents-browser-on-the-mac)).
 - **Processes:** fork and exec are allowed. Children inherit the profile and
   cannot drop it. Setuid programs (`ps`, `sudo`) cannot run under any
   sandbox profile.
@@ -469,26 +532,29 @@ processes (§8).
   exact path and by the name its `PATH` resolves to it
   ([Agent Host](agent-host.md#what-a-coding-agent-loads)).
 - **The prompt** tells the agent it is on the user's Mac, names the root, and
-  says the browser is a separate machine that reaches the Mac's `localhost`
-  through the relay. An in-process run's workspace guidance is the Mac's, not
+  says the browser is a headless Chrome on the same Mac, on a Lemma profile of
+  its own. An in-process run's workspace guidance is the Mac's, not
   the VM's (`prompts/workspace_cli_host_execution.md` replaces the sections of
   `workspace_cli.md` that describe the VM): no persistent home to install
-  into, no preinstalled libraries, no `execute_python`, no `lit`. A skill
+  into; the toolchain is the pack's (§6), with `execute_python` on the same
+  interpreter, and `pip install` reaches these commands only. A skill
   loaded on such a run is told to use the tools the run has -- `exec_command`
   on the Mac and the `browser` tool, or on an Agent Host run its own shell and
   `lemma_browser` -- never `lemma_exec_command`, which it was not given
   (`skill_runtime_override`).
-- **Screenshots** are saved under `/home/user/` in the VM: the `browser` tool's
-  examples say so, since `view_image` reads any other path from the Mac.
+- **Screenshots** land in the run's folder on the Mac, by a relative path,
+  where `view_image` reads them. Only where the browser is in the VM does one
+  belong under `/home/user/`.
 
 ## 8. Tests
 
 | Lane | What it proves |
 |---|---|
-| Rust unit (`make desktop-test`) | exec-server op handling, output ring and sequences, chunked write and digest, path policy including symlink escape, env scrubbing (`src/host_exec/`) |
+| Rust unit (`make desktop-test`) | exec-server op handling, output ring and sequences, chunked write and digest, path policy including symlink escape, env scrubbing; Python sessions keeping their namespace, a retried operation answered once, a timeout killing the worker and starting fresh, a session's `cwd` held to the workspace; the toolchain on `PATH` and `NODE_PATH` (`src/host_exec/`); the browser gate's CDP rules, and the gate against a stand-in Chrome -- a refused command answered by the gate and never received, an allowed one received as sent, no compression offered, `/json/new?file:` and pipelined requests refused, a binary or oversized message closing the connection (`src/host_browser/`) |
+| Rust, macOS only (`tests/seatbelt_browser.rs`) | under the real profile: Chrome's debugging port (`BROWSER_CHROME_PORT`) refused to `127.0.0.1` and `localhost` and not bindable on `127.0.0.1` or `0.0.0.0`, while another loopback port is reachable and bindable; no port denied without a browser |
 | Rust, macOS only (`tests/seatbelt.rs`) | under the real profile, with a test-made `HOME`: a host pack's `bin/lemma` runs with `LEMMA_CLI` set and not without it, stays unwritable, and the pairing secrets beside the pack stay unreadable; through the relay, the `lemma` a command finds is the one `workspace.open` named; `cat ~/.ssh/x` denied, including through a symbolic link, `touch ~/x` denied; the app's WebKit and HTTPStorages data, `~/.git-credentials`, `~/.codex/auth.json`, shell history and `~/.lemma` unreadable, `~/.config/gh` readable; writes in the root, `CACHE` (through the package managers' environment variables) and both temporary folders allowed; `~/.npm/_npx`, `~/Library/pnpm`, `~/Library/Caches`, `~/.cache`, `~/.cargo/registry` and `/private/tmp` denied; in an existing repository `.git/hooks`, `.git/config` and `.git` itself kept, `.claude`, `.mcp.json`, `.envrc` and `.vscode` kept, while commit and branch work; `git init` of a fresh root works; a Unix-domain socket connect refused while names still resolve; grants; `curl` to loopback; and the real exec-server binary under `sandbox-exec`, driven through the relay |
 | Link tests (`src/link/tests.rs`) | `op` → relay → exec-server → `op_ok` across a real WebSocket, disabled host, no handler, unopened workspace, exec-server restart, a crashed exec-server's commands killed by the relay, root-hint admissibility, a folder under `~/lemma` given only to the workspace that owns it, a conversation re-opening in the folder it remembers (and a folder the owner binds later winning), a waiting read not blocking other ops |
-| Backend unit | provider maps every op and every failure kind; selection truth table (paired user, user with no host, another user's own host, steered, inbound, host offline, toggle off, cloud); tool filtering for Agent Host runs |
+| Backend unit | provider maps every op and every failure kind, the Python ops (the pack's interpreter named, output and timeout bounded, no pack → the `exec_command` sentence) and port reach at `127.0.0.1`; selection truth table (paired user, user with no host, another user's own host, steered, inbound, host offline, toggle off, cloud); tool filtering for Agent Host runs |
 | Bulk bytes (`src/link/tests.rs`, `transfer.rs`, `runtime/event_payloads.rs`; backend `test_agent_host_transfers.py`, `test_agent_host_transfers_e2e.py`) | a 1 MiB chunk written and read through transfers with no frame near the ceiling, digest and size refusals, `max_bytes` bounding output reads; event batches bounded by bytes, images uploaded as blobs and named, oversized events cut; the routes' refusals (no or unknown secret, another host, used, expired, too large, wrong digest, a run the host does not hold); a host without `transfers` served inline by its link session |
 | Backend e2e | the real `lemma-agent-host` binary on the link runs `exec_command` for the paired user's run on the host; `lemma me get` in a host command runs the CLI the backend named -- built by the host pack's own step -- and answers as the paired user, with the run's `LEMMA_CONVERSATION_ID`; and a run of a user with no host lands in the VM; after the binary restarts, the next command re-opens the workspace in the same folder with nothing about the folder stored by Lemma. Over the link: a `control` without `host_execution` keeps the stored report; a host sandbox follows the conversation's latest host run |
 
@@ -574,11 +640,12 @@ contract left to it.
   `exec_command` now runs on the Mac, where `agent-browser` does not exist. Both
   are given the `browser` tool instead (`tools/browser/vm_browser.py`), offered
   only when the agent has the workspace CLI: one `agent-browser` invocation per
-  call in the user's VM workspace, with `exec_command`'s session and output
-  shaping. The arguments are split and re-quoted, so nothing but
-  `agent-browser` runs through it. On a host run `view_image` reads a path under
-  `/home/user/` from the VM (where screenshots land) and any other path from
-  the Mac.
+  call where the browser is (§10) -- the run's host workspace, or for a
+  coding-agent run the conversation's, opened on demand; or the user's VM
+  workspace -- with `exec_command`'s session and output shaping. The arguments
+  are split and re-quoted, so nothing but `agent-browser` runs through it. On a
+  host run `view_image` reads a path under `/home/user/` from the VM and any
+  other path from the Mac.
 - **Recorded on the run.** The choice -- `{"target": "vm"}` or `{"target":
   "host", "host_id", "sandbox_id", "root"}` -- is written as `execution` in the run's
   `agent_host_run_records` row the first time its context is built. A reclaimed run reads it back
@@ -589,3 +656,115 @@ contract left to it.
 - **`grants`** are always empty: the backend has no notion of folders a user
   granted. The folder chip's binding lives in the desktop shell, which the
   host reads from `conversation_id` itself.
+
+## 10. The agent's browser on the Mac
+
+The browser tool, `web_fetch`'s render and browser sign-in need no VM. The
+Agent Host runs **Chrome for Testing**, headless, on the Mac; every path that
+reaches "the browser" asks one seam, `host_browser_for`
+(`workspace/services/host_browser/placement.py`), and `WORKSPACE_BROWSER_IN_LINUX_SANDBOX`
+puts all of them back on the VM browser at once. locald sets it whenever it
+boots the Linux sandbox VM, so the browser stays beside the sandbox the agent's
+commands run in. Only this machine's own Agent Host counts
+(`DESKTOP_AGENT_HOST_CONFIG_PATH`): the backend reaches Chrome on its own
+loopback, so another of the person's Macs, however recently seen, is never the
+answer, and the live view and the browser tool agree on the Mac.
+
+- **Install.** The pinned Chrome (`resources/chrome-for-testing.lock.json`,
+  about 200 MB) and the pinned `agent-browser` (`resources/agent-browser.lock.json`,
+  12 MB, the version the VM image installs) are downloaded on first use into
+  the Agent Host's data folder, checked against size and SHA-256 before
+  anything runs, and renamed into place whole (`host_browser/install.rs`). The
+  download starts in the background as soon as host execution is on.
+  Downloaded rather than bundled: Chrome alone would double the installer.
+- **Launch.** Chrome runs **outside** the exec-server's Seatbelt -- its own
+  sandbox cannot nest inside `sandbox-exec` -- on its own profile,
+  `<data>/browser/profile`, never the person's Chrome profile, so a sign-in
+  survives a restart. It is stopped gracefully (SIGTERM, then
+  `Browser.close` for one it adopted) so the profile is written out.
+- **The gate.** A loopback port in front of Chrome's debugging port, stable
+  for the life of the Agent Host. The first connection starts Chrome; ten
+  minutes with no connection stops it. The port is reported in `hello` as
+  `capacity.host_execution.browser` (`HostBrowserCapability`). Every client
+  goes through it -- the backend too -- and it reads what passes (below).
+- **Commands.** Each exec-server's environment points `agent-browser` at the
+  gate (`AGENT_BROWSER_CDP`) and at a per-workspace socket folder under the
+  owner's temporary folder (`AGENT_BROWSER_SOCKET_DIR`, short enough for a
+  104-byte socket path). The profile lets a command connect a Unix socket only
+  there (`BROWSER_SOCKETS`), and read -- not write -- the downloaded
+  `agent-browser`, which goes on `PATH` after Lemma's CLI (`BROWSER_COMMANDS`).
+- **`web_fetch`.** The backend, on the same Mac, renders a page in a
+  background tab of its own over CDP (`host_browser/capture.py`), reduces the
+  HTML with the http path's extractor and writes the files into the run's
+  workspace. No shell script, Node or capture lock on the Mac. The tab holds
+  every document request, redirects included (`Fetch` at the request stage),
+  until it passes `web_fetch`'s own outbound policy (`assert_safe_url`), so a
+  public page cannot redirect the render to the Mac's own services.
+- **The live view.** No X server: an RFB server in the API process
+  (`host_browser/rfb.py`) fed by `Page.startScreencast` JPEG frames, each sent
+  as one Tight-JPEG rectangle the size of the frame, so the existing noVNC
+  pane shows it unchanged and a click lands where it was aimed. Input is
+  mapped to `Input.*`; a paste is typed with `Input.insertText`; a watcher's
+  input is dropped. WebRTC is refused with `CLOSE_USE_VNC`, which the pane
+  already answers by falling back to VNC.
+- **Which page.** The pane, the toolbar, the window size and a sign-in's
+  session all act on the page Chrome shows (`cdp.front_page`): the one whose
+  `document.visibilityState` is `visible`. Headless Chrome shows one page per
+  window, and `agent-browser`'s tab switch (`Page.bringToFront`), a new
+  foreground tab and `/json/activate` each show theirs. `/json/list`'s order
+  is not that: it puts the page created or activated last first, a
+  background tab included, and a hidden page sends no screencast frames.
+  `web_fetch`'s render tab is claimed while it is open and never chosen. The
+  pane keeps its page while that page is shown or cannot answer (a dialog is
+  open on it), checks every second, and brings a hidden page forward before
+  watching it when no page is shown.
+- **Sign-in.** `HostBrowserRelay` answers the calls the VM's relay answers
+  (cookies, sign-in marks, toolbar commands, window size) over CDP; the
+  sign-in marks are kept beside the profile.
+
+**Chrome is outside the Seatbelt, so the gate filters CDP.** A command
+inside the sandbox drives an unconfined Chrome, and CDP can open `file://`
+pages, save downloads anywhere and hand local files to a page -- each a way
+to reach files the profile denies. Two pieces close that:
+
+- **The gate is the only way in.** When the gate starts, the Agent Host
+  reserves a second loopback port and starts Chrome with
+  `--remote-debugging-port=<it>` every time, for the life of the process
+  (`host_browser/chrome.rs`, which records it in the profile as
+  `LemmaDebuggingPort` so the next process finds a Chrome left running and
+  closes it if it is on another port). Each exec-server's profile denies
+  `network-outbound` to `localhost:<port>` and `network-bind` on `*:<port>`
+  (`BROWSER_CHROME_PORT`), so a command can neither reach Chrome directly nor
+  take the port first and stand in for it; every other loopback port stays
+  open. If the port is taken when Chrome starts, the start fails with that
+  reason rather than moving Chrome to a port the sandbox does not deny.
+- **The gate reads CDP** (`host_browser/gate.rs`, `host_browser/cdp_filter.rs`).
+  Over HTTP it serves only `/json`, `/json/list`, `/json/version`,
+  `/json/protocol`, `/json/activate/*`, `/json/close/*` and `/json/new` for an
+  `http(s)` URL or `about:blank` (Chrome percent-decodes the query; so does the
+  check), one request at a time so a pipelined request is judged too;
+  anything else is `403`. A WebSocket upgrade on `/devtools/browser/*` or
+  `/devtools/page/*` is forwarded without `Sec-WebSocket-Extensions`, and from
+  then on the gate is a WebSocket endpoint on both sides: each client message
+  is reassembled (up to 16 MiB), parsed, judged and re-serialised before it
+  goes to Chrome, so Chrome reads exactly what was judged; Chrome's messages
+  pass back unread. A refused command is answered by the gate with
+  `{"id", "sessionId", "error": {"code": -32000, "message": "Refused by
+  Lemma: …"}}` and never reaches Chrome; a binary or unparseable message
+  closes the connection (`1008`). Refused, by exact method name:
+  `Page.navigate` and `Target.createTarget` to anything but `http(s)` or
+  `about:blank`; `Fetch.continueRequest` and
+  `Network.continueInterceptedRequest` rewriting a request to anything but
+  `http(s)`; `Browser.setDownloadBehavior` and `Page.setDownloadBehavior`
+  other than `deny`/`default`, or with a `downloadPath`;
+  `DOM.setFileInputFiles`; `Page.handleFileChooser`; `Input.dispatchDragEvent`
+  carrying `data.files`; `Network.loadNetworkResource`;
+  `Target.exposeDevToolsProtocol` (a CDP binding inside a page, past the
+  gate); `Extensions.loadUnpacked`; `PWA.install`; `PWA.launchFilesInApp`. A
+  message inside `Target.sendMessageToTarget` is judged by the same rules.
+  What the backend sends -- `Target.*` on `about:blank` and `http(s)` origins,
+  `Runtime.evaluate`, `Page.*` navigation, history, screencast, PDF and
+  screenshots, `Input.*`, `Fetch.enable`/`continueRequest`/`failRequest`,
+  `Browser.*WindowBounds` -- passes. `agent-browser`'s `upload` and
+  `download` do not: they are the file handoffs refused above.
+

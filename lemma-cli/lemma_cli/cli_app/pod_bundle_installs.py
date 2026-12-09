@@ -46,11 +46,13 @@ from __future__ import annotations
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
-from lemma_pod_bundle.installs import bundle_version, part_origin
+from lemma_pod_bundle.installs import OWNED_PART_KINDS, bundle_version, part_origin
 from lemma_pod_bundle.jsonc import loads_jsonc
 from lemma_sdk.errors import LemmaAPIError, LemmaNotFoundError
 from lemma_sdk.pod import Pod
+from lemma_sdk.resources.bundle_installs import InstalledPart, PartRef
 
 from ..cli_core.io import to_plain
 
@@ -193,6 +195,20 @@ def previous_install(
         )
 
 
+def _server_label(kind: str, name: str) -> str:
+    """How the server names a part it cannot find: ``function 'triage'``."""
+    return f"{kind.lower()} '{name}'"
+
+
+def _missing_labels(exc: Exception) -> set[str]:
+    """The parts a record was refused for lacking (``BUNDLE_INSTALL_PART_UNKNOWN``)."""
+    if not isinstance(exc, LemmaAPIError) or exc.code != "BUNDLE_INSTALL_PART_UNKNOWN":
+        return set()
+    details = exc.details if isinstance(exc.details, Mapping) else {}
+    missing = details.get("missing")
+    return {str(item) for item in missing} if isinstance(missing, list) else set()
+
+
 def record_install(
     pod_sdk: Pod,
     key: str,
@@ -200,19 +216,92 @@ def record_install(
     *,
     version: str | None,
 ) -> str | None:
-    """Record ``parts`` under ``key``; a warning when the server refused."""
+    """Record ``parts`` under ``key``; a warning when not all of them were.
+
+    The server records all or nothing, and refuses the lot for one part the
+    pod lacks. That used to leave the whole install unrecorded -- and a later
+    server import of the bundle then kept every part as the pod's own -- so
+    the parts it names are left out and the rest recorded, once more."""
     body = [
-        {"kind": part["kind"], "name": part["name"], "origin": part["origin"]}
+        cast(
+            InstalledPart,
+            {
+                "kind": str(part["kind"]),
+                "name": str(part["name"]),
+                "origin": part["origin"],
+            },
+        )
         for part in parts
     ]
+    left_out: list[str] = []
     try:
-        pod_sdk.bundle_installs.record_parts(key, body, version=version)
+        try:
+            pod_sdk.bundle_installs.record_parts(key, body, version=version)
+        except Exception as exc:
+            missing = _missing_labels(exc)
+            if not missing:
+                raise
+            left_out = sorted(missing)
+            body = [
+                p for p in body if _server_label(p["kind"], p["name"]) not in missing
+            ]
+            if not body:
+                raise
+            pod_sdk.bundle_installs.record_parts(key, body, version=version)
     except Exception as exc:  # noqa: BLE001 — the import itself landed
         return (
-            f"the import landed, but recording it as bundle '{key}' failed ({exc}); "
-            "an upgrade or `lemma pods uninstall` will not know these parts."
+            f"RECORDING FAILED: the import landed, but recording it as bundle "
+            f"'{key}' failed ({exc}). An upgrade, a server install or `lemma pods "
+            "uninstall` of this bundle will treat its parts as the pod's own. "
+            "Import again to record them, or hand them to the bundle with "
+            f"`lemma pods installed claim {key} --part KIND:name`."
+        )
+    if left_out:
+        return (
+            f"recorded bundle '{key}' without {', '.join(left_out)}: the pod has "
+            "no part of that name now, so it is not the bundle's to upgrade or "
+            "remove."
         )
     return None
+
+
+def record_unfinished_import(
+    pod_sdk: Pod, key: str | None, parts: Sequence[Mapping[str, object]]
+) -> str | None:
+    """Record what an import that stopped part-way already wrote, as the
+    bundle's, with no version: importing it again then finishes those parts
+    rather than finding them as the pod's own. The note to print, if any."""
+    if not key or not parts:
+        return None
+    note = record_install(pod_sdk, key, parts, version=None)
+    if note:
+        return note
+    return (
+        f"the import stopped part-way; the {len(parts)} part(s) it wrote are "
+        f"recorded as bundle '{key}', so importing it again finishes them."
+    )
+
+
+def part_ref(kind: str, name: str) -> PartRef:
+    """A part by kind and name, as the record and claim endpoints take one;
+    the server refuses a kind it does not record."""
+    return cast(PartRef, {"kind": kind, "name": name})
+
+
+def parse_part_refs(values: Iterable[str]) -> list[PartRef]:
+    """``KIND:name`` arguments as part references; ``ValueError`` names a
+    malformed one."""
+    refs: list[PartRef] = []
+    for value in values:
+        kind, sep, name = value.partition(":")
+        kind = kind.strip().upper()
+        if not sep or not name.strip() or kind not in OWNED_PART_KINDS:
+            raise ValueError(
+                f"--part {value!r}: expected KIND:name, KIND one of "
+                f"{', '.join(sorted(OWNED_PART_KINDS))}."
+            )
+        refs.append(part_ref(kind, name.strip()))
+    return refs
 
 
 def _deleter(pod_sdk: Pod, kind: str) -> Callable[[str], object] | None:
@@ -349,7 +438,7 @@ def _forget_dealt_with(
     failed, or was not confirmed, stays recorded, so a later upgrade or an
     uninstall can try it again."""
     forget = [
-        {"kind": kind, "name": name}
+        part_ref(kind, name)
         for kind, name in (
             (str(step.get("kind")), str(step.get("name"))) for step in steps
         )

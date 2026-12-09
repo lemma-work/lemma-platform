@@ -12,10 +12,15 @@ from typing import Literal
 from uuid import UUID
 
 from fastapi import Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.core.authorization.context import Context
+from app.core.domain.errors import DomainError
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.modules.connectors.contracts.git_app_permissions import (
+    GRANTABLE,
+    refuse_ungrantable,
+)
 from app.modules.connectors.contracts.git_credentials import GitCredential
 from app.modules.workspace.domain.machine import Machine, MachineVisibility
 from app.modules.workspace.domain.machine_access import CallerKind
@@ -63,6 +68,27 @@ class GitCredentialsRequest(BaseModel):
             "the GitHub App: its token reaches only these."
         ),
     )
+    permissions: dict[str, Literal["read", "write"]] | None = Field(
+        default=None,
+        max_length=len(GRANTABLE),
+        description=(
+            "Further permissions for a GitHub App token, beyond `contents` "
+            '(and `pull_requests` to write), e.g. `{"issues": "write"}`. '
+            f"Only {', '.join(f'`{one}`' for one in sorted(GRANTABLE))}; "
+            "`write` needs `access: write`. Refused with "
+            "`GIT_CREDENTIALS_PERMISSION_NOT_GRANTED` when the installation "
+            "has not granted the App that permission. Ignored for a connector "
+            "that runs as a person's account, whose token cannot be narrowed."
+        ),
+    )
+
+    @model_validator(mode="after")
+    def _grantable(self) -> GitCredentialsRequest:
+        try:
+            refuse_ungrantable(self.permissions, access=self.access)
+        except DomainError as refused:
+            raise ValueError(refused.message) from refused
+        return self
 
 
 async def git_credential_for(
@@ -94,6 +120,7 @@ async def git_credential_for(
         access=asked.access,
         pod_id=pod_id,
         repositories=tuple(asked.repositories or ()),
+        permissions=dict(asked.permissions or {}),
         # Anything others may use is shared: a pod machine, or a connected
         # one its owner shared into a pod.
         pod_machine=machine.pod_id is not None
