@@ -192,7 +192,8 @@ for anyone who can call it:
   the agent's browser, whose gate forwards cookie reads and `Runtime.evaluate`
   and whose Chrome port is unfiltered CDP, locald, their own dev servers. The
   browser's two ports, read from the Agent Host's `browser/ports.json` at each
-  launch, are refused on every address and for bind (`REFUSED_PORT_n`).
+  launch -- the gate does not serve until they are written there -- are
+  refused on every address and for bind (`REFUSED_PORT_n`).
   Outbound connections to Unix-domain sockets are refused, except DNS's.
 
 `WORKSPACE_HOST_FUNCTION_CONFINEMENT=none` runs without it, for a platform

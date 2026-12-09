@@ -85,13 +85,18 @@ export function useFiles(path: string | null, wake: boolean, enabled = true) {
     });
 }
 
+const BROWSER_CHECK_MS = 20_000;
+
 /** Whether there is a browser to watch. Never starts anything. */
 export function useBrowser(enabled: boolean) {
     return useQuery({
         queryKey: ["computer", "browser"],
         queryFn: async () => {
+            /* Bounded body and all: the client's own timeout ends at the
+               headers, and a check that never settles holds "Check again"
+               disabled for good. */
             const found = await lemma().request<{ state?: string; detail?: string | null }>(
-                "GET", "/machines/me/browser",
+                "GET", "/machines/me/browser", { signal: AbortSignal.timeout(BROWSER_CHECK_MS) },
             );
             /* With the server's sentence, which is what an `unsupported`
                answer has to say to anybody. */
