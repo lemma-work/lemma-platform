@@ -8,6 +8,7 @@ sign in. Writing to one first is `lemma channels outreach`.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -50,6 +51,16 @@ def contacts_root() -> None:
 
     Writing to one first is `lemma channels outreach`.
     """
+
+
+def _write_private(path: Path, text: str) -> None:
+    """Write ``text`` readable by its owner only: an export is one person's
+    messages and records, and the default umask leaves a file world-readable.
+    A file already there is narrowed too before it is overwritten."""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+        handle.write(text)
 
 
 def _is_uuid(value: str) -> bool:
@@ -256,7 +267,7 @@ def export_contact(
     if out is None:
         emit(state, result)
         return
-    out.write_text(json.dumps(result, indent=2, default=str) + "\n", encoding="utf-8")
+    _write_private(out, json.dumps(result, indent=2, default=str) + "\n")
     if state.output == "json":
         emit(state, {"ok": True, "path": str(out)})
     else:

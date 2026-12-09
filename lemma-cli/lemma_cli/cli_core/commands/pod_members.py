@@ -470,13 +470,20 @@ def _request_id(requests, selector: str) -> str:  # type: ignore[no-untyped-def]
     if _is_uuid(selector):
         return selector
     needle = selector.casefold()
-    pending = list_items(requests.list(status="PENDING", limit=200))
+    pending, truncated = walk_lookup_pages(
+        lambda token: requests.list(status="PENDING", limit=200, page_token=token)
+    )
     for item in pending:
         if str(item.get("user_email") or "").casefold() == needle:
             return str(item.get("id"))
+    searched = (
+        f" Only the first {len(pending)} were searched — pass the request id."
+        if truncated
+        else ""
+    )
     fail(
         f"No pending request from '{selector}'. `lemma pods join-requests list` "
-        "shows who is asking."
+        f"shows who is asking.{searched}"
     )
     raise AssertionError("unreachable")  # fail() is NoReturn; for ruff RET503
 

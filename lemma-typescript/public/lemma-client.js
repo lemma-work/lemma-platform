@@ -16221,6 +16221,10 @@ var LemmaClient = (() => {
     get(orgId) {
       return this.client.request(() => OrganizationsService.orgGet(orgId));
     }
+    /** Join an organization your email domain may join without an invitation. */
+    join(orgId) {
+      return this.client.request(() => OrganizationsService.orgJoinAutoJoin(orgId));
+    }
     /**
      * Every organization you belong to, each with the pods you can see in it.
      *

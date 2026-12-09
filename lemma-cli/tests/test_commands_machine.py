@@ -243,7 +243,10 @@ def test_a_bare_pod_ref_resolves_to_the_stored_default(runner, use_client) -> No
     assert machines.calls[0][1][0] == f"pod:{POD_B}:bay-1"
 
 
-def test_the_refs_own_pod_wins_over_the_flag(runner, use_client) -> None:
+def test_a_ref_and_flag_naming_different_pods_is_a_usage_error(
+    runner, use_client
+) -> None:
+    """Either one would be ignored without a word, which is what W-13 was."""
     named = "33333333-3333-3333-3333-333333333333"
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
     _patch(use_client, _state_with_pod(POD_B), machines)
@@ -252,8 +255,21 @@ def test_the_refs_own_pod_wins_over_the_flag(runner, use_client) -> None:
         app, ["machine", "exec", "--pod", POD_A, f"pod:{named}:bay-1", "true"]
     )
 
+    assert result.exit_code == 2
+    assert "pass one" in result.stderr
+    assert machines.calls == []
+
+
+def test_a_ref_and_flag_naming_the_same_pod_agree(runner, use_client) -> None:
+    machines = FakeMachines(FakeStream([], 0, "succeeded"))
+    _patch(use_client, _state_with_pod(POD_B), machines)
+
+    result = runner.invoke(
+        app, ["machine", "exec", "--pod", POD_A, f"pod:{POD_A}:bay-1", "true"]
+    )
+
     assert result.exit_code == 0, result.stderr
-    assert machines.calls[0][1][0] == f"pod:{named}:bay-1"
+    assert machines.calls[0][1][0] == f"pod:{POD_A}:bay-1"
 
 
 def test_a_quoted_command_may_itself_mention_pod(runner, use_client) -> None:
@@ -583,9 +599,7 @@ def test_a_pod_named_by_name_goes_to_the_api_as_written(
     _patch(use_client, pod_state, machines)
 
     bare = runner.invoke(app, ["machine", "exec", "--pod", "web", "pod:builder", "ls"])
-    named = runner.invoke(
-        app, ["machine", "exec", "--pod", "web", "pod:api:builder", "ls"]
-    )
+    named = runner.invoke(app, ["machine", "exec", "pod:api:builder", "ls"])
 
     assert bare.exit_code == 0, bare.stderr
     assert named.exit_code == 0, named.stderr

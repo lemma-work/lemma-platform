@@ -48,7 +48,6 @@ const KNOWN_UNEXPOSED: Record<string, string> = {
     "Reporting what a person read is their own judgement, made in the app's report dialog, never by software acting for them.",
   "channel.block.":
     "Blocking somebody in a channel is a person's own decision, made in the app's block dialog, never by software acting for them.",
-  "org.join_auto_join": "Organization join-policy governance lives in the web app's organization settings.",
   "org.update": "Owner-only organization name and join-policy edit, done in organization settings.",
   "org.slug_availability": "Organization-creation form helper.",
   "org.suggested": "Onboarding suggestion list for the web app.",
@@ -103,10 +102,19 @@ function handWrittenSources(dir = SRC): Array<{ file: string; text: string }> {
     if (entry.isDirectory()) {
       if (!SKIPPED_DIRS.has(entry.name)) out.push(...handWrittenSources(full));
     } else if (/\.tsx?$/.test(entry.name) && !entry.name.endsWith(".d.ts")) {
-      out.push({ file: path.relative(SRC, full), text: readFileSync(full, "utf-8") });
+      out.push({ file: path.relative(SRC, full), text: withoutComments(readFileSync(full, "utf-8")) });
     }
   }
   return out;
+}
+
+/**
+ * Source with its comments removed, so a service method or route named only in
+ * a comment does not count as reached. Block comments, and line comments not
+ * preceded by `:` (which would be a URL's `https://`).
+ */
+export function withoutComments(text: string): string {
+  return text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:\\])\/\/.*$/gm, "$1");
 }
 
 function generatedServiceMethods(): Set<string> {
@@ -283,6 +291,22 @@ describe("SDK coverage of the OpenAPI spec", () => {
     const op = opsByServiceName.get(name);
     if (op) reached.add(op.id);
   }
+
+  it("does not count a method or route named only in a comment", () => {
+    const text = withoutComments(
+      [
+        "/** Calls FooService.fooBar for you. */",
+        'const url = "https://api.test/x"; // see GET `/pods/${id}/things`',
+        "/* request(\"POST\", `/pods/${id}/other`) */",
+        "OrganizationsService.orgGet(id);",
+      ].join("\n"),
+    );
+    expect(text).not.toContain("fooBar");
+    expect(text).not.toContain("things");
+    expect(text).not.toContain("other");
+    expect(text).toContain("https://api.test/x");
+    expect(text).toContain("OrganizationsService.orgGet(id)");
+  });
 
   it("names every generated service method after a spec operation", () => {
     const orphans = [...generated].filter((name) => !opsByServiceName.has(name));

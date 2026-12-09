@@ -144,7 +144,8 @@ def _check_pod_flag(ref: str, pod: str | None) -> None:
 def _wire_ref(cli_state: CliState, ref: str, pod: str | None) -> str:
     """The ref as an API path wants it, naming its pod.
 
-    The pod is the ref's own, then --pod's, then the selected pod's. A pod
+    The pod is the ref's own, then --pod's, then the selected pod's; a ref
+    and --pod naming different pods is a usage error. A pod
     given by name goes to the API as written: the API looks the name up
     across every pod the caller belongs to, in any organization, which a
     client-side lookup in the selected organization would not. Any other ref
@@ -155,6 +156,13 @@ def _wire_ref(cli_state: CliState, ref: str, pod: str | None) -> str:
     from ..context import selected_pod
 
     named, name = split_pod_ref(ref)
+    if named and pod and named != pod:
+        # Two pods named, and one would be ignored without a word: the bug
+        # W-13 was, the other way round.
+        raise typer.BadParameter(
+            f"{ref!r} names pod {named!r} and --pod names {pod!r}; pass one.",
+            param_hint="--pod",
+        )
     return f"pod:{named or selected_pod(cli_state, pod)}:{name}"
 
 

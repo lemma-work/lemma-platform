@@ -27,6 +27,115 @@ SURFACE_APPLY_FIELDS = frozenset(
     }
 )
 
+
+def surface_without_outsider_access(
+    payload: Mapping[str, Any], name: str
+) -> tuple[dict[str, Any], list[str]]:
+    """A bundled surface's payload, minus any setting that would widen who it
+    talks to, and a note per setting left out.
+
+    Both importers apply it, for the reason ``functions_open_to_contacts``
+    gives: answering strangers, writing to people first, or answering
+    outsiders in a group is the importing pod's own decision, made by an
+    editor -- not something a bundle or template decides, nor something that
+    should land on whoever ran the import to look after. Settings that close a
+    surface still apply, so importing onto an existing surface can narrow it
+    but never open it; a setting left out leaves a new surface at its closed
+    default and an existing one as it was.
+    """
+    result = dict(payload)
+    config = result.get("config")
+    if not isinstance(config, Mapping):
+        return result, []
+    config = dict(config)
+    notes: list[str] = []
+    turn_on = f"`lemma surfaces upsert {name} --data '{{\"config\": {{...}}}}'`"
+    contacts = config.get("contacts")
+    if isinstance(contacts, Mapping):
+        answer = str(contacts.get("answer") or "off").lower()
+        if answer != "off":
+            config.pop("contacts")
+            notes.append(
+                f"Surface '{name}' answered {answer} contacts where it came from; "
+                "it does not here. Turn that on once you have decided who looks "
+                f'after those chats: {turn_on} with "contacts": '
+                f'{{"answer": "{answer}"}}.'
+            )
+    send_policy = config.get("send_policy")
+    if isinstance(send_policy, Mapping) and send_policy.get("allow_send") is True:
+        config.pop("send_policy")
+        notes.append(
+            f"Surface '{name}' could write to people first where it came from; "
+            f'it cannot here. Turn that on with {turn_on} with "send_policy": '
+            '{"allow_send": true}.'
+        )
+    groups = config.get("groups")
+    if isinstance(groups, Mapping) and groups.get("answers_outsiders") is not False:
+        # The default, so a new surface answers them anyway; left out so an
+        # existing surface that refuses them keeps refusing.
+        config.pop("groups")
+    if config:
+        result["config"] = config
+    else:
+        result.pop("config")
+    return result, notes
+
+
+#: The surface config blocks that feature one of the pod's apps by name.
+SURFACE_APP_BLOCKS = ("slack", "telegram")
+
+
+def surface_app_names(payload: Mapping[str, Any]) -> set[str]:
+    """The pod apps a bundled surface features (Slack's App Home, Telegram's
+    Mini App), by name."""
+    config = payload.get("config")
+    if not isinstance(config, Mapping):
+        return set()
+    names = set()
+    for block in SURFACE_APP_BLOCKS:
+        entry = config.get(block)
+        if isinstance(entry, Mapping) and str(entry.get("app_name") or "").strip():
+            names.add(str(entry["app_name"]).strip())
+    return names
+
+
+def surface_without_unready_apps(
+    payload: Mapping[str, Any], name: str, ready: set[str]
+) -> tuple[dict[str, Any], list[str]]:
+    """A bundled surface's payload without an app it features that is not a
+    deployed app of this pod (``ready``), and a warning per app left out.
+
+    The server refuses a surface naming such an app. An app the import itself
+    created is often still building when its surface is created, so failing
+    the whole import there would make the bundle's own app the reason it
+    could not be imported.
+    """
+    result = dict(payload)
+    config = result.get("config")
+    if not isinstance(config, Mapping):
+        return result, []
+    config = dict(config)
+    warnings: list[str] = []
+    for block in SURFACE_APP_BLOCKS:
+        entry = config.get(block)
+        if not isinstance(entry, Mapping):
+            continue
+        app = str(entry.get("app_name") or "").strip()
+        if app and app not in ready:
+            config.pop(block)
+            warnings.append(
+                f"Surface '{name}' features the app '{app}', which is not a "
+                "deployed app of this pod yet; it was left out. Once the app is "
+                f"deployed: `lemma surfaces upsert {name} --data "
+                f'\'{{"config": {{"{block}": {{"app_name": "{app}"}}}}}}\'`.'
+            )
+    if config:
+        result["config"] = config
+    else:
+        result.pop("config", None)
+    return result, warnings
+
+
 SCHEDULE_APPLY_FIELDS = frozenset(
     {
         "name",

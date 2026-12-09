@@ -15,6 +15,7 @@ from .apply_fields import (
     BundleConnector,
     names_an_account,
     read_bundle_connector,
+    surface_without_outsider_access,
     without_time_schedule_filter,
 )
 from .diff import _is_system_table_column
@@ -317,6 +318,36 @@ def functions_open_to_contacts(bundle_root: Path) -> list[str]:
                 "(SDK `functions.set_contacts_invoke`)."
             )
     return notes
+
+
+def surfaces_open_to_outsiders(bundle_root: Path) -> list[str]:
+    """The notes ``surface_without_outsider_access`` gives for each bundled
+    surface: what either importer will leave closed, said before it runs."""
+    notes: list[str] = []
+    surfaces_root = bundle_root / "surfaces"
+    if not surfaces_root.is_dir():
+        return notes
+    for resource_dir in sorted(p for p in surfaces_root.iterdir() if p.is_dir()):
+        if not (resource_dir / f"{resource_dir.name}.json").is_file():
+            continue
+        try:
+            payload = load_resource_payload(
+                resource_dir, resource_dir.name, resource_type="surfaces"
+            )
+        except ValueError, OSError:
+            continue  # unreadable manifests are reported by validation
+        name = str(payload.get("name") or resource_dir.name)
+        notes += surface_without_outsider_access(payload, name)[1]
+    return notes
+
+
+def outsider_access_notes(bundle_root: Path) -> list[str]:
+    """Everything an import leaves closed that was open to outsiders where it
+    came from -- functions contacts could start, surfaces that answered them
+    or wrote first -- as both importers say it before they run."""
+    return functions_open_to_contacts(bundle_root) + surfaces_open_to_outsiders(
+        bundle_root
+    )
 
 
 # Server-owned fields on an agent, stripped on BOTH sides for the reason

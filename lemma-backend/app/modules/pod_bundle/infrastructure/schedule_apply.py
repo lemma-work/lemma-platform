@@ -43,7 +43,6 @@ async def apply_schedule(
     from app.modules.schedule.contracts.provisioning import (
         create_schedule,
         get_schedule_by_name,
-        pause_schedule,
     )
 
     payload, dropped_filter = without_time_schedule_filter(load("schedules", step.name))
@@ -105,14 +104,11 @@ async def apply_schedule(
     # -- and which account that means for them -- is asked when the schedule
     # is created, exactly as for one made by hand.
     fields["pod_connector_slug"] = fields.pop("pod_connector", None)
+    # Off where it came from, so created off here: never live in a pod whose
+    # owner had turned it off, and no update (with its ownership rules) after.
+    fields["is_active"] = payload.get("is_active") is not False
     entity = ScheduleCreateEntity(user_id=user_id, pod_id=pod_id, **fields)
-    schedule = await create_schedule(uow, entity, ctx=ctx)
-    if payload.get("is_active") is False:
-        # Paused where it came from, so paused here: it is created first (the
-        # create request takes no is_active) and stopped at once, as the CLI's
-        # own import does. Created live, it would fire in a pod whose owner
-        # had turned it off.
-        await pause_schedule(uow, schedule.id, ctx=ctx)
+    await create_schedule(uow, entity, ctx=ctx)
     created.add(StepKind.SCHEDULE, step.name)
 
 

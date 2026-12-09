@@ -97,7 +97,7 @@ from lemma_pod_bundle.normalize import (
     _surface_platform_from_payload,
     _validate_function_payload,
     _validate_machine_payload,
-    functions_open_to_contacts,
+    outsider_access_notes,
     referenced_connector_slugs,
     reserved_column_message,
     reserved_column_refusal,
@@ -118,6 +118,9 @@ from lemma_pod_bundle.apply_fields import (
     SURFACE_APPLY_FIELDS,
     is_past_one_time_schedule,
     names_an_account,
+    surface_app_names,
+    surface_without_outsider_access,
+    surface_without_unready_apps,
     without_time_schedule_filter,
 )
 
@@ -1789,8 +1792,18 @@ def _build_import_plan(
         + grant_advisories
         + _collect_grant_advisories(source_dir, created_names=created_names)
         + _code_grant_advisories(source_dir, created=created_names["functions"])
-        + functions_open_to_contacts(source_dir),
+        + outsider_access_notes(source_dir),
     )
+
+
+def _app_is_ready(pod_sdk: Any, app_name: str) -> bool:
+    """Whether ``app_name`` is a deployed app of the pod: what the server asks
+    of an app a surface features."""
+    try:
+        app = to_plain(pod_sdk.apps.get(app_name))
+    except LemmaAPIError:
+        return False
+    return isinstance(app, dict) and str(app.get("status") or "").upper() == "READY"
 
 
 def _code_grant_advisories(source_dir: Path, *, created: set[str]) -> list[str]:
@@ -3682,7 +3695,24 @@ def import_pod_bundle(
     for resource_dir in surface_dirs:
         surface_name = resource_dir.name
         raw_surface = load_resource_payload(resource_dir, surface_name)
-        payload = apply_variables(raw_surface)
+        # Never opened by an import (the plan already said so, per surface):
+        # an upsert onto an existing surface may narrow it, never widen it.
+        payload, _closed = surface_without_outsider_access(
+            apply_variables(raw_surface), surface_name
+        )
+        # An app it features must be deployed here, or the server refuses the
+        # surface; one still building is left out with a warning instead.
+        payload, app_warnings = surface_without_unready_apps(
+            payload,
+            surface_name,
+            {
+                app_name
+                for app_name in surface_app_names(payload)
+                if _app_is_ready(pod_sdk, app_name)
+            },
+        )
+        for app_warning in app_warnings:
+            console.print(f"[yellow]warning[/yellow] {app_warning}")
         platform = _surface_platform_from_payload(payload, surface_name)
         surface_key = _surface_name_from_payload(payload, surface_name)
         exists = surface_key in existing_surface_names

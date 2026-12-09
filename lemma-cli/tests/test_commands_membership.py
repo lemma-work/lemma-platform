@@ -265,6 +265,27 @@ def test_role_delete_confirms(runner, client, calls) -> None:
 # -- join requests -------------------------------------------------------------
 
 
+def test_a_join_request_on_a_later_page_is_found_by_email(
+    runner, client, calls, returns
+) -> None:
+    """The lookup read one page; an asker past the first 200 was "not found"."""
+    later = "99999999-9999-9999-9999-999999999999"
+    pages = {
+        None: {
+            "items": [{"id": REQUEST_ID, "user_email": "a@x.io"}],
+            "next_page_token": "p2",
+        },
+        "p2": {"items": [{"id": later, "user_email": "late@x.io"}]},
+    }
+    returns["join_requests"]["list"] = lambda status, limit, page_token=None: pages[
+        page_token
+    ]
+
+    _ok(runner.invoke(app, ["--json", "pods", "join-requests", "reject", "late@x.io"]))
+
+    assert _sdk(calls)[-1] == ("join_requests.reject", (later,), {})
+
+
 def test_join_requests_list_by_status(runner, client, calls) -> None:
     _ok(
         runner.invoke(
@@ -492,6 +513,8 @@ def test_contact_export_gathers_every_page(
     )
 
     assert [c[2] for c in _sdk(calls)] == [{"cursor": None}, {"cursor": "p2"}]
+    # One person's messages and records: readable by the exporter only.
+    assert out.stat().st_mode & 0o777 == 0o600
     assert json.loads(out.read_text()) == {
         "contact": {"id": CONTACT_ID},
         "conversations": [{"id": "c1"}],

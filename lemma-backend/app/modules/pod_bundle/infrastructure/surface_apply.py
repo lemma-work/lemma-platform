@@ -12,7 +12,13 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from lemma_pod_bundle.apply_fields import SURFACE_APPLY_FIELDS, names_an_account
+from lemma_pod_bundle.apply_fields import (
+    SURFACE_APPLY_FIELDS,
+    names_an_account,
+    surface_app_names,
+    surface_without_outsider_access,
+    surface_without_unready_apps,
+)
 
 from app.core.authorization.context import Context
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -110,6 +116,22 @@ async def apply_surface(
     payload = await _without_deprecated_account(
         payload, step.name, uow=uow, ctx=ctx, pod_id=pod_id, warnings=warnings
     )
+    # Never opened by an import; the plan's warnings already said so.
+    payload, _closed = surface_without_outsider_access(payload, step.name)
+    # An app it features must be deployed here; one still building (the
+    # import's own, often) is left out with a warning, not a failed import.
+    from app.modules.apps.contracts import get_ready_pod_app_by_name
+
+    ready = {
+        app_name
+        for app_name in surface_app_names(payload)
+        if await get_ready_pod_app_by_name(
+            uow=uow, pod_id=pod_id, app_name=app_name, ctx=ctx
+        )
+        is not None
+    }
+    payload, app_warnings = surface_without_unready_apps(payload, step.name, ready)
+    warnings.extend(app_warnings)
 
     # Only the create-request fields (extra='forbid'); drop export-only keys.
     # The allow-list is the one lemma-cli's direct import builds from, so the

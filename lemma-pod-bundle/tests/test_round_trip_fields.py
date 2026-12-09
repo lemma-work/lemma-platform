@@ -187,3 +187,63 @@ def test_no_surface_writes_a_mode():
         {"platform": "GMAIL", "mode": "EMAIL", "event_mode": "COMPOSIO_TRIGGER"}
     )
     assert "mode" not in exported and "event_mode" not in exported
+
+
+def test_an_import_never_opens_a_surface_but_may_close_one():
+    """Answering contacts and writing first are the importing pod's decision,
+    as letting contacts start a function is; settings that close a surface
+    still apply, so an upsert onto an existing one narrows it."""
+    from lemma_pod_bundle import surface_without_outsider_access
+
+    opened, notes = surface_without_outsider_access(
+        {
+            "name": "desk",
+            "config": {
+                "contacts": {"answer": "anyone"},
+                "send_policy": {"allow_send": True},
+                "groups": {"answers_outsiders": True},
+                "identity": {"allowed_domains": ["x.io"]},
+            },
+        },
+        "desk",
+    )
+    assert opened["config"] == {"identity": {"allowed_domains": ["x.io"]}}
+    assert len(notes) == 2
+
+    closed, notes = surface_without_outsider_access(
+        {
+            "config": {
+                "contacts": {"answer": "off"},
+                "send_policy": {"allow_send": False},
+                "groups": {"answers_outsiders": False},
+            }
+        },
+        "desk",
+    )
+    assert closed["config"] == {
+        "contacts": {"answer": "off"},
+        "send_policy": {"allow_send": False},
+        "groups": {"answers_outsiders": False},
+    }
+    assert notes == []
+
+
+def test_a_surface_featuring_an_app_not_yet_deployed_leaves_it_out():
+    """The server refuses a surface whose Slack or Telegram app is not a
+    deployed app of the pod; the import's own app may still be building."""
+    from lemma_pod_bundle import surface_app_names, surface_without_unready_apps
+
+    payload = {
+        "config": {
+            "slack": {"app_name": "dash"},
+            "identity": {"allowed_domains": ["x.io"]},
+        }
+    }
+    assert surface_app_names(payload) == {"dash"}
+
+    kept, warnings = surface_without_unready_apps(payload, "desk", {"dash"})
+    assert kept == payload and warnings == []
+
+    left_out, warnings = surface_without_unready_apps(payload, "desk", set())
+    assert left_out["config"] == {"identity": {"allowed_domains": ["x.io"]}}
+    assert len(warnings) == 1 and "'dash'" in warnings[0]

@@ -995,34 +995,30 @@ async def test_workflow_apply_creates_when_absent(tmp_path, monkeypatch):
 class FakeScheduleOperations:
     def __init__(self):
         self.created = []
-        self.paused = []
 
     async def get_schedule_by_name(self, uow, *, pod_id, name, ctx=None):
         return None
 
     async def create_schedule(self, uow, schedule, *, ctx=None):
         self.created.append(schedule)
-        return SimpleNamespace(id=uuid4(), name=schedule.name)
-
-    async def pause_schedule(self, uow, schedule_id, *, ctx=None):
-        self.paused.append(schedule_id)
 
     def patch(self, monkeypatch) -> "FakeScheduleOperations":
         monkeypatch.setattr(
             f"{_SCHEDULES}.get_schedule_by_name", self.get_schedule_by_name
         )
         monkeypatch.setattr(f"{_SCHEDULES}.create_schedule", self.create_schedule)
-        monkeypatch.setattr(f"{_SCHEDULES}.pause_schedule", self.pause_schedule)
         return self
 
 
-@pytest.mark.parametrize(("is_active", "paused"), [(False, 1), (True, 0), (None, 0)])
+@pytest.mark.parametrize(
+    ("is_active", "created_active"), [(False, False), (True, True), (None, True)]
+)
 async def test_a_paused_schedule_is_imported_paused(
-    tmp_path, monkeypatch, is_active, paused
+    tmp_path, monkeypatch, is_active, created_active
 ):
-    """The create request takes no is_active, so a schedule the bundle carries
-    paused was created live and fired in the new pod; the CLI's import paused
-    it again, the server's did not."""
+    """A schedule the bundle carries paused was created live and fired in the
+    new pod. It is now created off, so it is never live (firing, arming and
+    table watching all select active rows only), with no update after."""
     root = tmp_path / "bundle"
     manifest = {
         "name": "nightly",
@@ -1038,7 +1034,7 @@ async def test_a_paused_schedule_is_imported_paused(
     await _grant_applier(root).apply_step(_step(StepKind.SCHEDULE, "nightly"))
 
     assert len(fake.created) == 1
-    assert len(fake.paused) == paused
+    assert fake.created[0].is_active is created_active
 
 
 async def test_schedule_apply_maps_manifest_to_entity(tmp_path, monkeypatch):
@@ -1606,12 +1602,48 @@ async def test_a_whatsapp_reengage_template_survives_export_and_import(
     )
 
 
+async def test_a_surface_whose_app_is_not_deployed_imports_without_it(
+    tmp_path, monkeypatch
+):
+    """Apps import before surfaces but may still be building; the server
+    refuses a surface naming an app that is not deployed, so the import leaves
+    the setting out and says so rather than failing."""
+    root = tmp_path / "bundle"
+    _write(
+        root / "surfaces" / "desk" / "desk.json",
+        {
+            "name": "desk",
+            "platform": "SLACK",
+            "config": {"slack": {"app_name": "dash"}},
+        },
+    )
+
+    async def _not_ready(*, uow, pod_id, app_name, ctx=None):
+        return None
+
+    monkeypatch.setattr(
+        "app.modules.apps.contracts.get_ready_pod_app_by_name", _not_ready
+    )
+    surface_fake = FakeSurfaceService()
+    _patch_surface_operations(monkeypatch, surface_fake)
+    _patch_agent_lookup(monkeypatch)
+    warnings: list[str] = []
+
+    await _applier(root, warnings=warnings).apply_step(_step(StepKind.SURFACE, "desk"))
+
+    assert surface_fake.created is not None
+    assert surface_fake.created["config"].slack.app_name in (None, "")
+    assert any("'dash'" in w for w in warnings)
+
+
 async def test_whom_a_surface_answers_survives_export_and_import(tmp_path, monkeypatch):
     """Exported by the real exporter, imported by the real applier.
 
-    The normaliser dropped `groups` and `send_policy`, so a bot that answered
-    only the pod's members in its groups came back answering everyone there,
-    and one allowed to message members first came back unable to.
+    The export records everything whom the surface answers; the import applies
+    only what narrows it. A bot that answered only members in its groups still
+    does, but one that answered contacts or wrote first comes back doing
+    neither, with a note: opening a surface to strangers is the importing
+    pod's decision, as it is for a function (`functions_open_to_contacts`).
     """
     from types import SimpleNamespace
 
@@ -1668,11 +1700,8 @@ async def test_whom_a_surface_answers_survives_export_and_import(tmp_path, monke
     assert request.config.contacts.answer is ContactAnswer.KNOWN
     assert request.config.contacts.looked_after_by is None
 
-    # The rest lands on the imported surface. Contacts are left out here only
-    # because turning them on asks the database who may look after them.
-    contacts = payload["config"].pop("contacts")
-    assert contacts == {"answer": "known"}
-    (root / "surfaces" / "desk" / "desk.json").write_text(json.dumps(payload))
+    # Imported through the whole path, contacts included: nothing is opened,
+    # so nobody is made to look after strangers' chats.
     surface_fake = FakeSurfaceService()
     _patch_surface_operations(monkeypatch, surface_fake)
     _patch_agent_lookup(monkeypatch)
@@ -1681,7 +1710,16 @@ async def test_whom_a_surface_answers_survives_export_and_import(tmp_path, monke
     assert surface_fake.created is not None
     imported = surface_fake.created["config"]
     assert imported.groups.answers_outsiders is False
-    assert imported.send_policy.allow_send is True
+    assert imported.send_policy.allow_send is False
+    assert imported.contacts.answer is ContactAnswer.OFF
+    assert imported.contacts.looked_after_by is None
+
+    from lemma_pod_bundle import surfaces_open_to_outsiders
+
+    notes = surfaces_open_to_outsiders(root)
+    assert len(notes) == 2
+    assert "answered known contacts" in notes[0]
+    assert "write to people first" in notes[1]
 
 
 def _patch_resend_minting(monkeypatch, surface_fake, *, pod_name="Acme"):
