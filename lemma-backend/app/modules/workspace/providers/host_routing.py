@@ -33,8 +33,7 @@ from sandbox_runtime.protocol import (
     TerminalSize,
 )
 
-from app.modules.workspace.domain.host_execution import is_host_sandbox_id
-from app.modules.workspace.domain.host_functions import is_host_function_sandbox_id
+from app.modules.workspace.domain.fabric import SandboxFabric, fabric_of
 from app.modules.workspace.domain.sandbox import SandboxKind
 from app.modules.workspace.providers import naming
 from app.modules.workspace.providers.runtime_client import RuntimeState
@@ -67,9 +66,10 @@ class HostRoutingProvider:
     # ------------------------------------------------------------ routing
 
     def for_sandbox(self, sandbox_id: UUID):
-        if self.host is not None and is_host_sandbox_id(sandbox_id):
+        fabric = fabric_of(sandbox_id)
+        if fabric is SandboxFabric.MAC_WORKSPACE and self.host is not None:
             return self.host
-        if self.functions is not None and is_host_function_sandbox_id(sandbox_id):
+        if fabric is SandboxFabric.MAC_FUNCTIONS and self.functions is not None:
             return self.functions
         return self.default
 

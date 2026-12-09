@@ -44,7 +44,7 @@ MARKS_FILE = Path(BROWSER_PROFILE_ROOT) / "signed-in.json"
 _EMPTY: dict[str, Any] = {"sites": []}
 
 
-def _read() -> dict[str, Any]:
+def _read(file: Path | None = None) -> dict[str, Any]:
     """The marks, or an empty set if there are none or they are unreadable.
 
     A corrupt file reads as empty rather than raising. The worst case is that
@@ -53,7 +53,7 @@ def _read() -> dict[str, Any]:
     a cache of labels is malformed, is worse than the label being missing.
     """
     try:
-        loaded = json.loads(MARKS_FILE.read_text())
+        loaded = json.loads((file or MARKS_FILE).read_text())
     except OSError, ValueError:
         return dict(_EMPTY)
     if not isinstance(loaded, dict):
@@ -64,7 +64,7 @@ def _read() -> dict[str, Any]:
     return {"sites": [str(site) for site in sites if isinstance(site, str)]}
 
 
-def _write(payload: dict[str, Any]) -> None:
+def _write(payload: dict[str, Any], file: Path | None = None) -> None:
     """Replace the file in one step.
 
     Written to a neighbour and renamed: `rename` within a directory is
@@ -72,10 +72,11 @@ def _write(payload: dict[str, Any]) -> None:
     never a half-written one. The same reason Chrome does it for the
     preferences beside this.
     """
-    MARKS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    target = file or MARKS_FILE
+    target.parent.mkdir(parents=True, exist_ok=True)
     handle = tempfile.NamedTemporaryFile(
         "w",
-        dir=str(MARKS_FILE.parent),
+        dir=str(target.parent),
         prefix=".signed-in-",
         suffix=".tmp",
         delete=False,
@@ -83,31 +84,35 @@ def _write(payload: dict[str, Any]) -> None:
     try:
         with handle as out:
             json.dump(payload, out)
-        Path(handle.name).replace(MARKS_FILE)
+        Path(handle.name).replace(target)
     except OSError:
         Path(handle.name).unlink(missing_ok=True)
         raise
 
 
-def signed_in_sites() -> list[str]:
-    """Every site somebody has said they signed in to, lowercased and sorted."""
-    return sorted({site.lower() for site in _read()["sites"] if site})
+def signed_in_sites(file: Path | None = None) -> list[str]:
+    """Every site somebody has said they signed in to, lowercased and sorted.
+
+    `file` names a marks file other than this sandbox's: the agent's browser on
+    a Mac keeps its own beside its own profile.
+    """
+    return sorted({site.lower() for site in _read(file)["sites"] if site})
 
 
-def mark_signed_in(site: str) -> list[str]:
+def mark_signed_in(site: str, file: Path | None = None) -> list[str]:
     """Record one site. Idempotent -- answering twice is one sign-in."""
     wanted = site.strip().lstrip(".").lower()
     if not wanted:
-        return signed_in_sites()
-    current = set(signed_in_sites())
+        return signed_in_sites(file)
+    current = set(signed_in_sites(file))
     if wanted in current:
         return sorted(current)
     updated = sorted(current | {wanted})
-    _write({"sites": updated})
+    _write({"sites": updated}, file)
     return updated
 
 
-def forget_marks(sites: list[str]) -> list[str]:
+def forget_marks(sites: list[str], file: Path | None = None) -> list[str]:
     """Drop these sites' marks, for a sign-out.
 
     Separate from dropping the cookies, and called beside it rather than by
@@ -116,12 +121,12 @@ def forget_marks(sites: list[str]) -> list[str]:
     """
     unwanted = {site.strip().lstrip(".").lower() for site in sites if site}
     if not unwanted:
-        return signed_in_sites()
-    current = set(signed_in_sites())
+        return signed_in_sites(file)
+    current = set(signed_in_sites(file))
     remaining = current - unwanted
     if remaining == current:
         return sorted(current)
-    _write({"sites": sorted(remaining)})
+    _write({"sites": sorted(remaining)}, file)
     return sorted(remaining)
 
 

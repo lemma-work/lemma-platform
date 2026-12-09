@@ -381,14 +381,23 @@ def storage_kind_for(provider: object, sandbox_id: UUID) -> ProviderStorageKind:
     return getattr(provider, "storage_kind", ProviderStorageKind.VOLUME)
 
 
-def require_capability(provider: object, capability: ProviderCapability) -> None:
+def require_capability(
+    provider: object, capability: ProviderCapability, *, sandbox_id: UUID | None = None
+) -> None:
     """Refuse, in words, before calling something this fabric cannot do.
+
+    With ``sandbox_id``, a provider that routes sandboxes to different fabrics
+    (``HostRoutingProvider``) is asked about the fabric that sandbox is on: a
+    host sandbox reaches ports on the Mac whatever the VM's fabric can do.
 
     A provider that does not declare a capability is treated as not having it,
     so a fabric added later is refused honestly until it says otherwise. That is
     the opposite of the previous arrangement, where the absence of a method
     surfaced as `AttributeError` from inside a request handler.
     """
+    routed = getattr(provider, "for_sandbox", None)
+    if sandbox_id is not None and callable(routed):
+        provider = routed(sandbox_id)
     declared = getattr(provider, "capabilities", frozenset())
     if capability in declared:
         return

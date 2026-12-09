@@ -65,6 +65,9 @@ from app.modules.workspace.services.sandbox_addressing import (
     SandboxAddressingMixin,
 )
 from app.modules.workspace.services.host_loopback_policy import no_host_loopback
+from app.modules.workspace.services.linux_sandbox import refuse_without_linux_sandbox
+from app.modules.workspace.services.my_machine_sandbox import answering, to_ensure
+from app.modules.workspace.services.sandbox_describe import inspect_or_refuse
 from app.modules.workspace.services.sandbox_create_spec import provider_create_spec
 from app.modules.workspace.services.sandbox_sizing import machine_size_for
 from app.modules.workspace.services.sandbox_volumes import SandboxVolumeMixin
@@ -153,6 +156,7 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
         dying externally mid-window, is one every caller already carries: it can
         happen between any ensure and the call it guards.
         """
+        sandbox_id = await to_ensure(sandbox_id, self._uow_factory)
         key = (id(asyncio.get_running_loop()), sandbox_id)
         cached = self._recent.get(key)
         if cached is not None:
@@ -187,13 +191,13 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
         out server-side, and another replica's sweep is invisible here. So the
         operation that discovers the sandbox is gone says so.
         """
-        for key in [key for key in self._recent if key[1] == sandbox_id]:
+        for key in [key for key in self._recent if key[1] in answering(sandbox_id)]:
             self._recent.pop(key, None)
 
     async def _inspect(self, name: str, *, deadline_at: datetime):
         """``inspect``; not ready to say (an unanswered drain) is retried."""
         try:
-            return await self._provider.inspect(name, deadline_at=deadline_at)
+            return await inspect_or_refuse(self._provider, name, deadline_at)
         except ProviderNotReady as exc:
             raise SandboxNotReady(str(exc), retry_after_ms=exc.retry_after_ms) from exc
 
@@ -521,6 +525,7 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
 
         See `SandboxRepository.claim_for_destroy`.
         """
+        refuse_without_linux_sandbox(sandbox_id)  # Before the claim commits.
         self.forget(sandbox_id)
         deadline_at = datetime.now(timezone.utc) + timedelta(seconds=60)
         async with self._uow_factory() as uow:
@@ -559,13 +564,8 @@ class SandboxService(SandboxAddressingMixin, SandboxVolumeMixin):
         watching their browser, or part-way through signing in to a site, is
         using it just as much -- and the sweep measures idleness from the last
         time a caller *asked* for the sandbox, so a long look at a live page
-        counted as fifteen minutes of nothing.
-
-        What releasing costs has changed. Quiesce used to delete the browser
-        profile, so a person signing in slowly had the half-finished session
-        thrown away under them; it now removes only the lock files that name
-        a dead process. Being stopped part-way through is still worth
-        avoiding -- it is just no longer destructive.
+        counted as fifteen minutes of nothing. (Being stopped then is no longer
+        destructive -- quiesce keeps the browser profile -- just unwelcome.)
         """
         await self._touch(sandbox_id)
 

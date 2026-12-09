@@ -13,7 +13,6 @@ import asyncio
 import base64
 import contextlib
 import json
-import posixpath
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -51,7 +50,7 @@ from app.modules.workspace.services.machine_processes import (
     StartProcess,
 )
 from app.modules.workspace.services.machine_services import TokenClaims
-from sandbox_runtime.paths import HOME_ROOT, WORKSPACE_ROOT
+from app.modules.workspace.services.machine_roots import MachineRoots, roots_of
 from sandbox_runtime.protocol import ProcessState, TerminalSize
 
 logger = get_logger(__name__)
@@ -182,25 +181,21 @@ def _response(view: ProcessView) -> ProcessResponse:
     )
 
 
-def _cwd(machine: Machine, cwd: str | None) -> str:
+def _cwd(roots: MachineRoots, cwd: str | None) -> str:
     """Inside the machine's home: a person's ~/lemma unless they say otherwise.
 
     A relative directory is read from ~/lemma, the way the file API reads a
     relative path, and `~` is the home. Refusing `qa/site` while the file API
     had just written `qa/site/index.html` was the same place named two ways.
 
-    A connected machine's home is wherever its owner rooted it, so the check
-    is against the machine's home rather than the sandbox one.
+    A connected machine's home is wherever its owner rooted it, and My
+    machine's on this Mac is the Mac's ~/lemma (``machine_roots``), so the
+    check is against the machine's own roots rather than the sandbox's.
     """
-    default = WORKSPACE_ROOT if machine.home == HOME_ROOT else f"{machine.home}/lemma"
-    asked = (cwd or "").strip() or default
-    if asked == "~" or asked.startswith("~/"):
-        asked = machine.home + asked[1:]
-    target = posixpath.normpath(posixpath.join(default, asked))
-    inside = target == machine.home or target.startswith(f"{machine.home}/")
-    if not inside:
+    target = roots.absolute(cwd)
+    if not roots.contains(target):
         raise MachineConflict(
-            f"A process's directory must be inside {machine.home}.",
+            f"A process's directory must be inside {roots.home}.",
             code="MACHINE_PATH_OUTSIDE_HOME",
         )
     return target
@@ -223,18 +218,24 @@ async def _ready_machine_for(
         WorkspaceSandboxService,
     )
 
+    from app.modules.workspace.services.my_machine import is_my_machine_on_this_mac
+
     caller = request.state.machine_caller
     service = WorkspaceSandboxService()
     try:
-        session = await service.get_session(
-            caller.user_id or NOBODY_USER_ID,
-            pod_id=machine.pod_id,
-            initial_cwd=cwd,
-            close_on_exit=True,
-            env_vars={},
-            machine_id=machine.id,
-        )
-        await session.close()
+        if not is_my_machine_on_this_mac(machine):
+            # A Linux sandbox's session readies its runtime and makes the
+            # directory. The Mac has no runtime to ready, and its Agent Host
+            # opens the folder on the process's own op.
+            session = await service.get_session(
+                caller.user_id or NOBODY_USER_ID,
+                pod_id=machine.pod_id,
+                initial_cwd=cwd,
+                close_on_exit=True,
+                env_vars={},
+                machine_id=machine.id,
+            )
+            await session.close()
         return await process_env_for(
             caller,
             machine_pod_id=machine.pod_id,
@@ -253,7 +254,10 @@ async def _refuse_when_out_of_compute(uow_factory, machine: Machine) -> None:
     from app.modules.workspace.domain.sandbox import SandboxOwnerKind
     from app.modules.workspace.services.compute_meter import refuse_if_exhausted
 
-    if machine.kind is MachineKind.CONNECTED:
+    from app.modules.workspace.services.my_machine import is_my_machine_on_this_mac
+
+    # Somebody's own computer is not Lemma's compute to meter.
+    if machine.kind is MachineKind.CONNECTED or is_my_machine_on_this_mac(machine):
         return
     async with uow_factory() as uow:
         await refuse_if_exhausted(
@@ -283,7 +287,7 @@ async def start_process(
     machine = resolved.machine
     # Who started it, for the record: nobody, for a person-less function run.
     user_id = request.state.machine_caller.user_id
-    cwd = _cwd(machine, body.cwd)
+    cwd = _cwd(await roots_of(machine), body.cwd)
     await _refuse_when_out_of_compute(uow_factory, machine)
     # Before the machine is woken: a refused credential starts nothing.
     git_spec, git_credential = (

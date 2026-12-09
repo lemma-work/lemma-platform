@@ -111,10 +111,16 @@ async def list_machines(
         pod_ids = [pod_id] if pod_id else ([caller.pod_id] if caller.pod_id else [])
         visible = await MachineResolver(uow).visible(caller, pod_ids=pod_ids)
         await uow.commit()
+    from app.modules.workspace.services.my_machine import present
+
     units = await _units(uow_factory, [r.machine.id for r in visible])
     return MachineListResponse(
         machines=[
-            machine_response(r.machine, r.access, compute_units=units.get(r.machine.id))
+            machine_response(
+                await present(r.machine),
+                r.access,
+                compute_units=units.get(r.machine.id),
+            )
             for r in visible
         ]
     )
@@ -129,9 +135,13 @@ async def list_machines(
 async def get_machine(
     resolved: SeeMachine, uow_factory: UowFactoryDep
 ) -> MachineResponse:
+    from app.modules.workspace.services.my_machine import present
+
     units = await _units(uow_factory, [resolved.machine.id])
     return machine_response(
-        resolved.machine, resolved.access, compute_units=units.get(resolved.machine.id)
+        await present(resolved.machine),
+        resolved.access,
+        compute_units=units.get(resolved.machine.id),
     )
 
 
@@ -144,9 +154,29 @@ async def get_machine(
 )
 async def machine_startup(resolved: SeeMachine) -> MachineStartupResponse:
     from app.modules.workspace.services.sandbox_composition import get_sandbox_service
+    from app.modules.workspace.domain.linux_sandbox import LINUX_SANDBOX_OFF
+    from app.modules.workspace.services.linux_sandbox import in_absent_linux_sandbox
     from app.modules.workspace.services.sandbox_progress import current_phase
     from sandbox_runtime.errors import SandboxError
 
+    from app.modules.workspace.services.my_machine import (
+        THIS_MAC_NOT_CONNECTED,
+        is_my_machine_on_this_mac,
+        this_mac_for,
+    )
+
+    if is_my_machine_on_this_mac(resolved.machine):
+        # My machine is this Mac: ready whenever its Agent Host is connected.
+        mac = await this_mac_for(resolved.machine.owner_id)
+        if mac.connected:
+            return MachineStartupResponse(state="ready")
+        return MachineStartupResponse(
+            state="unavailable", detail=THIS_MAC_NOT_CONNECTED
+        )
+    if in_absent_linux_sandbox(resolved.machine.id):
+        # A pod machine, which lives in the VM: nothing is asked of a VM that
+        # is off.
+        return MachineStartupResponse(state="unavailable", detail=LINUX_SANDBOX_OFF)
     service = get_sandbox_service()
     try:
         phase = await current_phase(resolved.machine.id)
@@ -274,7 +304,9 @@ async def _fresh(
         machine = await MachineRepository(uow).get(machine_id)
     if machine is None:
         raise MachineNotFound(str(machine_id))
-    return machine_response(machine, access)
+    from app.modules.workspace.services.my_machine import present
+
+    return machine_response(await present(machine), access)
 
 
 # --- policy --------------------------------------------------------------------

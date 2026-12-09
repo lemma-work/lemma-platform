@@ -190,6 +190,30 @@ def check_lemma_cli(pack: Path) -> None:
     print(f"  cli      {version.splitlines()[0]} at {launcher.relative_to(pack)}")
 
 
+def check_host_tools(pack: Path) -> None:
+    """The workspace toolchain host commands find on PATH, run.
+
+    macOS only, where host execution is and where the builder installs it:
+    `python3` imports the libraries the agent's prompt names, and `lit` and
+    `pnpm` start on the packed Node.
+    """
+    if sys.platform != "darwin":
+        return
+    tools = pack / "backend" / "tools"
+    python = check_output(
+        tools / "bin" / "python3",
+        "-c",
+        "import matplotlib, numpy, openpyxl, pandas, PIL, lemma_sdk; print(pandas.__version__)",
+    )
+    print(f"  tools    python3 with pandas {python}")
+    for command in ("lit", "pnpm"):
+        version = check_output(tools / "bin" / command, "--version")
+        print(f"  tools    {command} {version.splitlines()[0]}")
+    worker = tools / "python_worker.py"
+    if not worker.is_file():
+        raise SystemExit(f"the Python session worker is missing: {worker}")
+
+
 def check_native_infra(pack: Path) -> None:
     """PostgreSQL and Valkey execute from the pack, on macOS.
 
@@ -260,6 +284,7 @@ def main() -> int:
     check_node(pack)
     check_derived(pack)
     check_lemma_cli(pack)
+    check_host_tools(pack)
     check_native_infra(pack)
     check_function_runtime(pack)
     print("Host pack is startable.")

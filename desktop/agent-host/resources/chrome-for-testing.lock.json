@@ -1,0 +1,11 @@
+{
+  "comment": "The Chrome the Agent Host downloads on first use for the agent's browser on this Mac. Pinned: the archive is checked against size and sha256 before anything in it runs. To bump, take a version from https://googlechromelabs.github.io/chrome-for-testing/, download its mac-arm64 'chrome' zip, and record its size and `shasum -a 256`.",
+  "name": "Chrome for Testing",
+  "version": "158.0.8127.107",
+  "platform": "mac-arm64",
+  "url": "https://storage.googleapis.com/chrome-for-testing-public/158.0.8127.107/mac-arm64/chrome-mac-arm64.zip",
+  "size": 200359156,
+  "sha256": "e4d6b2ed13ff288fc7500bb6e7398a20c173e74457f8514c0fb930811952f300",
+  "archive": "zip",
+  "executable": "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+}
