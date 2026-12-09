@@ -45,7 +45,7 @@ are calling and nothing says so. Confirm what you actually got with
 `uv` will provision 3.14 for you:
 
 ```bash
-uv venv --python 3.14 && uv pip install --python .venv/bin/python lemma-sdk   # standalone environment
+uv venv .venv --python 3.14 && uv pip install --python .venv lemma-sdk   # standalone environment
 ```
 
 In a uv project, put `requires-python = ">=3.14"` in your `pyproject.toml`
