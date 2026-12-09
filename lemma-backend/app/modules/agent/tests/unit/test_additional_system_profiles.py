@@ -11,6 +11,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.core.domain.errors import DomainError
 from app.modules.agent.config import agent_settings
 from app.modules.agent.domain.errors import RuntimeUnavailableError
 from app.modules.agent.domain.runtime_profiles import (
@@ -51,6 +52,12 @@ def openai_lemma(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
     monkeypatch.setattr(agent_settings, "lemma_google_vertex_project", None)
     monkeypatch.setattr(agent_settings, "lemma_google_api_key", None)
     monkeypatch.setattr(agent_settings, "lemma_google_service_account_json", None)
+    monkeypatch.setattr(agent_settings, "lemma_google_vertex_location", "global")
+    # Each test names the models it offers; nothing inherited from the
+    # environment pytest started in may be added in front of them.
+    monkeypatch.setattr(agent_settings, "lemma_google_default_model", "")
+    monkeypatch.setattr(agent_settings, "lemma_google_model_names", "")
+    monkeypatch.delenv("LEMMA_GOOGLE_VERTEX_LOCATION", raising=False)
     monkeypatch.setenv("LEMMA_DEFAULT_MODEL_TYPE", "openai_compat")
     monkeypatch.setenv("LEMMA_OPENAI_API_KEY", "sk-test")
     monkeypatch.setenv("LEMMA_OPENAI_BASE_URL", "https://openai.example/v1")
@@ -133,6 +140,32 @@ def test_an_unknown_additional_type_is_ignored(
     profiles = AgentRuntimeProfileService().system_profiles()
 
     assert [profile.id for profile in profiles] == [SYSTEM_LEMMA_PROFILE_ID]
+
+
+@pytest.mark.parametrize(
+    ("setting", "value"),
+    [
+        # Valid JSON that is not a service account key file.
+        ("LEMMA_GOOGLE_SERVICE_ACCOUNT_JSON", '{"secret_marker": "s3cr3t"}'),
+        # Blank, so it reaches the config as nothing.
+        ("LEMMA_GOOGLE_VERTEX_LOCATION", "   "),
+    ],
+)
+@pytest.mark.asyncio
+async def test_a_google_setting_the_models_refuse_leaves_lemma_listed(
+    openai_lemma: pytest.MonkeyPatch, setting: str, value: str
+) -> None:
+    _offer_google(openai_lemma)
+    openai_lemma.setenv(setting, value)
+
+    profiles = AgentRuntimeProfileService().system_profiles()
+
+    assert [profile.id for profile in profiles] == [SYSTEM_LEMMA_PROFILE_ID]
+    with pytest.raises(DomainError) as caught:
+        await _resolve(SYSTEM_GOOGLE_PROFILE_ID, "gemini-4-hydrogen")
+    assert caught.value.code == "google_settings_invalid"
+    assert caught.value.__cause__ is None
+    assert "s3cr3t" not in str(caught.value)
 
 
 @pytest.mark.asyncio

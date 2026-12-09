@@ -948,6 +948,7 @@ LEMMA_GOOGLE_IMAGE_MODEL_NAMES=gemini-3.1-flash-image
 # Opt-in, because LEMMA_GOOGLE_API_KEY alone also answers decisions. Chat
 # models only there; image generation still uses the default profile.
 LEMMA_ADDITIONAL_SYSTEM_MODEL_TYPES=
+# LEMMA_ADDITIONAL_SYSTEM_MODEL_TYPES=google_genai
 
 # Embeddings and reranking for datastore search. `local` runs in-process and
 # needs no key; the dimension must match what your index was built with.

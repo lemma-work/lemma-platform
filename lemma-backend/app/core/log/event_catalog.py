@@ -207,6 +207,7 @@ EVENT_CATALOG: dict[str, EventSpec] = {
     'agent.runtime_profile.archived_lookup_failed.degraded': EventSpec('warning', frozenset({'profile_id'})),
     'agent.runtime_profile.concurrent_edit.refused': EventSpec('warning', frozenset({'profile_id'})),
     'agent.runtime_profile.connection_check_failed.observed': EventSpec('info', frozenset({'profile_id', 'protocol'})),
+    'agent.runtime_profile.google_settings_invalid.observed': EventSpec('info', frozenset({'fields', 'operator_hint'})),
     'agent.runtime_profile.harness_vision_lookup_failed.degraded': EventSpec('warning', frozenset()),
     'agent.runtime_profile.model_names_not_configured.observed': EventSpec('info', frozenset({'operator_hint'})),
     'agent.runtime_profile.model_not_configured.observed': EventSpec('info', frozenset({'operator_hint'})),
