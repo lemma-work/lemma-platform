@@ -49,6 +49,10 @@ fn python() -> PathBuf {
 /// The scripted agent, under Claude Code's adapter key so the host applies
 /// Claude Code's mode preferences to it.
 fn claude_code_shaped(log: &Path) -> ResolvedAdapter {
+    scripted(log, "auto-mode-fallback")
+}
+
+fn scripted(log: &Path, mode: &str) -> ResolvedAdapter {
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")
@@ -62,7 +66,7 @@ fn claude_code_shaped(log: &Path) -> ResolvedAdapter {
             args: vec![
                 fixture.to_string_lossy().into_owned(),
                 log.to_string_lossy().into_owned(),
-                "auto-mode-fallback".into(),
+                mode.into(),
             ],
             upstream_command: "python3".into(),
             upstream_version_args: vec!["--version".into()],
@@ -222,4 +226,33 @@ async fn a_profile_that_chose_manual_gets_manual() {
             ("mode".to_owned(), "default".to_owned()),
         ]
     );
+}
+
+/// An agent that reports a refused mode and offers nothing this host allows
+/// in its place has its turn refused, not prompted. Nothing is written, so it
+/// is the mode the session opened in that is checked.
+#[tokio::test]
+async fn a_refused_mode_with_nothing_to_move_to_refuses_the_turn() {
+    let directory = TempDir::new().unwrap();
+    let log = directory.path().join("messages.jsonl");
+    let mut request = run(
+        scripted(&log, "refused-mode-only"),
+        directory.path().join("run"),
+        "unused",
+        JsonMap::new(),
+    );
+    request.run_spec.model_name = None;
+    let outcome = AcpDriver::default()
+        .run(request, std::sync::Arc::new(Quiet))
+        .await;
+    let error = outcome.expect_err("the turn is refused");
+    assert!(
+        format!("{error:#}").contains("danger-full-access"),
+        "{error:#}"
+    );
+    let prompted = std::fs::read_to_string(&log)
+        .unwrap()
+        .lines()
+        .any(|line| line.contains("\"session/prompt\""));
+    assert!(!prompted, "the agent was prompted");
 }

@@ -293,7 +293,7 @@ async fn run_once(
                 .filter(|_| !session_options.mcp_server_in_agent_config)
                 .into_iter()
                 .collect();
-            let mut session = open_session(
+            let session = open_session(
                 &connection,
                 resume_session_id,
                 scratch_directory,
@@ -303,7 +303,7 @@ async fn run_once(
             .await?;
             let options = effective_options(
                 &adapter.spec.key,
-                session.config_options.take(),
+                session.config_options.clone(),
                 published_config_options,
                 session.origin,
             );

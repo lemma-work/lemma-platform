@@ -259,6 +259,28 @@ for raw_line in sys.stdin:
             request_id,
             {"configOptions": slow_model_options(message["params"]["value"])},
         )
+    elif method == "session/new" and MODE == "refused-mode-only":
+        # A mode left unrestricted outside Lemma, with nothing Lemma allows
+        # to move it to.
+        result(
+            request_id,
+            {
+                "sessionId": "fake-session",
+                "configOptions": [
+                    {
+                        "id": "mode",
+                        "name": "Mode",
+                        "category": "mode",
+                        "type": "select",
+                        "currentValue": "danger-full-access",
+                        "options": [
+                            {"value": "danger-full-access", "name": "Full access"},
+                            {"value": "yolo", "name": "YOLO"},
+                        ],
+                    }
+                ],
+            },
+        )
     elif method == "session/new" and MODE == "auto-mode-fallback":
         result(
             request_id,
