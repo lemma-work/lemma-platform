@@ -14,7 +14,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use agent_client_protocol::schema::v1::PermissionOption;
+use agent_client_protocol::v1::schema::PermissionOption;
 
 use super::{JsonMap, PermissionOptionKind, RunSpec, Value};
 use crate::protocol::PreApproval;
@@ -73,7 +73,7 @@ impl PreApprovals {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_client_protocol::schema::v1::PermissionOptionId;
+    use agent_client_protocol::v1::schema::PermissionOptionId;
     use serde_json::json;
 
     fn spec(approvals: &Value) -> RunSpec {

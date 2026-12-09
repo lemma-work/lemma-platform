@@ -2,7 +2,7 @@
 //! provider session it holds, the configuration that session is given, and
 //! the prompt itself.
 
-use agent_client_protocol::schema::v1::SessionId;
+use agent_client_protocol::v1::schema::SessionId;
 
 use super::{
     AcpCallbacks, AcpRunOutcome, Agent, CancelNotification, ConfigOption, ConnectionTo,
@@ -14,7 +14,7 @@ use super::{
     watch,
 };
 
-pub(crate) type AcpError = agent_client_protocol::schema::v1::Error;
+pub(crate) type AcpError = agent_client_protocol::Error;
 
 /// A failure on Lemma's side of the connection, in the form ACP can carry.
 pub(crate) fn internal(error: impl std::fmt::Display) -> AcpError {

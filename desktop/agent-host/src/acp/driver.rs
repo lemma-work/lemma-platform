@@ -19,7 +19,7 @@ use super::{
 };
 use crate::normalize::{Dialect, Normalizer, RunContext};
 use crate::protocol::{MODEL_OPTION_SET_KEY, RunSpec};
-use agent_client_protocol::schema::v1::SessionId;
+use agent_client_protocol::v1::schema::SessionId;
 
 /// One run's normalizer, shared by the update and permission handlers. Both
 /// run on the ACP receive loop in order, so the lock is never contended; it
@@ -61,7 +61,7 @@ impl AgentDriver for AcpDriver {
         let (mut supervised, transport, stderr) = SupervisedAgent::spawn(&agent)?;
         let stderr = capture_stderr(stderr);
         let outcome = agent_client_protocol::Client
-            .builder()
+            .v1()
             .name("lemma-agent-host-probe")
             .connect_with(transport, |connection: ConnectionTo<Agent>| async move {
                 let initialization = before_prompt_deadline(
@@ -244,7 +244,7 @@ async fn run_once(
     let turn_updates = updates.clone();
     let owed_callbacks = Arc::clone(&callbacks);
     let outcome = agent_client_protocol::Client
-        .builder()
+        .v1()
         .name("lemma-agent-host")
         // First, so nothing typed sees what an agent newer than this host
         // sent before it has been settled. See `tolerance`.

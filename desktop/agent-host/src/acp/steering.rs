@@ -24,8 +24,9 @@ use futures_util::future::BoxFuture;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use agent_client_protocol::schema::v1::{ContentBlock, Meta, SessionId};
-use agent_client_protocol::{Agent, ConnectionTo, UntypedMessage};
+use agent_client_protocol::v1::ConnectionTo;
+use agent_client_protocol::v1::schema::{ContentBlock, Meta, SessionId};
+use agent_client_protocol::{Agent, UntypedMessage};
 
 use super::{AcpCallbacks, EventType, JsonMap, structured_block};
 use crate::protocol::SteerResultPayload;
@@ -59,7 +60,7 @@ impl Steer {
             .iter()
             .filter_map(|value| match value.get("type").and_then(Value::as_str) {
                 Some("text") => value.get("text").and_then(Value::as_str).map(|text| {
-                    ContentBlock::Text(agent_client_protocol::schema::v1::TextContent::new(text))
+                    ContentBlock::Text(agent_client_protocol::v1::schema::TextContent::new(text))
                 }),
                 _ => structured_block(value),
             })
