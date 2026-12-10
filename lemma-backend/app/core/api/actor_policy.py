@@ -448,10 +448,19 @@ async def refuse_unless_person_approved(
     # the pin the pod context applies is applied here: an approval given in a
     # conversation in one pod is no say-so for another the person runs.
     named = getattr(request, "path_params", {}).get("pod_id")
-    if named is not None and str(named) != str(claims.pod_id):
+    if named is not None and not _same_pod(named, claims.pod_id):
         raise refuse_workload("act in a pod other than its own")
     if not await _person_approved(claims, permission_id):
         raise _refuse_until_approved(action_label, permission_id)
+
+
+def _same_pod(named: object, own: object) -> bool:
+    """By value, as the pod context parses it: one pod however its id is
+    spelled; a malformed id is no pod at all."""
+    try:
+        return UUID(str(named)) == UUID(str(own))
+    except ValueError:
+        return False
 
 
 async def _person_approved(claims, permission_id: str) -> bool:

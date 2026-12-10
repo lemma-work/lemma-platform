@@ -341,7 +341,7 @@ async def test_a_line_that_could_not_be_posted_is_not_marked_asked(
     }
 
 
-async def _assistant_headers(world: World, who: str, session_id: str) -> dict:
+async def _assistant_headers(world: World, who: str, session_id: str) -> dict[str, str]:
     """The pod's own assistant acting for ``who``, as its runs are minted."""
     from app.core.authorization.delegation import DEFAULT_POD_AGENT_NAME
     from app.modules.identity.infrastructure.supertokens_auth.helpers import (

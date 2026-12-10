@@ -181,3 +181,32 @@ async def test_an_approval_is_no_say_so_in_another_pod(monkeypatch):
 
     assert exc.value.code == WORKLOAD_NOT_ALLOWED
     assert asked == []
+
+
+@pytest.mark.asyncio
+async def test_its_own_pod_spelled_in_capitals_is_still_its_own(monkeypatch):
+    from uuid import uuid4
+
+    from app.core.api.actor_policy import require_person_or_approval
+
+    _approving(monkeypatch, approved=True)
+    pod = uuid4()
+    claims = _claims()
+    claims.pod_id = pod
+    dependency = require_person_or_approval(
+        "pod.member.manage", "approve join requests", open_to_apps=False
+    ).dependency
+
+    await dependency(
+        SimpleNamespace(
+            state=SimpleNamespace(delegation_claims=claims),
+            path_params={"pod_id": str(pod).upper()},
+        )
+    )
+    with pytest.raises(DomainError):
+        await dependency(
+            SimpleNamespace(
+                state=SimpleNamespace(delegation_claims=claims),
+                path_params={"pod_id": "not-a-pod"},
+            )
+        )
