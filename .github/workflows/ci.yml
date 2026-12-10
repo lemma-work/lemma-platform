@@ -1690,38 +1690,27 @@ jobs:
       # The build smoke-executes the packed Python itself, importing FastMCP,
       # uvicorn, keyring and the local sandbox provider. That is the check a
       # wrong `sys.prefix` fails.
-      - name: DIAG node seen by pnpm
-        run: |
-          set -x
-          which -a node npx || true
-          node -v
-          env | grep -iE '^(pnpm|npm_|node|corepack|PATH=)' || true
-          d=$(mktemp -d)
-          cp lemma-backend/sandbox-images/templates/workspace-node/{package.json,pnpm-lock.yaml,pnpm-workspace.yaml} "$d"
-          cd "$d"
-          echo 'console.log("script node", process.version, process.execPath)' > v.cjs
-          npx --yes pnpm@11.29.0 --version || true
-          npx --yes pnpm@11.29.0 node v.cjs || true
-          npx --yes pnpm@11.29.0 exec node v.cjs || true
-          npx --yes pnpm@11.29.0 config list 2>/dev/null | grep -iE 'node|runtime|engine|manage' || true
-          ls ~/Library/pnpm ~/.local/share/pnpm 2>/dev/null | head || true
-        continue-on-error: true
-
+      #
+      # Plain `python`, as release-local-images.yml runs it, not `uv run`:
+      # `uv run --no-project` puts the interpreter's own bin directory first on
+      # PATH, and on this runner that interpreter is Homebrew's, so the
+      # `/opt/homebrew/bin/node` beside it (22.x) shadowed setup-node's 24 and
+      # pnpm refused the workspace template's `engines: node >=24 <25`.
       - name: Build the host pack
         run: |
-          uv run --no-project python scripts/build_local_host_pack.py \
+          python scripts/build_local_host_pack.py \
             --output host-pack-out/local-runtime \
             --release-manifest host-pack-out/host-release.json
 
       # As the release builds it: locald runs these before migrations.
       - name: Build native PostgreSQL and Valkey
-        run: uv run --no-project python scripts/build_native_infra.py --output host-pack-out/local-runtime/infra
+        run: python scripts/build_native_infra.py --output host-pack-out/local-runtime/infra
 
       # And the same question asked of the frontend half, which the build does
       # not ask: a copied Node that cannot resolve its own standalone server is
       # a frontend that never serves.
       - name: The packed runtimes execute
-        run: uv run --no-project python scripts/check_host_pack.py host-pack-out/local-runtime
+        run: python scripts/check_host_pack.py host-pack-out/local-runtime
 
   # guestd's vsock listener is behind a Linux cfg that only a Linux build ever
   # compiles, so the macOS workspace run says nothing about the code that
