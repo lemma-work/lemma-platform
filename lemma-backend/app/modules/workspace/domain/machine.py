@@ -60,6 +60,7 @@ class MachineBillingScope(StrEnum):
 
 class MachineFabric(StrEnum):
     E2B = "e2b"
+    FLOO = "floo"
     DOCKER = "docker"
     LEMMA_LOCAL = "lemma_local"
     AGENT_HOST = "agent_host"
