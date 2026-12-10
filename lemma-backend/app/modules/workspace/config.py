@@ -2,7 +2,7 @@
 
 Everything about provisioning and reaching a sandbox. The names are the
 module's own -- `WORKSPACE_*`, plus `FUNCTION_*` for the function runtime and
-`E2B_*` for that provider's credentials.
+`E2B_*` / `FLOO_*` for those providers' credentials.
 """
 
 from typing import Annotated, Literal, Optional
@@ -23,7 +23,7 @@ class WorkspaceSettings(BaseSettings):
 
     # --- Which fabric sandboxes are rented from ---------------------------
     # Docker is the default because it needs no credentials and no network.
-    provider: Literal["docker", "e2b", "lemma_local"] = Field(
+    provider: Literal["docker", "e2b", "floo", "lemma_local"] = Field(
         default="docker",
         validation_alias=AliasChoices("WORKSPACE_PROVIDER"),
         description="Sandbox provider used by the workspace module",
@@ -497,6 +497,46 @@ class WorkspaceSettings(BaseSettings):
             "``provider_factory.resolve_metadata_namespace``, which refuses to "
             "derive one for `local` or `testing` because every developer and "
             "every CI run would share it."
+        ),
+    )
+
+    # --- Floo --------------------------------------------------------------
+    # Remote sandboxes beside E2B, for deployments with no Docker socket.
+    floo_api_key: Optional[SecretStr] = Field(
+        default=None,
+        validation_alias=AliasChoices("FLOO_API_KEY", "FLOO_KEY"),
+        description="Floo API key",
+    )
+    floo_org_id: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("FLOO_ORG_ID"),
+        description="Floo org a person's API key acts in; an org key needs none",
+    )
+    floo_app_name: str = Field(
+        default="lemma",
+        validation_alias=AliasChoices("FLOO_APP_NAME"),
+        description=(
+            "Floo app this deployment's sandboxes are created under. This is "
+            "the orphan sweep's boundary, as E2B_METADATA_NAMESPACE is there: "
+            "give every deployment sharing one Floo org its own app name, or "
+            "each will reap the other's sandboxes as orphans."
+        ),
+    )
+    floo_workspace_image: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("FLOO_WORKSPACE_IMAGE"),
+        description=(
+            "Registry image backing workspace sandboxes on Floo, e.g. "
+            "ghcr.io/lemma-work/lemma-workspace@sha256:... Unset, "
+            "WORKSPACE_IMAGE is used when it names a registry image."
+        ),
+    )
+    floo_function_image: Optional[str] = Field(
+        default=None,
+        validation_alias=AliasChoices("FLOO_FUNCTION_IMAGE"),
+        description=(
+            "Registry image backing function runtime sandboxes on Floo. "
+            "Unset, FUNCTION_IMAGE is used when it names a registry image."
         ),
     )
 
