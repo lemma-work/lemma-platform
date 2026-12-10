@@ -1630,9 +1630,9 @@ jobs:
     timeout-minutes: 60
     needs: changes
     if: >-
-      github.event_name == 'push' &&
+      github.event_name == 'workflow_dispatch' || (github.event_name == 'push' &&
       (needs.changes.outputs.desktop_contract == 'true' ||
-       needs.changes.outputs.desktop == 'true')
+       needs.changes.outputs.desktop == 'true'))
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -1690,6 +1690,23 @@ jobs:
       # The build smoke-executes the packed Python itself, importing FastMCP,
       # uvicorn, keyring and the local sandbox provider. That is the check a
       # wrong `sys.prefix` fails.
+      - name: DIAG node seen by pnpm
+        run: |
+          set -x
+          which -a node npx || true
+          node -v
+          env | grep -iE '^(pnpm|npm_|node|corepack|PATH=)' || true
+          d=$(mktemp -d)
+          cp lemma-backend/sandbox-images/templates/workspace-node/{package.json,pnpm-lock.yaml,pnpm-workspace.yaml} "$d"
+          cd "$d"
+          echo 'console.log("script node", process.version, process.execPath)' > v.cjs
+          npx --yes pnpm@11.29.0 --version || true
+          npx --yes pnpm@11.29.0 node v.cjs || true
+          npx --yes pnpm@11.29.0 exec node v.cjs || true
+          npx --yes pnpm@11.29.0 config list 2>/dev/null | grep -iE 'node|runtime|engine|manage' || true
+          ls ~/Library/pnpm ~/.local/share/pnpm 2>/dev/null | head || true
+        continue-on-error: true
+
       - name: Build the host pack
         run: |
           uv run --no-project python scripts/build_local_host_pack.py \
