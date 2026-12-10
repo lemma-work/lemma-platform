@@ -57,11 +57,7 @@ def _request(
 
 def _app() -> AppOnHost:
     return AppOnHost(
-        app_id=uuid4(),
-        pod_id=uuid4(),
-        organization_id=uuid4(),
-        name="orders",
-        publisher_id=uuid4(),
+        app_id=uuid4(), pod_id=uuid4(), organization_id=uuid4(), name="orders"
     )
 
 
@@ -234,3 +230,23 @@ def test_a_renamed_or_deleted_apps_slug_is_forgotten_once_the_change_commits():
     forget_app_host_after_commit(_Repository(), None)
 
     assert len(registered) == 1
+
+
+def test_a_preview_reference_asks_for_its_number_and_its_version_prefix():
+    """Both readings at once: ``app_publisher`` refuses to pick between two
+    publishers, so asking for more can only ever be stricter."""
+    from app.core.app_pin import _release_candidates
+
+    assert _release_candidates("r7") == (7, "r7%")
+    assert _release_candidates("V12") == (12, "v12%")
+    assert _release_candidates("sha256:ab_c%") == (None, "ab\\_c\\%%")
+
+
+def test_a_preview_host_names_its_release_and_the_live_host_none():
+    from app.core.app_pin import app_host_release
+
+    preview = _request(headers={"origin": f"https://orders--r7.{BASE}", "host": "api"})
+    live = _request(headers={"origin": f"https://orders.{BASE}", "host": "api"})
+
+    assert app_host_release(preview) == "r7"
+    assert app_host_release(live) is None

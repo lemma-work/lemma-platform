@@ -8,6 +8,7 @@ human admins are unaffected.
 from __future__ import annotations
 
 from types import SimpleNamespace
+from typing import TypedDict
 
 import pytest
 
@@ -56,11 +57,31 @@ def _claims() -> SimpleNamespace:
     )
 
 
-def _approving(monkeypatch, approved: bool) -> list[dict]:
-    asked: list[dict] = []
+class _ApprovalLookup(TypedDict):
+    session_id: str | None
+    person_user_id: object
+    workload_actor_id: str | None
+    permission_id: str
 
-    async def _has_session_approval(**kwargs):
-        asked.append(kwargs)
+
+def _approving(monkeypatch, approved: bool) -> list[_ApprovalLookup]:
+    asked: list[_ApprovalLookup] = []
+
+    async def _has_session_approval(
+        *,
+        session_id: str | None,
+        person_user_id: object,
+        workload_actor_id: str | None,
+        permission_id: str,
+    ) -> bool:
+        asked.append(
+            _ApprovalLookup(
+                session_id=session_id,
+                person_user_id=person_user_id,
+                workload_actor_id=workload_actor_id,
+                permission_id=permission_id,
+            )
+        )
         return approved
 
     monkeypatch.setattr(
@@ -136,3 +157,27 @@ async def test_an_apps_page_passes_where_its_publisher_bounds_it():
     )
 
     await dependency(request)
+
+
+@pytest.mark.asyncio
+async def test_an_approval_is_no_say_so_in_another_pod(monkeypatch):
+    """A token for one pod, approved there, deciding a join request in another
+    pod its person runs: refused before the approval is even asked."""
+    from app.core.api.actor_policy import require_person_or_approval
+
+    asked = _approving(monkeypatch, approved=True)
+    claims = _claims()
+    claims.pod_id = "pod-a"
+    dependency = require_person_or_approval(
+        "pod.member.manage", "approve join requests", open_to_apps=False
+    ).dependency
+    request = SimpleNamespace(
+        state=SimpleNamespace(delegation_claims=claims),
+        path_params={"pod_id": "pod-b"},
+    )
+
+    with pytest.raises(DomainError) as exc:
+        await dependency(request)
+
+    assert exc.value.code == WORKLOAD_NOT_ALLOWED
+    assert asked == []

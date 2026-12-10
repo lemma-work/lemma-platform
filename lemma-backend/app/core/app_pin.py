@@ -87,11 +87,6 @@ class AppOnHost:
     pod_id: UUID
     organization_id: UUID
     name: str
-    #: Who published the live release -- whose script the page runs. The page
-    #: acts as its viewer, never beyond what this person could do themselves
-    #: (``authorization/app_author``). The app's creator when no release names
-    #: one.
-    publisher_id: UUID
 
 
 def is_null_origin(origin: str | None) -> bool:
@@ -106,6 +101,16 @@ def app_host_slug(connection: HTTPConnection) -> str | None:
     A preview host (``orders--r7``) is the same app as its live one. A null
     Origin is the caller's to refuse; it is not read as "no Origin".
     """
+    return _app_host_parts(connection)[0]
+
+
+def app_host_release(connection: HTTPConnection) -> str | None:
+    """The release a preview host names (``r7`` of ``orders--r7``), or None
+    for the live host. The same app, but not necessarily the same author."""
+    return _app_host_parts(connection)[1]
+
+
+def _app_host_parts(connection: HTTPConnection) -> tuple[str | None, str | None]:
     origin = connection.headers.get("origin")
     label = None
     if origin and not is_null_origin(origin):
@@ -116,9 +121,8 @@ def app_host_slug(connection: HTTPConnection) -> str | None:
     if label is None:
         label = app_label_from_host(connection.headers.get("host") or "")
     if label is None:
-        return None
-    slug, _release = split_release_label(label)
-    return slug
+        return None, None
+    return split_release_label(label)
 
 
 _cache: ResilientJsonCache | None = None
@@ -129,9 +133,7 @@ def _get_cache() -> ResilientJsonCache:
     if _cache is None:
         _cache = ResilientJsonCache(
             name="app_host_pin_cache",
-            # v2: the payload gained the publisher, so entries written before
-            # it are never read as an app with no author to bound it.
-            key_prefix="apps:host-pin:v2",
+            key_prefix="apps:host-pin",
             redis_url=settings.redis_url,
             ttl_seconds=APP_HOST_CACHE_TTL_SECONDS,
         )
@@ -139,23 +141,18 @@ def _get_cache() -> ResilientJsonCache:
 
 
 def _encode(app: AppOnHost) -> str:
-    # Four ids and a name, joined, the name last: a name holds no newline
-    # (normalized at create), and this runs on every app request, so no
-    # serializer is needed.
-    return (
-        f"{app.app_id}\n{app.pod_id}\n{app.organization_id}\n"
-        f"{app.publisher_id}\n{app.name}"
-    )
+    # Three ids and a name, joined: a name holds no newline (normalized at
+    # create), and this runs on every app request, so no serializer is needed.
+    return f"{app.app_id}\n{app.pod_id}\n{app.organization_id}\n{app.name}"
 
 
 def _decode(payload: str) -> AppOnHost:
-    app_id, pod_id, organization_id, publisher_id, name = payload.split("\n", 4)
+    app_id, pod_id, organization_id, name = payload.split("\n", 3)
     return AppOnHost(
         app_id=UUID(app_id),
         pod_id=UUID(pod_id),
         organization_id=UUID(organization_id),
         name=name,
-        publisher_id=UUID(publisher_id),
     )
 
 
@@ -191,11 +188,8 @@ async def app_on_host(slug: str) -> AppOnHost | None:
         row = (
             await session.execute(
                 text(
-                    "SELECT apps.id, apps.pod_id, pods.organization_id, apps.name, "
-                    "COALESCE(app_releases.created_by, apps.user_id) AS publisher_id "
+                    "SELECT apps.id, apps.pod_id, pods.organization_id, apps.name "
                     "FROM apps JOIN pods ON pods.id = apps.pod_id "
-                    "LEFT JOIN app_releases "
-                    "ON app_releases.id = apps.current_release_id "
                     "WHERE apps.public_slug = :slug"
                 ),
                 {"slug": slug},
@@ -208,7 +202,6 @@ async def app_on_host(slug: str) -> AppOnHost | None:
         pod_id=row.pod_id,
         organization_id=row.organization_id,
         name=row.name,
-        publisher_id=row.publisher_id,
     )
     await cache.set(slug, _encode(found))
     return found
@@ -227,6 +220,69 @@ async def app_of_connection(connection: HTTPConnection) -> AppOnHost | None:
     if app is None:
         raise UnknownAppHost(slug)
     return app
+
+
+async def app_publisher(connection: HTTPConnection, app: AppOnHost) -> UUID | None:
+    """Who published the build this request's page runs, or None.
+
+    The page's script is that person's, so an app's page never does more than
+    they could (``authorization/app_author``). Read fresh, never cached with
+    the app: promoting or uploading a release changes it in one commit, and a
+    stale answer -- the owner's, say, while an editor's build is live -- would
+    let the owner's own visit skip the bound altogether.
+
+    The live host runs the current release; a preview host (``orders--r7``)
+    runs the one it names, which may be somebody else's. A release created by
+    nobody on record falls back to the app's last uploader. None when the
+    preview's reference does not settle on one publisher -- unknown, or
+    matching releases by different people -- and the caller then holds the page
+    to nobody's authority rather than guess.
+    """
+    release_ref = app_host_release(connection)
+    async with async_session_maker() as session:
+        if release_ref is None:
+            return (
+                await session.execute(
+                    text(
+                        "SELECT COALESCE(app_releases.created_by, apps.user_id) "
+                        "FROM apps LEFT JOIN app_releases "
+                        "ON app_releases.id = apps.current_release_id "
+                        "WHERE apps.id = :app_id"
+                    ),
+                    {"app_id": app.app_id},
+                )
+            ).scalar_one_or_none()
+        number, prefix = _release_candidates(release_ref)
+        publishers = (
+            (
+                await session.execute(
+                    text(
+                        "SELECT DISTINCT COALESCE(app_releases.created_by, apps.user_id) "
+                        "FROM app_releases JOIN apps ON apps.id = app_releases.app_id "
+                        "WHERE app_releases.app_id = :app_id AND ("
+                        "app_releases.release_number = :number "
+                        "OR app_releases.version LIKE :prefix ESCAPE '\\')"
+                    ),
+                    {"app_id": app.app_id, "number": number, "prefix": prefix},
+                )
+            )
+            .scalars()
+            .all()
+        )
+    return publishers[0] if len(publishers) == 1 else None
+
+
+def _release_candidates(ref: str) -> tuple[int | None, str]:
+    """Every release a preview reference could name: its number and its
+    version prefix, both. The apps module tries the number first and then the
+    prefix; asking for either, and refusing to choose between two publishers,
+    can only ever be stricter than whichever it picked."""
+    candidate = ref.strip().lower()
+    numeric = candidate[1:] if candidate[:1] in {"v", "r"} else candidate
+    number = int(numeric) if numeric.isdigit() else None
+    digest = candidate.removeprefix("sha256:")
+    escaped = digest.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return number, f"{escaped}%" if digest else ""
 
 
 def app_request_of(connection: HTTPConnection) -> AppOnHost | None:
@@ -386,7 +442,9 @@ __all__ = [
     "app_host_slug",
     "app_of_connection",
     "app_on_host",
+    "app_host_release",
     "app_pod_for",
+    "app_publisher",
     "app_request_of",
     "is_null_origin",
     "pin_app_request",

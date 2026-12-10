@@ -441,7 +441,16 @@ async def refuse_unless_person_approved(
     cannot be gated as a whole. A person's own request passes.
     """
     claims = getattr(request.state, "delegation_claims", None)
-    if claims is not None and not await _person_approved(claims, permission_id):
+    if claims is None:
+        return
+    # Its own pod only. Several of these routes never build a pod context --
+    # deciding a join request checks the person's role in the path's pod -- so
+    # the pin the pod context applies is applied here: an approval given in a
+    # conversation in one pod is no say-so for another the person runs.
+    named = getattr(request, "path_params", {}).get("pod_id")
+    if named is not None and str(named) != str(claims.pod_id):
+        raise refuse_workload("act in a pod other than its own")
+    if not await _person_approved(claims, permission_id):
         raise _refuse_until_approved(action_label, permission_id)
 
 

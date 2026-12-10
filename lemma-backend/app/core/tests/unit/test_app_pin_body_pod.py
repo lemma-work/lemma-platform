@@ -12,13 +12,7 @@ from app.core.app_pin import AppOnHost, app_pod_for, refuse_other_pod
 from app.core.config import settings
 from app.core.domain.errors import DomainError
 
-_APP = AppOnHost(
-    app_id=uuid4(),
-    pod_id=uuid4(),
-    organization_id=uuid4(),
-    name="a",
-    publisher_id=uuid4(),
-)
+_APP = AppOnHost(app_id=uuid4(), pod_id=uuid4(), organization_id=uuid4(), name="a")
 
 
 def _connection(app: AppOnHost | None):

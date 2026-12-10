@@ -273,3 +273,42 @@ async def test_an_agent_lists_its_own_organizations_people_and_no_other(
     assert any(m["user_id"] == fixed_test_user["id"] for m in own.json()["items"])
     assert other.status_code == status.HTTP_403_FORBIDDEN, other.text
     assert other.json()["code"] == "WORKLOAD_NOT_ALLOWED"
+
+
+@pytest.mark.asyncio
+async def test_an_approval_in_one_pod_decides_nothing_in_another(
+    authenticated_client: AsyncClient,
+    async_client: AsyncClient,
+    fixed_test_org,
+    fixed_test_user,
+):
+    """The person runs both pods; their assistant in pod A, approved there,
+    still may not decide pod B's join requests."""
+    from app.core.authorization.session_approvals import record_session_approval
+
+    org_id = fixed_test_org["id"]
+    pod_a = await _create_pod(authenticated_client, org_id, "Agent Home Pod")
+    pod_b = await _create_pod(authenticated_client, org_id, "Agent Other Pod")
+    requester = await signup_user(async_client, "agent-cross-pod-req")
+    create = await async_client.post(
+        f"/pods/{pod_b}/join-requests", headers=auth_headers(requester)
+    )
+    assert create.status_code == status.HTTP_201_CREATED, create.text
+    session_id = f"authz-hardening-e2e-{uuid4().hex}"
+    await record_session_approval(
+        session_id=session_id,
+        person_user_id=UUID(fixed_test_user["id"]),
+        workload_actor_id=f"agent:{pod_a}",
+        permission_id="pod.member.manage",
+    )
+
+    response = await async_client.post(
+        f"/pods/{pod_b}/join-requests/{create.json()['id']}/approve",
+        json={"org_role": "ORG_MEMBER", "pod_role": "POD_VIEWER"},
+        headers=await _default_pod_agent_headers(
+            user_id=fixed_test_user["id"], pod_id=pod_a, session_id=session_id
+        ),
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
+    assert response.json()["code"] == "WORKLOAD_NOT_ALLOWED"

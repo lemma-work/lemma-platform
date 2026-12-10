@@ -339,3 +339,77 @@ async def test_a_line_that_could_not_be_posted_is_not_marked_asked(
     assert world.users["carol"]["id"] in {
         one["user_id"] for one in again.json()["asked_recently"]
     }
+
+
+async def _assistant_headers(world: World, who: str, session_id: str) -> dict:
+    """The pod's own assistant acting for ``who``, as its runs are minted."""
+    from app.core.authorization.delegation import DEFAULT_POD_AGENT_NAME
+    from app.modules.identity.infrastructure.supertokens_auth.helpers import (
+        get_user_token,
+    )
+    from app.modules.identity.infrastructure.supertokens_auth.token_factory import (
+        build_delegation_claims,
+    )
+
+    claims = build_delegation_claims(
+        workload_type="agent",
+        workload_id=UUID(world.pod_id),
+        workload_name=DEFAULT_POD_AGENT_NAME,
+        pod_id=UUID(world.pod_id),
+        session_id=session_id,
+        invoked_by_user_id=UUID(world.users[who]["id"]),
+    )
+    token = await get_user_token(UUID(world.users[who]["id"]), delegation_claims=claims)
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def test_an_editors_assistant_asks_members_once_the_editor_approves(
+    scenario, db_session
+):
+    """Asking members is the editor's own act: their assistant is refused with
+    an approval it can put to them, and once they allow it, it asks -- in chat,
+    without sending the editor to the connections page."""
+    from app.core.authorization.session_approvals import record_session_approval
+
+    world = await _covered_world(scenario, db_session)
+    path = f"/pods/{world.pod_id}/connectors/crm/ask-members"
+    session_id = f"coverage-e2e-{uuid4().hex}"
+    headers = await _assistant_headers(world, "editor", session_id)
+
+    refused = await scenario.async_client.post(path, headers=headers)
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.text
+    assert refused.json()["code"] == "PERSON_APPROVAL_REQUIRED"
+    assert refused.json()["details"]["permission_ids"] == ["pod.connector.manage"]
+
+    await record_session_approval(
+        session_id=session_id,
+        person_user_id=UUID(world.users["editor"]["id"]),
+        workload_actor_id=f"agent:{world.pod_id}",
+        permission_id="pod.connector.manage",
+    )
+    asked = await scenario.async_client.post(path, headers=headers)
+
+    assert asked.status_code == status.HTTP_200_OK, asked.text
+    assert world.users["bob"]["id"] in {one["user_id"] for one in asked.json()["asked"]}
+
+
+async def test_a_members_assistant_cannot_ask_even_with_approval(scenario, db_session):
+    """An approval makes the act its person's, never more than theirs: a member
+    who may not ask cannot have their assistant ask for them."""
+    from app.core.authorization.session_approvals import record_session_approval
+
+    world = await _covered_world(scenario, db_session)
+    session_id = f"coverage-e2e-{uuid4().hex}"
+    await record_session_approval(
+        session_id=session_id,
+        person_user_id=UUID(world.users["alice"]["id"]),
+        workload_actor_id=f"agent:{world.pod_id}",
+        permission_id="pod.connector.manage",
+    )
+
+    refused = await scenario.async_client.post(
+        f"/pods/{world.pod_id}/connectors/crm/ask-members",
+        headers=await _assistant_headers(world, "alice", session_id),
+    )
+
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.text

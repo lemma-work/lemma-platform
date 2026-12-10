@@ -31,6 +31,7 @@ them by, and nothing changes.
 # ``UoWDep`` annotation, imported inside ``app_author_must_hold`` to keep this
 # module out of an import cycle, from the closure as written.
 from typing import TYPE_CHECKING
+from uuid import UUID
 
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -63,23 +64,58 @@ async def bind_app_author(
     role are both in it whatever the route is scoped to.
     """
     from app.core.app_pin import app_request_of
-    from app.core.authorization.service import AuthorizationDataService
 
     app = app_request_of(request)  # type: ignore[arg-type]
     if (
         app is None
         or not isinstance(ctx.actor, Person)
         or ctx.user_id is None
-        or ctx.user_id == app.publisher_id
         or ctx.app_author is not None
     ):
         return ctx
-    ctx.app_author = await AuthorizationDataService(session).build_user_context(
-        user_id=app.publisher_id,
-        pod_id=app.pod_id,
-        request_id=ctx.request_id,
-    )
+    author = await _publisher_context(session, request, app, request_id=ctx.request_id)
+    if author is not None and author.user_id != ctx.user_id:
+        ctx.app_author = author
     return ctx
+
+
+#: Whom a page is held to when its publisher cannot be established: a person
+#: holding nothing, so every change it asks for is refused.
+_NOBODY = UUID(int=0)
+
+
+async def _publisher_context(
+    session: AsyncSession, request: object, app, *, request_id: str | None = None
+) -> Context:
+    """The publisher of the build this page runs, as a context in its pod.
+
+    Read per request (``app_pin.app_publisher``), never from the app's cache,
+    and from the release the host serves -- a preview's, not the live one's.
+    When no one publisher can be named, the page is held to nobody.
+    """
+    from app.core.app_pin import app_publisher
+    from app.core.authorization.service import AuthorizationDataService
+
+    publisher = await app_publisher(request, app)  # type: ignore[arg-type]
+    if publisher is None:
+        return Context(
+            actor=Person(user_id=_NOBODY),
+            actor_id=str(_NOBODY),
+            authorizer=_nobody_authorizer(session),
+            user_id=_NOBODY,
+            organization_id=app.organization_id,
+            pod_id=app.pod_id,
+            request_id=request_id,
+        )
+    return await AuthorizationDataService(session).build_user_context(
+        user_id=publisher, pod_id=app.pod_id, request_id=request_id
+    )
+
+
+def _nobody_authorizer(session: AsyncSession):
+    from app.core.authorization.authorizer import Authorizer
+
+    return Authorizer(session)
 
 
 async def bounded_by_app_author(
@@ -140,12 +176,14 @@ def app_author_must_hold(permission_id: str):
     async def _dependency(request: Request, uow: UoWDep) -> None:
         app = app_request_of(request)
         user = getattr(request.state, "user", None)
-        if app is None or user is None or user.id == app.publisher_id:
+        if app is None or user is None:
             return
-        service = AuthorizationDataService(uow.session)
-        viewer = await service.build_user_context(user_id=user.id, pod_id=app.pod_id)
-        author = await service.build_user_context(
-            user_id=app.publisher_id, pod_id=app.pod_id
+        author = await _publisher_context(uow.session, request, app)
+        if author.user_id == user.id:
+            await uow.commit()
+            return
+        viewer = await AuthorizationDataService(uow.session).build_user_context(
+            user_id=user.id, pod_id=app.pod_id
         )
         # Hand the pooled connection back, as the context dependencies do:
         # the reads are done, and the handler opens its own transaction.

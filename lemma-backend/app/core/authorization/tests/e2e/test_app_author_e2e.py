@@ -139,3 +139,27 @@ async def test_the_publisher_viewing_their_own_app_is_themselves(
     )
 
     assert response.status_code == status.HTTP_201_CREATED, response.text
+
+
+async def test_a_preview_of_a_release_nobody_published_changes_nothing(
+    browser: AsyncClient, world
+):
+    """A preview host runs the release it names, whose publisher may not be the
+    live one's. Naming a release that settles on no publisher holds the page to
+    nobody: even the editor, viewing, cannot write through it."""
+    slug_host = world["origin"].removeprefix("https://")
+    slug, _, domain = slug_host.partition(".")
+    preview = f"https://{slug}--r999.{domain}"
+
+    response = await browser.post(
+        f"/pods/{world['pod_id']}/datastore/tables",
+        headers=pin._from_app(preview, world["editor"]),
+        json={
+            "name": f"t_{uuid4().hex[:8]}",
+            "enable_rls": False,
+            "columns": [{"name": "note", "type": "TEXT"}],
+        },
+    )
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
+    assert pin._code(response) == APP_EXCEEDS_AUTHOR, response.text

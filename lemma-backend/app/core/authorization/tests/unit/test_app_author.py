@@ -8,7 +8,8 @@ otherwise it becomes ``APP_EXCEEDS_AUTHOR``.
 from __future__ import annotations
 
 from types import SimpleNamespace
-from uuid import uuid4
+from typing import TypedDict
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -153,8 +154,39 @@ def _request(app) -> SimpleNamespace:
     return SimpleNamespace(state=SimpleNamespace(app_request=app))
 
 
-def _app(publisher_id):
-    return SimpleNamespace(pod_id=POD_ID, publisher_id=publisher_id)
+_APP = SimpleNamespace(pod_id=POD_ID, organization_id=ORG_ID)
+
+
+class _BuildArgs(TypedDict):
+    user_id: UUID
+    pod_id: UUID
+    request_id: str | None
+
+
+def _published_by(monkeypatch, publisher: UUID | None) -> list[_BuildArgs]:
+    """``app_publisher`` answering ``publisher``; contexts built recorded."""
+    built: list[_BuildArgs] = []
+
+    async def _app_publisher(connection, app):
+        return publisher
+
+    class _Service:
+        def __init__(self, session):
+            pass
+
+        async def build_user_context(
+            self, *, user_id: UUID, pod_id: UUID, request_id: str | None = None
+        ) -> Context:
+            built.append(
+                _BuildArgs(user_id=user_id, pod_id=pod_id, request_id=request_id)
+            )
+            return _ctx(user_id)
+
+    monkeypatch.setattr("app.core.app_pin.app_publisher", _app_publisher)
+    monkeypatch.setattr(
+        "app.core.authorization.service.AuthorizationDataService", _Service
+    )
+    return built
 
 
 @pytest.mark.asyncio
@@ -165,31 +197,42 @@ async def test_a_person_in_lemma_is_not_bound():
 
 
 @pytest.mark.asyncio
-async def test_the_publisher_viewing_their_own_app_is_not_bound():
-    ctx = _ctx(VIEWER)
+async def test_the_publisher_viewing_their_own_app_is_not_bound(monkeypatch):
+    _published_by(monkeypatch, VIEWER)
 
-    bound = await bind_app_author(None, _request(_app(VIEWER)), ctx)
+    bound = await bind_app_author(object(), _request(_APP), _ctx(VIEWER))
 
     assert bound.app_author is None
 
 
 @pytest.mark.asyncio
 async def test_another_viewer_is_bound_by_the_publisher_in_the_apps_pod(monkeypatch):
-    built: list[dict] = []
+    built = _published_by(monkeypatch, PUBLISHER)
 
-    class _Service:
-        def __init__(self, session):
-            pass
-
-        async def build_user_context(self, **kwargs):
-            built.append(kwargs)
-            return _ctx(kwargs["user_id"])
-
-    monkeypatch.setattr(
-        "app.core.authorization.service.AuthorizationDataService", _Service
-    )
-    bound = await bind_app_author(object(), _request(_app(PUBLISHER)), _ctx(VIEWER))
+    bound = await bind_app_author(object(), _request(_APP), _ctx(VIEWER))
 
     assert bound.app_author is not None
     assert bound.app_author.user_id == PUBLISHER
     assert built[0]["pod_id"] == POD_ID
+
+
+@pytest.mark.asyncio
+async def test_a_page_whose_publisher_is_unknown_is_held_to_nobody(monkeypatch):
+    """A preview reference matching releases by two people names no one: the
+    page may change nothing, rather than run on its viewer's authority."""
+    built = _published_by(monkeypatch, None)
+    viewer = _ctx(VIEWER, {Permissions.POD_UPDATE})
+
+    bound = await bind_app_author(object(), _request(_APP), viewer)
+    decision = await bounded_by_app_author(
+        _Authorizer(False),
+        bound,
+        Permissions.POD_UPDATE,
+        None,
+        _allowed(Permissions.POD_UPDATE),
+    )
+
+    assert built == []
+    assert bound.app_author is not None
+    assert not bound.app_author.permission_ids
+    assert decision.reason_code == APP_EXCEEDS_AUTHOR
