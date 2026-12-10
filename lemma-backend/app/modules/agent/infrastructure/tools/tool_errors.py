@@ -20,7 +20,10 @@ from app.core.domain.errors import DomainError
 # user's APPROVE_FOR_SESSION decision unlocks the action type for the rest of
 # the conversation. OUTSIDE_TEXT_REQUIRES_APPROVAL is the same question asked
 # of anything an agent does while it reads what people outside the pod wrote.
+# PERSON_APPROVAL_REQUIRED is a route that is the person's own act -- sharing
+# their account, admitting a member -- which their approval makes theirs.
 APPROVAL_CODES = {
+    "PERSON_APPROVAL_REQUIRED",
     "MISSING_WORKLOAD_RESOURCE_GRANT",
     "DESTRUCTIVE_ACTION_REQUIRES_APPROVAL",
     "OUTSIDE_TEXT_REQUIRES_APPROVAL",

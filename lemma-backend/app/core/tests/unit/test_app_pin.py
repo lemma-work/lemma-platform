@@ -57,7 +57,11 @@ def _request(
 
 def _app() -> AppOnHost:
     return AppOnHost(
-        app_id=uuid4(), pod_id=uuid4(), organization_id=uuid4(), name="orders"
+        app_id=uuid4(),
+        pod_id=uuid4(),
+        organization_id=uuid4(),
+        name="orders",
+        publisher_id=uuid4(),
     )
 
 

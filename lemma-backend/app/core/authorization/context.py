@@ -284,6 +284,10 @@ class Context:
     #: run on a contact's behalf. The pod database names it to every session it
     #: opens for this context, so contact-owned tables show only their rows.
     contact_id: UUID | None = None
+    #: The person who published the pod app whose page sent this request, when
+    #: that is somebody other than the viewer this context is for. A change
+    #: goes through only if they could make it too (``app_author``).
+    app_author: "Context | None" = None
     #: Every permission the action under way needs, when its caller knows them.
     #: A refusal then names all the approvable ones at once, so the person is
     #: asked one time per action (``session_approvals.also_refused``).

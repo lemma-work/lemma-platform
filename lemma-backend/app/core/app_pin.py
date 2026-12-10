@@ -87,6 +87,11 @@ class AppOnHost:
     pod_id: UUID
     organization_id: UUID
     name: str
+    #: Who published the live release -- whose script the page runs. The page
+    #: acts as its viewer, never beyond what this person could do themselves
+    #: (``authorization/app_author``). The app's creator when no release names
+    #: one.
+    publisher_id: UUID
 
 
 def is_null_origin(origin: str | None) -> bool:
@@ -124,7 +129,9 @@ def _get_cache() -> ResilientJsonCache:
     if _cache is None:
         _cache = ResilientJsonCache(
             name="app_host_pin_cache",
-            key_prefix="apps:host-pin",
+            # v2: the payload gained the publisher, so entries written before
+            # it are never read as an app with no author to bound it.
+            key_prefix="apps:host-pin:v2",
             redis_url=settings.redis_url,
             ttl_seconds=APP_HOST_CACHE_TTL_SECONDS,
         )
@@ -132,18 +139,23 @@ def _get_cache() -> ResilientJsonCache:
 
 
 def _encode(app: AppOnHost) -> str:
-    # Three ids and a name, joined: a name holds no newline (normalized at
-    # create), and this runs on every app request, so no serializer is needed.
-    return f"{app.app_id}\n{app.pod_id}\n{app.organization_id}\n{app.name}"
+    # Four ids and a name, joined, the name last: a name holds no newline
+    # (normalized at create), and this runs on every app request, so no
+    # serializer is needed.
+    return (
+        f"{app.app_id}\n{app.pod_id}\n{app.organization_id}\n"
+        f"{app.publisher_id}\n{app.name}"
+    )
 
 
 def _decode(payload: str) -> AppOnHost:
-    app_id, pod_id, organization_id, name = payload.split("\n", 3)
+    app_id, pod_id, organization_id, publisher_id, name = payload.split("\n", 4)
     return AppOnHost(
         app_id=UUID(app_id),
         pod_id=UUID(pod_id),
         organization_id=UUID(organization_id),
         name=name,
+        publisher_id=UUID(publisher_id),
     )
 
 
@@ -179,8 +191,11 @@ async def app_on_host(slug: str) -> AppOnHost | None:
         row = (
             await session.execute(
                 text(
-                    "SELECT apps.id, apps.pod_id, pods.organization_id, apps.name "
+                    "SELECT apps.id, apps.pod_id, pods.organization_id, apps.name, "
+                    "COALESCE(app_releases.created_by, apps.user_id) AS publisher_id "
                     "FROM apps JOIN pods ON pods.id = apps.pod_id "
+                    "LEFT JOIN app_releases "
+                    "ON app_releases.id = apps.current_release_id "
                     "WHERE apps.public_slug = :slug"
                 ),
                 {"slug": slug},
@@ -193,6 +208,7 @@ async def app_on_host(slug: str) -> AppOnHost | None:
         pod_id=row.pod_id,
         organization_id=row.organization_id,
         name=row.name,
+        publisher_id=row.publisher_id,
     )
     await cache.set(slug, _encode(found))
     return found
