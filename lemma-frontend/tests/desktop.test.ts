@@ -573,6 +573,21 @@ test("who is signed in is told once per page, and an old shell's refusal is harm
     assert.deepEqual(told, ["me", null]);
 });
 
+test("a repeat tell waits for the first to be answered, so pairing never runs alongside it", async () => {
+    /* An older shell refuses a second Agent Host command while one runs, and
+       the pairing that arrived alongside "who is signed in" was dropped. */
+    let answer: () => void = () => {};
+    const host = { session: () => new Promise<void>((resolve) => { answer = resolve; }) };
+    const order: string[] = [];
+    const first = tellSession(WORKSPACE, "me", host).then(() => order.push("first"));
+    const second = tellSession(WORKSPACE, "me", host).then(() => order.push("second"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(order, [], "nothing settles before the shell answers");
+    answer();
+    await Promise.all([first, second]);
+    assert.deepEqual(order, ["first", "second"]);
+});
+
 /* ── conversation folders ──────────────────────────────────────────── */
 
 test("folders are only offered on a local install in the app", async () => {

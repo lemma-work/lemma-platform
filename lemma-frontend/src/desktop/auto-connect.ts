@@ -167,27 +167,37 @@ function pairingName(): string {
 
 /* ── who is signed in ─────────────────────────────────────────────── */
 
-/** Which workspace-and-person pairs this page has already told the shell. */
-const sessionsTold = new Set<string>();
+/** Which workspace-and-person pairs this page has told the shell, as the call
+ *  that told it, so a later caller can wait for it to finish. */
+const sessionsTold = new Map<string, Promise<void>>();
 
 /** Tell this computer who is signed in to `workspace`, once per page.
  *
  *  Their own pairing takes work; anybody else's to the same Lemma waits until
  *  its person is back. Best effort: an older shell has no such command, and
- *  not knowing is no reason to interrupt anyone. */
-export async function tellSession(
+ *  not knowing is no reason to interrupt anyone.
+ *
+ *  A repeat call gets the first call's promise rather than returning at once,
+ *  so "settled" means the shell has answered. Pairing waits on it: an older
+ *  shell refuses a second Agent Host command while one is running, and
+ *  refused the pairing that arrived alongside this. */
+export function tellSession(
     workspace: string,
     userId: string | null,
     host: Pick<typeof agentHost, "session"> = agentHost,
 ): Promise<void> {
     const key = `${workspace} ${userId ?? ""}`;
-    if (sessionsTold.has(key)) return;
-    sessionsTold.add(key);
-    try {
-        await host.session(workspace, userId);
-    } catch {
-        /* Nothing to do: see above. */
-    }
+    const told = sessionsTold.get(key);
+    if (told) return told;
+    const telling = (async () => {
+        try {
+            await host.session(workspace, userId);
+        } catch {
+            /* Nothing to do: see above. */
+        }
+    })();
+    sessionsTold.set(key, telling);
+    return telling;
 }
 
 /** Signing out: this computer's pairing of the person leaving takes no new
@@ -218,16 +228,18 @@ export function useAutoConnectThisComputer() {
     useEffect(() => {
         if (!status || !enabled || !userId) return;
         const workspace = apiUrl();
-        void tellSession(workspace, userId);
-        void connectThisComputer(status, workspace, {
-            createPairing: (displayName) => lemma().agentHost.createPairing({ display_name: displayName }),
-            host: agentHost,
-            userId,
-        }).then((outcome) => {
-            /* locald answers on its event stream, so the reading in hand is
-               always one step behind an action. */
-            if (outcome !== "skipped") setTimeout(() => void refetch(), 500);
-        });
+        /* One after the other, not together: see `tellSession`. */
+        void tellSession(workspace, userId)
+            .then(() => connectThisComputer(status, workspace, {
+                createPairing: (displayName) => lemma().agentHost.createPairing({ display_name: displayName }),
+                host: agentHost,
+                userId,
+            }))
+            .then((outcome) => {
+                /* locald answers on its event stream, so the reading in hand
+                   is always one step behind an action. */
+                if (outcome !== "skipped") setTimeout(() => void refetch(), 500);
+            });
         /* `failure` is a dependency so that "Try again", which clears the
            guard and the failure together, runs this again. */
     }, [status, failure, refetch, enabled, userId]);

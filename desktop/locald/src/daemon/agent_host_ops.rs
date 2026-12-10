@@ -1,4 +1,6 @@
 use super::*;
+use crate::lifecycle::Refused;
+use std::time::Duration;
 
 /// Whether this Mac must run its own Lemma's agents' commands: the VM, the
 /// only other place they could run, is off, and macOS's sandbox exists to
@@ -142,6 +144,11 @@ impl Daemon {
     /// `pair` and `unpair` reach the backend, so they can take seconds. The
     /// caller gets an immediate ack and the outcome as a later `done`/`error`,
     /// the same shape every other slow locald operation uses.
+    ///
+    /// One command runs at a time, and one that arrives while another runs
+    /// waits for its turn (see `AGENT_HOST_QUEUE_WAIT`) rather than being
+    /// refused: the page sends "who is signed in" and "pair" together, and
+    /// the supervisor's own once-a-second check takes the same turn.
     pub(super) fn start_agent_host_operation(
         self: &Arc<Self>,
         command: String,
@@ -149,13 +156,6 @@ impl Daemon {
         client: mpsc::SyncSender<String>,
     ) {
         let id = request.get("id").cloned();
-        if self.agent_lifecycle.begin().is_err() {
-            self.send_direct(
-                &client,
-                error_event("busy", "Agent Host is busy or stopping", id.as_ref()),
-            );
-            return;
-        }
         self.send_direct(
             &client,
             json!({
@@ -168,7 +168,15 @@ impl Daemon {
         let daemon = Arc::clone(self);
         thread::spawn(move || {
             // Released however this thread ends -- see `lifecycle::Finish`.
-            let _finish = daemon.agent_lifecycle.finish_on_drop();
+            let _finish = match daemon.agent_lifecycle.enter_within(AGENT_HOST_QUEUE_WAIT) {
+                Ok(finish) => finish,
+                Err(refused) => {
+                    let (code, message) = agent_host_refusal(&command, &refused);
+                    let _ = daemon.write_daemon_log(&format!("Agent Host {message}"));
+                    daemon.send_direct(&client, error_event(code, message, id.as_ref()));
+                    return;
+                }
+            };
             let text = |key: &str| {
                 request
                     .get(key)
@@ -236,16 +244,47 @@ impl Daemon {
                         "agent_host": status,
                     }));
                 }
-                Err(error) => daemon.send_direct(
-                    &client,
-                    error_event(
-                        "agent-host-operation-failed",
-                        error.to_string(),
-                        id.as_ref(),
-                    ),
-                ),
+                Err(error) => {
+                    // The page shows a plain "couldn't connect" and points at
+                    // the log; without this line the reason went nowhere.
+                    let _ =
+                        daemon.write_daemon_log(&format!("Agent Host {command} failed: {error}"));
+                    daemon.send_direct(
+                        &client,
+                        error_event(
+                            "agent-host-operation-failed",
+                            error.to_string(),
+                            id.as_ref(),
+                        ),
+                    )
+                }
             }
         });
+    }
+}
+
+/// How long an Agent Host command waits for the one in flight to finish.
+///
+/// Long enough for a pairing (one backend round trip, `CLI_TIMEOUT` at most)
+/// or the supervisor's own check; short enough that the command still runs
+/// well inside the 190 seconds the shell gives the whole request.
+pub(crate) const AGENT_HOST_QUEUE_WAIT: Duration = Duration::from_secs(60);
+
+/// The error code and message for a command that never got its turn.
+pub(crate) fn agent_host_refusal(command: &str, refused: &Refused) -> (&'static str, String) {
+    let verb = command.strip_prefix("agent-host.").unwrap_or(command);
+    match refused {
+        Refused::Stopping => (
+            "stopping",
+            format!("{verb} was not run because Lemma is stopping"),
+        ),
+        Refused::StillBusy => (
+            "busy",
+            format!(
+                "{verb} was not run: another Agent Host change was still running after {} seconds",
+                AGENT_HOST_QUEUE_WAIT.as_secs()
+            ),
+        ),
     }
 }
 
