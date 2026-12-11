@@ -21,6 +21,7 @@ from app.modules.agent.domain.runtime_profiles import (
     RuntimeProfileProtocol,
 )
 from app.modules.agent.domain.value_objects import AgentRuntimeConfig
+from app.modules.agent.module import _unpriceable_additional_system_models
 from app.modules.agent.services.runtime_profile_service import (
     AgentRuntimeProfileService,
 )
@@ -132,14 +133,26 @@ def test_google_is_not_offered_twice_when_lemma_already_is_google(
     assert profiles[0].protocol is RuntimeProfileProtocol.GOOGLE_GENAI
 
 
-def test_an_unknown_additional_type_is_ignored(
-    openai_lemma: pytest.MonkeyPatch,
+def test_an_unknown_additional_type_is_ignored_and_said_once(
+    openai_lemma: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    openai_lemma.setenv("LEMMA_ADDITIONAL_SYSTEM_MODEL_TYPES", "not_a_type")
+    # A value no earlier test used, so it has not been reported yet.
+    typo = f"not_a_type_{uuid4().hex[:8]}"
+    openai_lemma.setenv("LEMMA_ADDITIONAL_SYSTEM_MODEL_TYPES", typo)
 
-    profiles = AgentRuntimeProfileService().system_profiles()
+    with caplog.at_level("WARNING"):
+        profiles = AgentRuntimeProfileService().system_profiles()
+        # Every resolve and listing reads the setting; the typo is said once.
+        AgentRuntimeProfileService().system_profiles()
 
     assert [profile.id for profile in profiles] == [SYSTEM_LEMMA_PROFILE_ID]
+    reported = [
+        record.getMessage()
+        for record in caplog.records
+        if "additional_system_model_type_unknown" in record.getMessage()
+    ]
+    assert len(reported) == 1
+    assert typo in reported[0]
 
 
 @pytest.mark.parametrize(
@@ -230,3 +243,15 @@ def test_googles_chat_models_are_priced_on_vertex(
     assert unpriceable_runtime_models(runtimes(["gemini-not-a-model"])) == [
         "gemini-not-a-model"
     ]
+
+
+def test_the_boot_check_prices_every_profile_beside_lemma(
+    openai_lemma: pytest.MonkeyPatch,
+) -> None:
+    _offer_google(openai_lemma)
+    assert _unpriceable_additional_system_models() == []
+
+    openai_lemma.setenv(
+        "LEMMA_GOOGLE_MODEL_NAMES", "gemini-4-hydrogen,gemini-not-a-model"
+    )
+    assert _unpriceable_additional_system_models() == ["gemini-not-a-model"]

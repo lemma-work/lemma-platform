@@ -254,6 +254,7 @@ def default_system_model_type() -> str:
 #: The model types that can be offered as a built-in profile of their own,
 #: beside `system:lemma`, and the id each is offered under.
 _ADDITIONAL_SYSTEM_PROFILE_IDS = {"google_genai": SYSTEM_GOOGLE_PROFILE_ID}
+_REPORTED_UNKNOWN_TYPES: set[str] = set()  # memory: bounded by one setting's values
 
 
 def additional_system_model_types() -> list[str]:
@@ -266,10 +267,14 @@ def additional_system_model_types() -> list[str]:
     )
     named = _csv_setting_or_empty(raw)
     unknown = [kind for kind in named if kind not in _ADDITIONAL_SYSTEM_PROFILE_IDS]
-    if unknown:
+    # This runs on every resolve and every listing; say so once per value, not
+    # once per request, or a typo in one setting floods the log.
+    unreported = [kind for kind in unknown if kind not in _REPORTED_UNKNOWN_TYPES]
+    if unreported:
+        _REPORTED_UNKNOWN_TYPES.update(unreported)
         logger.warning(
             "agent.runtime_profile.additional_system_model_type_unknown.degraded",
-            unknown=",".join(unknown),
+            unknown=",".join(unreported),
             supported=",".join(sorted(_ADDITIONAL_SYSTEM_PROFILE_IDS)),
         )
     return [kind for kind in named if kind in _ADDITIONAL_SYSTEM_PROFILE_IDS]
