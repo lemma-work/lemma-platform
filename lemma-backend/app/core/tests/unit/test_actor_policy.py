@@ -89,19 +89,8 @@ def test_every_app_route_exists():
             "DELETE",
             "/organizations/{organization_id}/connectors/auth-configs/{auth_config_name}",
         ),
-        # Never what already exists for other people (review of #1059): an
-        # installation every member's credentials go through, a role, a seat.
-        (
-            "PATCH",
-            "/organizations/{organization_id}/connectors/auth-configs/{auth_config_name}",
-        ),
-        (
-            "POST",
-            (
-                "/organizations/{organization_id}/connectors/auth-configs"
-                "/{auth_config_name}/operations/refresh"
-            ),
-        ),
+        # A role or a seat (review of #1059): bounded by level, which the
+        # publisher's permission set cannot express. And a member's account.
         (
             "DELETE",
             "/organizations/{organization_id}/connectors/accounts/{account_id}",
@@ -131,6 +120,31 @@ def test_an_app_may_call_its_pod_and_connector_setup():
     )
     assert app_may_call("POST", "/organizations/{organization_id}/invitations")
     assert not app_may_call("POST", "/pods/bundle/download")
+
+
+def test_an_app_edits_an_installation_its_publisher_could():
+    """Editing and refreshing an installation are open to an app's page because
+    the route holds it to its publisher's ``org.installation.manage`` as well
+    as the viewer's (``app_author_must_hold``); deleting one is not."""
+    from app.core.api.actor_policy import app_may_call
+
+    install = (
+        "/organizations/{organization_id}/connectors/auth-configs/{auth_config_name}"
+    )
+    assert app_may_call("PATCH", install)
+    assert app_may_call("POST", f"{install}/operations/refresh")
+    assert not app_may_call("DELETE", install)
+
+
+def test_an_agent_reads_its_organization_people_and_its_person_usage():
+    from app.core.api.actor_policy import workload_may_call
+
+    assert workload_may_call("GET", "/organizations/{organization_id}/members")
+    assert workload_may_call("GET", "/usage/me/summary")
+    assert not workload_may_call("POST", "/organizations/{organization_id}/invitations")
+    assert not workload_may_call(
+        "PATCH", "/organizations/{organization_id}/members/{member_id}/role"
+    )
 
 
 @pytest.mark.parametrize(

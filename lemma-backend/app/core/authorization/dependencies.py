@@ -10,6 +10,7 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.api.dependencies import CurrentUser, UoWDep, get_uow_factory
+from app.core.authorization.app_author import bind_app_author
 from app.core.authorization.pod_liveness import (
     _assert_pod_is_live,
     _refuse_a_deleted_pod,
@@ -59,10 +60,11 @@ async def resolve_current_context(
             request_id=request.headers.get("x-request-id"),
             is_default_pod_agent=_is_default_pod_agent_claims(claims),
         )
-    return await AuthorizationDataService(session).build_user_context(
+    ctx = await AuthorizationDataService(session).build_user_context(
         user_id=user_id,
         request_id=request.headers.get("x-request-id"),
     )
+    return await bind_app_author(session, request, ctx)
 
 
 def _function_run_claims(request: Request) -> FunctionRunClaims | None:
@@ -154,6 +156,7 @@ async def get_org_context(
         organization_id=org_id,
         request_id=request.headers.get("x-request-id"),
     )
+    ctx = await bind_app_author(uow.session, request, ctx)
     request.state.ctx = ctx
     set_current_context(ctx)
     await _release_after_authorization(uow)
@@ -194,11 +197,12 @@ async def resolve_pod_context(
             request_id=request.headers.get("x-request-id"),
             is_default_pod_agent=_is_default_pod_agent_claims(claims),
         )
-    return await AuthorizationDataService(session).build_user_context(
+    ctx = await AuthorizationDataService(session).build_user_context(
         user_id=user_id,
         pod_id=pod_id,
         request_id=request.headers.get("x-request-id"),
     )
+    return await bind_app_author(session, request, ctx)
 
 
 async def get_pod_context(
