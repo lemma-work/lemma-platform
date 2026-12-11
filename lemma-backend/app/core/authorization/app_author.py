@@ -71,12 +71,30 @@ async def bind_app_author(
         or not isinstance(ctx.actor, Person)
         or ctx.user_id is None
         or ctx.app_author is not None
+        or ctx.app_author_loader is not None
     ):
         return ctx
-    author = await _publisher_context(session, request, app, request_id=ctx.request_id)
-    if author is not None and author.user_id != ctx.user_id:
-        ctx.app_author = author
+    viewer = ctx.user_id
+
+    async def _load() -> Context | None:
+        author = await _publisher_context(
+            session, request, app, request_id=ctx.request_id
+        )
+        return author if author.user_id != viewer else None
+
+    # Deferred: most of a page's calls are reads, which the bound never asks
+    # about, so the publisher is looked up only when a change is.
+    ctx.app_author_loader = _load
     return ctx
+
+
+async def _author_of(ctx: Context) -> Context | None:
+    """The publisher bound to ``ctx``, looked up once on first need."""
+    loader = ctx.app_author_loader
+    if ctx.app_author is None and loader is not None:
+        ctx.app_author_loader = None
+        ctx.app_author = await loader()
+    return ctx.app_author
 
 
 #: Whom a page is held to when its publisher cannot be established: a person
@@ -132,8 +150,10 @@ async def bounded_by_app_author(
     else. Their context holds no ``app_author`` of its own, so this cannot
     recurse.
     """
-    author = ctx.app_author
-    if author is None or not decision.allowed or is_pure_read(permission_id):
+    if not decision.allowed or is_pure_read(permission_id):
+        return decision
+    author = await _author_of(ctx)
+    if author is None:
         return decision
     if author.has_permission(permission_id):
         return decision

@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.core.authorization.app_author import (
+    _author_of,
     APP_EXCEEDS_AUTHOR,
     bind_app_author,
     bounded_by_app_author,
@@ -202,7 +203,7 @@ async def test_the_publisher_viewing_their_own_app_is_not_bound(monkeypatch):
 
     bound = await bind_app_author(object(), _request(_APP), _ctx(VIEWER))
 
-    assert bound.app_author is None
+    assert await _author_of(bound) is None
 
 
 @pytest.mark.asyncio
@@ -210,9 +211,10 @@ async def test_another_viewer_is_bound_by_the_publisher_in_the_apps_pod(monkeypa
     built = _published_by(monkeypatch, PUBLISHER)
 
     bound = await bind_app_author(object(), _request(_APP), _ctx(VIEWER))
+    author = await _author_of(bound)
 
-    assert bound.app_author is not None
-    assert bound.app_author.user_id == PUBLISHER
+    assert author is not None
+    assert author.user_id == PUBLISHER
     assert built[0]["pod_id"] == POD_ID
 
 
@@ -236,3 +238,38 @@ async def test_a_page_whose_publisher_is_unknown_is_held_to_nobody(monkeypatch):
     assert bound.app_author is not None
     assert not bound.app_author.permission_ids
     assert decision.reason_code == APP_EXCEEDS_AUTHOR
+
+
+@pytest.mark.asyncio
+async def test_a_pages_reads_never_look_up_its_publisher(monkeypatch):
+    """Most of an app's calls are reads, which the bound never asks about: the
+    publisher is looked up only when a change is, and then only once."""
+    looked_up: list[UUID] = []
+
+    async def _app_publisher(connection, app):
+        looked_up.append(PUBLISHER)
+        return PUBLISHER
+
+    _published_by(monkeypatch, PUBLISHER)
+    monkeypatch.setattr("app.core.app_pin.app_publisher", _app_publisher)
+    viewer = _ctx(VIEWER, {Permissions.POD_UPDATE})
+    bound = await bind_app_author(object(), _request(_APP), viewer)
+
+    await bounded_by_app_author(
+        _Authorizer(True),
+        bound,
+        Permissions.POD_READ,
+        None,
+        _allowed(Permissions.POD_READ),
+    )
+    assert looked_up == []
+
+    for _ in range(2):
+        await bounded_by_app_author(
+            _Authorizer(True),
+            bound,
+            Permissions.POD_UPDATE,
+            None,
+            _allowed(Permissions.POD_UPDATE),
+        )
+    assert looked_up == [PUBLISHER]

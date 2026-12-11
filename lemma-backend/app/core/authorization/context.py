@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Protocol
@@ -288,6 +288,9 @@ class Context:
     #: that is somebody other than the viewer this context is for. A change
     #: goes through only if they could make it too (``app_author``).
     app_author: "Context | None" = None
+    #: Resolves ``app_author`` on first need. A page's reads never need it, so
+    #: they pay no publisher lookup; only a change it asks for does.
+    app_author_loader: "Callable[[], Awaitable[Context | None]] | None" = None
     #: Every permission the action under way needs, when its caller knows them.
     #: A refusal then names all the approvable ones at once, so the person is
     #: asked one time per action (``session_approvals.also_refused``).
