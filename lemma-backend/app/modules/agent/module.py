@@ -26,6 +26,7 @@ async def _report_system_model_pricing(
     UsageService._load_environment_metadata()
     catalog = system_lemma_openai_catalog_model_names()
     unpriced = assert_system_pricing_covers_catalog(catalog)
+    unpriced.extend(_unpriceable_additional_system_models())
     if unpriced and usage_limits_are_possible():
         # This check has always run and has always known the answer. It
         # reported it at `debug` with no fields, which `LOG_LEVEL=INFO` drops
@@ -45,6 +46,50 @@ async def _report_system_model_pricing(
     elif unpriced:
         logger.debug("agent.module.system_lemma_models_will_be.observed")
     yield
+
+
+def _unpriceable_additional_system_models() -> list[str]:
+    """Chat models that metering could not price, across every built-in
+    profile offered beside `system:lemma`.
+
+    Judged the way a request would be -- a registered rate, else the bundled
+    rate card for the endpoint the profile reaches -- so a provider whose list
+    prices live in that card (Google's, with their dated changes) needs no
+    copy of them here. `system:lemma` keeps its own catalog check above. A
+    profile that is not configured, or is misconfigured, has nothing to price;
+    the listing reports why.
+    """
+    from app.core.domain.errors import DomainError
+    from app.modules.agent.domain.runtime_profiles import SYSTEM_LEMMA_PROFILE_ID
+    from app.modules.agent.services.runtime_system_profiles import (
+        system_profile_by_id,
+        system_profile_ids,
+    )
+    from app.modules.usage.contracts.execution import unpriceable_runtime_models
+
+    unpriced: list[str] = []
+    for profile_id in system_profile_ids():
+        if profile_id == SYSTEM_LEMMA_PROFILE_ID:
+            continue
+        try:
+            profile = system_profile_by_id(profile_id)
+        except DomainError:
+            continue
+        if profile is None:
+            continue
+        config = profile.config.model_dump(mode="json") if profile.config else {}
+        unpriced.extend(
+            unpriceable_runtime_models(
+                {
+                    "model_name": entry.name,
+                    "provider_model_name": entry.provider_model_name,
+                    "protocol": profile.protocol.value,
+                    "config": config,
+                }
+                for entry in profile.model_catalog
+            )
+        )
+    return unpriced
 
 
 @asynccontextmanager

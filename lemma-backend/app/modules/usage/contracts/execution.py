@@ -29,6 +29,7 @@ from app.modules.usage.services.usage_service import (
     UsageService,
     assert_system_pricing_covers_catalog,
 )
+from app.modules.usage.services.pricing import unpriceable_runtime_models
 from app.modules.usage.services.usage_limit_provider import (
     usage_limits_are_possible,
 )
@@ -45,6 +46,7 @@ __all__ = [
     "usage_context_from_agent_context",
     "usage_execution_context",
     "unpriced_limit_policy",
+    "unpriceable_runtime_models",
     "usage_limits_are_possible",
 ]
 
