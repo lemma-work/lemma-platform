@@ -60,12 +60,13 @@ def _load_bundle(bundle_path: Path | None, *, label: str) -> _Bundle:
     # Compressed once per file version, here rather than per request or by a
     # middleware: the load balancer in front of the API passes bodies through
     # as they are, and the client bundle is about a megabyte uncompressed.
+    # Level 6, not 9: 12 ms on the event loop instead of 38, for 2 KB more.
     # mtime=0 keeps the bytes the same on every replica. Each encoding has
     # its own strong tag: the two are different bytes (RFC 9110 8.8.3).
     digest = hashlib.sha256(data).hexdigest()[:32]
     bundle = _Bundle(
         body=data,
-        gzipped=gzip.compress(data, compresslevel=9, mtime=0),
+        gzipped=gzip.compress(data, compresslevel=6, mtime=0),
         etag=f'"{digest}"',
         gzipped_etag=f'"{digest}-gzip"',
     )
