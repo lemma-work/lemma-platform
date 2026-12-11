@@ -94,6 +94,22 @@ describe("the user an app's first screen reads", () => {
     await Promise.all([before, after]);
   });
 
+  it("is not shared across a sign-out even when the auth state looks the same", async () => {
+    const auth = await signedIn();
+    auth.markUnauthenticated();
+    const answers: Array<(user: typeof USER) => void> = [];
+    const get = vi.spyOn(UsersService, "userCurrentGet").mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }) as never);
+    const users = new UsersNamespace({ request: (op: () => unknown) => op() } as unknown as GeneratedClientAdapter, auth);
+
+    const before = users.current();
+    await auth.signOut();
+    const after = users.current();
+    expect(after).not.toBe(before);
+    expect(get).toHaveBeenCalledTimes(2);
+    for (const answer of answers) answer(USER);
+    await Promise.all([before, after]);
+  });
+
   it("is read again after the user changes it", async () => {
     const auth = await signedIn();
     const answers: Array<(user: typeof USER) => void> = [];
