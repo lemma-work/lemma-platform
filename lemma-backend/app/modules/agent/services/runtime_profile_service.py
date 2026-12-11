@@ -44,9 +44,10 @@ from app.modules.agent.services.runtime_system_profiles import (
     DEFAULT_SYSTEM_AGENT_RUNTIME_PROFILE_ID as DEFAULT_SYSTEM_AGENT_RUNTIME_PROFILE_ID,
     SERVER_NO_MODEL_OPERATOR_HINT,
     SYSTEM_LEMMA_PROFILE_ID as SYSTEM_LEMMA_PROFILE_ID,
+    is_system_profile_id,
     model_not_configured_error,
-    system_lemma_profile,
     system_profile_by_id,
+    system_profile_ids,
 )
 from app.modules.agent.domain.resolved_runtime import (
     ResolvedAgentRuntime,
@@ -88,24 +89,31 @@ class AgentRuntimeProfileService:
         return self.repository.uow.session if self.repository is not None else None
 
     def system_profiles(self) -> list[AgentRuntimeProfile]:
-        """The deployment's own profile, or nothing when it is misconfigured.
+        """The deployment's own profiles -- `system:lemma`, then any it offers
+        beside it -- leaving out each one that is misconfigured.
 
         A listing degrades; it does not raise. This feeds
         ``agent.runtime.profiles.list`` -- the Models page an operator opens to
         work out why nothing runs -- and a credentials-without-models
         deployment used to 500 it, hiding the very answer the error text
         carries. `resolve()` still raises that error, so the run a person sends
-        tells them which setting to fill in.
+        tells them which setting to fill in. Each profile degrades on its own:
+        a half-configured Google profile must not hide the working one.
         """
-        try:
-            profile = system_lemma_profile()
-        except DomainError:
-            logger.error(
-                "agent.runtime_profile_service.system_profile_unconfigured.degraded",
-                exc_info=True,
-            )
-            return []
-        return [profile] if profile is not None else []
+        profiles: list[AgentRuntimeProfile] = []
+        for profile_id in system_profile_ids():
+            try:
+                profile = system_profile_by_id(profile_id)
+            except DomainError:
+                logger.error(
+                    "agent.runtime_profile_service.system_profile_unconfigured.degraded",
+                    profile_id=profile_id,
+                    exc_info=True,
+                )
+                continue
+            if profile is not None:
+                profiles.append(profile)
+        return profiles
 
     async def list_profiles(
         self,
@@ -180,15 +188,8 @@ class AgentRuntimeProfileService:
             user_id=user_id,
         )
         if profile is None:
-            if profile_id == SYSTEM_LEMMA_PROFILE_ID:
-                # The environment variables that would fix this, for the
-                # operator; the person whose run failed is told where models
-                # are added instead.
-                logger.info(
-                    "agent.runtime_profile.model_not_configured.observed",
-                    operator_hint=SERVER_NO_MODEL_OPERATOR_HINT,
-                )
-                raise model_not_configured_error()
+            if is_system_profile_id(profile_id):
+                raise _missing_system_profile_error(profile_id)
             archived = await self._archived_profile(
                 profile_id=profile_id,
                 organization_id=organization_id,
@@ -445,6 +446,28 @@ def _profile_availability(
     if harness.health != AgentHostHarnessHealth.READY.value:
         return RuntimeProfileAvailability.UNAVAILABLE
     return RuntimeProfileAvailability.READY
+
+
+def _missing_system_profile_error(profile_id: str) -> DomainError:
+    """A built-in profile this deployment does not offer.
+
+    `system:lemma` missing means no model is set up at all: the environment
+    variables that would fix it go to the operator's log, and the person whose
+    run failed is told where models are added. Any other built-in one was
+    offered beside it and since withdrawn, and the agents and conversations
+    pinned to it say so, rather than "someone's personal model".
+    """
+    if profile_id == SYSTEM_LEMMA_PROFILE_ID:
+        logger.info(
+            "agent.runtime_profile.model_not_configured.observed",
+            operator_hint=SERVER_NO_MODEL_OPERATOR_HINT,
+        )
+        return model_not_configured_error()
+    return RuntimeUnavailableError(
+        "This server no longer offers the models this Lemma is set to use. "
+        "Pick another model for this Lemma.",
+        code="runtime_profile_unavailable",
+    )
 
 
 def runtime_profile_unavailable_error() -> RuntimeUnavailableError:
