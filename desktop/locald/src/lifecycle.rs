@@ -1,6 +1,16 @@
 //! Closing admission before draining prevents startup and recovery racing cleanup.
 use std::io;
 use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+/// Why `enter_within` did not admit an operation.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Refused {
+    /// Lemma is stopping; nothing new starts.
+    Stopping,
+    /// Another operation held the lifecycle for the whole wait.
+    StillBusy,
+}
 
 #[derive(Default)]
 struct State {
@@ -44,6 +54,46 @@ impl Lifecycle {
         self.begin().ok().map(|()| Finish(self))
     }
 
+    /// Take the lifecycle for the life of the returned guard, waiting up to
+    /// `patience` for an operation that already holds it.
+    ///
+    /// For commands that arrive together and only need their turn. The page
+    /// that connects this computer sends "who is signed in" and "pair" at
+    /// once; refusing the second as busy dropped the pairing, and nothing
+    /// asked again until the app was restarted. Stopping still refuses at
+    /// once, and so does a lifecycle that closes during the wait.
+    pub fn enter_within(&self, patience: Duration) -> Result<Finish<'_>, Refused> {
+        let deadline = Instant::now() + patience;
+        let mut state = self.state.lock().expect("lifecycle lock poisoned");
+        loop {
+            if state.closing {
+                return Err(Refused::Stopping);
+            }
+            if !state.active {
+                state.active = true;
+                return Ok(Finish(self));
+            }
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return Err(Refused::StillBusy);
+            }
+            #[cfg(test)]
+            {
+                state.waiters += 1;
+                self.waiting.notify_all();
+            }
+            state = self
+                .idle
+                .wait_timeout(state, left)
+                .expect("lifecycle lock poisoned")
+                .0;
+            #[cfg(test)]
+            {
+                state.waiters -= 1;
+            }
+        }
+    }
+
     /// Release a lifecycle that was begun elsewhere, when this guard drops.
     ///
     /// For the common shape where admission is decided on the request thread
@@ -72,6 +122,10 @@ impl Lifecycle {
             return false;
         }
         state.closing = true;
+        // Wakes anything queued in `enter_within`, which then sees `closing`
+        // and gives up instead of waiting out its patience. `wait_idle`
+        // re-checks `active` and goes back to sleep.
+        self.idle.notify_all();
         true
     }
 
@@ -252,6 +306,80 @@ mod tests {
             "a panicking operation wedged every later one"
         );
         lifecycle.wait_idle();
+    }
+
+    /// The pairing that never happened: "who is signed in" held the Agent
+    /// Host's lifecycle for a quarter of a second, and the pair that arrived
+    /// during it was refused as busy. It now waits for its turn.
+    #[test]
+    fn a_command_that_arrives_mid_operation_waits_its_turn() {
+        let lifecycle = Arc::new(Lifecycle::default());
+        lifecycle
+            .begin()
+            .expect("the first command takes the lifecycle");
+
+        let (admitted, outcome) = mpsc::channel();
+        let queued = Arc::clone(&lifecycle);
+        let worker = std::thread::spawn(move || {
+            let finish = queued.enter_within(Duration::from_secs(30));
+            admitted.send(finish.is_ok()).unwrap();
+            assert!(queued.in_use(), "admitted means holding it");
+        });
+
+        assert!(
+            lifecycle.wait_for_waiter(Duration::from_secs(5)),
+            "the second command must wait, not be turned away"
+        );
+        assert!(outcome.recv_timeout(Duration::from_millis(30)).is_err());
+        lifecycle.finish();
+        assert_eq!(outcome.recv_timeout(Duration::from_secs(5)), Ok(true));
+        worker.join().unwrap();
+        assert!(!lifecycle.busy(), "and it releases its turn when done");
+    }
+
+    #[test]
+    fn a_waiting_command_gives_up_after_its_patience() {
+        let lifecycle = Lifecycle::default();
+        lifecycle.begin().unwrap();
+        assert_eq!(
+            lifecycle.enter_within(Duration::from_millis(20)).err(),
+            Some(Refused::StillBusy)
+        );
+        assert!(
+            lifecycle.in_use(),
+            "giving up must not release someone else's operation"
+        );
+        lifecycle.finish();
+        assert!(lifecycle.enter_within(Duration::ZERO).is_ok());
+    }
+
+    /// Quitting must not wait out a queued command's patience, and must not
+    /// let it start after cleanup has begun.
+    #[test]
+    fn stopping_turns_away_a_waiting_command_at_once() {
+        let lifecycle = Arc::new(Lifecycle::default());
+        lifecycle.begin().unwrap();
+
+        let (refused, outcome) = mpsc::channel();
+        let queued = Arc::clone(&lifecycle);
+        let worker = std::thread::spawn(move || {
+            refused
+                .send(queued.enter_within(Duration::from_secs(60)).err())
+                .unwrap();
+        });
+        assert!(lifecycle.wait_for_waiter(Duration::from_secs(5)));
+        assert!(lifecycle.request_shutdown());
+        assert_eq!(
+            outcome.recv_timeout(Duration::from_secs(5)),
+            Ok(Some(Refused::Stopping)),
+            "while the operation in flight still holds the lifecycle"
+        );
+        worker.join().unwrap();
+        lifecycle.finish();
+        assert_eq!(
+            lifecycle.enter_within(Duration::ZERO).err(),
+            Some(Refused::Stopping)
+        );
     }
 
     #[test]
