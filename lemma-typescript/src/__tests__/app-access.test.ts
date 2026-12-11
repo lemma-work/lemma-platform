@@ -31,7 +31,6 @@ function serve(refresh: () => Response | Promise<Response>, ...rest: Response[])
 
 beforeEach(() => {
   vi.clearAllMocks();
-  window.sessionStorage.clear();
   document.body.innerHTML = '<h1 id="app-access-title"></h1><p id="app-access-status"></p><p id="app-access-host"></p><a id="app-access-sign-in"></a><button id="app-access-retry"></button><a id="app-access-home"></a>';
   vi.stubGlobal("fetch", vi.fn());
   vi.spyOn(window, "location", "get").mockReturnValue({ ...window.location, href: window.location.href, reload } as Location);
@@ -40,7 +39,7 @@ afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(
 
 describe("app access sign-in page", () => {
   it("trades a ticket for this host's cookie, then reloads", async () => {
-    serve(() => refused(401), issued(), json({ expires_in_seconds: 43200 }));
+    serve(() => refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
     await startAppAccess(options);
 
     const [ticketUrl, ticketInit] = vi.mocked(fetch).mock.calls[0];
@@ -50,8 +49,11 @@ describe("app access sign-in page", () => {
     const [redeemUrl, redeemInit] = vi.mocked(fetch).mock.calls[1];
     expect(redeemUrl).toBe("/_lemma/app-access/redeem");
     expect(redeemInit).toMatchObject({ method: "POST", credentials: "same-origin", body: JSON.stringify({ ticket: "signed-ticket" }) });
-    // Two requests and the reload: no confirming fetch of the app's page.
-    expect(fetch).toHaveBeenCalledTimes(2);
+    // The server, not a guess, says the cookie arrived before the reload.
+    const [verifyUrl, verifyInit] = vi.mocked(fetch).mock.calls[2];
+    expect(verifyUrl).toBe("/");
+    expect(verifyInit).toMatchObject({ credentials: "same-origin", cache: "no-store" });
+    expect(fetch).toHaveBeenCalledTimes(3);
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
@@ -81,7 +83,7 @@ describe("app access sign-in page", () => {
   });
 
   it("asks again after a successful refresh", async () => {
-    serve(() => new Response("{}"), refused(401), issued(), json({ expires_in_seconds: 43200 }));
+    serve(() => new Response("{}"), refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
     await startAppAccess(options);
     expect(refreshes()).toBe(1);
     expect(reload).toHaveBeenCalledTimes(1);
@@ -99,7 +101,7 @@ describe("app access sign-in page", () => {
     // A failed refresh left the update marker on this host and took the front
     // token; SuperTokens would answer "no session" from that without a request.
     document.cookie = "st-last-access-token-update=1700000000000; path=/";
-    serve(() => new Response("{}"), refused(401), issued(), json({ expires_in_seconds: 43200 }));
+    serve(() => new Response("{}"), refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
     await startAppAccess(options);
     expect(refreshes()).toBe(1);
     expect(reload).toHaveBeenCalledTimes(1);
@@ -154,40 +156,18 @@ describe("app access sign-in page", () => {
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
-  it("does not reload again when it comes back right after redeeming", async () => {
-    serve(() => refused(401), issued(), json({ expires_in_seconds: 43200 }));
-    await startAppAccess(options);
-    expect(reload).toHaveBeenCalledTimes(1);
-
-    // The reload landed on this page again: the server never saw the cookie.
-    vi.mocked(fetch).mockClear();
+  it("says the browser blocked access, without reloading, when the cookie never arrives", async () => {
+    serve(() => refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("", { status: 401 }));
     await startAppAccess(options);
     expect(titleText()).toBe("Your browser blocked app access");
     expect(statusText()).toBe("Allow cookies for this site, then try again.");
     expect(retry().hidden).toBe(false);
-    expect(fetch).not.toHaveBeenCalled();
-    expect(reload).toHaveBeenCalledTimes(1);
+    expect(reload).not.toHaveBeenCalled();
 
     // Try again does the whole exchange once more.
-    serve(() => refused(401), issued(), json({ expires_in_seconds: 43200 }));
+    serve(() => refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
     retry().click();
-    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(2));
-  });
-
-  it("opens normally on a later visit, long after a redemption", async () => {
-    window.sessionStorage.setItem("lemma:app-access:redeemed", String(Date.now() - 60 * 60 * 1000));
-    serve(() => refused(401), issued(), json({ expires_in_seconds: 43200 }));
-    await startAppAccess(options);
-    expect(reload).toHaveBeenCalledTimes(1);
-  });
-
-  it("asks the server before reloading when there is no storage to remember by", async () => {
-    vi.spyOn(window, "sessionStorage", "get").mockImplementation(() => { throw new DOMException("denied", "SecurityError"); });
-    serve(() => refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("", { status: 401 }));
-    await startAppAccess(options);
-    expect(titleText()).toBe("Your browser blocked app access");
-    expect(reload).not.toHaveBeenCalled();
-    expect(fetch).toHaveBeenCalledTimes(3);
+    await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
   });
 
   it("forgets this host's session markers when the session service refuses the session", async () => {

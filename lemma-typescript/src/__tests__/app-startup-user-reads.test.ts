@@ -78,6 +78,38 @@ describe("the user an app's first screen reads", () => {
     expect(get).toHaveBeenCalledTimes(2);
   });
 
+  it("is not shared with whoever is signed in after a sign-out", async () => {
+    const auth = await signedIn();
+    const answers: Array<(user: typeof USER) => void> = [];
+    const get = vi.spyOn(UsersService, "userCurrentGet").mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }) as never);
+    const users = new UsersNamespace({ request: (op: () => unknown) => op() } as unknown as GeneratedClientAdapter, auth);
+
+    const before = users.current();
+    auth.markUnauthenticated();
+    const after = users.current();
+    expect(after).not.toBe(before);
+    expect(get).toHaveBeenCalledTimes(2);
+    for (const answer of answers) answer(USER);
+    await Promise.all([before, after]);
+  });
+
+  it("is read again after the user changes it", async () => {
+    const auth = await signedIn();
+    const answers: Array<(user: typeof USER) => void> = [];
+    const get = vi.spyOn(UsersService, "userCurrentGet").mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }) as never);
+    vi.spyOn(UsersService, "userProfileUpsert").mockResolvedValue({} as never);
+    const users = new UsersNamespace({ request: (op: () => unknown) => op() } as unknown as GeneratedClientAdapter, auth);
+
+    const before = users.current();
+    await users.upsertProfile({ first_name: "Grace" } as never);
+    expect(auth.recentUser()).toBeNull();
+    const after = users.current();
+    expect(after).not.toBe(before);
+    expect(get).toHaveBeenCalledTimes(2);
+    for (const answer of answers) answer(USER);
+    await Promise.all([before, after]);
+  });
+
   it("lets the pod-access check look up membership without reading the user again", async () => {
     const auth = await signedIn();
     const current = vi.fn();

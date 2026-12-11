@@ -9876,6 +9876,11 @@ var LemmaClient = (() => {
       if (this.state.status !== "authenticated" || !this.state.user) return null;
       return Date.now() - this.userReadAt <= maxAgeMs ? this.state.user : null;
     }
+    /** The user changed since the check read them: `recentUser` answers null
+     *  until the next read. */
+    forgetRecentUser() {
+      this.userReadAt = 0;
+    }
     /** True if currently authenticated (status === "authenticated"). */
     isAuthenticated() {
       return this.state.status === "authenticated";
@@ -22649,9 +22654,17 @@ var LemmaClient = (() => {
 
   // src/namespaces/users.ts
   var UsersNamespace = class {
-    constructor(client) {
+    constructor(client, auth) {
       __publicField(this, "client", client);
+      __publicField(this, "auth", auth);
       __publicField(this, "inflight", null);
+      __publicField(this, "signedInAs", null);
+      auth == null ? void 0 : auth.subscribe((state) => {
+        var _a, _b;
+        const who = `${state.status}:${(_b = (_a = state.user) == null ? void 0 : _a.id) != null ? _b : ""}`;
+        if (who !== this.signedInAs) this.inflight = null;
+        this.signedInAs = who;
+      });
     }
     /** The signed-in user. Calls made while one is in flight share its answer:
      *  components mounting together each asked, one round trip apiece. */
@@ -22670,7 +22683,7 @@ var LemmaClient = (() => {
      *  answer with the whole user. `{ jobs: [] }` records that they skipped the
      *  question, so it is not asked again. */
     setWork(payload) {
-      return this.client.request(() => UsersService.usersWorkSet(payload));
+      return this.changed(this.client.request(() => UsersService.usersWorkSet(payload)));
     }
     /** Whether this local installation can send email. 404 on a server. */
     emailDelivery() {
@@ -22685,7 +22698,16 @@ var LemmaClient = (() => {
       return this.client.request(() => UsersService.userProfileGet());
     }
     upsertProfile(payload) {
-      return this.client.request(() => UsersService.userProfileUpsert(payload));
+      return this.changed(this.client.request(() => UsersService.userProfileUpsert(payload)));
+    }
+    /** After a write, a read that started before it, or the auth check's
+     *  copy, would answer with the user as they were. */
+    async changed(write) {
+      var _a;
+      const result = await write;
+      this.inflight = null;
+      (_a = this.auth) == null ? void 0 : _a.forgetRecentUser();
+      return result;
     }
     /** Delete the signed-in person's account for good. `confirm_email` is the
      *  account's own address, typed by the person. Every session ends, this one
@@ -24742,7 +24764,7 @@ var LemmaClient = (() => {
       );
       this.queries = this.datastore;
       this.hooks = new HooksNamespace(this._generated, podIdFn);
-      this.users = new UsersNamespace(this._generated);
+      this.users = new UsersNamespace(this._generated, this.auth);
       this.icons = new IconsNamespace(this._generated);
       this.pods = new PodsNamespace(this._generated, this._http);
       this.podMembers = new PodMembersNamespace(this._generated);
@@ -24829,8 +24851,6 @@ var LemmaClient = (() => {
   };
   var AGENT_REFUSED = "APP_ACCESS_AGENT_REFUSED";
   var TIMEOUT_MS = 1e4;
-  var REDEEMED_KEY = "lemma:app-access:redeemed";
-  var REDEEMED_WINDOW_MS = 3e4;
   var MAX_REFRESHES = 2;
   function deadline() {
     const controller = new AbortController();
@@ -24915,22 +24935,7 @@ var LemmaClient = (() => {
     });
     if (!response.ok) throw new Error("App access could not be established");
   }
-  function storage() {
-    try {
-      const store = window.sessionStorage;
-      store.getItem(REDEEMED_KEY);
-      return store;
-    } catch {
-      return null;
-    }
-  }
-  function cameBackAfterRedeeming(store) {
-    if (!store) return false;
-    const at = Number(store.getItem(REDEEMED_KEY));
-    store.removeItem(REDEEMED_KEY);
-    return Number.isFinite(at) && at > 0 && Date.now() - at < REDEEMED_WINDOW_MS;
-  }
-  async function startAppAccess(options, retrying = false) {
+  async function startAppAccess(options) {
     const title = document.getElementById("app-access-title");
     const status = document.getElementById("app-access-status");
     const signIn = document.getElementById("app-access-sign-in");
@@ -24956,30 +24961,21 @@ var LemmaClient = (() => {
       }
     };
     retry.onclick = () => {
-      void startAppAccess(options, true);
+      void startAppAccess(options);
     };
-    const store = storage();
-    if (cameBackAfterRedeeming(store) && !retrying) {
-      show("blocked");
-      return;
-    }
     show("checking");
     try {
       const embedded = isEmbeddedInHost();
       const ticket = embedded ? await askHostForAppAccess() : (await requestTicket(options)).ticket;
       await redeem(ticket, embedded);
-      if (store) {
-        store.setItem(REDEEMED_KEY, String(Date.now()));
-      } else {
-        const verified = await fetch("/", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/octet-stream" }, signal: deadline() });
-        if (verified.status === 401) {
-          show("blocked");
-          return;
-        }
-        if (!verified.ok) {
-          show("unavailable");
-          return;
-        }
+      const verified = await fetch("/", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/octet-stream" }, signal: deadline() });
+      if (verified.status === 401) {
+        show("blocked");
+        return;
+      }
+      if (!verified.ok) {
+        show("unavailable");
+        return;
       }
       window.location.reload();
     } catch (error) {

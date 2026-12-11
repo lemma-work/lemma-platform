@@ -180,3 +180,58 @@ def test_revalidation_with_the_same_etag_is_a_304(tmp_path):
     assert rebuilt.status_code == 200
     assert rebuilt.body == b"v2"
     assert rebuilt.headers["etag"] != etag
+
+
+def test_each_encoding_has_its_own_strong_etag(tmp_path):
+    """Gzip and identity are different bytes, so one strong tag cannot name both."""
+    bundle = tmp_path / "lemma-client.js"
+    bundle.write_text("v1", encoding="utf-8")
+
+    plain = sdk._bundle_response(_request(), bundle, label="SDK")
+    zipped = sdk._bundle_response(_request(accept_encoding="gzip"), bundle, label="SDK")
+
+    assert plain.headers["etag"] != zipped.headers["etag"]
+    # A tag cached for one encoding does not revalidate the other.
+    crossed = sdk._bundle_response(
+        _request(accept_encoding="gzip", if_none_match=plain.headers["etag"]),
+        bundle,
+        label="SDK",
+    )
+    assert crossed.status_code == 200
+    same = sdk._bundle_response(
+        _request(accept_encoding="gzip", if_none_match=zipped.headers["etag"]),
+        bundle,
+        label="SDK",
+    )
+    assert same.status_code == 304
+
+
+@pytest.mark.parametrize(
+    ("accept_encoding", "gzipped"),
+    [
+        ("*;q=1, gzip;q=0", False),
+        ("gzip;q=0, *;q=1", False),
+        ("gzip;q=0.000", False),
+        ("gzip; q=0.5", True),
+        ("br, *", True),
+        ("*;q=0", False),
+        ("identity", False),
+    ],
+)
+def test_gzip_follows_its_own_quality_before_the_wildcard(accept_encoding, gzipped):
+    assert sdk._accepts_gzip(_request(accept_encoding=accept_encoding)) is gzipped
+
+
+@pytest.mark.parametrize(
+    ("if_none_match", "matches"),
+    [
+        ('"a,*,b"', False),
+        ('"other", "tag"', True),
+        ('W/"tag"', True),
+        ("*", True),
+        ('"other"', False),
+    ],
+)
+def test_if_none_match_reads_whole_entity_tags(if_none_match, matches):
+    request = _request(if_none_match=if_none_match)
+    assert sdk._etag_matches(request, '"tag"') is matches

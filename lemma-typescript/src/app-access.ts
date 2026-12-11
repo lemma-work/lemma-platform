@@ -45,8 +45,6 @@ const TIMEOUT_MS = 10_000;
  * the browser refused it. Read instead of asking the server first, which cost
  * a round trip -- and a fetch of the app's page -- on every successful visit.
  */
-const REDEEMED_KEY = "lemma:app-access:redeemed";
-const REDEEMED_WINDOW_MS = 30_000;
 /** Refreshes one visit may spend. Two, because a browser still holding a
  *  cookie from an older cookie domain spends the first one clearing it. */
 const MAX_REFRESHES = 2;
@@ -164,27 +162,8 @@ async function redeem(ticket: string, embedded: boolean): Promise<void> {
   if (!response.ok) throw new Error("App access could not be established");
 }
 
-/** `sessionStorage`, or null where the browser refuses it (and so, likely, the cookie). */
-function storage(): Storage | null {
-  try {
-    const store = window.sessionStorage;
-    store.getItem(REDEEMED_KEY);
-    return store;
-  } catch {
-    return null;
-  }
-}
-
-/** Whether this page is back within moments of a redemption that should have let it in. */
-function cameBackAfterRedeeming(store: Storage | null): boolean {
-  if (!store) return false;
-  const at = Number(store.getItem(REDEEMED_KEY));
-  store.removeItem(REDEEMED_KEY);
-  return Number.isFinite(at) && at > 0 && Date.now() - at < REDEEMED_WINDOW_MS;
-}
-
 /** Runs only in the server-owned sign-in page, before any private app code loads. */
-export async function startAppAccess(options: AppAccessOptions, retrying = false): Promise<void> {
+export async function startAppAccess(options: AppAccessOptions): Promise<void> {
   const title = document.getElementById("app-access-title");
   const status = document.getElementById("app-access-status");
   const signIn = document.getElementById("app-access-sign-in") as HTMLAnchorElement | null;
@@ -211,11 +190,7 @@ export async function startAppAccess(options: AppAccessOptions, retrying = false
       signIn.focus();
     }
   };
-  retry.onclick = () => { void startAppAccess(options, true); };
-  const store = storage();
-  // HttpOnly cookies cannot be read by JavaScript. Back here moments after a
-  // redemption, the server did not get the cookie: say so rather than loop.
-  if (cameBackAfterRedeeming(store) && !retrying) { show("blocked"); return; }
+  retry.onclick = () => { void startAppAccess(options); };
   show("checking");
   try {
     // Framed in an AI tool there is no Lemma session to read a ticket with;
@@ -223,15 +198,11 @@ export async function startAppAccess(options: AppAccessOptions, retrying = false
     const embedded = isEmbeddedInHost();
     const ticket = embedded ? await askHostForAppAccess() : (await requestTicket(options)).ticket;
     await redeem(ticket, embedded);
-    if (store) {
-      store.setItem(REDEEMED_KEY, String(Date.now()));
-    } else {
-      // No storage to remember the attempt by: ask the server before
-      // reloading, so a browser that refuses the cookie cannot enter a loop.
-      const verified = await fetch("/", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/octet-stream" }, signal: deadline() });
-      if (verified.status === 401) { show("blocked"); return; }
-      if (!verified.ok) { show("unavailable"); return; }
-    }
+    // HttpOnly cookies cannot be read by JavaScript. Ask the server before
+    // reloading, so a browser that refuses the cookie cannot enter a loop.
+    const verified = await fetch("/", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/octet-stream" }, signal: deadline() });
+    if (verified.status === 401) { show("blocked"); return; }
+    if (!verified.ok) { show("unavailable"); return; }
     // Replacing the same URL with a fragment can be a same-document navigation.
     window.location.reload();
   } catch (error) {

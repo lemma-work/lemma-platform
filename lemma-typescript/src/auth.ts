@@ -549,6 +549,12 @@ export class AuthManager {
     return Date.now() - this.userReadAt <= maxAgeMs ? this.state.user : null;
   }
 
+  /** The user changed since the check read them: `recentUser` answers null
+   *  until the next read. */
+  forgetRecentUser(): void {
+    this.userReadAt = 0;
+  }
+
   /** True if currently authenticated (status === "authenticated"). */
   isAuthenticated(): boolean {
     return this.state.status === "authenticated";

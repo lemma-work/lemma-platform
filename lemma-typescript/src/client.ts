@@ -168,7 +168,7 @@ export class LemmaClient {
     this.queries = this.datastore;
     this.hooks = new HooksNamespace(this._generated, podIdFn);
 
-    this.users = new UsersNamespace(this._generated);
+    this.users = new UsersNamespace(this._generated, this.auth);
     this.icons = new IconsNamespace(this._generated);
     this.pods = new PodsNamespace(this._generated, this._http);
     this.podMembers = new PodMembersNamespace(this._generated);

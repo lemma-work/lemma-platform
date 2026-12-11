@@ -66,6 +66,7 @@ export function useCurrentUser({
     if (known) {
       setUser(known);
       setError(null);
+      setIsLoading(false);
       return;
     }
     const controller = new AbortController();
