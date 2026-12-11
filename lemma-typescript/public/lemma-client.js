@@ -24905,15 +24905,15 @@ var LemmaClient = (() => {
   }
   async function refreshMainSession(options, seen) {
     const signal = deadline();
-    const lock = new TabsLock();
-    const locked = await takeRefreshLock(lock, signal);
+    const release = await takeRefreshLock(signal);
+    if (!release) return false;
     try {
       if (refreshGeneration() !== seen) return true;
       const refreshed = await postRefresh(options, signal);
       if (refreshed) markRefreshed();
       return refreshed;
     } finally {
-      if (locked) await untilAborted(lock.releaseLock(REFRESH_LOCK), signal).catch(() => void 0);
+      await untilAborted(release(), signal).catch(() => void 0);
     }
   }
   function untilAborted(work, signal) {
@@ -24933,7 +24933,8 @@ var LemmaClient = (() => {
       );
     });
   }
-  async function takeRefreshLock(lock, signal) {
+  async function takeRefreshLock(signal) {
+    const lock = new TabsLock();
     try {
       for (; ; ) {
         const attempt = lock.acquireLock(REFRESH_LOCK, 1e3);
@@ -24941,13 +24942,22 @@ var LemmaClient = (() => {
           if (signal.aborted) void attempt.then((late) => late ? lock.releaseLock(REFRESH_LOCK) : void 0, () => void 0);
           throw error;
         });
-        if (acquired) return true;
+        if (acquired) return () => lock.releaseLock(REFRESH_LOCK);
         if (signal.aborted) throw signal.reason;
       }
     } catch (error) {
       if (signal.aborted) throw error;
-      return false;
     }
+    return takeWebLock(signal);
+  }
+  function takeWebLock(signal) {
+    const locks = typeof navigator === "undefined" ? void 0 : navigator.locks;
+    if (!locks) return Promise.resolve(null);
+    return new Promise((resolve2, reject) => {
+      locks.request(REFRESH_LOCK, { signal }, () => new Promise((done) => {
+        resolve2(async () => done());
+      })).catch(reject);
+    });
   }
   var REFRESH_LOCK = "REFRESH_TOKEN_USE";
   var _a;

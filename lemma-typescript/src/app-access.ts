@@ -104,8 +104,10 @@ function apiPath(options: AppAccessOptions, path: string): string {
 async function refreshMainSession(options: AppAccessOptions, seen: number): Promise<boolean> {
   // One deadline for the whole refresh, time queued behind another tab included.
   const signal = deadline();
-  const lock = new TabsLock();
-  const locked = await takeRefreshLock(lock, signal);
+  const release = await takeRefreshLock(signal);
+  // No lock any tab could share: refreshing could race another tab's
+  // refresh and end the session. Signing in again spends no refresh token.
+  if (!release) return false;
   try {
     // A tab that waited on a refresh that succeeded since its ticket was
     // refused already has its cookies: it asks again without spending another.
@@ -114,7 +116,7 @@ async function refreshMainSession(options: AppAccessOptions, seen: number): Prom
     if (refreshed) markRefreshed();
     return refreshed;
   } finally {
-    if (locked) await untilAborted(lock.releaseLock(REFRESH_LOCK), signal).catch(() => undefined);
+    await untilAborted(release(), signal).catch(() => undefined);
   }
 }
 
@@ -135,10 +137,12 @@ function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
  * Two tabs refreshing at once would both send the same refresh token; the
  * second reads as token theft and ends the session for both. This is the
  * lock SuperTokens' own client takes, by its name, so the app's SDK in
- * another tab of this origin waits on the gate too. False where there is no
- * storage to hold it in: then no tab can share one.
+ * another tab of this origin waits on the gate too. It lives in
+ * `localStorage`; where that is refused, the browser's own Web Locks keep
+ * this origin's tabs apart instead. Null where neither exists.
  */
-async function takeRefreshLock(lock: TabsLock, signal: AbortSignal): Promise<boolean> {
+async function takeRefreshLock(signal: AbortSignal): Promise<(() => Promise<void>) | null> {
+  const lock = new TabsLock();
   try {
     for (;;) {
       // The library times its wait by the wall clock, which can stall it:
@@ -148,13 +152,25 @@ async function takeRefreshLock(lock: TabsLock, signal: AbortSignal): Promise<boo
         if (signal.aborted) void attempt.then((late) => (late ? lock.releaseLock(REFRESH_LOCK) : undefined), () => undefined);
         throw error;
       });
-      if (acquired) return true;
+      if (acquired) return () => lock.releaseLock(REFRESH_LOCK);
       if (signal.aborted) throw signal.reason;
     }
   } catch (error) {
     if (signal.aborted) throw error;
-    return false;
   }
+  return takeWebLock(signal);
+}
+
+function takeWebLock(signal: AbortSignal): Promise<(() => Promise<void>) | null> {
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  if (!locks) return Promise.resolve(null);
+  return new Promise((resolve, reject) => {
+    locks
+      .request(REFRESH_LOCK, { signal }, () => new Promise<void>((done) => {
+        resolve(async () => done());
+      }))
+      .catch(reject);
+  });
 }
 
 const REFRESH_LOCK = "REFRESH_TOKEN_USE";

@@ -164,12 +164,37 @@ describe("app access sign-in page", () => {
       expect(reload).toHaveBeenCalledTimes(1);
     });
 
-    it("refreshes without a lock where there is no storage to hold one in", async () => {
+    it("refreshes under the browser's Web Lock where storage is refused", async () => {
       vi.spyOn(TabsLock.prototype, "acquireLock").mockRejectedValue(new DOMException("denied", "SecurityError"));
-      serve(() => new Response("{}"), refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
+      let held = false;
+      let heldDuringRefresh = false;
+      Object.defineProperty(navigator, "locks", {
+        configurable: true,
+        value: {
+          request: async (_name: string, _options: unknown, callback: () => Promise<unknown>) => {
+            held = true;
+            try { return await callback(); } finally { held = false; }
+          },
+        },
+      });
+      try {
+        serve(() => { heldDuringRefresh = held; return new Response("{}"); }, refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
+        await startAppAccess(options);
+        expect(heldDuringRefresh).toBe(true);
+        expect(held).toBe(false);
+        expect(reload).toHaveBeenCalledTimes(1);
+      } finally {
+        Reflect.deleteProperty(navigator, "locks");
+      }
+    });
+
+    it("offers sign-in rather than refresh with no lock any tab could share", async () => {
+      vi.spyOn(TabsLock.prototype, "acquireLock").mockRejectedValue(new DOMException("denied", "SecurityError"));
+      serve(() => new Response("{}"), refused(401));
       await startAppAccess(options);
-      expect(refreshes()).toBe(1);
-      expect(reload).toHaveBeenCalledTimes(1);
+      expect(refreshes()).toBe(0);
+      expect(titleText()).toBe("Sign in to open this app");
+      expect(reload).not.toHaveBeenCalled();
     });
   });
 
