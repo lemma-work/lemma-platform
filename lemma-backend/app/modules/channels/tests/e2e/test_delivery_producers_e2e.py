@@ -177,7 +177,10 @@ async def test_an_agent_writing_in_its_members_channel_plans_their_push(scenario
 
 async def test_a_paused_run_asks_its_member_and_plans_their_push(scenario):
     """A run paused on ``ask_user`` puts the question in the member's channel
-    (``sync_pause_questions``), and it is pushed to them: it waits on them."""
+    (``sync_pause_questions``), and it is pushed to them once: it waits on
+    them. Asked nowhere -- a scheduled run -- nothing else showed it to them;
+    one asked at a platform place is shown there instead
+    (``agent_surfaces/tests/e2e/test_pause_asked_once_e2e.py``)."""
     seeded = await seeded_conversation(scenario)
     run_id = await running_run(seeded)
     call = await pausing_call(
@@ -196,7 +199,9 @@ async def test_a_paused_run_asks_its_member_and_plans_their_push(scenario):
         )
 
     assert asked is not None
-    assert _pushes(await _rows(asked.message_id)) == {seeded.user_id}
+    rows = await _rows(asked.message_id)
+    assert len(rows) == 1, rows
+    assert _pushes(rows) == {seeded.user_id}
 
 
 async def test_a_workflow_form_plans_a_push_to_whom_it_is_assigned(scenario):

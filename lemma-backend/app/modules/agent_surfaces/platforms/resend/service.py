@@ -249,6 +249,36 @@ class ResendPlatformService:
             response.raise_for_status()
             return response.json() if response.content else {}
 
+    async def fetch_sent_email(self, email_id: str) -> dict[str, Any]:
+        """Retrieve an email we sent: its ``message_id`` (the RFC 5322
+        ``Message-ID`` Resend gave it) and its ``subject`` among the rest.
+
+        The send's own response names the email by Resend's id only, so this
+        is how the next email in a thread learns what to reference. A key
+        restricted to sending is refused here (401): the caller treats that as
+        not knowing, never as a failed send.
+        """
+        if not self._api_key:
+            raise AgentSurfaceValidationError("Resend lookup requires an api_key.")
+        if not email_id:
+            raise AgentSurfaceValidationError("Resend lookup requires an email id.")
+        await assert_safe_api_base(self._api_base, platform="Resend")
+        async with outbound_http(30.0) as client:
+            response = await client.get(
+                f"{self._api_base.rstrip('/')}/emails/{email_id}",
+                headers={"Authorization": f"Bearer {self._api_key}"},
+            )
+            response.raise_for_status()
+        try:
+            sent = response.json() if response.content else {}
+        except ValueError as malformed:
+            raise AgentSurfaceValidationError(
+                "Resend lookup returned no JSON."
+            ) from malformed
+        if not isinstance(sent, dict):
+            raise AgentSurfaceValidationError("Resend lookup returned no email.")
+        return sent
+
     async def list_received_emails(
         self, *, after: str | None = None, limit: int = 20
     ) -> dict[str, Any]:

@@ -59,6 +59,7 @@ from app.modules.agent_surfaces.services.free_text_answer import (
     remember_a_prompt_that_arrived_as_words,
 )
 from app.modules.agent_surfaces.services.group_names import sender_name_for
+from app.modules.agent_surfaces.services.shown_prompts import remember_envelope_prompt
 from app.modules.agent_surfaces.services.surface_route_types import SurfaceEgressTarget
 from app.modules.channels.contracts import Source, SourceKind
 from app.modules.agent_surfaces.services.channel_places import (
@@ -456,6 +457,10 @@ class SurfaceDelivery:
                     platform=target.surface.surface_type.value,
                     parts=receipt.degraded,
                 )
+            # The pause's line at this place is this prompt (``shown_prompts``).
+            await remember_envelope_prompt(
+                envelope, receipt, source_id=target.source.id
+            )
         lost_prompt = [
             part for part in receipt.undelivered if part in {"choices", "decision"}
         ]

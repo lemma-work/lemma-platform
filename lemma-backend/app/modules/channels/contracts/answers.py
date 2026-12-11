@@ -20,6 +20,7 @@ from app.modules.channels.infrastructure.line_answers import LineAnswer, LineAns
 __all__ = [
     "AnswerState",
     "LineAnswer",
+    "answered_in_thread",
     "answers_of_run",
     "line_answered_in",
     "settle_answers",
@@ -84,6 +85,26 @@ async def settle_answers(
         run_id=run_id,
         state=AnswerState.ANSWERED if answered_with else AnswerState.ENDED,
         answer_message_id=answered_with,
+    )
+
+
+async def answered_in_thread(
+    uow: SqlAlchemyUnitOfWork,
+    *,
+    channel_id: UUID,
+    source_id: UUID,
+    thread: str,
+    agent_id: UUID,
+    user_id: UUID,
+) -> UUID | None:
+    """The conversation in which ``agent_id`` last answered a line this member
+    said in this thread of a place, if it has answered one."""
+    return await LineAnswers(uow.session).in_thread(
+        channel_id=channel_id,
+        source_id=source_id,
+        thread=thread,
+        agent_id=agent_id,
+        user_id=user_id,
     )
 
 

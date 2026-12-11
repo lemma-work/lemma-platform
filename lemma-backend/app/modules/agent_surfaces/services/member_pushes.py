@@ -169,6 +169,7 @@ class MemberPushes:
                 recipient_user_id=recipient,
                 title=push.channel.title or title_of(push.line.text),
                 key=push.key,
+                conversation_id=push.line.conversation_id,
             ),
             channels=channels,
             message=await self._message(push),

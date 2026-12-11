@@ -95,6 +95,13 @@ def conversation_operations(monkeypatch):
     }
     for name, double in doubles.items():
         monkeypatch.setattr(f"{_CONVERSATIONS}.{name}", double)
+    # A member's email: no conversation was opened for a pushed line yet, nor
+    # recorded for a thread.
+    for name in ("conversation_opened_for_line", "conversation_opened_for_thread"):
+        monkeypatch.setattr(
+            f"app.modules.agent.contracts.email_threads.{name}",
+            AsyncMock(return_value=None),
+        )
     # Nor was it asked at a place of its own: the target is wherever the
     # conversation was last written to. Same reason.
     monkeypatch.setattr(

@@ -12,6 +12,7 @@ from app.modules.agent_surfaces.domain.entities import (
     SurfacePlatform,
 )
 from app.modules.agent_surfaces.domain.envelope import DeliveryReceipt
+from app.modules.agent_surfaces.domain.models import SentEmail
 from app.modules.identity.contracts import UserPreferences
 
 if TYPE_CHECKING:
@@ -269,6 +270,7 @@ class SurfaceNotificationEgressPort(Protocol):
         conversation_id: UUID,
         message: str,
         metadata: dict[str, Any] | None = None,
+        sender_only: bool = False,
         at: Source | None = None,
     ) -> DeliveryReceipt | None: ...
 
@@ -289,6 +291,14 @@ class SurfaceNotificationEgressPort(Protocol):
         endpoint keyed by a provider message id. That is a clean "no", not a
         failure to be retried on another channel.
         """
+        ...
+
+    async def sent_email(
+        self, *, surface: AgentSurfaceEntity, external_message_id: str
+    ) -> SentEmail | None:
+        """An email this surface sent, by the id its send returned: its
+        ``Message-ID`` and subject, so the next email of its thread can name
+        it. ``None`` when that cannot be known."""
         ...
 
 
