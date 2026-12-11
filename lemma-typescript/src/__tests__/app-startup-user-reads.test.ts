@@ -62,9 +62,10 @@ describe("the user an app's first screen reads", () => {
   });
 
   it("is asked for once by callers that ask together", async () => {
+    const auth = await signedIn();
     let answer!: (user: typeof USER) => void;
     const get = vi.spyOn(UsersService, "userCurrentGet").mockImplementation(() => new Promise((resolve) => { answer = resolve; }) as never);
-    const users = new UsersNamespace({ request: (op: () => unknown) => op() } as unknown as GeneratedClientAdapter);
+    const users = new UsersNamespace({ request: (op: () => unknown) => op() } as unknown as GeneratedClientAdapter, auth);
 
     const first = users.current();
     const second = users.current();
@@ -108,6 +109,53 @@ describe("the user an app's first screen reads", () => {
     expect(get).toHaveBeenCalledTimes(2);
     for (const answer of answers) answer(USER);
     await Promise.all([before, after]);
+  });
+
+  it("is read again by every client on the same sign-in after any of them writes", async () => {
+    const auth = await signedIn();
+    const answers: Array<(user: typeof USER) => void> = [];
+    const get = vi.spyOn(UsersService, "userCurrentGet").mockImplementation(() => new Promise((resolve) => { answers.push(resolve); }) as never);
+    vi.spyOn(UsersService, "userProfileUpsert").mockResolvedValue({} as never);
+    const adapter = { request: (op: () => unknown) => op() } as unknown as GeneratedClientAdapter;
+    const root = new UsersNamespace(adapter, auth);
+    const scoped = new UsersNamespace(adapter, auth);
+
+    const before = root.current();
+    expect(scoped.current()).toBe(before);
+    await scoped.upsertProfile({ first_name: "Grace" } as never);
+    const after = root.current();
+    expect(after).not.toBe(before);
+    expect(get).toHaveBeenCalledTimes(2);
+    for (const answer of answers) answer(USER);
+    await Promise.all([before, after]);
+  });
+
+  it("is not made fresh by an auth check that was out when the user changed", async () => {
+    const auth = await signedIn();
+    let answer!: (response: Response) => void;
+    vi.mocked(fetch).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    auth.forgetRecentUser();
+    const check = auth.checkAuth();
+    await Promise.resolve();
+    auth.forgetRecentUser();
+    answer(new Response(JSON.stringify(USER), { status: 200 }));
+    await check;
+    expect(auth.isAuthenticated()).toBe(true);
+    expect(auth.recentUser()).toBeNull();
+  });
+
+  it("leaves useCurrentUser empty until refresh when autoLoad is off", async () => {
+    const auth = await signedIn();
+    const client = { auth, users: { current: vi.fn() } } as unknown as LemmaClient;
+    let seen: string | undefined = "unset";
+    function Probe() {
+      seen = useCurrentUser({ client, autoLoad: false }).user?.email;
+      return null;
+    }
+
+    await render(createElement(Probe));
+
+    expect(seen).toBeUndefined();
   });
 
   it("lets the pod-access check look up membership without reading the user again", async () => {

@@ -21,7 +21,7 @@ export function useCurrentUser({
   enabled = true,
   autoLoad = true,
 }: UseCurrentUserOptions): UseCurrentUserResult {
-  const [user, setUser] = useState<User | null>(() => (enabled ? (client.auth.recentUser() as User | null) : null));
+  const [user, setUser] = useState<User | null>(() => (enabled && autoLoad ? (client.auth.recentUser() as User | null) : null));
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
 

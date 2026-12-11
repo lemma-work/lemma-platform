@@ -9810,6 +9810,10 @@ var LemmaClient = (() => {
       __publicField(this, "authRevision", 0);
       /** When `state.user` was read from `/users/me`, for `recentUser`. */
       __publicField(this, "userReadAt", 0);
+      /** Bumped by every write to the user: a read begun before it is stale. */
+      __publicField(this, "userGeneration", 0);
+      /** The `/users/me` read callers are sharing, across every client on this auth. */
+      __publicField(this, "sharedUserRead", null);
       __publicField(this, "onUnauthorised", () => this.markUnauthenticated());
       this.apiUrl = apiUrl;
       this.authUrl = authUrl;
@@ -9880,6 +9884,24 @@ var LemmaClient = (() => {
      *  until the next read. */
     forgetRecentUser() {
       this.userReadAt = 0;
+      this.userGeneration += 1;
+    }
+    /**
+     * Run `read`, or join the one already running for the same signed-in
+     * person with no user write since it began. Shared here, not per client,
+     * because `withPod()` clients all sign in through this one manager.
+     */
+    shareUserRead(read) {
+      var _a, _b;
+      const who = `${this.state.status}:${(_b = (_a = this.state.user) == null ? void 0 : _a.id) != null ? _b : ""}`;
+      const shared = this.sharedUserRead;
+      if (shared && shared.generation === this.userGeneration && shared.who === who) return shared.promise;
+      const promise = read().finally(() => {
+        var _a2;
+        if (((_a2 = this.sharedUserRead) == null ? void 0 : _a2.promise) === promise) this.sharedUserRead = null;
+      });
+      this.sharedUserRead = { generation: this.userGeneration, who, promise };
+      return promise;
     }
     /** True if currently authenticated (status === "authenticated"). */
     isAuthenticated() {
@@ -10169,6 +10191,7 @@ var LemmaClient = (() => {
       return "absent";
     }
     async performAuthCheck(revision) {
+      const generation = this.userGeneration;
       const unauthenticated = () => revision === this.authRevision ? this.applyUnauthenticatedState() : this.state;
       const unreachable = () => {
         if (revision !== this.authRevision) return this.state;
@@ -10207,7 +10230,7 @@ var LemmaClient = (() => {
         }
         const user = await response.json();
         if (revision !== this.authRevision) return this.state;
-        this.userReadAt = Date.now();
+        if (generation === this.userGeneration) this.userReadAt = Date.now();
         const next = { status: "authenticated", user };
         this.setState(next);
         return next;
@@ -10230,6 +10253,7 @@ var LemmaClient = (() => {
      */
     async signOut() {
       this.authRevision += 1;
+      this.userGeneration += 1;
       this.authCheckPromise = null;
       if (this.injectedToken) {
         this.clearInjectedToken();
@@ -22657,24 +22681,12 @@ var LemmaClient = (() => {
     constructor(client, auth) {
       __publicField(this, "client", client);
       __publicField(this, "auth", auth);
-      __publicField(this, "inflight", null);
-      __publicField(this, "signedInAs", null);
-      auth == null ? void 0 : auth.subscribe((state) => {
-        var _a, _b;
-        const who = `${state.status}:${(_b = (_a = state.user) == null ? void 0 : _a.id) != null ? _b : ""}`;
-        if (who !== this.signedInAs) this.inflight = null;
-        this.signedInAs = who;
-      });
     }
     /** The signed-in user. Calls made while one is in flight share its answer:
      *  components mounting together each asked, one round trip apiece. */
     current() {
-      if (this.inflight) return this.inflight;
-      const request2 = this.client.request(() => UsersService.userCurrentGet()).finally(() => {
-        if (this.inflight === request2) this.inflight = null;
-      });
-      this.inflight = request2;
-      return request2;
+      const read = () => this.client.request(() => UsersService.userCurrentGet());
+      return this.auth ? this.auth.shareUserRead(read) : read();
     }
     ensureFirstWorkspace(payload = {}) {
       return this.client.request(() => UsersService.usersEnsureFirstWorkspace(payload));
@@ -22705,7 +22717,6 @@ var LemmaClient = (() => {
     async changed(write) {
       var _a;
       const result = await write;
-      this.inflight = null;
       (_a = this.auth) == null ? void 0 : _a.forgetRecentUser();
       return result;
     }

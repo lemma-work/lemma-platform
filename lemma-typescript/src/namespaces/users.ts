@@ -5,39 +5,24 @@ import type { FirstWorkspaceRequest } from "../openapi_client/models/FirstWorksp
 import type { WorkAnswerRequest } from "../openapi_client/models/WorkAnswerRequest.js";
 import type { UserResponse } from "../openapi_client/models/UserResponse.js";
 import { UsersService } from "../openapi_client/services/UsersService.js";
-import type { AuthState } from "../auth.js";
 
-/** The part of the auth manager whose answers a user read must not outlive. */
+/** The part of the auth manager that user reads and writes coordinate through. */
 export interface UserReadAuth {
-  subscribe(listener: (state: AuthState) => void): () => void;
+  shareUserRead<T>(read: () => Promise<T>): Promise<T>;
   forgetRecentUser(): void;
 }
 
 export class UsersNamespace {
-  private inflight: Promise<UserResponse> | null = null;
-  private signedInAs: string | null = null;
-
   constructor(
     private readonly client: GeneratedClientAdapter,
     private readonly auth?: UserReadAuth,
-  ) {
-    // A read begun as one person is never the answer for the next.
-    auth?.subscribe((state) => {
-      const who = `${state.status}:${state.user?.id ?? ""}`;
-      if (who !== this.signedInAs) this.inflight = null;
-      this.signedInAs = who;
-    });
-  }
+  ) {}
 
   /** The signed-in user. Calls made while one is in flight share its answer:
    *  components mounting together each asked, one round trip apiece. */
-  current() {
-    if (this.inflight) return this.inflight;
-    const request = this.client.request(() => UsersService.userCurrentGet()).finally(() => {
-      if (this.inflight === request) this.inflight = null;
-    });
-    this.inflight = request;
-    return request;
+  current(): Promise<UserResponse> {
+    const read = () => this.client.request(() => UsersService.userCurrentGet());
+    return this.auth ? this.auth.shareUserRead(read) : read();
   }
 
   ensureFirstWorkspace(payload: FirstWorkspaceRequest = {}) {
@@ -74,7 +59,6 @@ export class UsersNamespace {
    *  copy, would answer with the user as they were. */
   private async changed<T>(write: Promise<T>): Promise<T> {
     const result = await write;
-    this.inflight = null;
     this.auth?.forgetRecentUser();
     return result;
   }
