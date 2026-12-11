@@ -163,3 +163,92 @@ async def test_a_preview_of_a_release_nobody_published_changes_nothing(
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
     assert pin._code(response) == APP_EXCEEDS_AUTHOR, response.text
+
+
+async def _releases(db_session, origin: str, by: list[str]) -> None:
+    """Releases 1..n of the app at ``origin``, each by ``by[i]``; the last live."""
+    from uuid import UUID
+
+    from sqlalchemy import select
+
+    from app.modules.apps.infrastructure.models import AppModel, AppReleaseModel
+
+    slug = origin.removeprefix("https://").split(".", 1)[0]
+    app = (
+        await db_session.execute(select(AppModel).where(AppModel.public_slug == slug))
+    ).scalar_one()
+    release = None
+    for number, user_id in enumerate(by, start=1):
+        release = AppReleaseModel(
+            app_id=app.id,
+            version=f"{uuid4().hex}{number}",
+            release_number=number,
+            dist_root_path=f"apps/{app.id}/{number}",
+            created_by=UUID(user_id),
+        )
+        db_session.add(release)
+        await db_session.flush()
+    app.current_release_id = release.id
+    await db_session.commit()
+
+
+async def test_a_preview_is_bound_by_the_publisher_of_the_release_it_names(
+    browser: AsyncClient, world, db_session
+):
+    """Release 1 is the editor's, release 2 -- live -- the owner's. The owner
+    viewing the live app is themselves; viewing release 1's preview, they are
+    held to the editor, who cannot make anyone a pod admin."""
+    await _releases(
+        db_session, world["origin"], [world["editor"]["id"], world["owner"]["id"]]
+    )
+    slug, _, domain = world["origin"].removeprefix("https://").partition(".")
+    preview = f"https://{slug}--r1.{domain}"
+    found = await browser.get(
+        f"/pods/{world['pod_id']}/members/lookup/by-user-id/{world['editor']['id']}",
+        headers=pin._cookie(world["owner"]),
+    )
+    path = f"/pods/{world['pod_id']}/members/{found.json()['pod_member_id']}/roles"
+
+    as_preview = await browser.patch(
+        path,
+        headers=pin._from_app(preview, world["owner"]),
+        json={"roles": ["POD_ADMIN"]},
+    )
+    as_live = await browser.patch(
+        path,
+        headers=pin._from_app(world["origin"], world["owner"]),
+        json={"roles": ["POD_ADMIN"]},
+    )
+
+    assert pin._code(as_preview) == APP_EXCEEDS_AUTHOR, as_preview.text
+    assert as_live.status_code == status.HTTP_200_OK, as_live.text
+
+
+async def test_asking_members_from_an_app_is_bound_by_its_publisher(
+    browser: AsyncClient,
+    authenticated_client: AsyncClient,
+    async_client,
+    world,
+    db_session,
+):
+    """A route this change opens to apps: asking members to connect. The owner
+    viewing an editor's app gets past the bound (the editor manages the pod's
+    connectors), to the connector lookup; viewing a member's build, refused."""
+    path = f"/pods/{world['pod_id']}/connectors/missing-{uuid4().hex[:6]}/ask-members"
+
+    editors = await browser.post(
+        path, headers=pin._from_app(world["origin"], world["owner"])
+    )
+    assert pin._code(editors) != APP_EXCEEDS_AUTHOR, editors.text
+    assert editors.status_code == status.HTTP_404_NOT_FOUND, editors.text
+
+    member = await pin._member(
+        authenticated_client, async_client, world["org_id"], world["pod_id"], "POD_USER"
+    )
+    await _releases(db_session, world["origin"], [member["id"]])
+    members = await browser.post(
+        path, headers=pin._from_app(world["origin"], world["owner"])
+    )
+
+    assert members.status_code == status.HTTP_403_FORBIDDEN, members.text
+    assert pin._code(members) == APP_EXCEEDS_AUTHOR, members.text

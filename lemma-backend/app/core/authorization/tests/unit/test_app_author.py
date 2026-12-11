@@ -273,3 +273,62 @@ async def test_a_pages_reads_never_look_up_its_publisher(monkeypatch):
             _allowed(Permissions.POD_UPDATE),
         )
     assert looked_up == [PUBLISHER]
+
+
+@pytest.mark.asyncio
+async def test_a_failed_publisher_lookup_refuses_and_is_tried_again(monkeypatch):
+    """A lookup that fails must not leave the page unbounded: the change fails
+    with it, and the next change asks again rather than going through."""
+    calls: list[int] = []
+
+    async def _app_publisher(connection, app):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("database away")
+        return PUBLISHER
+
+    _published_by(monkeypatch, PUBLISHER)
+    monkeypatch.setattr("app.core.app_pin.app_publisher", _app_publisher)
+    bound = await bind_app_author(
+        object(), _request(_APP), _ctx(VIEWER, {Permissions.POD_UPDATE})
+    )
+
+    with pytest.raises(RuntimeError):
+        await _author_of(bound)
+    author = await _author_of(bound)
+
+    assert author is not None and author.user_id == PUBLISHER
+    assert len(calls) == 2
+
+
+@pytest.mark.asyncio
+async def test_overlapping_checks_share_one_lookup(monkeypatch):
+    """Two checks of one context at once: neither sees "unbound" while the
+    other's lookup is under way."""
+    import asyncio
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls: list[int] = []
+
+    async def _app_publisher(connection, app):
+        calls.append(1)
+        started.set()
+        await release.wait()
+        return PUBLISHER
+
+    _published_by(monkeypatch, PUBLISHER)
+    monkeypatch.setattr("app.core.app_pin.app_publisher", _app_publisher)
+    bound = await bind_app_author(
+        object(), _request(_APP), _ctx(VIEWER, {Permissions.POD_UPDATE})
+    )
+
+    first = asyncio.create_task(_author_of(bound))
+    await started.wait()
+    second = asyncio.create_task(_author_of(bound))
+    await asyncio.sleep(0)
+    release.set()
+
+    assert (await first).user_id == PUBLISHER
+    assert (await second).user_id == PUBLISHER
+    assert len(calls) == 1

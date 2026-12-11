@@ -30,6 +30,7 @@ them by, and nothing changes.
 # No ``from __future__ import annotations``: FastAPI reads the dependency's
 # ``UoWDep`` annotation, imported inside ``app_author_must_hold`` to keep this
 # module out of an import cycle, from the closure as written.
+import asyncio
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -75,12 +76,20 @@ async def bind_app_author(
     ):
         return ctx
     viewer = ctx.user_id
+    lock = asyncio.Lock()
+    resolved: list[Context | None] = []
 
     async def _load() -> Context | None:
-        author = await _publisher_context(
-            session, request, app, request_id=ctx.request_id
-        )
-        return author if author.user_id != viewer else None
+        # Once per context, and never "unbound" by accident: an overlapping
+        # check waits for the first lookup, and a failed one raises -- the
+        # change is refused with it -- and is tried again on the next check.
+        async with lock:
+            if not resolved:
+                author = await _publisher_context(
+                    session, request, app, request_id=ctx.request_id
+                )
+                resolved.append(author if author.user_id != viewer else None)
+        return resolved[0]
 
     # Deferred: most of a page's calls are reads, which the bound never asks
     # about, so the publisher is looked up only when a change is.
@@ -90,10 +99,8 @@ async def bind_app_author(
 
 async def _author_of(ctx: Context) -> Context | None:
     """The publisher bound to ``ctx``, looked up once on first need."""
-    loader = ctx.app_author_loader
-    if ctx.app_author is None and loader is not None:
-        ctx.app_author_loader = None
-        ctx.app_author = await loader()
+    if ctx.app_author is None and ctx.app_author_loader is not None:
+        ctx.app_author = await ctx.app_author_loader()
     return ctx.app_author
 
 

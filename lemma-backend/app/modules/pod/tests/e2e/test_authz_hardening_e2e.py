@@ -276,6 +276,37 @@ async def test_an_agent_lists_its_own_organizations_people_and_no_other(
 
 
 @pytest.mark.asyncio
+async def test_an_agent_reads_its_permissions_only_in_its_own_organization(
+    authenticated_client: AsyncClient,
+    async_client: AsyncClient,
+    fixed_test_org,
+    fixed_test_user,
+):
+    """``/permissions/me`` builds an organization context, which refuses a
+    delegated token outside its pod's organization -- even one its person
+    owns."""
+    org_id = fixed_test_org["id"]
+    pod_id = await _create_pod(authenticated_client, org_id, "Agent Perms Pod")
+    made = await authenticated_client.post(
+        "/organizations", json={"name": f"Second {uuid4().hex[:6]}"}
+    )
+    assert made.status_code == status.HTTP_201_CREATED, made.text
+    headers = await _default_pod_agent_headers(
+        user_id=fixed_test_user["id"], pod_id=pod_id
+    )
+
+    own = await async_client.get(
+        f"/organizations/{org_id}/permissions/me", headers=headers
+    )
+    other = await async_client.get(
+        f"/organizations/{made.json()['id']}/permissions/me", headers=headers
+    )
+
+    assert own.status_code == status.HTTP_200_OK, own.text
+    assert other.status_code == status.HTTP_403_FORBIDDEN, other.text
+
+
+@pytest.mark.asyncio
 async def test_an_approval_in_one_pod_decides_nothing_in_another(
     authenticated_client: AsyncClient,
     async_client: AsyncClient,
