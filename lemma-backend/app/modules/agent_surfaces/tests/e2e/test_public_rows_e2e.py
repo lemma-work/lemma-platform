@@ -27,6 +27,7 @@ from app.modules.agent_surfaces.tests.e2e.scripted_llm import (
 from app.modules.agent_surfaces.tests.e2e.test_web_widgets_e2e import (
     SHOP,
     _as,
+    _handles_of,
     _latest_code,
     _page,
     _say,
@@ -527,3 +528,435 @@ async def test_the_chat_fills_the_open_columns_and_writes_nothing(
         "values": {"full_name": "Jonas Weber", "seats": "3", "track": "Code"},
     }
     assert await _rows(authenticated_client, pod_id, table) == []
+
+
+async def test_anonymous_row_submission_without_session_creates_contact_and_session(
+    authenticated_client: AsyncClient, test_pod, db_session: AsyncSession
+):
+    pod_id = test_pod["id"]
+    table = await _signups(
+        authenticated_client,
+        pod_id,
+        "anonymous_signups",
+        contact_owned=True,
+        contact_columns=["full_name", "track"],
+    )
+    opened = await _open(authenticated_client, pod_id, table, audience="anyone")
+    assert opened.status_code == 200, opened.text
+
+    widget = await _widget(authenticated_client, pod_id, name="Public Door")
+    key = widget["public_key"]
+
+    contacts_before = (
+        await authenticated_client.get(f"/pods/{pod_id}/contacts")
+    ).json()["items"]
+    assert len(contacts_before) == 0
+
+    added = await authenticated_client.post(
+        f"/public/web/{key}/rows",
+        json={
+            "table": table,
+            "values": {"full_name": "Ghost Visitor", "track": "Design"},
+        },
+        headers=_page(),
+    )
+    assert added.status_code == 201, added.text
+    data = added.json()
+    assert data["ok"] is True
+    assert data["secret"] is not None
+    assert data["session"] is not None
+    assert data["session"]["is_contact"] is False
+    assert "display_name" in data["session"]
+    assert data["session"]["display_name"] is None
+    access_token = data["session"]["access_token"]
+
+    contacts = (await authenticated_client.get(f"/pods/{pod_id}/contacts")).json()[
+        "items"
+    ]
+    assert len(contacts) == 1
+    contact_id = contacts[0]["id"]
+
+    rows = await _rows(authenticated_client, pod_id, table)
+    assert len(rows) == 1
+    assert rows[0]["contact_id"] == contact_id
+    assert rows[0]["full_name"] == "Ghost Visitor"
+
+    handles = await _handles_of(db_session, UUID(contact_id))
+    assert handles == {("WEB", "SESSION")}
+
+    followup = await authenticated_client.post(
+        f"/public/web/{key}/rows",
+        json={
+            "table": table,
+            "values": {"full_name": "Ghost Visitor Again", "track": "Code"},
+        },
+        headers={**_page(), "Authorization": f"Bearer {access_token}"},
+    )
+    assert followup.status_code == 201, followup.text
+    assert followup.json() == {"ok": True}
+
+    contacts_after = (
+        await authenticated_client.get(f"/pods/{pod_id}/contacts")
+    ).json()["items"]
+    assert len(contacts_after) == 1
+
+    rows_after = await _rows(authenticated_client, pod_id, table)
+    assert len(rows_after) == 2
+    assert [r["contact_id"] for r in rows_after] == [contact_id, contact_id]
+
+
+async def test_anonymous_row_submission_with_invalid_token_is_rejected(
+    authenticated_client: AsyncClient, test_pod
+):
+    pod_id = test_pod["id"]
+    table = await _signups(authenticated_client, pod_id, "invalid_token_test")
+    await _open(authenticated_client, pod_id, table, audience="anyone")
+    widget = await _widget(authenticated_client, pod_id, name="Token Door")
+    key = widget["public_key"]
+
+    refused = await authenticated_client.post(
+        f"/public/web/{key}/rows",
+        json={"table": table, "values": {"full_name": "Hacker"}},
+        headers={**_page(), "Authorization": "Bearer not_a_valid_token"},
+    )
+    assert refused.status_code == 401
+    assert refused.json()["code"] == "bad_token"
+
+    contacts = (await authenticated_client.get(f"/pods/{pod_id}/contacts")).json()[
+        "items"
+    ]
+    assert len(contacts) == 0
+
+
+async def test_anonymous_row_submission_contacts_only_table_still_rejects_stranger(
+    authenticated_client: AsyncClient, test_pod
+):
+    pod_id = test_pod["id"]
+    table = await _signups(
+        authenticated_client,
+        pod_id,
+        "contacts_only_guard",
+        contact_owned=True,
+        contact_columns=["full_name"],
+    )
+    await _open(authenticated_client, pod_id, table, audience="contacts")
+    widget = await _widget(authenticated_client, pod_id, name="Guard Door")
+    key = widget["public_key"]
+
+    refused = await authenticated_client.post(
+        f"/public/web/{key}/rows",
+        json={"table": table, "values": {"full_name": "Stranger"}},
+        headers=_page(),
+    )
+    assert refused.status_code == 403
+    assert refused.json()["code"] == "needs_contact"
+
+    contacts = (await authenticated_client.get(f"/pods/{pod_id}/contacts")).json()[
+        "items"
+    ]
+    assert len(contacts) == 0
+
+
+async def test_anonymous_row_submission_with_files_creates_contact_and_session(
+    authenticated_client: AsyncClient, test_pod, db_session: AsyncSession
+):
+    pod_id = test_pod["id"]
+    created = await authenticated_client.post(
+        f"/pods/{pod_id}/datastore/tables",
+        json={
+            "name": "resumes",
+            "primary_key_column": "id",
+            "enable_rls": False,
+            "contact_owned": True,
+            "contact_columns": ["full_name"],
+            "columns": [
+                {"name": "id", "type": "UUID", "default": "gen_random_uuid()"},
+                {"name": "full_name", "type": "TEXT", "required": True},
+                {"name": "cv", "type": "FILE_PATH", "required": True},
+            ],
+        },
+    )
+    assert created.status_code == 201, created.text
+    table = "resumes"
+    await _open(authenticated_client, pod_id, table, columns=["full_name", "cv"])
+
+    widget = await _widget(authenticated_client, pod_id, name="Files Door")
+    key = widget["public_key"]
+
+    added = await authenticated_client.post(
+        f"/public/web/{key}/rows/with-files?table={table}",
+        data={"values": '{"full_name": "File Candidate"}'},
+        files={"cv": ("cv.pdf", b"%PDF-1.7 resume bytes", "application/pdf")},
+        headers=_page(),
+    )
+    assert added.status_code == 201, added.text
+    data = added.json()
+    assert data["ok"] is True
+    assert data["secret"] is not None
+    assert data["session"] is not None
+    assert "display_name" in data["session"]
+    assert data["session"]["display_name"] is None
+
+    contacts = (await authenticated_client.get(f"/pods/{pod_id}/contacts")).json()[
+        "items"
+    ]
+    assert len(contacts) == 1
+    contact_id = contacts[0]["id"]
+
+    rows = await _rows(authenticated_client, pod_id, table)
+    assert len(rows) == 1
+    assert rows[0]["contact_id"] == contact_id
+    assert rows[0]["full_name"] == "File Candidate"
+
+    handles = await _handles_of(db_session, UUID(contact_id))
+    assert handles == {("WEB", "SESSION")}
+
+
+async def test_anonymous_row_submission_with_bot_protection_requires_altcha(
+    authenticated_client: AsyncClient, test_pod, monkeypatch
+):
+    from app.core.config import settings
+    from app.core.public_web import public_web_settings
+    from app.modules.identity.config import identity_settings
+
+    monkeypatch.setattr(public_web_settings, "public_web_altcha_enabled", True)
+    monkeypatch.setattr(settings, "auth_altcha_enabled", False)
+    monkeypatch.setattr(identity_settings, "auth_altcha_hmac_key", None)
+    monkeypatch.setattr(identity_settings, "auth_altcha_max_number", 10_000)
+
+    pod_id = test_pod["id"]
+    table = await _signups(authenticated_client, pod_id, "guarded_rows")
+    await _open(authenticated_client, pod_id, table)
+
+    widget = await _widget(authenticated_client, pod_id, name="Guarded Form")
+    key = widget["public_key"]
+
+    bare = await authenticated_client.post(
+        f"/public/web/{key}/rows",
+        json={"table": table, "values": {"full_name": "Bot"}},
+        headers=_page(),
+    )
+    assert bare.status_code == 400
+    assert bare.json()["code"] == "altcha_failed"
+
+    challenge = (
+        await authenticated_client.get(
+            f"/public/web/{key}/challenge",
+            params={"purpose": "row"},
+            headers=_page(),
+        )
+    ).json()
+    assert challenge["enabled"] is True
+    proof = _solved(challenge)
+
+    added = await authenticated_client.post(
+        f"/public/web/{key}/rows",
+        json={"table": table, "values": {"full_name": "Human"}, "altcha": proof},
+        headers=_page(),
+    )
+    assert added.status_code == 201, added.text
+    data = added.json()
+    assert data["ok"] is True
+    assert data["secret"] is not None
+    assert data["session"] is not None
+    assert "display_name" in data["session"]
+    assert data["session"]["display_name"] is None
+    contacts = (await authenticated_client.get(f"/pods/{pod_id}/contacts")).json()[
+        "items"
+    ]
+    assert len(contacts) == 1
+
+
+async def test_anonymous_row_submission_validation_failure_creates_no_contact(
+    authenticated_client: AsyncClient, test_pod
+):
+    pod_id = test_pod["id"]
+    table = await _signups(authenticated_client, pod_id, "validation_fail")
+    await _open(authenticated_client, pod_id, table)
+
+    widget = await _widget(authenticated_client, pod_id, name="Val Door")
+    key = widget["public_key"]
+
+    refused = await authenticated_client.post(
+        f"/public/web/{key}/rows",
+        json={"table": table, "values": {"work_email": "fail@client.example"}},
+        headers=_page(),
+    )
+    assert refused.status_code == 422
+    assert "Full name is required" in refused.json()["message"]
+
+    contacts = (await authenticated_client.get(f"/pods/{pod_id}/contacts")).json()[
+        "items"
+    ]
+    assert len(contacts) == 0
+
+
+async def test_anonymous_row_submission_with_kept_chat_cookie_preserves_session_and_cookie(
+    authenticated_client: AsyncClient, test_pod, monkeypatch
+):
+    from app.core.public_web import public_web_settings
+    from app.modules.agent_surfaces.tests.e2e.test_web_widgets_e2e import _session_id
+
+    pod_id = test_pod["id"]
+    table = await _signups(
+        authenticated_client,
+        pod_id,
+        "kept_cookie_signups",
+        contact_owned=True,
+        contact_columns=["full_name", "track"],
+    )
+    await _open(authenticated_client, pod_id, table, audience="anyone")
+
+    widget = await _widget(authenticated_client, pod_id, name="Hosted Cookie Form")
+    key = widget["public_key"]
+    monkeypatch.setattr(
+        public_web_settings, "public_pages_url", "https://pages.example"
+    )
+    on_pages = {
+        "Host": "pages.example",
+        "Origin": "https://pages.example",
+        "Authorization": "",
+    }
+    cookie = f"lemma_chat_{UUID(widget['id']).hex}"
+
+    started = await authenticated_client.post(
+        f"/public/web/{key}/session", json={}, headers=on_pages
+    )
+    assert started.status_code == 200, started.text
+    sealed = (
+        started.cookies.get(cookie)
+        or (started.headers["set-cookie"].split(";")[0].split("=", 1)[1])
+    )
+
+    added = await authenticated_client.post(
+        f"/public/web/{key}/rows",
+        json={
+            "table": table,
+            "values": {"full_name": "Cookie Visitor", "track": "Code"},
+        },
+        headers={**on_pages, "Cookie": f"{cookie}={sealed}"},
+    )
+    assert added.status_code == 201, added.text
+    assert "set-cookie" not in added.headers
+    assert added.json()["secret"] is None
+    assert _session_id(added.json()["session"]) == _session_id(started.json())
+
+    resumed = await authenticated_client.post(
+        f"/public/web/{key}/session",
+        json={},
+        headers={**on_pages, "Cookie": f"{cookie}={sealed}"},
+    )
+    assert resumed.status_code == 200, resumed.text
+    assert _session_id(resumed.json()) == _session_id(started.json())
+
+    contacts = (await authenticated_client.get(f"/pods/{pod_id}/contacts")).json()[
+        "items"
+    ]
+    assert len(contacts) == 1
+    rows = await _rows(authenticated_client, pod_id, table)
+    assert [r["contact_id"] for r in rows] == [contacts[0]["id"]]
+
+
+async def test_anonymous_row_submission_closed_between_admit_and_save_creates_no_contact(
+    authenticated_client: AsyncClient, test_pod, db_session: AsyncSession
+):
+    from sqlalchemy import select
+    from app.modules.agent_surfaces.domain.web_widgets import WebChatRefused
+    from app.modules.agent_surfaces.services.web_chat import WebChat
+    from app.modules.agent_surfaces.services.web_rows import DatabaseVisitorRowStore
+    from app.modules.contacts.infrastructure.visitor_sessions import VisitorSessionModel
+
+    pod_id = test_pod["id"]
+    table = await _signups(authenticated_client, pod_id, "closed_race_table")
+    await _open(authenticated_client, pod_id, table, audience="anyone")
+    widget_dict = await _widget(authenticated_client, pod_id, name="Race Door")
+    key = widget_dict["public_key"]
+
+    uow_factory = SessionUnitOfWorkFactory(
+        async_sessionmaker(db_session.bind, expire_on_commit=False)
+    )
+
+    class _ClosingRowStore:
+        def __init__(self) -> None:
+            self._inner = DatabaseVisitorRowStore()
+            self._closed = False
+
+        async def fetch_table(self, uow_factory, widget, *, table: str):
+            return await self._inner.fetch_table(uow_factory, widget, table=table)
+
+        async def find_session(self, uow_factory, widget, *, secret: str):
+            return await self._inner.find_session(uow_factory, widget, secret=secret)
+
+        async def open_session(self, uow, *, pod_id, widget_id, ip_hash: str):
+            return await self._inner.open_session(
+                uow, pod_id=pod_id, widget_id=widget_id, ip_hash=ip_hash
+            )
+
+        async def open_contact(self, uow, *, pod_id, session_id):
+            return await self._inner.open_contact(
+                uow, pod_id=pod_id, session_id=session_id
+            )
+
+        async def add_row(
+            self,
+            uow_factory,
+            *,
+            pod_id,
+            table: str,
+            answers: dict[str, object],
+            contact_id,
+            vouched: bool,
+            attachments,
+            uow=None,
+        ):
+            # Simulate the table closing between admission and row insertion.
+            if not self._closed:
+                self._closed = True
+                closed = await authenticated_client.delete(
+                    f"/pods/{pod_id}/datastore/tables/{table}/public-rows"
+                )
+                assert closed.status_code == 204, closed.text
+            return await self._inner.add_row(
+                uow_factory,
+                pod_id=pod_id,
+                table=table,
+                answers=answers,
+                contact_id=contact_id,
+                vouched=vouched,
+                attachments=attachments,
+                uow=uow,
+            )
+
+        async def discard_attachments(self, uow, stored) -> None:
+            await self._inner.discard_attachments(uow, stored)
+
+    chat = WebChat(uow_factory, row_store=_ClosingRowStore())
+    widget = await chat.widget_for_key(key)
+    await chat.admit_row(widget, None, table=table, address="1.2.3.4")
+
+    with pytest.raises(WebChatRefused) as exc:
+        await chat.save_visitor_row(
+            widget,
+            None,
+            table=table,
+            answers={"full_name": "Ghost"},
+            address="1.2.3.4",
+        )
+    assert exc.value.code == "table_closed"
+
+    contacts = (await authenticated_client.get(f"/pods/{pod_id}/contacts")).json()[
+        "items"
+    ]
+    assert contacts == []
+    sessions = (
+        (
+            await db_session.execute(
+                select(VisitorSessionModel).where(
+                    VisitorSessionModel.widget_id == UUID(widget_dict["id"])
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert sessions == []

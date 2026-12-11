@@ -6,9 +6,9 @@ import httpx
 
 from ... import errors
 from ...client import AuthenticatedClient, Client
-from ...models.accepted import Accepted
 from ...models.error_response import ErrorResponse
 from ...models.row_request import RowRequest
+from ...models.row_response import RowResponse
 from ...types import Response
 
 
@@ -36,9 +36,9 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Accepted | ErrorResponse | None:
+) -> ErrorResponse | RowResponse | None:
     if response.status_code == 201:
-        response_201 = Accepted.from_dict(response.json())
+        response_201 = RowResponse.from_dict(response.json())
 
         return response_201
 
@@ -55,7 +55,7 @@ def _parse_response(
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx.Response
-) -> Response[Accepted | ErrorResponse]:
+) -> Response[ErrorResponse | RowResponse]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -69,7 +69,7 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: RowRequest,
-) -> Response[Accepted | ErrorResponse]:
+) -> Response[ErrorResponse | RowResponse]:
     """Web Add Row
 
      Add one row to a table the pod opened to visitors. Nothing is read back.
@@ -83,7 +83,7 @@ def sync_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Accepted | ErrorResponse]
+        Response[ErrorResponse | RowResponse]
     """
 
     kwargs = _get_kwargs(
@@ -103,7 +103,7 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     body: RowRequest,
-) -> Accepted | ErrorResponse | None:
+) -> ErrorResponse | RowResponse | None:
     """Web Add Row
 
      Add one row to a table the pod opened to visitors. Nothing is read back.
@@ -117,7 +117,7 @@ def sync(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Accepted | ErrorResponse
+        ErrorResponse | RowResponse
     """
 
     return sync_detailed(
@@ -132,7 +132,7 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     body: RowRequest,
-) -> Response[Accepted | ErrorResponse]:
+) -> Response[ErrorResponse | RowResponse]:
     """Web Add Row
 
      Add one row to a table the pod opened to visitors. Nothing is read back.
@@ -146,7 +146,7 @@ async def asyncio_detailed(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[Accepted | ErrorResponse]
+        Response[ErrorResponse | RowResponse]
     """
 
     kwargs = _get_kwargs(
@@ -164,7 +164,7 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     body: RowRequest,
-) -> Accepted | ErrorResponse | None:
+) -> ErrorResponse | RowResponse | None:
     """Web Add Row
 
      Add one row to a table the pod opened to visitors. Nothing is read back.
@@ -178,7 +178,7 @@ async def asyncio(
         httpx.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Accepted | ErrorResponse
+        ErrorResponse | RowResponse
     """
 
     return (

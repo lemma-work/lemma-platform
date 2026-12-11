@@ -8,6 +8,7 @@ import type { HistoryResponse } from '../models/HistoryResponse.js';
 import type { MessageRequest } from '../models/MessageRequest.js';
 import type { PublicRowsResponse } from '../models/PublicRowsResponse.js';
 import type { RowRequest } from '../models/RowRequest.js';
+import type { RowResponse } from '../models/RowResponse.js';
 import type { SessionRequest } from '../models/SessionRequest.js';
 import type { SessionResponse } from '../models/SessionResponse.js';
 import type { TableResponse } from '../models/TableResponse.js';
@@ -186,13 +187,13 @@ export class AgentSurfacesWebService {
      * Add one row to a table the pod opened to visitors. Nothing is read back.
      * @param publicKey
      * @param requestBody
-     * @returns Accepted Successful Response
+     * @returns RowResponse Successful Response
      * @throws ApiError
      */
     public static publicWebRowAdd(
         publicKey: string,
         requestBody: RowRequest,
-    ): CancelablePromise<Accepted> {
+    ): CancelablePromise<RowResponse> {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/public/web/{public_key}/rows',
