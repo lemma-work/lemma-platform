@@ -230,8 +230,13 @@ async def denied_permissions(
 #: takes while it reads what people outside the pod wrote (``outside_text``).
 #: Anything else -- the person's own ceiling, a scope the token was narrowed
 #: to -- no approval lifts.
+#: A route that is the person's own act (``actor_policy.require_person_or_
+#: approval``) refused software acting for them that they have not approved.
+PERSON_APPROVAL_REQUIRED = "PERSON_APPROVAL_REQUIRED"
+
 APPROVABLE_REFUSALS = frozenset(
     {
+        PERSON_APPROVAL_REQUIRED,
         "MISSING_WORKLOAD_RESOURCE_GRANT",
         "DESTRUCTIVE_ACTION_REQUIRES_APPROVAL",
         OUTSIDE_TEXT_REQUIRES_APPROVAL,
