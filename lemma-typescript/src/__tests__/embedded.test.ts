@@ -164,6 +164,7 @@ describe("a private app's sign-in page, framed", () => {
 
   beforeEach(() => {
     reload.mockClear();
+    window.sessionStorage.removeItem("lemma:app-access:redeemed");
     document.body.innerHTML = '<h1 id="app-access-title"></h1><p id="app-access-status"></p><p id="app-access-host"></p><a id="app-access-sign-in"></a><button id="app-access-retry"></button><a id="app-access-home"></a>';
     vi.spyOn(window, "location", "get").mockReturnValue({ ...window.location, href: window.location.href, reload } as Location);
   });

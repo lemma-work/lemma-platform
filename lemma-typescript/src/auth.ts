@@ -459,6 +459,8 @@ export class AuthManager {
   private listeners: Set<AuthListener> = new Set();
   private authCheckPromise: Promise<AuthState> | null = null;
   private authRevision = 0;
+  /** When `state.user` was read from `/users/me`, for `recentUser`. */
+  private userReadAt = 0;
   private readonly onUnauthorised = () => this.markUnauthenticated();
 
   /**
@@ -531,6 +533,20 @@ export class AuthManager {
   /** The current auth state. */
   getState(): AuthState {
     return this.state;
+  }
+
+  /**
+   * The signed-in user as the auth check read it from `/users/me`, if that was
+   * within `maxAgeMs`; otherwise null.
+   *
+   * An app's first screen asked `/users/me` three times in a row -- the auth
+   * check, then the pod-access check, then the page's own `useCurrentUser` --
+   * each a round trip before its data requests could start. The hooks take
+   * the check's answer instead while it is this fresh.
+   */
+  recentUser(maxAgeMs = 30_000): UserInfo | null {
+    if (this.state.status !== "authenticated" || !this.state.user) return null;
+    return Date.now() - this.userReadAt <= maxAgeMs ? this.state.user : null;
   }
 
   /** True if currently authenticated (status === "authenticated"). */
@@ -928,6 +944,7 @@ export class AuthManager {
 
       const user = (await response.json()) as UserInfo;
       if (revision !== this.authRevision) return this.state;
+      this.userReadAt = Date.now();
       const next: AuthState = { status: "authenticated", user };
       this.setState(next);
       return next;

@@ -2,12 +2,28 @@
 
 from __future__ import annotations
 
+import gzip
 from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
+from starlette.requests import Request
 
 from app.modules.apps.api.controllers import public_sdk_controller as sdk
+
+
+def _request(**headers: str) -> Request:
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/public/sdk/lemma-client.js",
+            "headers": [
+                (name.replace("_", "-").encode(), value.encode())
+                for name, value in headers.items()
+            ],
+        }
+    )
 
 
 @pytest.mark.asyncio
@@ -19,7 +35,7 @@ async def test_serves_sdk_bundle(tmp_path, monkeypatch):
     )
     sdk._bundle_cache.clear()
 
-    response = await sdk.get_browser_sdk()
+    response = await sdk.get_browser_sdk(_request())
 
     assert response.status_code == 200
     assert response.media_type == "application/javascript"
@@ -35,7 +51,7 @@ async def test_missing_bundle_returns_404(monkeypatch):
     sdk._bundle_cache.clear()
 
     with pytest.raises(HTTPException) as exc:
-        await sdk.get_browser_sdk()
+        await sdk.get_browser_sdk(_request())
     assert exc.value.status_code == 404
 
 
@@ -48,7 +64,7 @@ async def test_rereads_when_bundle_changes(tmp_path, monkeypatch):
     )
     sdk._bundle_cache.clear()
 
-    first = await sdk.get_browser_sdk()
+    first = await sdk.get_browser_sdk(_request())
     assert first.body == b"v1"
 
     # Rewrite with a newer mtime; the (path, mtime) cache key must invalidate.
@@ -57,7 +73,7 @@ async def test_rereads_when_bundle_changes(tmp_path, monkeypatch):
     bundle.write_text("v2-updated", encoding="utf-8")
     os.utime(bundle, (bundle.stat().st_atime + 10, bundle.stat().st_mtime + 10))
 
-    second = await sdk.get_browser_sdk()
+    second = await sdk.get_browser_sdk(_request())
     assert second.body == b"v2-updated"
 
 
@@ -72,7 +88,7 @@ async def test_serves_ui_bundle(tmp_path, monkeypatch):
     )
     sdk._bundle_cache.clear()
 
-    response = await sdk.get_browser_ui()
+    response = await sdk.get_browser_ui(_request())
 
     assert response.status_code == 200
     assert response.media_type == "application/javascript"
@@ -87,7 +103,7 @@ async def test_missing_ui_bundle_returns_404(monkeypatch):
     sdk._bundle_cache.clear()
 
     with pytest.raises(HTTPException) as exc:
-        await sdk.get_browser_ui()
+        await sdk.get_browser_ui(_request())
     assert exc.value.status_code == 404
 
 
@@ -108,8 +124,65 @@ async def test_client_and_ui_bundles_coexist_in_cache(tmp_path, monkeypatch):
     )
     sdk._bundle_cache.clear()
 
-    assert (await sdk.get_browser_sdk()).body == b"CLIENT"
-    assert (await sdk.get_browser_ui()).body == b"UI"
+    assert (await sdk.get_browser_sdk(_request())).body == b"CLIENT"
+    assert (await sdk.get_browser_ui(_request())).body == b"UI"
     # Both reads should now be cached under distinct (path, mtime) keys.
     assert len(sdk._bundle_cache) == 2
-    assert (await sdk.get_browser_sdk()).body == b"CLIENT"
+    assert (await sdk.get_browser_sdk(_request())).body == b"CLIENT"
+
+
+@pytest.mark.asyncio
+async def test_gzips_for_a_browser_that_accepts_it(tmp_path, monkeypatch):
+    """The load balancer passes bodies through as they are: a megabyte of SDK
+    went over the wire uncompressed on every app's first load."""
+    bundle = tmp_path / "lemma-client.js"
+    bundle.write_text("window.LemmaClient = {};" * 200, encoding="utf-8")
+    monkeypatch.setattr(
+        sdk, "settings", SimpleNamespace(resolve_browser_sdk_path=lambda: bundle)
+    )
+    sdk._bundle_cache.clear()
+
+    response = await sdk.get_browser_sdk(
+        _request(accept_encoding="gzip, deflate, br")
+    )
+
+    assert response.headers["content-encoding"] == "gzip"
+    assert response.headers["vary"] == "Accept-Encoding"
+    assert gzip.decompress(response.body) == bundle.read_bytes()
+    assert len(response.body) < len(bundle.read_bytes()) / 10
+
+    refused = await sdk.get_browser_sdk(_request(accept_encoding="gzip;q=0"))
+    assert "content-encoding" not in refused.headers
+    assert refused.body == bundle.read_bytes()
+
+
+@pytest.mark.asyncio
+async def test_revalidation_with_the_same_etag_is_a_304(tmp_path, monkeypatch):
+    """`no-cache` revalidates every load; without a validator each of those
+    downloaded the bundle again."""
+    bundle = tmp_path / "lemma-client.js"
+    bundle.write_text("v1", encoding="utf-8")
+    monkeypatch.setattr(
+        sdk, "settings", SimpleNamespace(resolve_browser_sdk_path=lambda: bundle)
+    )
+    sdk._bundle_cache.clear()
+
+    first = await sdk.get_browser_sdk(_request())
+    etag = first.headers["etag"]
+    assert etag.startswith('"') and etag.endswith('"')
+
+    again = await sdk.get_browser_sdk(_request(if_none_match=etag))
+    assert again.status_code == 304
+    assert again.body == b""
+    assert again.headers["etag"] == etag
+    weakened = await sdk.get_browser_sdk(_request(if_none_match=f"W/{etag}"))
+    assert weakened.status_code == 304
+
+    import os
+
+    bundle.write_text("v2", encoding="utf-8")
+    os.utime(bundle, (bundle.stat().st_atime + 10, bundle.stat().st_mtime + 10))
+    rebuilt = await sdk.get_browser_sdk(_request(if_none_match=etag))
+    assert rebuilt.status_code == 200
+    assert rebuilt.body == b"v2"
+    assert rebuilt.headers["etag"] != etag

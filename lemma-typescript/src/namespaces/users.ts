@@ -3,13 +3,23 @@ import type { UserProfileRequest } from "../openapi_client/models/UserProfileReq
 import type { AccountDeletionRequest } from "../openapi_client/models/AccountDeletionRequest.js";
 import type { FirstWorkspaceRequest } from "../openapi_client/models/FirstWorkspaceRequest.js";
 import type { WorkAnswerRequest } from "../openapi_client/models/WorkAnswerRequest.js";
+import type { UserResponse } from "../openapi_client/models/UserResponse.js";
 import { UsersService } from "../openapi_client/services/UsersService.js";
 
 export class UsersNamespace {
+  private inflight: Promise<UserResponse> | null = null;
+
   constructor(private readonly client: GeneratedClientAdapter) {}
 
+  /** The signed-in user. Calls made while one is in flight share its answer:
+   *  components mounting together each asked, one round trip apiece. */
   current() {
-    return this.client.request(() => UsersService.userCurrentGet());
+    if (this.inflight) return this.inflight;
+    const request = this.client.request(() => UsersService.userCurrentGet()).finally(() => {
+      if (this.inflight === request) this.inflight = null;
+    });
+    this.inflight = request;
+    return request;
   }
 
   ensureFirstWorkspace(payload: FirstWorkspaceRequest = {}) {

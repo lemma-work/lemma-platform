@@ -9808,6 +9808,8 @@ var LemmaClient = (() => {
       __publicField(this, "listeners", /* @__PURE__ */ new Set());
       __publicField(this, "authCheckPromise", null);
       __publicField(this, "authRevision", 0);
+      /** When `state.user` was read from `/users/me`, for `recentUser`. */
+      __publicField(this, "userReadAt", 0);
       __publicField(this, "onUnauthorised", () => this.markUnauthenticated());
       this.apiUrl = apiUrl;
       this.authUrl = authUrl;
@@ -9860,6 +9862,19 @@ var LemmaClient = (() => {
     /** The current auth state. */
     getState() {
       return this.state;
+    }
+    /**
+     * The signed-in user as the auth check read it from `/users/me`, if that was
+     * within `maxAgeMs`; otherwise null.
+     *
+     * An app's first screen asked `/users/me` three times in a row -- the auth
+     * check, then the pod-access check, then the page's own `useCurrentUser` --
+     * each a round trip before its data requests could start. The hooks take
+     * the check's answer instead while it is this fresh.
+     */
+    recentUser(maxAgeMs = 3e4) {
+      if (this.state.status !== "authenticated" || !this.state.user) return null;
+      return Date.now() - this.userReadAt <= maxAgeMs ? this.state.user : null;
     }
     /** True if currently authenticated (status === "authenticated"). */
     isAuthenticated() {
@@ -10187,6 +10202,7 @@ var LemmaClient = (() => {
         }
         const user = await response.json();
         if (revision !== this.authRevision) return this.state;
+        this.userReadAt = Date.now();
         const next = { status: "authenticated", user };
         this.setState(next);
         return next;
@@ -22635,9 +22651,17 @@ var LemmaClient = (() => {
   var UsersNamespace = class {
     constructor(client) {
       __publicField(this, "client", client);
+      __publicField(this, "inflight", null);
     }
+    /** The signed-in user. Calls made while one is in flight share its answer:
+     *  components mounting together each asked, one round trip apiece. */
     current() {
-      return this.client.request(() => UsersService.userCurrentGet());
+      if (this.inflight) return this.inflight;
+      const request2 = this.client.request(() => UsersService.userCurrentGet()).finally(() => {
+        if (this.inflight === request2) this.inflight = null;
+      });
+      this.inflight = request2;
+      return request2;
     }
     ensureFirstWorkspace(payload = {}) {
       return this.client.request(() => UsersService.usersEnsureFirstWorkspace(payload));
@@ -24793,7 +24817,6 @@ var LemmaClient = (() => {
   };
 
   // src/app-access.ts
-  var import_session3 = __toESM(require_session2(), 1);
   var COPY = {
     checking: { title: "Opening this app", message: "Checking that it\u2019s shared with you." },
     "signed-out": { title: "Sign in to open this app", message: "This app is private. Sign in with the Lemma account it\u2019s shared with, and you\u2019ll come straight back here." },
@@ -24805,36 +24828,51 @@ var LemmaClient = (() => {
     blocked: { title: "Your browser blocked app access", message: "Allow cookies for this site, then try again." }
   };
   var AGENT_REFUSED = "APP_ACCESS_AGENT_REFUSED";
+  var TIMEOUT_MS = 1e4;
+  var REDEEMED_KEY = "lemma:app-access:redeemed";
+  var REDEEMED_WINDOW_MS = 3e4;
+  var MAX_REFRESHES = 2;
+  function deadline() {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new Error("No answer in time")), TIMEOUT_MS);
+    return controller.signal;
+  }
+  var Refusal = class extends Error {
+    constructor(status, code) {
+      super(`The API answered ${status}`);
+      __publicField(this, "status", status);
+      __publicField(this, "code", code);
+    }
+  };
   function failureKind(error) {
     if (error instanceof HostRefusedError) return "denied";
-    if (error instanceof ApiError && error.statusCode === 401) return "signed-out";
-    if (error instanceof ApiError && error.code === AGENT_REFUSED) return "agent-denied";
-    if (error instanceof ApiError && [403, 404].includes(error.statusCode)) return "denied";
+    if (error instanceof Refusal && error.status === 401) return "signed-out";
+    if (error instanceof Refusal && error.code === AGENT_REFUSED) return "agent-denied";
+    if (error instanceof Refusal && (error.status === 403 || error.status === 404)) return "denied";
     return "unavailable";
   }
   function signInUrlForApp(authUrl, redirectUri) {
     const url = new URL(authUrl);
     if (url.pathname === "/") url.pathname = "/auth";
-    return buildAuthUrl(url.href, { redirectUri });
+    url.searchParams.set("redirect_uri", redirectUri);
+    return url.toString();
   }
-  async function refreshMainSession() {
-    if (isHalfCleared()) dropUpdateMarker();
-    let timer;
-    const deadline = new Promise((_, reject) => {
-      timer = setTimeout(() => reject(new Error("The session service did not answer")), 1e4);
+  function apiPath(options, path) {
+    return `${options.apiUrl.replace(/\/+$/, "")}${path}`;
+  }
+  async function refreshMainSession(options) {
+    const response = await fetch(apiPath(options, "/st/auth/session/refresh"), {
+      method: "POST",
+      credentials: "include",
+      // `rid` is the custom header SuperTokens' anti-CSRF check looks for, and
+      // `st-auth-mode` keeps the new tokens in cookies rather than headers.
+      headers: { rid: "session", "st-auth-mode": "cookie" },
+      signal: deadline()
     });
-    try {
-      return await Promise.race([import_session3.default.attemptRefreshingSession(), deadline]);
-    } catch (error) {
-      if (!refusedRefresh(error)) throw error;
-      forgetSessionMarkers();
-      return false;
-    } finally {
-      clearTimeout(timer);
-    }
-  }
-  function refusedRefresh(error) {
-    return typeof Response !== "undefined" && error instanceof Response && error.status === 401;
+    if (response.ok) return true;
+    if (response.status !== 401) throw new Refusal(response.status);
+    forgetSessionMarkers();
+    return false;
   }
   var SESSION_MARKERS = ["sFrontToken", "st-last-access-token-update", "sAntiCsrf"];
   function forgetSessionMarkers() {
@@ -24848,13 +24886,21 @@ var LemmaClient = (() => {
     }
   }
   async function requestTicket(options) {
-    const http = new HttpClient(options.apiUrl, new AuthManager(options.apiUrl, options.authUrl), { timeoutMs: 1e4, maxRetries: 0 });
-    const send = () => http.request("POST", "/apps/access/tickets?superTokensDoNotDoInterception=true", { headers: { rid: "session" } });
-    try {
-      return await send();
-    } catch (error) {
-      if (!(error instanceof ApiError) || error.statusCode !== 401 || !await refreshMainSession()) throw error;
-      return await send();
+    for (let refreshes = 0; ; refreshes += 1) {
+      const response = await fetch(apiPath(options, "/apps/access/tickets"), {
+        method: "POST",
+        credentials: "include",
+        headers: { Accept: "application/json", rid: "session" },
+        cache: "no-store",
+        signal: deadline()
+      });
+      if (response.ok) return await response.json();
+      const code = await response.json().then(
+        (body) => body && typeof body === "object" && typeof body.code === "string" ? body.code : void 0,
+        () => void 0
+      );
+      const refusal = new Refusal(response.status, code);
+      if (response.status !== 401 || refreshes >= MAX_REFRESHES || !await refreshMainSession(options)) throw refusal;
     }
   }
   async function redeem(ticket, embedded) {
@@ -24865,11 +24911,26 @@ var LemmaClient = (() => {
       body: JSON.stringify(body),
       credentials: "same-origin",
       cache: "no-store",
-      signal: AbortSignal.timeout(1e4)
+      signal: deadline()
     });
     if (!response.ok) throw new Error("App access could not be established");
   }
-  async function startAppAccess(options) {
+  function storage() {
+    try {
+      const store = window.sessionStorage;
+      store.getItem(REDEEMED_KEY);
+      return store;
+    } catch {
+      return null;
+    }
+  }
+  function cameBackAfterRedeeming(store) {
+    if (!store) return false;
+    const at = Number(store.getItem(REDEEMED_KEY));
+    store.removeItem(REDEEMED_KEY);
+    return Number.isFinite(at) && at > 0 && Date.now() - at < REDEEMED_WINDOW_MS;
+  }
+  async function startAppAccess(options, retrying = false) {
     const title = document.getElementById("app-access-title");
     const status = document.getElementById("app-access-status");
     const signIn = document.getElementById("app-access-sign-in");
@@ -24895,21 +24956,30 @@ var LemmaClient = (() => {
       }
     };
     retry.onclick = () => {
-      void startAppAccess(options);
+      void startAppAccess(options, true);
     };
+    const store = storage();
+    if (cameBackAfterRedeeming(store) && !retrying) {
+      show("blocked");
+      return;
+    }
     show("checking");
     try {
       const embedded = isEmbeddedInHost();
       const ticket = embedded ? await askHostForAppAccess() : (await requestTicket(options)).ticket;
       await redeem(ticket, embedded);
-      const verified = await fetch("/", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/octet-stream" }, signal: AbortSignal.timeout(1e4) });
-      if (verified.status === 401) {
-        show("blocked");
-        return;
-      }
-      if (!verified.ok) {
-        show("unavailable");
-        return;
+      if (store) {
+        store.setItem(REDEEMED_KEY, String(Date.now()));
+      } else {
+        const verified = await fetch("/", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/octet-stream" }, signal: deadline() });
+        if (verified.status === 401) {
+          show("blocked");
+          return;
+        }
+        if (!verified.ok) {
+          show("unavailable");
+          return;
+        }
       }
       window.location.reload();
     } catch (error) {

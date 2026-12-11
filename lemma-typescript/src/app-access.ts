@@ -1,8 +1,13 @@
-/** The app host's sign-in page: trade the API session for this host's app cookie. */
-import { AuthManager, buildAuthUrl, dropUpdateMarker, isHalfCleared } from "./auth.js";
-import { ApiError, HttpClient } from "./http.js";
+/**
+ * The app host's sign-in page: trade the API session for this host's app cookie.
+ *
+ * The server inlines this file's own bundle (`public/lemma-app-access.js`) into
+ * that page, so it imports nothing that brings the SDK with it: no SuperTokens,
+ * no `HttpClient`, no `AuthManager`. Loading the whole client for three
+ * requests cost a ~1 MB download on every first visit to an app. The calls are
+ * written out with `fetch` instead, and say what each header is for.
+ */
 import { HostRefusedError, askHostForAppAccess, isEmbeddedInHost } from "./embedded.js";
-import Session from "supertokens-web-js/recipe/session/index.js";
 
 export interface AppAccessOptions {
   apiUrl: string;
@@ -33,12 +38,38 @@ const COPY: Record<PageState, { title: string; message: string }> = {
 
 /** The API's refusal of an agent's login (``AppAgentAccessDeniedError``). */
 const AGENT_REFUSED = "APP_ACCESS_AGENT_REFUSED";
+const TIMEOUT_MS = 10_000;
+/**
+ * Set just before the reload that should open the app. Finding it again, a
+ * moment later, on this page means the server did not see the cookie it set:
+ * the browser refused it. Read instead of asking the server first, which cost
+ * a round trip -- and a fetch of the app's page -- on every successful visit.
+ */
+const REDEEMED_KEY = "lemma:app-access:redeemed";
+const REDEEMED_WINDOW_MS = 30_000;
+/** Refreshes one visit may spend. Two, because a browser still holding a
+ *  cookie from an older cookie domain spends the first one clearing it. */
+const MAX_REFRESHES = 2;
+
+/** Abort after `TIMEOUT_MS`. Not `AbortSignal.timeout`, which Safari 15 lacks. */
+function deadline(): AbortSignal {
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(new Error("No answer in time")), TIMEOUT_MS);
+  return controller.signal;
+}
+
+/** An answer from the API that is not a ticket. */
+class Refusal extends Error {
+  constructor(readonly status: number, readonly code?: string) {
+    super(`The API answered ${status}`);
+  }
+}
 
 function failureKind(error: unknown): AccessFailure {
   if (error instanceof HostRefusedError) return "denied";
-  if (error instanceof ApiError && error.statusCode === 401) return "signed-out";
-  if (error instanceof ApiError && error.code === AGENT_REFUSED) return "agent-denied";
-  if (error instanceof ApiError && [403, 404].includes(error.statusCode)) return "denied";
+  if (error instanceof Refusal && error.status === 401) return "signed-out";
+  if (error instanceof Refusal && error.code === AGENT_REFUSED) return "agent-denied";
+  if (error instanceof Refusal && (error.status === 403 || error.status === 404)) return "denied";
   return "unavailable";
 }
 
@@ -47,39 +78,34 @@ function signInUrlForApp(authUrl: string, redirectUri: string): string {
   // Hosted settings may name the portal's origin. Its sign-in screen lives
   // under /auth; an explicit configured portal path is already complete.
   if (url.pathname === "/") url.pathname = "/auth";
-  return buildAuthUrl(url.href, { redirectUri });
+  url.searchParams.set("redirect_uri", redirectUri);
+  return url.toString();
 }
 
-async function refreshMainSession(): Promise<boolean> {
-  // A host that kept the update marker from an ended session answers "no"
-  // here without asking, though the person may have signed in since: opening
-  // a private app the next morning, its cookie and the API token both lapsed,
-  // sent a signed-in person to sign in. Only reached once the ticket request
-  // was refused, so a good token never pays for the question.
-  if (isHalfCleared()) dropUpdateMarker();
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const deadline = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error("The session service did not answer")), 10_000);
+function apiPath(options: AppAccessOptions, path: string): string {
+  return `${options.apiUrl.replace(/\/+$/, "")}${path}`;
+}
+
+/**
+ * Ask the session service for a new access token, as SuperTokens' own refresh
+ * does: the same endpoint, the same headers, the API's cookies. True when it
+ * issued one; false when it said the session is over.
+ */
+async function refreshMainSession(options: AppAccessOptions): Promise<boolean> {
+  const response = await fetch(apiPath(options, "/st/auth/session/refresh"), {
+    method: "POST",
+    credentials: "include",
+    // `rid` is the custom header SuperTokens' anti-CSRF check looks for, and
+    // `st-auth-mode` keeps the new tokens in cookies rather than headers.
+    headers: { rid: "session", "st-auth-mode": "cookie" },
+    signal: deadline(),
   });
-  try {
-    return await Promise.race([Session.attemptRefreshingSession(), deadline]);
-  } catch (error) {
-    // The server answered: this session is over. SuperTokens says so itself
-    // only when it can then see no session on this page -- a front token it
-    // cannot clear (one set for a parent domain, from an older login) makes it
-    // throw the refusal instead, and the page offered "try again" to someone
-    // whose only way in was to sign in again.
-    if (!refusedRefresh(error)) throw error;
-    forgetSessionMarkers();
-    return false;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** The session service's own "no": the refresh endpoint's 401, as SuperTokens throws it. */
-function refusedRefresh(error: unknown): boolean {
-  return typeof Response !== "undefined" && error instanceof Response && error.status === 401;
+  if (response.ok) return true;
+  if (response.status !== 401) throw new Refusal(response.status);
+  // The server answered: this session is over. Forget what this host still
+  // remembers of it, so the app's own SDK does not offer it again.
+  forgetSessionMarkers();
+  return false;
 }
 
 /** SuperTokens' markers of a session on this page. */
@@ -105,15 +131,23 @@ function forgetSessionMarkers(): void {
 
 /** A ticket for this page's own origin, read with the API's session cookie. */
 async function requestTicket(options: AppAccessOptions): Promise<AppAccessTicket> {
-  const http = new HttpClient(options.apiUrl, new AuthManager(options.apiUrl, options.authUrl), { timeoutMs: 10_000, maxRetries: 0 });
-  // The API names the app from this request's Origin, so there is no body.
-  const send = () => http.request<AppAccessTicket>("POST", "/apps/access/tickets?superTokensDoNotDoInterception=true", { headers: { rid: "session" } });
-  try {
-    return await send();
-  } catch (error) {
+  for (let refreshes = 0; ; refreshes += 1) {
+    // The API names the app from this request's Origin, so there is no body.
+    const response = await fetch(apiPath(options, "/apps/access/tickets"), {
+      method: "POST",
+      credentials: "include",
+      headers: { Accept: "application/json", rid: "session" },
+      cache: "no-store",
+      signal: deadline(),
+    });
+    if (response.ok) return (await response.json()) as AppAccessTicket;
+    const code = await response.json().then(
+      (body: unknown) => (body && typeof body === "object" && typeof (body as { code?: unknown }).code === "string" ? (body as { code: string }).code : undefined),
+      () => undefined,
+    );
+    const refusal = new Refusal(response.status, code);
     // An expired access token, with a refresh token still good, is a 401 too.
-    if (!(error instanceof ApiError) || error.statusCode !== 401 || !(await refreshMainSession())) throw error;
-    return await send();
+    if (response.status !== 401 || refreshes >= MAX_REFRESHES || !(await refreshMainSession(options))) throw refusal;
   }
 }
 
@@ -123,15 +157,34 @@ async function redeem(ticket: string, embedded: boolean): Promise<void> {
   const body = embedded ? { ticket, embedded: true } : { ticket };
   const response = await fetch("/_lemma/app-access/redeem", {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-    credentials: "same-origin", cache: "no-store", signal: AbortSignal.timeout(10_000),
+    credentials: "same-origin", cache: "no-store", signal: deadline(),
   });
   // A refused ticket was issued seconds ago for this origin, so it is never
   // "signed out" -- only something to try again.
   if (!response.ok) throw new Error("App access could not be established");
 }
 
+/** `sessionStorage`, or null where the browser refuses it (and so, likely, the cookie). */
+function storage(): Storage | null {
+  try {
+    const store = window.sessionStorage;
+    store.getItem(REDEEMED_KEY);
+    return store;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether this page is back within moments of a redemption that should have let it in. */
+function cameBackAfterRedeeming(store: Storage | null): boolean {
+  if (!store) return false;
+  const at = Number(store.getItem(REDEEMED_KEY));
+  store.removeItem(REDEEMED_KEY);
+  return Number.isFinite(at) && at > 0 && Date.now() - at < REDEEMED_WINDOW_MS;
+}
+
 /** Runs only in the server-owned sign-in page, before any private app code loads. */
-export async function startAppAccess(options: AppAccessOptions): Promise<void> {
+export async function startAppAccess(options: AppAccessOptions, retrying = false): Promise<void> {
   const title = document.getElementById("app-access-title");
   const status = document.getElementById("app-access-status");
   const signIn = document.getElementById("app-access-sign-in") as HTMLAnchorElement | null;
@@ -158,7 +211,11 @@ export async function startAppAccess(options: AppAccessOptions): Promise<void> {
       signIn.focus();
     }
   };
-  retry.onclick = () => { void startAppAccess(options); };
+  retry.onclick = () => { void startAppAccess(options, true); };
+  const store = storage();
+  // HttpOnly cookies cannot be read by JavaScript. Back here moments after a
+  // redemption, the server did not get the cookie: say so rather than loop.
+  if (cameBackAfterRedeeming(store) && !retrying) { show("blocked"); return; }
   show("checking");
   try {
     // Framed in an AI tool there is no Lemma session to read a ticket with;
@@ -166,13 +223,16 @@ export async function startAppAccess(options: AppAccessOptions): Promise<void> {
     const embedded = isEmbeddedInHost();
     const ticket = embedded ? await askHostForAppAccess() : (await requestTicket(options)).ticket;
     await redeem(ticket, embedded);
-    // HttpOnly cookies cannot be read by JavaScript. Ask the server before
-    // reloading, so a browser that refuses the cookie cannot enter a loop.
-    const verified = await fetch("/", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/octet-stream" }, signal: AbortSignal.timeout(10_000) });
-    if (verified.status === 401) { show("blocked"); return; }
-    if (!verified.ok) { show("unavailable"); return; }
+    if (store) {
+      store.setItem(REDEEMED_KEY, String(Date.now()));
+    } else {
+      // No storage to remember the attempt by: ask the server before
+      // reloading, so a browser that refuses the cookie cannot enter a loop.
+      const verified = await fetch("/", { credentials: "same-origin", cache: "no-store", headers: { Accept: "application/octet-stream" }, signal: deadline() });
+      if (verified.status === 401) { show("blocked"); return; }
+      if (!verified.ok) { show("unavailable"); return; }
+    }
     // Replacing the same URL with a fragment can be a same-document navigation.
-    // Reload only after the server has confirmed the cookie was accepted.
     window.location.reload();
   } catch (error) {
     show(failureKind(error));
