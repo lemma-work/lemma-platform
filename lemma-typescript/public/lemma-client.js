@@ -9916,6 +9916,8 @@ var LemmaClient = (() => {
       this.listeners.forEach((l) => l(this.state));
     }
     setState(state) {
+      var _a, _b;
+      if (state.status !== this.state.status || ((_a = state.user) == null ? void 0 : _a.id) !== ((_b = this.state.user) == null ? void 0 : _b.id)) this.sharedUserRead = null;
       this.state = state;
       this.notify();
     }
@@ -24892,6 +24894,32 @@ var LemmaClient = (() => {
     return `${options.apiUrl.replace(/\/+$/, "")}${path}`;
   }
   async function refreshMainSession(options) {
+    const asked2 = Date.now();
+    const locks = typeof navigator === "undefined" ? void 0 : navigator.locks;
+    if (!locks) return postRefresh(options);
+    return locks.request(REFRESH_LOCK, async () => {
+      if (refreshedAt() >= asked2) return true;
+      const refreshed = await postRefresh(options);
+      if (refreshed) markRefreshed();
+      return refreshed;
+    });
+  }
+  var REFRESH_LOCK = "lemma:app-access:session-refresh";
+  var REFRESHED_AT = "lemma:app-access:session-refreshed-at";
+  function refreshedAt() {
+    try {
+      return Number(window.localStorage.getItem(REFRESHED_AT)) || 0;
+    } catch {
+      return 0;
+    }
+  }
+  function markRefreshed() {
+    try {
+      window.localStorage.setItem(REFRESHED_AT, String(Date.now()));
+    } catch {
+    }
+  }
+  async function postRefresh(options) {
     const response = await fetch(apiPath(options, "/st/auth/session/refresh"), {
       method: "POST",
       credentials: "include",

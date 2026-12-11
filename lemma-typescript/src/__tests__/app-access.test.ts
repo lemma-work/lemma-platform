@@ -89,6 +89,46 @@ describe("app access sign-in page", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
+  describe("with the browser's cross-tab lock", () => {
+    /** A one-holder `navigator.locks`; `waited` runs as if another tab held it first. */
+    function lockManager(waited?: () => void) {
+      const state = { held: false, requests: [] as string[] };
+      const locks = {
+        request: async (name: string, callback: () => Promise<unknown>) => {
+          state.requests.push(name);
+          waited?.();
+          state.held = true;
+          try { return await callback(); } finally { state.held = false; }
+        },
+      };
+      Object.defineProperty(navigator, "locks", { value: locks, configurable: true });
+      return state;
+    }
+    afterEach(() => {
+      Reflect.deleteProperty(navigator, "locks");
+      window.localStorage.clear();
+    });
+
+    it("refreshes only while holding it, so two tabs never send one refresh token at once", async () => {
+      const lock = lockManager();
+      let heldDuringRefresh = false;
+      serve(() => { heldDuringRefresh = lock.held; return new Response("{}"); }, refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
+      await startAppAccess(options);
+      expect(lock.requests).toEqual(["lemma:app-access:session-refresh"]);
+      expect(heldDuringRefresh).toBe(true);
+      expect(refreshes()).toBe(1);
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks again without refreshing when another tab refreshed while it waited", async () => {
+      lockManager(() => window.localStorage.setItem("lemma:app-access:session-refreshed-at", String(Date.now() + 1)));
+      serve(() => new Response("{}"), refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
+      await startAppAccess(options);
+      expect(refreshes()).toBe(0);
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("spends a second refresh on a browser clearing an older cookie domain, and no more", async () => {
     serve(() => new Response("{}"), refused(401), refused(401), refused(401));
     await startAppAccess(options);

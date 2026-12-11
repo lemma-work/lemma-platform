@@ -90,6 +90,41 @@ function apiPath(options: AppAccessOptions, path: string): string {
  * issued one; false when it said the session is over.
  */
 async function refreshMainSession(options: AppAccessOptions): Promise<boolean> {
+  const asked = Date.now();
+  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
+  if (!locks) return postRefresh(options);
+  // Two tabs of this app refreshing at once would both send the same refresh
+  // token; the second reads as token theft and ends the session for both.
+  // One at a time, and a tab that waited on a refresh that just succeeded
+  // already has its cookies: it asks again without spending another.
+  return locks.request(REFRESH_LOCK, async () => {
+    if (refreshedAt() >= asked) return true;
+    const refreshed = await postRefresh(options);
+    if (refreshed) markRefreshed();
+    return refreshed;
+  });
+}
+
+const REFRESH_LOCK = "lemma:app-access:session-refresh";
+const REFRESHED_AT = "lemma:app-access:session-refreshed-at";
+
+function refreshedAt(): number {
+  try {
+    return Number(window.localStorage.getItem(REFRESHED_AT)) || 0;
+  } catch {
+    return 0;
+  }
+}
+
+function markRefreshed(): void {
+  try {
+    window.localStorage.setItem(REFRESHED_AT, String(Date.now()));
+  } catch {
+    // Without storage the lock still keeps refreshes apart; each just spends its own.
+  }
+}
+
+async function postRefresh(options: AppAccessOptions): Promise<boolean> {
   const response = await fetch(apiPath(options, "/st/auth/session/refresh"), {
     method: "POST",
     credentials: "include",

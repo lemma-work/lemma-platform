@@ -592,6 +592,9 @@ export class AuthManager {
   }
 
   private setState(state: AuthState): void {
+    // A read begun under another state (signed out, checking, someone else)
+    // is not the answer for this one, even if the state comes back.
+    if (state.status !== this.state.status || state.user?.id !== this.state.user?.id) this.sharedUserRead = null;
     this.state = state;
     this.notify();
   }
