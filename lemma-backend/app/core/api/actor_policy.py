@@ -22,6 +22,8 @@ and nothing else. A new route is closed to workloads until someone opens it.
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from fastapi import Depends, Request
 from starlette.requests import HTTPConnection
 
@@ -152,6 +154,17 @@ WORKLOAD_ROUTES: frozenset[tuple[str, str]] = frozenset(
         # An agent hands its person a link to connect an account; the link is
         # theirs and completes only in their browser.
         ("POST", "/organizations/{organization_id}/connectors/connect-requests"),
+        # The people of its own organization, so an agent can name, assign or
+        # mention a colleague. The route pins the token to its pod's
+        # organization (:func:`refuse_workload_other_organization`); what the
+        # organization may change stays closed.
+        ("GET", "/organizations/{organization_id}/members"),
+        ("GET", "/organizations/{organization_id}/permissions/me"),
+        # Its person's own usage and limits -- "how much have I spent?". Their
+        # own, nobody else's, and nothing to change.
+        ("GET", "/usage/me/summary"),
+        ("GET", "/usage/me/limits"),
+        ("GET", "/usage/me/stats"),
         # Which models an agent may be configured with.
         ("GET", "/organizations/{organization_id}/agent-runtime/profiles"),
         ("GET", "/organizations/{organization_id}/agent-runtime/profiles/{profile_id}"),
@@ -183,14 +196,15 @@ WORKLOAD_ROUTES: frozenset[tuple[str, str]] = frozenset(
 _ORG_CONNECTORS = "/organizations/{organization_id}/connectors"
 
 #: Routes outside a pod that a pod app's page may call (H20, ``core/app_pin``).
-#: The page acts as its viewer with their whole access, but only in its own
-#: pod. Outside it, reads, and the steps that start something new: who is
-#: viewing, the connector catalogue, a new installation and the viewer's own
-#: connect flow, inviting someone as a member. Nothing that changes what
-#: already exists for other people -- an installation every member's
-#: credentials go through, someone's role, someone's membership -- because the
-#: viewer's own permission is exactly what an editor's app, opened by an
-#: owner, would borrow to make the editor an owner (review of #1059).
+#: The page acts as its viewer, only in its own pod, and never beyond what the
+#: person who published it could do (``authorization/app_author``). Outside
+#: the pod: who is viewing, the connector catalogue, the organization's
+#: installations and the viewer's own connect flow, inviting someone as a
+#: member. An installation can be edited here because the publisher must hold
+#: ``org.installation.manage`` too -- an editor's app opened by an owner
+#: borrows nothing the editor lacks. Someone's role or membership stays out:
+#: those are bounded by *level* (an editor manages people up to their own),
+#: which a permission set cannot express (review of #1059).
 APP_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/users/me"),
@@ -198,12 +212,19 @@ APP_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/connectors"),
         ("GET", "/connectors/{connector_id}"),
         ("GET", "/connectors/{connector_id}/skill"),
-        # Installations: create a new one, and read. Never edit, refresh or
-        # delete one: its server and client are where every member's
-        # credentials go, and members reach a new one only by choosing it.
+        # Installations: create, read, edit and refresh -- what an onboarding
+        # app sets up. Editing points every member's credentials somewhere, so
+        # the route holds the page to its publisher's ``org.installation.manage``
+        # as well as the viewer's (``app_author_must_hold``). Deleting one,
+        # which takes every member's connected account with it, stays in Lemma.
         ("POST", f"{_ORG_CONNECTORS}/auth-configs"),
         ("GET", f"{_ORG_CONNECTORS}/auth-configs"),
         ("GET", f"{_ORG_CONNECTORS}/auth-configs/{{auth_config_name}}"),
+        ("PATCH", f"{_ORG_CONNECTORS}/auth-configs/{{auth_config_name}}"),
+        (
+            "POST",
+            f"{_ORG_CONNECTORS}/auth-configs/{{auth_config_name}}/operations/refresh",
+        ),
         # The viewer's own accounts: connect, read, update; never delete.
         ("POST", f"{_ORG_CONNECTORS}/accounts"),
         ("GET", f"{_ORG_CONNECTORS}/accounts"),
@@ -301,6 +322,33 @@ def refuse_app_route(method: str, path_template: str | None) -> DomainError:
     )
 
 
+async def refuse_workload_other_organization(
+    request: Request, organization_id: UUID
+) -> None:
+    """Refuse a workload naming an organization other than its pod's.
+
+    For a route outside a pod opened to workloads whose service checks only the
+    person behind the token: without this, an agent pinned to one pod would
+    read every organization its person belongs to. A person passes.
+    """
+    claims = getattr(request.state, "delegation_claims", None)
+    if claims is None:
+        return
+    from sqlalchemy import text
+
+    from app.core.infrastructure.db.session import async_session_maker
+
+    async with async_session_maker() as session:
+        own = (
+            await session.execute(
+                text("SELECT organization_id FROM pods WHERE id = :pod_id"),
+                {"pod_id": claims.pod_id},
+            )
+        ).scalar_one_or_none()
+    if own != organization_id:
+        raise refuse_workload("reach an organization other than its pod's")
+
+
 def refuse_workload(action_label: str) -> DomainError:
     return DomainError(
         f"Delegated workloads may not {action_label}.",
@@ -350,22 +398,94 @@ def require_person(action_label: str):
     return Depends(_dependency)
 
 
-def require_person_or_own_app(action_label: str):
-    """Like :func:`require_person`, but a pod app's page may pass.
+def require_person_or_approval(
+    permission_id: str, action_label: str, *, open_to_apps: bool
+):
+    """A pod route that is its person's own act, done by software they approve.
 
-    For a route whose body says how far it reaches, where the narrowest
-    answer is harmless from an app: adding the viewer's own account to the
-    pod for their own calls only. The route then refuses the app's page
-    itself (:func:`refuse_app_for_person`) for anything wider -- sharing it
-    with anyone -- which stays the person's own act in Lemma. Workloads are
-    refused here as before.
+    An agent acting for a person may do it once that person approved
+    ``permission_id`` for the conversation: the refusal is an approvable one
+    (``PERSON_APPROVAL_REQUIRED``), so the agent is handed a ``needs_approval``
+    result and the person a card, and their "allow" is what makes the act
+    theirs. That is the difference from :func:`require_person`, which refused
+    outright and left a chat with nothing to offer but "go do it in Lemma".
+
+    ``open_to_apps`` says whether a pod app's page may call it as its viewer.
+    True where the route's own checks go through the authorizer, which holds
+    the page to its publisher as well (``authorization/app_author``). False
+    where the act is the viewer's consent rather than anybody's authority --
+    sharing their own account -- which an app's script must not give for them.
     """
 
     async def _dependency(request: Request) -> None:
         if getattr(request.state, "delegation_claims", None) is not None:
-            raise refuse_workload(action_label)
+            await refuse_unless_person_approved(request, permission_id, action_label)
+            return
+        if open_to_apps:
+            return
+        from app.core.app_pin import app_request_of
+
+        if app_request_of(request) is not None:
+            raise refuse_app_for_person(action_label)
 
     return Depends(_dependency)
+
+
+async def refuse_unless_person_approved(
+    request: Request, permission_id: str, action_label: str
+) -> None:
+    """Refuse software acting for a person unless they approved this act.
+
+    For a route whose body says whether it is the person's own act -- adding
+    their account to the pod for themselves is not, sharing it is -- and so
+    cannot be gated as a whole. A person's own request passes.
+    """
+    claims = getattr(request.state, "delegation_claims", None)
+    if claims is None:
+        return
+    # Its own pod only. Several of these routes never build a pod context --
+    # deciding a join request checks the person's role in the path's pod -- so
+    # the pin the pod context applies is applied here: an approval given in a
+    # conversation in one pod is no say-so for another the person runs.
+    named = getattr(request, "path_params", {}).get("pod_id")
+    if named is not None and not _same_pod(named, claims.pod_id):
+        raise refuse_workload("act in a pod other than its own")
+    if not await _person_approved(claims, permission_id):
+        raise _refuse_until_approved(action_label, permission_id)
+
+
+def _same_pod(named: object, own: object) -> bool:
+    """By value, as the pod context parses it: one pod however its id is
+    spelled; a malformed id is no pod at all."""
+    try:
+        return UUID(str(named)) == UUID(str(own))
+    except ValueError:
+        return False
+
+
+async def _person_approved(claims, permission_id: str) -> bool:
+    from app.core.authorization.session_approvals import has_session_approval
+
+    return await has_session_approval(
+        session_id=claims.session_id,
+        person_user_id=claims.invoked_by_user_id,
+        # The same derivation a delegated context's ``actor_id`` uses, which is
+        # what an approval is recorded under.
+        workload_actor_id=f"{claims.actor_type.value.lower()}:{claims.actor_id}",
+        permission_id=permission_id,
+    )
+
+
+def _refuse_until_approved(action_label: str, permission_id: str) -> DomainError:
+    from app.core.authorization.session_approvals import PERSON_APPROVAL_REQUIRED
+
+    return DomainError(
+        f"Software acting for a person may {action_label} only once that "
+        "person approves it.",
+        code=PERSON_APPROVAL_REQUIRED,
+        status_code=403,
+        details={"permission_ids": [permission_id]},
+    )
 
 
 def refuse_named_workloads(action_label: str):
@@ -400,8 +520,10 @@ __all__ = [
     "WORKLOAD_NOT_ALLOWED",
     "WORKLOAD_ROUTES",
     "refuse_workload",
+    "refuse_workload_other_organization",
     "require_person",
-    "require_person_or_own_app",
+    "require_person_or_approval",
+    "refuse_unless_person_approved",
     "route_template",
     "workload_may_call",
 ]

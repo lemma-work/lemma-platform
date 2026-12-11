@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Request, status
 
+from app.core.api.actor_policy import refuse_workload_other_organization
 from app.core.api.dependencies import UoWDep
 from app.core.app_pin import refuse_app_invitation_above_member
 from app.core.authorization.service import AuthorizationDataService
@@ -303,6 +304,7 @@ async def list_members(
 ) -> OrganizationMemberListResponse:
     """Get all members of an organization."""
     parse_uuid_page_token(page_token)
+    await refuse_workload_other_organization(request, organization_id)
 
     user: UserEntity = request.state.user
     members, next_cursor = await org_service.list_organization_members(
