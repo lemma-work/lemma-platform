@@ -7,6 +7,7 @@
  * requests cost a ~1 MB download on every first visit to an app. The calls are
  * written out with `fetch` instead, and say what each header is for.
  */
+import tabsLockModule from "browser-tabs-lock";
 import { HostRefusedError, askHostForAppAccess, isEmbeddedInHost } from "./embedded.js";
 
 export interface AppAccessOptions {
@@ -92,22 +93,47 @@ function apiPath(options: AppAccessOptions, path: string): string {
 async function refreshMainSession(options: AppAccessOptions, seen: number): Promise<boolean> {
   // One deadline for the whole refresh, time queued behind another tab included.
   const signal = deadline();
-  const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-  if (!locks) return postRefresh(options, signal);
-  // Two tabs of this app refreshing at once would both send the same refresh
-  // token; the second reads as token theft and ends the session for both.
-  // One at a time, and a tab that waited on a refresh that succeeded since
-  // its ticket was refused already has its cookies: it asks again without
-  // spending another.
-  return locks.request(REFRESH_LOCK, { signal }, async () => {
+  const lock = new TabsLock();
+  const locked = await takeRefreshLock(lock, signal);
+  try {
+    // A tab that waited on a refresh that succeeded since its ticket was
+    // refused already has its cookies: it asks again without spending another.
     if (refreshGeneration() !== seen) return true;
     const refreshed = await postRefresh(options, signal);
     if (refreshed) markRefreshed();
     return refreshed;
-  });
+  } finally {
+    if (locked) await lock.releaseLock(REFRESH_LOCK);
+  }
 }
 
-const REFRESH_LOCK = "lemma:app-access:session-refresh";
+/**
+ * Two tabs refreshing at once would both send the same refresh token; the
+ * second reads as token theft and ends the session for both. This is the
+ * lock SuperTokens' own client takes, by its name, so the app's SDK in
+ * another tab of this origin waits on the gate too. False where there is no
+ * storage to hold it in: then no tab can share one.
+ */
+async function takeRefreshLock(lock: TabsLock, signal: AbortSignal): Promise<boolean> {
+  try {
+    while (!(await lock.acquireLock(REFRESH_LOCK, 1000))) {
+      if (signal.aborted) throw signal.reason;
+    }
+    return true;
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return false;
+  }
+}
+
+const REFRESH_LOCK = "REFRESH_TOKEN_USE";
+
+type TabsLock = InstanceType<typeof tabsLockModule>;
+// A CommonJS module: under Node's rules (this package is "type": "module",
+// which the bundler follows) the default import is its whole `exports`, and
+// the class is that object's `default`. Test runners hand over the class.
+const TabsLock: typeof tabsLockModule =
+  (tabsLockModule as unknown as { default?: typeof tabsLockModule }).default ?? tabsLockModule;
 const REFRESH_GENERATION = "lemma:app-access:session-refresh-generation";
 
 /** How many refreshes this app's tabs have made: an order, where a clock is not. */

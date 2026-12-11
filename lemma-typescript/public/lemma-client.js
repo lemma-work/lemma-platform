@@ -164,35 +164,35 @@ var LemmaClient = (() => {
       var defaultLocalStorageHandler = {
         key: function(index) {
           return __awaiter(this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               return [2, getWindowOrThrow().localStorage.key(index)];
             });
           });
         },
         clear: function() {
           return __awaiter(this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               return [2, getWindowOrThrow().localStorage.clear()];
             });
           });
         },
         getItem: function(key) {
           return __awaiter(this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               return [2, getWindowOrThrow().localStorage.getItem(key)];
             });
           });
         },
         removeItem: function(key) {
           return __awaiter(this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               return [2, getWindowOrThrow().localStorage.removeItem(key)];
             });
           });
         },
         setItem: function(key, value) {
           return __awaiter(this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               return [2, getWindowOrThrow().localStorage.setItem(key, value)];
             });
           });
@@ -216,35 +216,35 @@ var LemmaClient = (() => {
       var defaultSessionStorageHandler = {
         key: function(index) {
           return __awaiter(this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               return [2, getWindowOrThrow().sessionStorage.key(index)];
             });
           });
         },
         clear: function() {
           return __awaiter(this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               return [2, getWindowOrThrow().sessionStorage.clear()];
             });
           });
         },
         getItem: function(key) {
           return __awaiter(this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               return [2, getWindowOrThrow().sessionStorage.getItem(key)];
             });
           });
         },
         removeItem: function(key) {
           return __awaiter(this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               return [2, getWindowOrThrow().sessionStorage.removeItem(key)];
             });
           });
         },
         setItem: function(key, value) {
           return __awaiter(this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               return [2, getWindowOrThrow().sessionStorage.setItem(key, value)];
             });
           });
@@ -880,7 +880,7 @@ var LemmaClient = (() => {
         }
         var preAPIHook = function(context) {
           return __awaiter(_this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               return [2, { url: context.url, requestInit: context.requestInit }];
             });
           });
@@ -890,7 +890,7 @@ var LemmaClient = (() => {
         }
         var postAPIHook = function() {
           return __awaiter(_this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               return [
                 2
                 /*return*/
@@ -1099,7 +1099,7 @@ var LemmaClient = (() => {
               return __awaiter(_this, void 0, void 0, function() {
                 var startTime;
                 var _this2 = this;
-                return __generator(this, function(_a) {
+                return __generator(this, function(_a2) {
                   startTime = Date.now();
                   return [
                     2,
@@ -1261,7 +1261,7 @@ var LemmaClient = (() => {
       exports.defaultCookieHandlerImplementation = {
         getCookie: function() {
           return __awaiter(this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               return [
                 2,
                 windowHandler_1.default.getReferenceOrThrow().windowHandler.getWindowUnsafe().document.cookie
@@ -1271,7 +1271,7 @@ var LemmaClient = (() => {
         },
         setCookie: function(cookieString) {
           return __awaiter(this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               windowHandler_1.default.getReferenceOrThrow().windowHandler.getWindowUnsafe().document.cookie = cookieString;
               return [
                 2
@@ -1495,35 +1495,35 @@ var LemmaClient = (() => {
       var DEFAULT_STORAGE_HANDLER = {
         key: function(index) {
           return __awaiter(_this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               throw new Error("Unsupported");
             });
           });
         },
         getItem: function(key) {
           return __awaiter(_this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               throw new Error("Unsupported");
             });
           });
         },
         clear: function() {
           return __awaiter(_this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               return [2, window.localStorage.clear()];
             });
           });
         },
         removeItem: function(key) {
           return __awaiter(_this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               throw new Error("Unsupported");
             });
           });
         },
         setItem: function(key, value) {
           return __awaiter(_this, void 0, void 0, function() {
-            return __generator(this, function(_a) {
+            return __generator(this, function(_a2) {
               throw new Error("Unsupported");
             });
           });
@@ -1584,25 +1584,25 @@ var LemmaClient = (() => {
             }
             return __awaiter(this, void 0, void 0, function() {
               var iat, MAX_TIME, STORAGE_KEY2, STORAGE, lockObj, TIMEOUT_KEY, lockObjPostDelay, parsedLockObjPostDelay;
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     iat = Date.now() + generateRandomString(4);
                     MAX_TIME = Date.now() + timeout;
                     STORAGE_KEY2 = LOCK_STORAGE_KEY + "-" + lockKey;
                     STORAGE = this.storageHandler === void 0 ? DEFAULT_STORAGE_HANDLER : this.storageHandler;
-                    _a.label = 1;
+                    _a2.label = 1;
                   case 1:
                     if (!(Date.now() < MAX_TIME)) return [3, 8];
                     return [4, delay(30)];
                   case 2:
-                    _a.sent();
+                    _a2.sent();
                     lockObj = STORAGE.getItemSync(STORAGE_KEY2);
                     if (!(lockObj === null)) return [3, 5];
                     TIMEOUT_KEY = this.id + "-" + lockKey + "-" + iat;
                     return [4, delay(Math.floor(Math.random() * 25))];
                   case 3:
-                    _a.sent();
+                    _a2.sent();
                     STORAGE.setItemSync(STORAGE_KEY2, JSON.stringify({
                       id: this.id,
                       iat,
@@ -1612,7 +1612,7 @@ var LemmaClient = (() => {
                     }));
                     return [4, delay(30)];
                   case 4:
-                    _a.sent();
+                    _a2.sent();
                     lockObjPostDelay = STORAGE.getItemSync(STORAGE_KEY2);
                     if (lockObjPostDelay !== null) {
                       parsedLockObjPostDelay = JSON.parse(lockObjPostDelay);
@@ -1627,8 +1627,8 @@ var LemmaClient = (() => {
                     SuperTokensLock2.lockCorrector(this.storageHandler === void 0 ? DEFAULT_STORAGE_HANDLER : this.storageHandler);
                     return [4, this.waitForSomethingToChange(MAX_TIME)];
                   case 6:
-                    _a.sent();
-                    _a.label = 7;
+                    _a2.sent();
+                    _a2.label = 7;
                   case 7:
                     iat = Date.now() + generateRandomString(4);
                     return [3, 1];
@@ -1641,16 +1641,16 @@ var LemmaClient = (() => {
           SuperTokensLock2.prototype.refreshLockWhileAcquired = function(storageKey, iat) {
             return __awaiter(this, void 0, void 0, function() {
               var _this2 = this;
-              return __generator(this, function(_a) {
+              return __generator(this, function(_a2) {
                 setTimeout(function() {
                   return __awaiter(_this2, void 0, void 0, function() {
                     var STORAGE, lockObj, parsedLockObj;
-                    return __generator(this, function(_a2) {
-                      switch (_a2.label) {
+                    return __generator(this, function(_a3) {
+                      switch (_a3.label) {
                         case 0:
                           return [4, processLock_1.default().lock(iat)];
                         case 1:
-                          _a2.sent();
+                          _a3.sent();
                           if (!this.acquiredIatSet.has(iat)) {
                             processLock_1.default().unlock(iat);
                             return [
@@ -1690,8 +1690,8 @@ var LemmaClient = (() => {
           };
           SuperTokensLock2.prototype.waitForSomethingToChange = function(MAX_TIME) {
             return __awaiter(this, void 0, void 0, function() {
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     return [4, new Promise(function(resolve2) {
                       var resolvedCalled = false;
@@ -1720,7 +1720,7 @@ var LemmaClient = (() => {
                       var timeOutId = setTimeout(stopWaiting, Math.max(0, MAX_TIME - Date.now()));
                     })];
                   case 1:
-                    _a.sent();
+                    _a2.sent();
                     return [
                       2
                       /*return*/
@@ -1755,12 +1755,12 @@ var LemmaClient = (() => {
           };
           SuperTokensLock2.prototype.releaseLock = function(lockKey) {
             return __awaiter(this, void 0, void 0, function() {
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     return [4, this.releaseLock__private__(lockKey)];
                   case 1:
-                    return [2, _a.sent()];
+                    return [2, _a2.sent()];
                 }
               });
             });
@@ -1768,8 +1768,8 @@ var LemmaClient = (() => {
           SuperTokensLock2.prototype.releaseLock__private__ = function(lockKey) {
             return __awaiter(this, void 0, void 0, function() {
               var STORAGE, STORAGE_KEY2, lockObj, parsedlockObj;
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     STORAGE = this.storageHandler === void 0 ? DEFAULT_STORAGE_HANDLER : this.storageHandler;
                     STORAGE_KEY2 = LOCK_STORAGE_KEY + "-" + lockKey;
@@ -1784,12 +1784,12 @@ var LemmaClient = (() => {
                     if (!(parsedlockObj.id === this.id)) return [3, 2];
                     return [4, processLock_1.default().lock(parsedlockObj.iat)];
                   case 1:
-                    _a.sent();
+                    _a2.sent();
                     this.acquiredIatSet.delete(parsedlockObj.iat);
                     STORAGE.removeItemSync(STORAGE_KEY2);
                     processLock_1.default().unlock(parsedlockObj.iat);
                     SuperTokensLock2.notifyWaiters();
-                    _a.label = 2;
+                    _a2.label = 2;
                   case 2:
                     return [
                       2
@@ -2133,8 +2133,8 @@ var LemmaClient = (() => {
           AntiCsrfToken2.getToken = function(associatedAccessTokenUpdate) {
             return __awaiter(this, void 0, void 0, function() {
               var antiCsrf;
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     (0, logger_1.logDebugMessage)("AntiCsrfToken.getToken: called");
                     if (associatedAccessTokenUpdate === void 0) {
@@ -2145,7 +2145,7 @@ var LemmaClient = (() => {
                     if (!(AntiCsrfToken2.tokenInfo === void 0)) return [3, 2];
                     return [4, getAntiCSRFToken()];
                   case 1:
-                    antiCsrf = _a.sent();
+                    antiCsrf = _a2.sent();
                     if (antiCsrf === null) {
                       (0, logger_1.logDebugMessage)("AntiCsrfToken.getToken: returning undefined");
                       return [2, void 0];
@@ -2161,7 +2161,7 @@ var LemmaClient = (() => {
                     AntiCsrfToken2.tokenInfo = void 0;
                     return [4, AntiCsrfToken2.getToken(associatedAccessTokenUpdate)];
                   case 3:
-                    return [2, _a.sent()];
+                    return [2, _a2.sent()];
                   case 4:
                     (0, logger_1.logDebugMessage)("AntiCsrfToken.getToken: returning: " + AntiCsrfToken2.tokenInfo.antiCsrf);
                     return [2, AntiCsrfToken2.tokenInfo.antiCsrf];
@@ -2171,14 +2171,14 @@ var LemmaClient = (() => {
           };
           AntiCsrfToken2.removeToken = function() {
             return __awaiter(this, void 0, void 0, function() {
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     (0, logger_1.logDebugMessage)("AntiCsrfToken.removeToken: called");
                     AntiCsrfToken2.tokenInfo = void 0;
                     return [4, setAntiCSRF(void 0)];
                   case 1:
-                    _a.sent();
+                    _a2.sent();
                     return [
                       2
                       /*return*/
@@ -2189,8 +2189,8 @@ var LemmaClient = (() => {
           };
           AntiCsrfToken2.setItem = function(associatedAccessTokenUpdate, antiCsrf) {
             return __awaiter(this, void 0, void 0, function() {
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     if (associatedAccessTokenUpdate === void 0) {
                       AntiCsrfToken2.tokenInfo = void 0;
@@ -2202,7 +2202,7 @@ var LemmaClient = (() => {
                     (0, logger_1.logDebugMessage)("AntiCsrfToken.setItem: called");
                     return [4, setAntiCSRF(antiCsrf)];
                   case 1:
-                    _a.sent();
+                    _a2.sent();
                     AntiCsrfToken2.tokenInfo = {
                       antiCsrf,
                       associatedAccessTokenUpdate
@@ -2227,17 +2227,17 @@ var LemmaClient = (() => {
           FrontToken2.getTokenInfo = function() {
             return __awaiter(this, void 0, void 0, function() {
               var frontToken, response;
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     (0, logger_1.logDebugMessage)("FrontToken.getTokenInfo: called");
                     return [4, getFrontToken()];
                   case 1:
-                    frontToken = _a.sent();
+                    frontToken = _a2.sent();
                     if (!(frontToken === null)) return [3, 5];
                     return [4, getLocalSessionState(false)];
                   case 2:
-                    if (!(_a.sent().status === "EXISTS")) return [3, 4];
+                    if (!(_a2.sent().status === "EXISTS")) return [3, 4];
                     return [
                       4,
                       new Promise(function(resolve2) {
@@ -2245,7 +2245,7 @@ var LemmaClient = (() => {
                       })
                     ];
                   case 3:
-                    _a.sent();
+                    _a2.sent();
                     return [2, FrontToken2.getTokenInfo()];
                   case 4:
                     return [2, void 0];
@@ -2261,22 +2261,22 @@ var LemmaClient = (() => {
           };
           FrontToken2.removeToken = function() {
             return __awaiter(this, void 0, void 0, function() {
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     (0, logger_1.logDebugMessage)("FrontToken.removeToken: called");
                     return [4, setFrontToken(void 0)];
                   case 1:
-                    _a.sent();
+                    _a2.sent();
                     return [4, setToken("access", "")];
                   case 2:
-                    _a.sent();
+                    _a2.sent();
                     return [4, setToken("refresh", "")];
                   case 3:
-                    _a.sent();
+                    _a2.sent();
                     return [4, AntiCsrfToken.removeToken()];
                   case 4:
-                    _a.sent();
+                    _a2.sent();
                     FrontToken2.waiters.forEach(function(f) {
                       return f(void 0);
                     });
@@ -2291,19 +2291,19 @@ var LemmaClient = (() => {
           };
           FrontToken2.setItem = function(frontToken) {
             return __awaiter(this, void 0, void 0, function() {
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     return [4, saveLastAccessTokenUpdate()];
                   case 1:
-                    _a.sent();
+                    _a2.sent();
                     if (frontToken === "remove") {
                       return [2, FrontToken2.removeToken()];
                     }
                     (0, logger_1.logDebugMessage)("FrontToken.setItem: called");
                     return [4, setFrontToken(frontToken)];
                   case 2:
-                    _a.sent();
+                    _a2.sent();
                     FrontToken2.waiters.forEach(function(f) {
                       return f(void 0);
                     });
@@ -2319,12 +2319,12 @@ var LemmaClient = (() => {
           FrontToken2.doesTokenExists = function() {
             return __awaiter(this, void 0, void 0, function() {
               var frontToken;
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     return [4, getFrontTokenFromCookie()];
                   case 1:
-                    frontToken = _a.sent();
+                    frontToken = _a2.sent();
                     return [2, frontToken !== null];
                 }
               });
@@ -2371,13 +2371,13 @@ var LemmaClient = (() => {
             AuthHttpRequest2.recipeImpl = AuthHttpRequest2.env.__supertokensSessionRecipe;
             AuthHttpRequest2.initCalled = true;
           };
-          var _a;
-          _a = AuthHttpRequest2;
+          var _a2;
+          _a2 = AuthHttpRequest2;
           AuthHttpRequest2.initCalled = false;
           AuthHttpRequest2.doRequest = function(httpCall, config, url) {
             return __awaiter(void 0, void 0, void 0, function() {
               var doNotDoInterception, finalURL, origHeaders, accessToken, refreshToken, sessionRefreshAttempts, returnObj, preRequestLSS, clonedHeaders, configWithAntiCsrf, antiCsrfToken, transferMethod, response, errorMessage, retry;
-              return __generator(_a, function(_b) {
+              return __generator(_a2, function(_b) {
                 switch (_b.label) {
                   case 0:
                     if (!AuthHttpRequest2.initCalled) {
@@ -2558,7 +2558,7 @@ var LemmaClient = (() => {
           AuthHttpRequest2.attemptRefreshingSession = function() {
             return __awaiter(void 0, void 0, void 0, function() {
               var preRequestLSS, refresh;
-              return __generator(_a, function(_b) {
+              return __generator(_a2, function(_b) {
                 switch (_b.label) {
                   case 0:
                     if (!AuthHttpRequest2.initCalled) {
@@ -3394,16 +3394,16 @@ var LemmaClient = (() => {
         }
         try {
           var url_1 = new URL(stringUrl);
-          Object.entries(queryParams).forEach(function(_a) {
-            var key = _a[0], value = _a[1];
+          Object.entries(queryParams).forEach(function(_a2) {
+            var key = _a2[0], value = _a2[1];
             url_1.searchParams.set(key, value);
           });
           return url_1.href;
         } catch (e) {
           var fakeDomain = stringUrl.startsWith("/") ? "http:localhost" : "http://localhost/";
           var url_2 = new URL("".concat(fakeDomain).concat(stringUrl));
-          Object.entries(queryParams).forEach(function(_a) {
-            var key = _a[0], value = _a[1];
+          Object.entries(queryParams).forEach(function(_a2) {
+            var key = _a2[0], value = _a2[1];
             url_2.searchParams.set(key, value);
           });
           return "".concat(url_2.pathname).concat(url_2.search);
@@ -3480,8 +3480,8 @@ var LemmaClient = (() => {
         return windowHandler_1.WindowHandlerReference.getReferenceOrThrow().windowHandler.location.getHash().substring(1);
       }
       exports.getHashFromLocation = getHashFromLocation;
-      function getGlobalClaimValidators(_a) {
-        var overrideGlobalClaimValidators = _a.overrideGlobalClaimValidators, userContext = _a.userContext;
+      function getGlobalClaimValidators(_a2) {
+        var overrideGlobalClaimValidators = _a2.overrideGlobalClaimValidators, userContext = _a2.userContext;
         return (0, globalClaimValidators_1.getGlobalClaimValidators)(overrideGlobalClaimValidators, userContext);
       }
       exports.getGlobalClaimValidators = getGlobalClaimValidators;
@@ -3526,9 +3526,9 @@ var LemmaClient = (() => {
       }
       exports.normaliseUser = normaliseUser;
       function applyPlugins(recipeId, config, plugins) {
-        var _a;
+        var _a2;
         var _config = __assign({}, config !== null && config !== void 0 ? config : {});
-        var functionLayers = [(_a = _config.override) === null || _a === void 0 ? void 0 : _a.functions];
+        var functionLayers = [(_a2 = _config.override) === null || _a2 === void 0 ? void 0 : _a2.functions];
         for (var _i = 0, plugins_1 = plugins; _i < plugins_1.length; _i++) {
           var plugin = plugins_1[_i];
           var overrides = plugin[recipeId];
@@ -3569,11 +3569,11 @@ var LemmaClient = (() => {
       function getPublicConfig(config) {
         var configKeys = Object.keys(config);
         var publicConfig = configKeys.reduce(function(acc, key) {
-          var _a;
+          var _a2;
           if (types_1.nonPublicConfigProperties.includes(key)) {
             return acc;
           } else {
-            return __assign(__assign({}, acc), (_a = {}, _a[key] = config[key], _a));
+            return __assign(__assign({}, acc), (_a2 = {}, _a2[key] = config[key], _a2));
           }
         }, {});
         return publicConfig;
@@ -3739,7 +3739,7 @@ var LemmaClient = (() => {
       }
       function createAxiosErrorFromFetchResp(responseOrError) {
         return __awaiter(this, void 0, void 0, function() {
-          var config, isResponse, axiosResponse, contentType, data, _a;
+          var config, isResponse, axiosResponse, contentType, data, _a2;
           return __generator(this, function(_b) {
             switch (_b.label) {
               case 0:
@@ -3760,7 +3760,7 @@ var LemmaClient = (() => {
                 data = _b.sent();
                 return [3, 4];
               case 3:
-                _a = _b.sent();
+                _a2 = _b.sent();
                 data = "";
                 return [3, 4];
               case 4:
@@ -3964,8 +3964,8 @@ var LemmaClient = (() => {
       function interceptorFunctionRequestFulfilled(config) {
         return __awaiter(this, void 0, void 0, function() {
           var url, doNotDoInterception, preRequestLSS, configWithAntiCsrf, antiCsrfToken, transferMethod;
-          return __generator(this, function(_a) {
-            switch (_a.label) {
+          return __generator(this, function(_a2) {
+            switch (_a2.label) {
               case 0:
                 (0, logger_1.logDebugMessage)("interceptorFunctionRequestFulfilled: started axios interception");
                 url = getUrlFromConfig(config);
@@ -4003,12 +4003,12 @@ var LemmaClient = (() => {
                 );
                 return [4, (0, fetch_1.getLocalSessionState)(true)];
               case 1:
-                preRequestLSS = _a.sent();
+                preRequestLSS = _a2.sent();
                 configWithAntiCsrf = config;
                 if (!(preRequestLSS.status === "EXISTS")) return [3, 3];
                 return [4, fetch_1.AntiCsrfToken.getToken(preRequestLSS.lastAccessTokenUpdate)];
               case 2:
-                antiCsrfToken = _a.sent();
+                antiCsrfToken = _a2.sent();
                 if (antiCsrfToken !== void 0) {
                   (0, logger_1.logDebugMessage)(
                     "interceptorFunctionRequestFulfilled: Adding anti-csrf token to request"
@@ -4019,7 +4019,7 @@ var LemmaClient = (() => {
                     } : __assign(__assign({}, configWithAntiCsrf.headers), { "anti-csrf": antiCsrfToken })
                   });
                 }
-                _a.label = 3;
+                _a2.label = 3;
               case 3:
                 if (fetch_1.default.config.autoAddCredentials && configWithAntiCsrf.withCredentials === void 0) {
                   (0, logger_1.logDebugMessage)(
@@ -4038,10 +4038,10 @@ var LemmaClient = (() => {
                 configWithAntiCsrf.headers["st-auth-mode"] = transferMethod;
                 return [4, removeAuthHeaderIfMatchesLocalToken(configWithAntiCsrf)];
               case 4:
-                configWithAntiCsrf = _a.sent();
+                configWithAntiCsrf = _a2.sent();
                 return [4, setAuthorizationHeaderIfRequired(configWithAntiCsrf)];
               case 5:
-                _a.sent();
+                _a2.sent();
                 (0, logger_1.logDebugMessage)("interceptorFunctionRequestFulfilled: returning modified config");
                 return [2, configWithAntiCsrf];
             }
@@ -4054,8 +4054,8 @@ var LemmaClient = (() => {
         return function(response) {
           return __awaiter(_this, void 0, void 0, function() {
             var doNotDoInterception, url, preRequestLSS, config;
-            return __generator(this, function(_a) {
-              switch (_a.label) {
+            return __generator(this, function(_a2) {
+              switch (_a2.label) {
                 case 0:
                   doNotDoInterception = false;
                   if (!fetch_1.default.initCalled) {
@@ -4095,10 +4095,10 @@ var LemmaClient = (() => {
                   );
                   return [4, (0, fetch_1.getLocalSessionState)(false)];
                 case 1:
-                  preRequestLSS = _a.sent();
+                  preRequestLSS = _a2.sent();
                   return [4, saveTokensFromHeaders(response)];
                 case 2:
-                  _a.sent();
+                  _a2.sent();
                   (0, fetch_1.fireSessionUpdateEventsIfNecessary)(preRequestLSS.status === "EXISTS", response.status, response.headers["front-token"]);
                   if (!(response.status === fetch_1.default.config.sessionExpiredStatusCode))
                     return [3, 3];
@@ -4122,8 +4122,8 @@ var LemmaClient = (() => {
                     return [3, 5];
                   return [4, (0, fetch_1.onInvalidClaimResponse)(response)];
                 case 4:
-                  _a.sent();
-                  _a.label = 5;
+                  _a2.sent();
+                  _a2.label = 5;
                 case 5:
                   return [2, response];
               }
@@ -4137,8 +4137,8 @@ var LemmaClient = (() => {
         return function(error) {
           return __awaiter(_this, void 0, void 0, function() {
             var config;
-            return __generator(this, function(_a) {
-              switch (_a.label) {
+            return __generator(this, function(_a2) {
+              switch (_a2.label) {
                 case 0:
                   (0, logger_1.logDebugMessage)("responseErrorInterceptor: called");
                   (0, logger_1.logDebugMessage)("responseErrorInterceptor: already intercepted: " + (error.response && error.response.headers["x-supertokens-xhr-intercepted"]));
@@ -4167,8 +4167,8 @@ var LemmaClient = (() => {
                     return [3, 3];
                   return [4, (0, fetch_1.onInvalidClaimResponse)(error.response)];
                 case 2:
-                  _a.sent();
-                  _a.label = 3;
+                  _a2.sent();
+                  _a2.label = 3;
                 case 3:
                   throw error;
               }
@@ -4182,15 +4182,15 @@ var LemmaClient = (() => {
         (function() {
           function AuthHttpRequest2() {
           }
-          var _a;
-          _a = AuthHttpRequest2;
+          var _a2;
+          _a2 = AuthHttpRequest2;
           AuthHttpRequest2.doRequest = function(httpCall, config, url, prevResponse, prevError, viaInterceptor) {
             if (viaInterceptor === void 0) {
               viaInterceptor = false;
             }
             return __awaiter(void 0, void 0, void 0, function() {
               var doNotDoInterception, returnObj, preRequestLSS, configWithAntiCsrf, antiCsrfToken, transferMethod, localPrevError, localPrevResponse, response, _b, err_1, response, errorMessage, refreshResult, _c;
-              return __generator(_a, function(_d) {
+              return __generator(_a2, function(_d) {
                 switch (_d.label) {
                   case 0:
                     if (!fetch_1.default.initCalled) {
@@ -4695,8 +4695,8 @@ var LemmaClient = (() => {
           var delayedQueue = firstEventLoopDone;
           function delayIfNecessary(cb) {
             delayedQueue = delayedQueue.finally(function() {
-              var _a;
-              return (_a = cb()) === null || _a === void 0 ? void 0 : _a.catch(function(err) {
+              var _a2;
+              return (_a2 = cb()) === null || _a2 === void 0 ? void 0 : _a2.catch(function(err) {
                 var ev = new ProgressEvent("error");
                 ev.error = err;
                 if (self.onerror !== void 0 && self.onerror !== null) {
@@ -4744,8 +4744,8 @@ var LemmaClient = (() => {
           function handleRetryPostRefreshing() {
             return __awaiter(this, void 0, void 0, function() {
               var errorMessage, refreshResult, retryXhr;
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     if (preRequestLSS === void 0) {
                       throw new Error("Should never come here..");
@@ -4770,7 +4770,7 @@ var LemmaClient = (() => {
                     }
                     return [4, (0, fetch_1.onUnauthorisedResponse)(preRequestLSS)];
                   case 1:
-                    refreshResult = _a.sent();
+                    refreshResult = _a2.sent();
                     sessionRefreshAttempts++;
                     (0, logger_1.logDebugMessage)("XHRInterceptor.handleRetryPostRefreshing: sessionRefreshAttempts: " + sessionRefreshAttempts);
                     if (refreshResult.result !== "RETRY") {
@@ -4797,8 +4797,8 @@ var LemmaClient = (() => {
           function handleResponse(xhr) {
             return __awaiter(this, void 0, void 0, function() {
               var status_1, headers, err_1, resp, ev;
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     if (doNotDoInterception) {
                       (0, logger_1.logDebugMessage)(
@@ -4806,9 +4806,9 @@ var LemmaClient = (() => {
                       );
                       return [2, true];
                     }
-                    _a.label = 1;
+                    _a2.label = 1;
                   case 1:
-                    _a.trys.push([1, 7, , 11]);
+                    _a2.trys.push([1, 7, , 11]);
                     (0, logger_1.logDebugMessage)("XHRInterceptor.handleResponse: Interception started");
                     processState_1.ProcessState.getInstance().addState(
                       processState_1.PROCESS_STATE.CALLING_INTERCEPTION_RESPONSE
@@ -4817,29 +4817,29 @@ var LemmaClient = (() => {
                     headers = getResponseHeadersFromXHR(xhr);
                     return [4, saveTokensFromHeaders(headers)];
                   case 2:
-                    _a.sent();
+                    _a2.sent();
                     (0, fetch_1.fireSessionUpdateEventsIfNecessary)(preRequestLSS.status === "EXISTS", status_1, headers.get("front-token"));
                     if (!(status_1 === fetch_1.default.config.sessionExpiredStatusCode))
                       return [3, 4];
                     (0, logger_1.logDebugMessage)("responseInterceptor: Status code is: " + status_1);
                     return [4, handleRetryPostRefreshing()];
                   case 3:
-                    return [2, _a.sent()];
+                    return [2, _a2.sent()];
                   case 4:
                     if (!(status_1 === fetch_1.default.config.invalidClaimStatusCode)) return [3, 6];
                     return [4, (0, fetch_1.onInvalidClaimResponse)({ data: xhr.responseText })];
                   case 5:
-                    _a.sent();
-                    _a.label = 6;
+                    _a2.sent();
+                    _a2.label = 6;
                   case 6:
                     return [2, true];
                   case 7:
-                    err_1 = _a.sent();
+                    err_1 = _a2.sent();
                     (0, logger_1.logDebugMessage)("XHRInterceptor.handleResponse: caught error");
                     if (!(err_1.status !== void 0)) return [3, 9];
                     return [4, getXMLHttpStatusAndResponseTextFromFetchResponse(err_1)];
                   case 8:
-                    resp = _a.sent();
+                    resp = _a2.sent();
                     customGetterValues["status"] = resp.status;
                     customGetterValues["statusText"] = resp.statusText;
                     customGetterValues["responseType"] = resp.responseType;
@@ -4862,7 +4862,7 @@ var LemmaClient = (() => {
                       self.onerror(ev);
                     }
                     redispatchEvent("error", ev);
-                    _a.label = 10;
+                    _a2.label = 10;
                   case 10:
                     return [2, true];
                   case 11:
@@ -4928,17 +4928,17 @@ var LemmaClient = (() => {
             delayIfNecessary(function() {
               return __awaiter(_this, void 0, void 0, function() {
                 var accessToken, refreshToken;
-                return __generator(this, function(_a) {
-                  switch (_a.label) {
+                return __generator(this, function(_a2) {
+                  switch (_a2.label) {
                     case 0:
                       if (!(name.toLowerCase() === "authorization")) return [3, 3];
                       (0, logger_1.logDebugMessage)("XHRInterceptor.setRequestHeader: checking if user provided auth header matches local token");
                       return [4, (0, fetch_1.getTokenForHeaderAuth)("access")];
                     case 1:
-                      accessToken = _a.sent();
+                      accessToken = _a2.sent();
                       return [4, (0, fetch_1.getTokenForHeaderAuth)("refresh")];
                     case 2:
-                      refreshToken = _a.sent();
+                      refreshToken = _a2.sent();
                       if (accessToken !== void 0 && refreshToken !== void 0 && value === "Bearer ".concat(accessToken)) {
                         (0, logger_1.logDebugMessage)(
                           "XHRInterceptor.setRequestHeader: skipping Authorization from user provided headers because it contains our access token"
@@ -4948,7 +4948,7 @@ var LemmaClient = (() => {
                           /*return*/
                         ];
                       }
-                      _a.label = 3;
+                      _a2.label = 3;
                     case 3:
                       listOfFunctionCallsInProxy.push(function(xhr) {
                         xhr.setRequestHeader(name, value);
@@ -5094,8 +5094,8 @@ var LemmaClient = (() => {
                 });
               }
             };
-            for (var _a = 0, copiedProps_1 = copiedProps; _a < copiedProps_1.length; _a++) {
-              var prop = copiedProps_1[_a];
+            for (var _a2 = 0, copiedProps_1 = copiedProps; _a2 < copiedProps_1.length; _a2++) {
+              var prop = copiedProps_1[_a2];
               _loop_2(prop);
             }
           }
@@ -5117,26 +5117,26 @@ var LemmaClient = (() => {
             delayIfNecessary(function() {
               return __awaiter(_this, void 0, void 0, function() {
                 var antiCsrfToken, transferMethod;
-                return __generator(this, function(_a) {
-                  switch (_a.label) {
+                return __generator(this, function(_a2) {
+                  switch (_a2.label) {
                     case 0:
                       return [4, (0, fetch_1.getLocalSessionState)(true)];
                     case 1:
-                      preRequestLSS = _a.sent();
+                      preRequestLSS = _a2.sent();
                       if (!(preRequestLSS.status === "EXISTS")) return [3, 3];
                       return [
                         4,
                         fetch_1.AntiCsrfToken.getToken(preRequestLSS.lastAccessTokenUpdate)
                       ];
                     case 2:
-                      antiCsrfToken = _a.sent();
+                      antiCsrfToken = _a2.sent();
                       if (antiCsrfToken !== void 0) {
                         (0, logger_1.logDebugMessage)(
                           "XHRInterceptor.send: Adding anti-csrf token to request"
                         );
                         xhr.setRequestHeader("anti-csrf", antiCsrfToken);
                       }
-                      _a.label = 3;
+                      _a2.label = 3;
                     case 3:
                       if (fetch_1.default.config.autoAddCredentials) {
                         (0, logger_1.logDebugMessage)("XHRInterceptor.send: Adding credentials include");
@@ -5167,7 +5167,7 @@ var LemmaClient = (() => {
                       }
                       return [4, setAuthorizationHeaderIfRequired(xhr, requestHeaders)];
                     case 4:
-                      _a.sent();
+                      _a2.sent();
                       (0, logger_1.logDebugMessage)("XHRInterceptor.send: Making user's http call");
                       return [2, xhr.send(body2)];
                   }
@@ -5182,7 +5182,7 @@ var LemmaClient = (() => {
       exports.addInterceptorsToXMLHttpRequest = addInterceptorsToXMLHttpRequest;
       function getXMLHttpStatusAndResponseTextFromFetchResponse(response) {
         return __awaiter(this, void 0, void 0, function() {
-          var contentType, data, responseType, _a, _b, _c;
+          var contentType, data, responseType, _a2, _b, _c;
           return __generator(this, function(_d) {
             switch (_d.label) {
               case 0:
@@ -5198,7 +5198,7 @@ var LemmaClient = (() => {
                 data = _d.sent();
                 return [3, 4];
               case 3:
-                _a = _d.sent();
+                _a2 = _d.sent();
                 data = "";
                 return [3, 4];
               case 4:
@@ -5235,19 +5235,19 @@ var LemmaClient = (() => {
       function setAuthorizationHeaderIfRequired(xhr, requestHeaders) {
         return __awaiter(this, void 0, void 0, function() {
           var accessToken, refreshToken;
-          return __generator(this, function(_a) {
-            switch (_a.label) {
+          return __generator(this, function(_a2) {
+            switch (_a2.label) {
               case 0:
                 (0, logger_1.logDebugMessage)("setAuthorizationHeaderIfRequired: adding existing tokens as header");
                 return [4, (0, fetch_1.getTokenForHeaderAuth)("access")];
               case 1:
-                accessToken = _a.sent();
+                accessToken = _a2.sent();
                 return [4, (0, fetch_1.getTokenForHeaderAuth)("refresh")];
               case 2:
-                refreshToken = _a.sent();
+                refreshToken = _a2.sent();
                 if (accessToken !== void 0 && refreshToken !== void 0) {
-                  if (requestHeaders.some(function(_a2) {
-                    var name = _a2.name;
+                  if (requestHeaders.some(function(_a3) {
+                    var name = _a3.name;
                     return name.toLowerCase() === "authorization";
                   })) {
                     (0, logger_1.logDebugMessage)(
@@ -5277,8 +5277,8 @@ var LemmaClient = (() => {
       function saveTokensFromHeaders(headers) {
         return __awaiter(this, void 0, void 0, function() {
           var refreshToken, accessToken, frontToken, antiCsrfToken, tok;
-          return __generator(this, function(_a) {
-            switch (_a.label) {
+          return __generator(this, function(_a2) {
+            switch (_a2.label) {
               case 0:
                 (0, logger_1.logDebugMessage)("saveTokensFromHeaders: Saving updated tokens from the response");
                 refreshToken = headers.get("st-refresh-token");
@@ -5286,37 +5286,37 @@ var LemmaClient = (() => {
                 (0, logger_1.logDebugMessage)("saveTokensFromHeaders: saving new refresh token");
                 return [4, (0, fetch_1.setToken)("refresh", refreshToken)];
               case 1:
-                _a.sent();
-                _a.label = 2;
+                _a2.sent();
+                _a2.label = 2;
               case 2:
                 accessToken = headers.get("st-access-token");
                 if (!(accessToken !== null)) return [3, 4];
                 (0, logger_1.logDebugMessage)("saveTokensFromHeaders: saving new access token");
                 return [4, (0, fetch_1.setToken)("access", accessToken)];
               case 3:
-                _a.sent();
-                _a.label = 4;
+                _a2.sent();
+                _a2.label = 4;
               case 4:
                 frontToken = headers.get("front-token");
                 if (!(frontToken !== null)) return [3, 6];
                 (0, logger_1.logDebugMessage)("saveTokensFromHeaders: Setting sFrontToken: " + frontToken);
                 return [4, fetch_1.FrontToken.setItem(frontToken)];
               case 5:
-                _a.sent();
+                _a2.sent();
                 (0, fetch_1.updateClockSkewUsingFrontToken)({ frontToken, responseHeaders: headers });
-                _a.label = 6;
+                _a2.label = 6;
               case 6:
                 antiCsrfToken = headers.get("anti-csrf");
                 if (!(antiCsrfToken !== null)) return [3, 9];
                 return [4, (0, fetch_1.getLocalSessionState)(false)];
               case 7:
-                tok = _a.sent();
+                tok = _a2.sent();
                 if (!(tok.status === "EXISTS")) return [3, 9];
                 (0, logger_1.logDebugMessage)("saveTokensFromHeaders: Setting anti-csrf token");
                 return [4, fetch_1.AntiCsrfToken.setItem(tok.lastAccessTokenUpdate, antiCsrfToken)];
               case 8:
-                _a.sent();
-                _a.label = 9;
+                _a2.sent();
+                _a2.label = 9;
               case 9:
                 return [
                   2
@@ -5481,8 +5481,8 @@ var LemmaClient = (() => {
             (0, logger_1.logDebugMessage)("addFetchInterceptorsAndReturnModifiedFetch: called");
             return function(url, config) {
               return __awaiter(this, void 0, void 0, function() {
-                return __generator(this, function(_a) {
-                  switch (_a.label) {
+                return __generator(this, function(_a2) {
+                  switch (_a2.label) {
                     case 0:
                       return [
                         4,
@@ -5498,7 +5498,7 @@ var LemmaClient = (() => {
                         )
                       ];
                     case 1:
-                      return [2, _a.sent()];
+                      return [2, _a2.sent()];
                   }
                 });
               });
@@ -5533,7 +5533,7 @@ var LemmaClient = (() => {
             }
             input.axiosInstance.interceptors.request.use(axios_1.interceptorFunctionRequestFulfilled, function(error) {
               return __awaiter(this, void 0, void 0, function() {
-                return __generator(this, function(_a) {
+                return __generator(this, function(_a2) {
                   throw error;
                 });
               });
@@ -5546,13 +5546,13 @@ var LemmaClient = (() => {
           getUserId: function(_) {
             return __awaiter(this, void 0, void 0, function() {
               var tokenInfo;
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     (0, logger_1.logDebugMessage)("getUserId: called");
                     return [4, fetch_1.FrontToken.getTokenInfo()];
                   case 1:
-                    tokenInfo = _a.sent();
+                    tokenInfo = _a2.sent();
                     if (tokenInfo === void 0) {
                       throw new Error("No session exists");
                     }
@@ -5565,13 +5565,13 @@ var LemmaClient = (() => {
           getAccessTokenPayloadSecurely: function(input) {
             return __awaiter(this, void 0, void 0, function() {
               var tokenInfo, retry;
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     (0, logger_1.logDebugMessage)("getAccessTokenPayloadSecurely: called");
                     return [4, fetch_1.FrontToken.getTokenInfo()];
                   case 1:
-                    tokenInfo = _a.sent();
+                    tokenInfo = _a2.sent();
                     if (tokenInfo === void 0) {
                       throw new Error("No session exists");
                     }
@@ -5580,7 +5580,7 @@ var LemmaClient = (() => {
                     (0, logger_1.logDebugMessage)("getAccessTokenPayloadSecurely: access token expired. Refreshing session");
                     return [4, fetch_1.default.attemptRefreshingSession()];
                   case 2:
-                    retry = _a.sent();
+                    retry = _a2.sent();
                     if (!retry) return [3, 4];
                     return [
                       4,
@@ -5589,7 +5589,7 @@ var LemmaClient = (() => {
                       })
                     ];
                   case 3:
-                    return [2, _a.sent()];
+                    return [2, _a2.sent()];
                   case 4:
                     throw new Error("Could not refresh session");
                   case 5:
@@ -5602,13 +5602,13 @@ var LemmaClient = (() => {
           doesSessionExist: function(_) {
             return __awaiter(this, void 0, void 0, function() {
               var tokenInfo, preRequestLSS, refresh;
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     (0, logger_1.logDebugMessage)("doesSessionExist: called");
                     return [4, fetch_1.FrontToken.getTokenInfo()];
                   case 1:
-                    tokenInfo = _a.sent();
+                    tokenInfo = _a2.sent();
                     if (tokenInfo === void 0) {
                       (0, logger_1.logDebugMessage)("doesSessionExist: access token does not exist locally");
                       return [2, false];
@@ -5618,10 +5618,10 @@ var LemmaClient = (() => {
                     (0, logger_1.logDebugMessage)("doesSessionExist: access token expired. Refreshing session");
                     return [4, (0, fetch_1.getLocalSessionState)(false)];
                   case 2:
-                    preRequestLSS = _a.sent();
+                    preRequestLSS = _a2.sent();
                     return [4, (0, fetch_1.onUnauthorisedResponse)(preRequestLSS)];
                   case 3:
-                    refresh = _a.sent();
+                    refresh = _a2.sent();
                     return [2, refresh.result === "RETRY"];
                   case 4:
                     return [2, true];
@@ -5632,13 +5632,13 @@ var LemmaClient = (() => {
           signOut: function(input) {
             return __awaiter(this, void 0, void 0, function() {
               var preAPIResult, resp, responseJson, message;
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     (0, logger_1.logDebugMessage)("signOut: called");
                     return [4, this.doesSessionExist(input)];
                   case 1:
-                    if (!_a.sent()) {
+                    if (!_a2.sent()) {
                       (0, logger_1.logDebugMessage)("signOut: exiting early because session does not exist");
                       (0, logger_1.logDebugMessage)("signOut: firing SIGN_OUT event");
                       recipeImplInput.onHandleEvent({
@@ -5667,11 +5667,11 @@ var LemmaClient = (() => {
                       })
                     ];
                   case 2:
-                    preAPIResult = _a.sent();
+                    preAPIResult = _a2.sent();
                     (0, logger_1.logDebugMessage)("signOut: Calling API");
                     return [4, fetch(preAPIResult.url, preAPIResult.requestInit)];
                   case 3:
-                    resp = _a.sent();
+                    resp = _a2.sent();
                     (0, logger_1.logDebugMessage)("signOut: API ended");
                     (0, logger_1.logDebugMessage)("signOut: API responded with status code: " + resp.status);
                     if (resp.status === recipeImplInput.sessionExpiredStatusCode) {
@@ -5694,10 +5694,10 @@ var LemmaClient = (() => {
                       })
                     ];
                   case 4:
-                    _a.sent();
+                    _a2.sent();
                     return [4, resp.clone().json()];
                   case 5:
-                    responseJson = _a.sent();
+                    responseJson = _a2.sent();
                     if (responseJson.status === "GENERAL_ERROR") {
                       (0, logger_1.logDebugMessage)("doRequest: Throwing general error");
                       message = responseJson.message === void 0 ? "No Error Message Provided" : responseJson.message;
@@ -5714,13 +5714,13 @@ var LemmaClient = (() => {
           getInvalidClaimsFromResponse: function(input) {
             return __awaiter(this, void 0, void 0, function() {
               var body;
-              return __generator(this, function(_a) {
-                switch (_a.label) {
+              return __generator(this, function(_a2) {
+                switch (_a2.label) {
                   case 0:
                     if (!("body" in input.response)) return [3, 2];
                     return [4, input.response.clone().json()];
                   case 1:
-                    body = _a.sent();
+                    body = _a2.sent();
                     return [3, 3];
                   case 2:
                     if (typeof input.response.data === "string") {
@@ -5728,7 +5728,7 @@ var LemmaClient = (() => {
                     } else {
                       body = input.response.data;
                     }
-                    _a.label = 3;
+                    _a2.label = 3;
                   case 3:
                     return [2, body.claimValidationErrors];
                 }
@@ -5740,7 +5740,7 @@ var LemmaClient = (() => {
           },
           validateClaims: function(input) {
             return __awaiter(this, void 0, void 0, function() {
-              var accessTokenPayload, tryCount, lockFactory, claimRefreshLock, _i, _a, validator, err_1, errors, _b, _c, validator, validationRes;
+              var accessTokenPayload, tryCount, lockFactory, claimRefreshLock, _i, _a2, validator, err_1, errors, _b, _c, validator, validationRes;
               return __generator(this, function(_d) {
                 switch (_d.label) {
                   case 0:
@@ -5768,11 +5768,11 @@ var LemmaClient = (() => {
                   case 5:
                     accessTokenPayload = _d.sent();
                     (0, logger_1.logDebugMessage)("validateClaims: claim refresh lock acquired");
-                    _i = 0, _a = input.claimValidators;
+                    _i = 0, _a2 = input.claimValidators;
                     _d.label = 6;
                   case 6:
-                    if (!(_i < _a.length)) return [3, 14];
-                    validator = _a[_i];
+                    if (!(_i < _a2.length)) return [3, 14];
+                    validator = _a2[_i];
                     return [4, validator.shouldRefresh(accessTokenPayload, input.userContext)];
                   case 7:
                     if (!_d.sent()) return [3, 13];
@@ -5880,8 +5880,8 @@ var LemmaClient = (() => {
               return (0, utils_1.matchesDomainOrSubdomain)(domain, normalisedsessionDomain);
             }
           },
-          calculateClockSkewInMillis: function(_a) {
-            var accessTokenPayload = _a.accessTokenPayload;
+          calculateClockSkewInMillis: function(_a2) {
+            var accessTokenPayload = _a2.accessTokenPayload;
             (0, logger_1.logDebugMessage)("calculateClockSkewInMillis: called");
             var tokenIssuedAt = accessTokenPayload === null || accessTokenPayload === void 0 ? void 0 : accessTokenPayload.iat;
             if (tokenIssuedAt === void 0 || typeof tokenIssuedAt !== "number") {
@@ -5961,8 +5961,8 @@ var LemmaClient = (() => {
           OverrideableBuilder2.prototype.override = function(overrideFunc) {
             var proxy = (0, getProxyObject_1.getProxyObject)(this.layers[0]);
             var layer = overrideFunc(proxy, this);
-            for (var _i = 0, _a = Object.keys(this.layers[0]); _i < _a.length; _i++) {
-              var key = _a[_i];
+            for (var _i = 0, _a2 = Object.keys(this.layers[0]); _i < _a2.length; _i++) {
+              var key = _a2[_i];
               if (layer[key] === proxy[key] || key === "_call") {
                 delete layer[key];
               } else if (layer[key] === void 0) {
@@ -5979,8 +5979,8 @@ var LemmaClient = (() => {
               return this.result;
             }
             this.result = {};
-            for (var _i = 0, _a = this.layers; _i < _a.length; _i++) {
-              var layer = _a[_i];
+            for (var _i = 0, _a2 = this.layers; _i < _a2.length; _i++) {
+              var layer = _a2[_i];
               for (var _b = 0, _c = Object.keys(layer); _b < _c.length; _b++) {
                 var key = _c[_b];
                 var override = layer[key];
@@ -6241,7 +6241,7 @@ var LemmaClient = (() => {
                   validate: function(payload, ctx) {
                     return __awaiter(_this, void 0, void 0, function() {
                       var claimVal, ageInSeconds;
-                      return __generator(this, function(_a) {
+                      return __generator(this, function(_a2) {
                         claimVal = this.getValueFromPayload(payload, ctx);
                         if (claimVal === void 0) {
                           return [
@@ -6313,7 +6313,7 @@ var LemmaClient = (() => {
                   validate: function(payload, ctx) {
                     return __awaiter(_this, void 0, void 0, function() {
                       var claimVal, ageInSeconds;
-                      return __generator(this, function(_a) {
+                      return __generator(this, function(_a2) {
                         claimVal = this.getValueFromPayload(payload, ctx);
                         if (claimVal === void 0) {
                           return [
@@ -6385,7 +6385,7 @@ var LemmaClient = (() => {
                   validate: function(payload, ctx) {
                     return __awaiter(_this, void 0, void 0, function() {
                       var claimVal, ageInSeconds, claimSet, isValid;
-                      return __generator(this, function(_a) {
+                      return __generator(this, function(_a2) {
                         claimVal = this.getValueFromPayload(payload, ctx);
                         if (claimVal === void 0) {
                           return [
@@ -6458,7 +6458,7 @@ var LemmaClient = (() => {
                   validate: function(payload, ctx) {
                     return __awaiter(_this, void 0, void 0, function() {
                       var claimVal, ageInSeconds, claimSet, isValid;
-                      return __generator(this, function(_a) {
+                      return __generator(this, function(_a2) {
                         claimVal = this.getValueFromPayload(payload, ctx);
                         if (claimVal === void 0) {
                           return [
@@ -6531,7 +6531,7 @@ var LemmaClient = (() => {
                   validate: function(payload, ctx) {
                     return __awaiter(_this, void 0, void 0, function() {
                       var claimVal, ageInSeconds, claimSet, isValid;
-                      return __generator(this, function(_a) {
+                      return __generator(this, function(_a2) {
                         claimVal = this.getValueFromPayload(payload, ctx);
                         if (claimVal === void 0) {
                           return [
@@ -6826,12 +6826,12 @@ var LemmaClient = (() => {
               });
             });
           };
-          var _a;
-          _a = AuthHttpRequest2;
+          var _a2;
+          _a2 = AuthHttpRequest2;
           AuthHttpRequest2.axiosInterceptorQueue = [];
           AuthHttpRequest2.attemptRefreshingSession = function() {
             return __awaiter(void 0, void 0, void 0, function() {
-              return __generator(_a, function(_b) {
+              return __generator(_a2, function(_b) {
                 return [2, fetch_1.default.attemptRefreshingSession()];
               });
             });
@@ -6912,7 +6912,7 @@ var LemmaClient = (() => {
           };
           AuthHttpRequest2.getAccessToken = function(input) {
             return __awaiter(void 0, void 0, void 0, function() {
-              return __generator(_a, function(_b) {
+              return __generator(_a2, function(_b) {
                 switch (_b.label) {
                   case 0:
                     return [
@@ -7159,7 +7159,7 @@ var LemmaClient = (() => {
             };
             _this.getAccessToken = function(input) {
               return __awaiter(_this, void 0, void 0, function() {
-                return __generator(this, function(_a) {
+                return __generator(this, function(_a2) {
                   return [
                     2,
                     supertokens_website_1.default.getAccessToken({
@@ -7171,7 +7171,7 @@ var LemmaClient = (() => {
             };
             _this.getAccessTokenPayloadSecurely = function(input) {
               return __awaiter(_this, void 0, void 0, function() {
-                return __generator(this, function(_a) {
+                return __generator(this, function(_a2) {
                   return [
                     2,
                     supertokens_website_1.default.getAccessTokenPayloadSecurely({
@@ -7193,7 +7193,7 @@ var LemmaClient = (() => {
             };
             _this.attemptRefreshingSession = function() {
               return __awaiter(_this, void 0, void 0, function() {
-                return __generator(this, function(_a) {
+                return __generator(this, function(_a2) {
                   return [2, supertokens_website_1.default.attemptRefreshingSession()];
                 });
               });
@@ -7205,7 +7205,7 @@ var LemmaClient = (() => {
               __assign(__assign({}, config), {
                 override: {
                   functions: function(originalImpl, builder) {
-                    var _a;
+                    var _a2;
                     builder.override(function(oI) {
                       return __assign(__assign({}, oI), {
                         getGlobalClaimValidators: function(input) {
@@ -7226,7 +7226,7 @@ var LemmaClient = (() => {
                         }
                       });
                     });
-                    if ((_a = config.override) === null || _a === void 0 ? void 0 : _a.functions) {
+                    if ((_a2 = config.override) === null || _a2 === void 0 ? void 0 : _a2.functions) {
                       builder.override(config.override.functions);
                     }
                     return originalImpl;
@@ -7235,7 +7235,7 @@ var LemmaClient = (() => {
                 preAPIHook: function(context) {
                   return __awaiter(_this, void 0, void 0, function() {
                     var headers, response;
-                    return __generator(this, function(_a) {
+                    return __generator(this, function(_a2) {
                       headers = new Headers(context.requestInit.headers);
                       headers.set("rid", config.recipeId);
                       response = __assign(__assign({}, context), {
@@ -7445,7 +7445,7 @@ var LemmaClient = (() => {
           };
           RecipeWrapper2.getAccessTokenPayloadSecurely = function(input) {
             return __awaiter(this, void 0, void 0, function() {
-              return __generator(this, function(_a) {
+              return __generator(this, function(_a2) {
                 return [
                   2,
                   recipe_1.default.getInstanceOrThrow().getAccessTokenPayloadSecurely({
@@ -7459,7 +7459,7 @@ var LemmaClient = (() => {
           };
           RecipeWrapper2.attemptRefreshingSession = function() {
             return __awaiter(this, void 0, void 0, function() {
-              return __generator(this, function(_a) {
+              return __generator(this, function(_a2) {
                 return [2, recipe_1.default.getInstanceOrThrow().attemptRefreshingSession()];
               });
             });
@@ -7608,8 +7608,8 @@ var LemmaClient = (() => {
             PostSuperTokensInitCallbacks2.postInitCallbacks.push(cb);
           };
           PostSuperTokensInitCallbacks2.runPostInitCallbacks = function() {
-            for (var _i = 0, _a = PostSuperTokensInitCallbacks2.postInitCallbacks; _i < _a.length; _i++) {
-              var cb = _a[_i];
+            for (var _i = 0, _a2 = PostSuperTokensInitCallbacks2.postInitCallbacks; _i < _a2.length; _i++) {
+              var cb = _a2[_i];
               cb();
             }
           };
@@ -7736,7 +7736,7 @@ var LemmaClient = (() => {
         if (preAPIHook === void 0) {
           preAPIHook = function(context) {
             return __awaiter(_this, void 0, void 0, function() {
-              return __generator(this, function(_a) {
+              return __generator(this, function(_a2) {
                 return [2, context];
               });
             });
@@ -7746,7 +7746,7 @@ var LemmaClient = (() => {
         if (postAPIHook === void 0) {
           postAPIHook = function() {
             return __awaiter(_this, void 0, void 0, function() {
-              return __generator(this, function(_a) {
+              return __generator(this, function(_a2) {
                 return [
                   2
                   /*return*/
@@ -8242,14 +8242,14 @@ var LemmaClient = (() => {
               });
             };
           }
-          var _a;
-          _a = Querier2;
+          var _a2;
+          _a2 = Querier2;
           Querier2.preparePreAPIHook = function(_b) {
             var recipePreAPIHook = _b.recipePreAPIHook, action = _b.action, options = _b.options, userContext = _b.userContext;
             return function(context) {
               return __awaiter(void 0, void 0, void 0, function() {
                 var postRecipeHookContext;
-                return __generator(_a, function(_b2) {
+                return __generator(_a2, function(_b2) {
                   switch (_b2.label) {
                     case 0:
                       return [
@@ -8280,7 +8280,7 @@ var LemmaClient = (() => {
             var recipePostAPIHook = _b.recipePostAPIHook, action = _b.action, userContext = _b.userContext;
             return function(context) {
               return __awaiter(void 0, void 0, void 0, function() {
-                return __generator(_a, function(_b2) {
+                return __generator(_a2, function(_b2) {
                   switch (_b2.label) {
                     case 0:
                       return [
@@ -8428,8 +8428,8 @@ var LemmaClient = (() => {
             }
             return queryParam;
           },
-          getLoginMethods: function(_a) {
-            var tenantId = _a.tenantId, options = _a.options, userContext = _a.userContext;
+          getLoginMethods: function(_a2) {
+            var tenantId = _a2.tenantId, options = _a2.options, userContext = _a2.userContext;
             return __awaiter(this, void 0, void 0, function() {
               var queryParams, _b, jsonBody, fetchResponse, firstFactors;
               return __generator(this, function(_c) {
@@ -8641,8 +8641,8 @@ var LemmaClient = (() => {
             var _this = _super.call(this, config) || this;
             _this.signOut = function(input) {
               return __awaiter(_this, void 0, void 0, function() {
-                return __generator(this, function(_a) {
-                  switch (_a.label) {
+                return __generator(this, function(_a2) {
+                  switch (_a2.label) {
                     case 0:
                       return [
                         4,
@@ -8651,7 +8651,7 @@ var LemmaClient = (() => {
                         })
                       ];
                     case 1:
-                      return [2, _a.sent()];
+                      return [2, _a2.sent()];
                   }
                 });
               });
@@ -8917,7 +8917,7 @@ var LemmaClient = (() => {
         (function() {
           function SuperTokens3(config) {
             var _this = this;
-            var _a;
+            var _a2;
             this.recipeList = [];
             this.pluginList = [];
             this.appInfo = (0, utils_1.normaliseInputAppInfoOrThrowError)(config.appInfo);
@@ -8927,7 +8927,7 @@ var LemmaClient = (() => {
               );
             }
             var finalPluginList = [];
-            if ((_a = config.experimental) === null || _a === void 0 ? void 0 : _a.plugins) {
+            if ((_a2 = config.experimental) === null || _a2 === void 0 ? void 0 : _a2.plugins) {
               for (var _i = 0, _b = config.experimental.plugins; _i < _b.length; _i++) {
                 var plugin = _b[_i];
                 if (plugin.compatibleWebJSSDKVersions) {
@@ -9129,11 +9129,11 @@ var LemmaClient = (() => {
   var DEFAULT_API_URL = "https://api.lemma.work";
   var DEFAULT_AUTH_URL = "https://lemma.work/auth";
   function fromEnv(key) {
-    var _a, _b, _c;
+    var _a2, _b, _c;
     try {
       const meta = void 0;
       if (meta) {
-        const value = (_b = (_a = meta[`VITE_LEMMA_${key}`]) != null ? _a : meta[`REACT_APP_LEMMA_${key}`]) != null ? _b : meta[`LEMMA_${key}`];
+        const value = (_b = (_a2 = meta[`VITE_LEMMA_${key}`]) != null ? _a2 : meta[`REACT_APP_LEMMA_${key}`]) != null ? _b : meta[`LEMMA_${key}`];
         if (value) {
           return value;
         }
@@ -9178,9 +9178,9 @@ var LemmaClient = (() => {
     return {};
   }
   function resolveConfig(overrides = {}) {
-    var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
+    var _a2, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n;
     const win = windowConfig();
-    const configuredApiUrl = (_b = (_a = overrides.apiUrl) != null ? _a : win.apiUrl) != null ? _b : apiUrlFromEnv();
+    const configuredApiUrl = (_b = (_a2 = overrides.apiUrl) != null ? _a2 : win.apiUrl) != null ? _b : apiUrlFromEnv();
     if (!configuredApiUrl && typeof window === "undefined") {
       warnOnce(
         "BASE_URL",
@@ -9223,8 +9223,8 @@ var LemmaClient = (() => {
     }
   };
   function createRefreshBreaker(options = {}) {
-    var _a, _b, _c, _d, _e, _f;
-    const budget = (_a = options.budget) != null ? _a : 4;
+    var _a2, _b, _c, _d, _e, _f;
+    const budget = (_a2 = options.budget) != null ? _a2 : 4;
     const windowMs = (_b = options.windowMs) != null ? _b : 6e4;
     const cooldownMs = (_c = options.cooldownMs) != null ? _c : 3e4;
     const maxCooldownMs = (_d = options.maxCooldownMs) != null ? _d : 5 * 6e4;
@@ -9236,7 +9236,7 @@ var LemmaClient = (() => {
     let lastTrip = -Infinity;
     return {
       admit() {
-        var _a2;
+        var _a3;
         const at = now();
         if (at < until) throw new RefreshSuspendedError(until);
         if (at - lastTrip > forgetAfterMs) strikes = 0;
@@ -9246,7 +9246,7 @@ var LemmaClient = (() => {
           strikes += 1;
           lastTrip = at;
           attempts = [];
-          (_a2 = options.onTrip) == null ? void 0 : _a2.call(options, until);
+          (_a3 = options.onTrip) == null ? void 0 : _a3.call(options, until);
           throw new RefreshSuspendedError(until);
         }
         attempts.push(at);
@@ -9503,8 +9503,8 @@ var LemmaClient = (() => {
   var DEV_TOKEN_PATH = "/__lemma/dev-token";
   var STORAGE_KEY = "lemma_token";
   function devTokenSource(path = DEV_TOKEN_PATH, options = {}) {
-    var _a;
-    let token = (_a = options.initialToken) != null ? _a : readStoredToken();
+    var _a2;
+    let token = (_a2 = options.initialToken) != null ? _a2 : readStoredToken();
     return {
       async current() {
         return token;
@@ -9532,9 +9532,9 @@ var LemmaClient = (() => {
     return devTokenSource(path, { initialToken });
   }
   function readStoredToken() {
-    var _a;
+    var _a2;
     try {
-      return (_a = localStorage.getItem(STORAGE_KEY)) != null ? _a : "";
+      return (_a2 = localStorage.getItem(STORAGE_KEY)) != null ? _a2 : "";
     } catch {
       return "";
     }
@@ -9629,14 +9629,14 @@ var LemmaClient = (() => {
     return normalized === "localhost" || normalized === "127.0.0.1" || normalized === "::1";
   }
   function isAllowedRedirectOrigin(parsed, siteOrigin, options) {
-    var _a, _b;
+    var _a2, _b;
     if (parsed.origin === siteOrigin) {
       return true;
     }
     if (options.allowLoopback && isLoopbackHost(parsed.hostname)) {
       return true;
     }
-    for (const allowedOrigin of (_a = options.allowedOrigins) != null ? _a : []) {
+    for (const allowedOrigin of (_a2 = options.allowedOrigins) != null ? _a2 : []) {
       try {
         if (normalizeOrigin(allowedOrigin) === parsed.origin) {
           return true;
@@ -9668,10 +9668,10 @@ var LemmaClient = (() => {
     }
   }
   function buildAuthUrl(authUrl, options = {}) {
-    var _a;
+    var _a2;
     const url = new URL(authUrl);
     url.pathname = resolveAuthPath(url.pathname, options.path);
-    for (const [key, value] of Object.entries((_a = options.params) != null ? _a : {})) {
+    for (const [key, value] of Object.entries((_a2 = options.params) != null ? _a2 : {})) {
       if (value === null || value === void 0) continue;
       if (Array.isArray(value)) {
         url.searchParams.delete(key);
@@ -9691,9 +9691,9 @@ var LemmaClient = (() => {
     return url.toString();
   }
   function buildFederatedLogoutUrl(authUrl, options = {}) {
-    var _a, _b, _c;
+    var _a2, _b, _c;
     const url = new URL(authUrl);
-    url.pathname = resolveAuthPath(url.pathname, (_a = options.path) != null ? _a : "logout");
+    url.pathname = resolveAuthPath(url.pathname, (_a2 = options.path) != null ? _a2 : "logout");
     for (const [key, value] of Object.entries((_b = options.params) != null ? _b : {})) {
       if (value === null || value === void 0) continue;
       if (Array.isArray(value)) {
@@ -9711,9 +9711,9 @@ var LemmaClient = (() => {
     return url.toString();
   }
   function resolveSafeRedirectUri(rawValue, options) {
-    var _a, _b;
+    var _a2, _b;
     const siteOrigin = normalizeOrigin(options.siteOrigin);
-    const blockedPaths = (_a = options.blockedPaths) != null ? _a : DEFAULT_BLOCKED_REDIRECT_PATHS;
+    const blockedPaths = (_a2 = options.blockedPaths) != null ? _a2 : DEFAULT_BLOCKED_REDIRECT_PATHS;
     const fallbackTarget = (_b = options.fallback) != null ? _b : "/";
     const fallback = resolveFallbackRedirectUri(fallbackTarget, siteOrigin, blockedPaths);
     if (!rawValue || !rawValue.trim()) {
@@ -9830,8 +9830,8 @@ var LemmaClient = (() => {
     }
     /** The Bearer token requests carry right now, if token-mode auth is active. */
     getBearerToken() {
-      var _a, _b, _c;
-      return (_c = (_b = this.injectedToken) != null ? _b : (_a = this.embedded) == null ? void 0 : _a.current()) != null ? _c : null;
+      var _a2, _b, _c;
+      return (_c = (_b = this.injectedToken) != null ? _b : (_a2 = this.embedded) == null ? void 0 : _a2.current()) != null ? _c : null;
     }
     /**
      * Resolves once requests can carry credentials: at once, except in an app
@@ -9892,13 +9892,13 @@ var LemmaClient = (() => {
      * because `withPod()` clients all sign in through this one manager.
      */
     shareUserRead(read) {
-      var _a, _b;
-      const who = `${this.state.status}:${(_b = (_a = this.state.user) == null ? void 0 : _a.id) != null ? _b : ""}`;
+      var _a2, _b;
+      const who = `${this.state.status}:${(_b = (_a2 = this.state.user) == null ? void 0 : _a2.id) != null ? _b : ""}`;
       const shared = this.sharedUserRead;
       if (shared && shared.generation === this.userGeneration && shared.who === who) return shared.promise;
       const promise = read().finally(() => {
-        var _a2;
-        if (((_a2 = this.sharedUserRead) == null ? void 0 : _a2.promise) === promise) this.sharedUserRead = null;
+        var _a3;
+        if (((_a3 = this.sharedUserRead) == null ? void 0 : _a3.promise) === promise) this.sharedUserRead = null;
       });
       this.sharedUserRead = { generation: this.userGeneration, who, promise };
       return promise;
@@ -9916,8 +9916,8 @@ var LemmaClient = (() => {
       this.listeners.forEach((l) => l(this.state));
     }
     setState(state) {
-      var _a, _b;
-      if (state.status !== this.state.status || ((_a = state.user) == null ? void 0 : _a.id) !== ((_b = this.state.user) == null ? void 0 : _b.id)) this.sharedUserRead = null;
+      var _a2, _b;
+      if (state.status !== this.state.status || ((_a2 = state.user) == null ? void 0 : _a2.id) !== ((_b = this.state.user) == null ? void 0 : _b.id)) this.sharedUserRead = null;
       this.state = state;
       this.notify();
     }
@@ -10303,11 +10303,11 @@ var LemmaClient = (() => {
      * the original URL and set the session cookie.
      */
     redirectToAuth(options = {}) {
-      var _a;
+      var _a2;
       if (typeof window === "undefined") {
         return;
       }
-      const redirectUri = (_a = options.redirectUri) != null ? _a : window.location.href;
+      const redirectUri = (_a2 = options.redirectUri) != null ? _a2 : window.location.href;
       const url = this.getAuthUrl({ ...options, redirectUri });
       if (window.top && window.top !== window.self) {
         try {
@@ -10324,9 +10324,9 @@ var LemmaClient = (() => {
      * 2. redirect to auth service logout endpoint to terminate upstream SSO
      */
     async redirectToFederatedLogout(options = {}) {
-      var _a, _b;
+      var _a2, _b;
       this.assertBrowserContext();
-      const redirectUri = (_a = options.redirectUri) != null ? _a : window.location.href;
+      const redirectUri = (_a2 = options.redirectUri) != null ? _a2 : window.location.href;
       const localSignOut = (_b = options.localSignOut) != null ? _b : true;
       if (localSignOut) {
         await this.signOut();
@@ -10374,8 +10374,8 @@ var LemmaClient = (() => {
     });
   }
   function nextBackoffDelay(attempt, options = {}) {
-    var _a, _b, _c;
-    const baseMs = (_a = options.baseMs) != null ? _a : 500;
+    var _a2, _b, _c;
+    const baseMs = (_a2 = options.baseMs) != null ? _a2 : 500;
     const maxMs = (_b = options.maxMs) != null ? _b : 6e3;
     const factor = (_c = options.factor) != null ? _c : 2;
     const safeAttempt = Math.max(0, Math.floor(attempt));
@@ -10531,8 +10531,8 @@ var LemmaClient = (() => {
   };
   var FunctionRunFailedError = class extends Error {
     constructor(run) {
-      var _a, _b, _c, _d;
-      super(`Function run ${run.id} ${String((_a = run.status) != null ? _a : "FAILED")}: ${(_b = run.error) != null ? _b : "no error was recorded"}`);
+      var _a2, _b, _c, _d;
+      super(`Function run ${run.id} ${String((_a2 = run.status) != null ? _a2 : "FAILED")}: ${(_b = run.error) != null ? _b : "no error was recorded"}`);
       __publicField(this, "run", run);
       __publicField(this, "name", "FunctionRunFailedError");
       __publicField(this, "runId");
@@ -10639,8 +10639,8 @@ var LemmaClient = (() => {
       __publicField(this, "maxRetries");
       __publicField(this, "clientHeader");
       __publicField(this, "appId");
-      var _a, _b;
-      this.timeoutMs = (_a = options.timeoutMs) != null ? _a : DEFAULT_TIMEOUT_MS;
+      var _a2, _b;
+      this.timeoutMs = (_a2 = options.timeoutMs) != null ? _a2 : DEFAULT_TIMEOUT_MS;
       this.maxRetries = (_b = options.maxRetries) != null ? _b : DEFAULT_MAX_RETRIES;
       this.clientHeader = clientHeaderValue(options.client);
       this.appId = options.appId;
@@ -10650,7 +10650,7 @@ var LemmaClient = (() => {
     }
     /** fetch with a default timeout, normalizing transport failures into NetworkError. */
     async fetchWithTimeout(url, init, userSignal) {
-      var _a;
+      var _a2;
       const controller = new AbortController();
       let timedOut = false;
       const timer = setTimeout(() => {
@@ -10672,7 +10672,7 @@ var LemmaClient = (() => {
           throw error;
         }
         throw new NetworkError(
-          `Network request failed: ${String((_a = error == null ? void 0 : error.message) != null ? _a : error)}`,
+          `Network request failed: ${String((_a2 = error == null ? void 0 : error.message) != null ? _a2 : error)}`,
           error
         );
       } finally {
@@ -10692,11 +10692,11 @@ var LemmaClient = (() => {
       return url;
     }
     mergeHeaders(base, extra) {
-      var _a;
+      var _a2;
       if (!extra) {
         return base;
       }
-      const merged = new Headers((_a = base.headers) != null ? _a : {});
+      const merged = new Headers((_a2 = base.headers) != null ? _a2 : {});
       const extraHeaders = new Headers(extra);
       extraHeaders.forEach((value, key) => merged.set(key, value));
       return {
@@ -10705,7 +10705,7 @@ var LemmaClient = (() => {
       };
     }
     async parseError(response) {
-      var _a, _b;
+      var _a2, _b;
       let message = response.statusText || "Request failed";
       let code;
       let details;
@@ -10725,7 +10725,7 @@ var LemmaClient = (() => {
         }
       } catch {
       }
-      const retryMs = response.status === 429 ? (_a = serverRetryAfterMs(response.headers.get("retry-after"))) != null ? _a : void 0 : void 0;
+      const retryMs = response.status === 429 ? (_a2 = serverRetryAfterMs(response.headers.get("retry-after"))) != null ? _a2 : void 0 : void 0;
       const error = apiErrorFromStatus(response.status, message, code, details, raw, retryMs);
       error.requestId = (_b = response.headers.get("x-request-id")) != null ? _b : void 0;
       return error;
@@ -10766,7 +10766,7 @@ var LemmaClient = (() => {
       return this.mergeHeaders(withClient, options.headers);
     }
     async request(method, path, options = {}) {
-      var _a;
+      var _a2;
       const url = this.buildUrl(path, options.params);
       await this.auth.ready();
       let init = this.buildRequestInit(method, options);
@@ -10804,7 +10804,7 @@ var LemmaClient = (() => {
         if (response.status === 204) {
           return void 0;
         }
-        const contentType = (_a = response.headers.get("content-type")) != null ? _a : "";
+        const contentType = (_a2 = response.headers.get("content-type")) != null ? _a2 : "";
         if (contentType.includes("application/json")) {
           return response.json();
         }
@@ -10826,13 +10826,13 @@ var LemmaClient = (() => {
      * `Range` answers 200 with the file from byte 0.
      */
     async streamResponse(path, options = {}) {
-      var _a, _b, _c;
+      var _a2, _b, _c;
       await this.auth.ready();
       let response;
       try {
         response = await fetch(
           this.buildUrl(path, options.params),
-          this.buildRequestInit((_a = options.method) != null ? _a : "GET", {
+          this.buildRequestInit((_a2 = options.method) != null ? _a2 : "GET", {
             ...options,
             headers: {
               Accept: "text/event-stream",
@@ -11050,17 +11050,17 @@ var LemmaClient = (() => {
       __publicField(this, "maxRetries");
       __publicField(this, "timeoutMs");
       __publicField(this, "clientHeader");
-      var _a, _b;
-      this.maxRetries = (_a = options.maxRetries) != null ? _a : DEFAULT_MAX_RETRIES2;
+      var _a2, _b;
+      this.maxRetries = (_a2 = options.maxRetries) != null ? _a2 : DEFAULT_MAX_RETRIES2;
       this.timeoutMs = (_b = options.timeoutMs) != null ? _b : DEFAULT_TIMEOUT_MS2;
       this.clientHeader = clientHeaderValue(options.client);
     }
     configure() {
-      var _a;
+      var _a2;
       OpenAPI.BASE = this.apiUrl;
       OpenAPI.WITH_CREDENTIALS = true;
       OpenAPI.CREDENTIALS = this.auth.isTokenMode ? "omit" : "include";
-      OpenAPI.TOKEN = (_a = this.auth.getBearerToken()) != null ? _a : void 0;
+      OpenAPI.TOKEN = (_a2 = this.auth.getBearerToken()) != null ? _a2 : void 0;
       OpenAPI.HEADERS = async (options) => {
         if (shouldSendClientHeader(this.apiUrl, options.method)) {
           return { [CLIENT_HEADER_NAME]: this.clientHeader };
@@ -11069,7 +11069,7 @@ var LemmaClient = (() => {
       };
     }
     async request(operation) {
-      var _a;
+      var _a2;
       await this.auth.ready();
       this.configure();
       let renewed = false;
@@ -11088,7 +11088,7 @@ var LemmaClient = (() => {
             }
             const retryDelay = retryDelayForStatus(
               error.status,
-              (_a = error.request) == null ? void 0 : _a.method,
+              (_a2 = error.request) == null ? void 0 : _a2.method,
               attempt,
               this.maxRetries,
               null
@@ -11194,8 +11194,8 @@ var LemmaClient = (() => {
   var getUrl = (config, options) => {
     const encoder = config.ENCODE_PATH || encodeURI;
     const path = options.url.replace("{api-version}", config.VERSION).replace(/{(.*?)}/g, (substring, group) => {
-      var _a;
-      if ((_a = options.path) == null ? void 0 : _a.hasOwnProperty(group)) {
+      var _a2;
+      if ((_a2 = options.path) == null ? void 0 : _a2.hasOwnProperty(group)) {
         return encoder(String(options.path[group]));
       }
       return substring;
@@ -11269,9 +11269,9 @@ var LemmaClient = (() => {
     return new Headers(headers);
   };
   var getRequestBody = (options) => {
-    var _a;
+    var _a2;
     if (options.body !== void 0) {
-      if ((_a = options.mediaType) == null ? void 0 : _a.includes("/json")) {
+      if ((_a2 = options.mediaType) == null ? void 0 : _a2.includes("/json")) {
         return JSON.stringify(options.body);
       } else if (isString(options.body) || isBlob(options.body) || isFormData(options.body)) {
         return options.body;
@@ -11328,7 +11328,7 @@ var LemmaClient = (() => {
     return void 0;
   };
   var catchErrorCodes = (options, result) => {
-    var _a, _b;
+    var _a2, _b;
     const errors = {
       400: "Bad Request",
       401: "Unauthorized",
@@ -11344,7 +11344,7 @@ var LemmaClient = (() => {
       throw new ApiError2(options, result, error);
     }
     if (!result.ok) {
-      const errorStatus = (_a = result.status) != null ? _a : "unknown";
+      const errorStatus = (_a2 = result.status) != null ? _a2 : "unknown";
       const errorStatusText = (_b = result.statusText) != null ? _b : "unknown";
       const errorBody = (() => {
         try {
@@ -11685,8 +11685,8 @@ var LemmaClient = (() => {
     listProfiles(orgId, options = {}) {
       return this.client.request(
         () => {
-          var _a;
-          return AgentRuntimeService.agentRuntimeProfilesList(orgId, (_a = options.includeDisabled) != null ? _a : false);
+          var _a2;
+          return AgentRuntimeService.agentRuntimeProfilesList(orgId, (_a2 = options.includeDisabled) != null ? _a2 : false);
         }
       );
     }
@@ -11941,8 +11941,8 @@ var LemmaClient = (() => {
     }
     list(options = {}) {
       return this.client.request(() => {
-        var _a;
-        return AgentsService.agentList(this.podId(), options.pageToken, (_a = options.limit) != null ? _a : 100);
+        var _a2;
+        return AgentsService.agentList(this.podId(), options.pageToken, (_a2 = options.limit) != null ? _a2 : 100);
       });
     }
     /**
@@ -11997,27 +11997,27 @@ var LemmaClient = (() => {
     return `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
   }
   function withClientMessageId(payload) {
-    var _a;
+    var _a2;
     if (payload.client_message_id) return payload;
-    const carried = (_a = payload.metadata) == null ? void 0 : _a.client_message_id;
+    const carried = (_a2 = payload.metadata) == null ? void 0 : _a2.client_message_id;
     return {
       ...payload,
       client_message_id: typeof carried === "string" && carried ? carried : newClientMessageId()
     };
   }
   function normalizeConversation(conversation) {
-    var _a, _b, _c, _d, _e;
+    var _a2, _b, _c, _d, _e;
     if (!conversation) return conversation;
     const record = conversation;
     return {
       ...record,
-      model: (_d = (_c = (_b = record.model) != null ? _b : (_a = record.agent_runtime) == null ? void 0 : _a.model_name) != null ? _c : record.model_name) != null ? _d : null,
+      model: (_d = (_c = (_b = record.model) != null ? _b : (_a2 = record.agent_runtime) == null ? void 0 : _a2.model_name) != null ? _c : record.model_name) != null ? _d : null,
       status: (_e = record.status) != null ? _e : "waiting"
     };
   }
   function normalizeConversationList(response) {
-    var _a;
-    const items = ((_a = response.items) != null ? _a : []).map((conversation) => normalizeConversation(conversation));
+    var _a2;
+    const items = ((_a2 = response.items) != null ? _a2 : []).map((conversation) => normalizeConversation(conversation));
     return {
       ...response,
       items
@@ -12033,7 +12033,7 @@ var LemmaClient = (() => {
       __publicField(this, "profileCatalogPromises", /* @__PURE__ */ new Map());
       __publicField(this, "messages", {
         list: (conversationId, options = {}) => {
-          var _a;
+          var _a2;
           const podId = this.requirePodId(options.pod_id);
           return this.http.request(
             "GET",
@@ -12043,14 +12043,14 @@ var LemmaClient = (() => {
                 page_token: options.page_token,
                 before_sequence: options.before_sequence,
                 after_sequence: options.after_sequence,
-                limit: (_a = options.limit) != null ? _a : 100
+                limit: (_a2 = options.limit) != null ? _a2 : 100
               }
             }
           ).then((response) => {
-            var _a2;
+            var _a3;
             return {
               ...response,
-              items: ((_a2 = response.items) != null ? _a2 : []).map(normalizeMessage)
+              items: ((_a3 = response.items) != null ? _a3 : []).map(normalizeMessage)
             };
           });
         },
@@ -12113,8 +12113,8 @@ var LemmaClient = (() => {
     }
     modelOptionsFromProfiles(catalog) {
       return catalog.items.flatMap((profile) => {
-        var _a;
-        const catalogEntries = (_a = profile.model_catalog) != null ? _a : [];
+        var _a2;
+        const catalogEntries = (_a2 = profile.model_catalog) != null ? _a2 : [];
         const entries = catalogEntries.length > 0 ? catalogEntries : profile.default_model_name ? [{
           name: profile.default_model_name,
           display_name: null,
@@ -12124,10 +12124,10 @@ var LemmaClient = (() => {
           metadata: {}
         }] : [];
         return entries.map((model) => {
-          var _a2;
+          var _a3;
           return {
             id: model.name,
-            name: (_a2 = model.display_name) != null ? _a2 : model.name,
+            name: (_a3 = model.display_name) != null ? _a3 : model.name,
             agentRuntime: profile,
             agentRuntimeId: profile.id,
             profile,
@@ -12156,7 +12156,7 @@ var LemmaClient = (() => {
       return void 0;
     }
     list(options = {}) {
-      var _a;
+      var _a2;
       const podId = this.requirePodId(options.pod_id);
       return this.http.request("GET", `/pods/${podId}/conversations`, {
         params: {
@@ -12167,7 +12167,7 @@ var LemmaClient = (() => {
           archived: options.archived,
           search: options.search,
           in_channel: options.in_channel,
-          limit: (_a = options.limit) != null ? _a : 20,
+          limit: (_a2 = options.limit) != null ? _a2 : 20,
           page_token: options.page_token
         }
       }).then(normalizeConversationList);
@@ -12179,8 +12179,8 @@ var LemmaClient = (() => {
       return this.list({ ...options, agent_name: POD_DEFAULT_AGENT_SELECTOR });
     }
     async listModels(options = {}) {
-      var _a;
-      const orgId = (_a = options.orgId) == null ? void 0 : _a.trim();
+      var _a2;
+      const orgId = (_a2 = options.orgId) == null ? void 0 : _a2.trim();
       if (orgId) {
         const catalog = await this.listProfileCatalog(orgId);
         const items = this.modelOptionsFromProfiles(catalog);
@@ -12241,7 +12241,7 @@ var LemmaClient = (() => {
      *  `elsewhere` (its last run worked on the person's own Mac). A read that
      *  outlives its ceiling is a 504. Only the conversation's owner may read it. */
     changes(conversationId, options = {}) {
-      var _a;
+      var _a2;
       const podId = this.requirePodId(options.pod_id);
       return this.http.request(
         "GET",
@@ -12249,7 +12249,7 @@ var LemmaClient = (() => {
         {
           params: {
             patch: options.patch ? true : void 0,
-            max_patch_bytes: (_a = options.max_patch_bytes) != null ? _a : void 0
+            max_patch_bytes: (_a2 = options.max_patch_bytes) != null ? _a2 : void 0
           }
         }
       );
@@ -12357,12 +12357,12 @@ var LemmaClient = (() => {
      * approval id. Mirrors the Python SDK's `pending_interactions`.
      */
     pendingInteractions(options = {}) {
-      var _a;
+      var _a2;
       const podId = this.requirePodId(options.pod_id);
       return this.http.request(
         "GET",
         `/pods/${podId}/conversations/pending-interactions`,
-        { params: { limit: (_a = options.limit) != null ? _a : 50, page_token: options.page_token } }
+        { params: { limit: (_a2 = options.limit) != null ? _a2 : 50, page_token: options.page_token } }
       );
     }
   };
@@ -12681,9 +12681,9 @@ var LemmaClient = (() => {
     return typeof window !== "undefined" && window.parent !== window;
   }
   function currentAppPath() {
-    var _a;
+    var _a2;
     if (typeof window === "undefined") return "/";
-    return (_a = normalizeAppPath(window.location.pathname)) != null ? _a : "/";
+    return (_a2 = normalizeAppPath(window.location.pathname)) != null ? _a2 : "/";
   }
   function appAddressAt(url, path) {
     const at = normalizeAppPath(path);
@@ -12807,8 +12807,8 @@ var LemmaClient = (() => {
     }
     list(options = {}) {
       return this.client.request(() => {
-        var _a;
-        return AppsService.appList(this.podId(), (_a = options.limit) != null ? _a : 100, options.pageToken);
+        var _a2;
+        return AppsService.appList(this.podId(), (_a2 = options.limit) != null ? _a2 : 100, options.pageToken);
       });
     }
     create(payload) {
@@ -12852,13 +12852,13 @@ var LemmaClient = (() => {
      * wants this rather than `releases`.
      */
     async allReleases(name, pageSize = 200) {
-      var _a;
+      var _a2;
       const items = [];
       let pageToken;
       const seen = /* @__PURE__ */ new Set();
       for (; ; ) {
         const page = await this.releases(name, { limit: pageSize, pageToken });
-        items.push(...(_a = page.items) != null ? _a : []);
+        items.push(...(_a2 = page.items) != null ? _a2 : []);
         pageToken = page.next_page_token;
         if (typeof pageToken !== "string" || !pageToken) return items;
         if (seen.has(pageToken)) {
@@ -13376,9 +13376,9 @@ var LemmaClient = (() => {
       __publicField(this, "podId", podId);
       __publicField(this, "folder", {
         create: (name, options = {}) => {
-          var _a;
+          var _a2;
           const payload = {
-            path: joinDatastorePath((_a = options.directoryPath) != null ? _a : options.parentId, name),
+            path: joinDatastorePath((_a2 = options.directoryPath) != null ? _a2 : options.parentId, name),
             description: options.description
           };
           return this.client.request(() => FilesService.fileFolderCreate(this.podId(), payload));
@@ -13419,14 +13419,14 @@ var LemmaClient = (() => {
       });
     }
     list(options = {}) {
-      var _a, _b;
-      const directoryPath = (_b = (_a = options.directoryPath) != null ? _a : options.parentId) != null ? _b : "/";
+      var _a2, _b;
+      const directoryPath = (_b = (_a2 = options.directoryPath) != null ? _a2 : options.parentId) != null ? _b : "/";
       return this.client.request(() => {
-        var _a2;
+        var _a3;
         return FilesService.fileList(
           this.podId(),
           directoryPath,
-          (_a2 = options.limit) != null ? _a2 : 100,
+          (_a3 = options.limit) != null ? _a3 : 100,
           options.pageToken
         );
       });
@@ -13485,10 +13485,10 @@ var LemmaClient = (() => {
     listSignedUrls(options = {}) {
       return this.client.request(
         () => {
-          var _a, _b, _c;
+          var _a2, _b, _c;
           return FilesService.fileSignedUrlList(
             this.podId(),
-            (_a = options.includeDead) != null ? _a : false,
+            (_a2 = options.includeDead) != null ? _a2 : false,
             (_b = options.limit) != null ? _b : 100,
             (_c = options.cursor) != null ? _c : null
           );
@@ -13508,10 +13508,10 @@ var LemmaClient = (() => {
     }
     search(query, options = {}) {
       return this.client.request(() => {
-        var _a, _b;
+        var _a2, _b;
         return FilesService.fileSearch(this.podId(), {
           query,
-          limit: (_a = options.limit) != null ? _a : 10,
+          limit: (_a2 = options.limit) != null ? _a2 : 10,
           scope_mode: options.scopeMode,
           scope_path: options.scopePath,
           search_method: (_b = options.searchMethod) != null ? _b : "HYBRID" /* HYBRID */
@@ -13528,20 +13528,20 @@ var LemmaClient = (() => {
     tree(options = {}) {
       return this.client.request(
         () => {
-          var _a, _b;
+          var _a2, _b;
           return FilesService.fileTree(
             this.podId(),
-            (_a = options.rootPath) != null ? _a : "/",
+            (_a2 = options.rootPath) != null ? _a2 : "/",
             (_b = options.filesPerDirectory) != null ? _b : 3
           );
         }
       );
     }
     upload(file, options = {}) {
-      var _a, _b, _c, _d;
+      var _a2, _b, _c, _d;
       const payload = {
         data: file,
-        name: (_a = options.name) != null ? _a : file instanceof File ? file.name : void 0,
+        name: (_a2 = options.name) != null ? _a2 : file instanceof File ? file.name : void 0,
         description: options.description,
         directory_path: (_c = (_b = options.directoryPath) != null ? _b : options.parentId) != null ? _c : "/",
         search_enabled: (_d = options.searchEnabled) != null ? _d : true
@@ -13549,8 +13549,8 @@ var LemmaClient = (() => {
       return this.client.request(() => FilesService.fileUpload(this.podId(), payload));
     }
     update(path, options = {}) {
-      var _a, _b, _c;
-      const targetDirectory = (_a = options.directoryPath) != null ? _a : options.parentId;
+      var _a2, _b, _c;
+      const targetDirectory = (_a2 = options.directoryPath) != null ? _a2 : options.parentId;
       const resolvedNewPath = (_c = (_b = options.newPath) != null ? _b : options.name ? joinDatastorePath(targetDirectory != null ? targetDirectory : getDirectoryPath(path), options.name) : void 0) != null ? _c : targetDirectory ? joinDatastorePath(targetDirectory, getBaseName(path)) : void 0;
       const payload = {
         path,
@@ -13922,13 +13922,13 @@ var LemmaClient = (() => {
         ),
         /** Every revision, newest first, paged to exhaustion. See `apps.allReleases`. */
         listAll: async (name, pageSize = 200) => {
-          var _a;
+          var _a2;
           const items = [];
           let pageToken;
           const seen = /* @__PURE__ */ new Set();
           for (; ; ) {
             const page = await this.revisions.list(name, { limit: pageSize, pageToken });
-            items.push(...(_a = page.items) != null ? _a : []);
+            items.push(...(_a2 = page.items) != null ? _a2 : []);
             pageToken = page.next_page_token;
             if (typeof pageToken !== "string" || !pageToken) return items;
             if (seen.has(pageToken)) {
@@ -13974,10 +13974,10 @@ var LemmaClient = (() => {
          * first (the run goes on).
          */
         wait: async (name, runId, options = {}) => {
-          var _a, _b, _c, _d;
+          var _a2, _b, _c, _d;
           const startedAt = Date.now();
           for (let attempt = 0; ; attempt++) {
-            (_a = options.signal) == null ? void 0 : _a.throwIfAborted();
+            (_a2 = options.signal) == null ? void 0 : _a2.throwIfAborted();
             const run = await this.runs.get(name, runId);
             (_b = options.signal) == null ? void 0 : _b.throwIfAborted();
             (_c = options.onRun) == null ? void 0 : _c.call(options, run);
@@ -14000,16 +14000,16 @@ var LemmaClient = (() => {
           }
         },
         list: (name, params = {}) => this.client.request(() => {
-          var _a;
-          return FunctionsService.functionRunList(this.podId(), name, (_a = params.limit) != null ? _a : 100, params.pageToken);
+          var _a2;
+          return FunctionsService.functionRunList(this.podId(), name, (_a2 = params.limit) != null ? _a2 : 100, params.pageToken);
         }),
         get: (name, runId) => this.client.request(() => FunctionsService.functionRunGet(this.podId(), name, runId))
       });
     }
     list(options = {}) {
       return this.client.request(() => {
-        var _a;
-        return FunctionsService.functionList(this.podId(), (_a = options.limit) != null ? _a : 100, options.pageToken);
+        var _a2;
+        return FunctionsService.functionList(this.podId(), (_a2 = options.limit) != null ? _a2 : 100, options.pageToken);
       });
     }
     create(payload) {
@@ -14057,8 +14057,8 @@ var LemmaClient = (() => {
     }
   };
   function mentionsWait(error) {
-    var _a;
-    return `${error.message} ${JSON.stringify((_a = error.details) != null ? _a : null)}`.includes("wait");
+    var _a2;
+    return `${error.message} ${JSON.stringify((_a2 = error.details) != null ? _a2 : null)}`.includes("wait");
   }
 
   // src/openapi_client/services/IconsService.ts
@@ -15232,26 +15232,26 @@ var LemmaClient = (() => {
       __publicField(this, "podId", podId);
       __publicField(this, "operations", {
         discover: (scope, options = {}) => this.client.request(() => {
-          var _a;
+          var _a2;
           return ConnectorsService.connectorOperationDiscover(
             scope.organizationId,
             scope.authConfigName,
             options.query,
-            (_a = options.limit) != null ? _a : 100
+            (_a2 = options.limit) != null ? _a2 : 100
           );
         }),
         list: async (scope, options = {}) => {
-          var _a;
+          var _a2;
           const response = await this.client.request(() => {
-            var _a2;
+            var _a3;
             return ConnectorsService.connectorOperationDiscover(
               scope.organizationId,
               scope.authConfigName,
               options.query,
-              (_a2 = options.limit) != null ? _a2 : 100
+              (_a3 = options.limit) != null ? _a3 : 100
             );
           });
-          return (_a = response.items) != null ? _a : [];
+          return (_a2 = response.items) != null ? _a2 : [];
         },
         /**
          * Search operations across every installation in the organization, in one
@@ -15260,11 +15260,11 @@ var LemmaClient = (() => {
          * need not ask each installation in turn.
          */
         searchAll: (organizationId, options = {}) => this.client.request(() => {
-          var _a;
+          var _a2;
           return ConnectorsService.connectorOperationSearch(
             organizationId,
             options.query,
-            (_a = options.limit) != null ? _a : 100
+            (_a2 = options.limit) != null ? _a2 : 100
           );
         }),
         get: (scope, operationName) => this.client.request(() => ConnectorsService.connectorOperationDetail(
@@ -15287,8 +15287,8 @@ var LemmaClient = (() => {
          * each response says so, which this client logs once as a warning.
          */
         execute: (scope, operationName, payload, accountId) => {
-          var _a;
-          const podId = (_a = scope.podId) != null ? _a : this.currentPodId();
+          var _a2;
+          const podId = (_a2 = scope.podId) != null ? _a2 : this.currentPodId();
           return this.http.request(
             "POST",
             `/organizations/${encodePath(scope.organizationId)}/connectors/${encodePath(scope.authConfigName)}/operations/${encodePath(operationName)}/execute`,
@@ -15326,11 +15326,11 @@ var LemmaClient = (() => {
          * The token is a secret: hand it to git and nothing else.
          */
         gitCredential: (slug, repository, options = {}) => this.client.request(() => {
-          var _a;
+          var _a2;
           return ConnectorsService.podConnectorGitCredentialCreate(
             this.podId(),
             slug,
-            { repository, access: (_a = options.access) != null ? _a : "read" }
+            { repository, access: (_a2 = options.access) != null ? _a2 : "read" }
           );
         }),
         /**
@@ -15365,17 +15365,17 @@ var LemmaClient = (() => {
           { body: options.userIds ? { user_ids: options.userIds } : {} }
         ),
         operations: async (slug, options = {}) => {
-          var _a;
+          var _a2;
           const response = await this.client.request(() => {
-            var _a2;
+            var _a3;
             return ConnectorsService.podConnectorOperationList(
               this.podId(),
               slug,
               options.query,
-              (_a2 = options.limit) != null ? _a2 : 100
+              (_a3 = options.limit) != null ? _a3 : 100
             );
           });
-          return (_a = response.items) != null ? _a : [];
+          return (_a2 = response.items) != null ? _a2 : [];
         },
         operation: (slug, operationName) => this.client.request(() => ConnectorsService.podConnectorOperationGet(
           this.podId(),
@@ -15414,12 +15414,12 @@ var LemmaClient = (() => {
       });
       __publicField(this, "triggers", {
         list: (scope, options = {}) => this.client.request(() => {
-          var _a;
+          var _a2;
           return ConnectorsService.connectorTriggerList(
             scope.organizationId,
             scope.authConfigName,
             options.search,
-            (_a = options.limit) != null ? _a : 100
+            (_a2 = options.limit) != null ? _a2 : 100
           );
         }),
         get: (scope, triggerName) => this.client.request(() => ConnectorsService.connectorTriggerGet(
@@ -15430,11 +15430,11 @@ var LemmaClient = (() => {
       });
       __publicField(this, "accounts", {
         list: (organizationId, options = {}) => this.client.request(() => {
-          var _a;
+          var _a2;
           return ConnectorsService.connectorAccountList(
             organizationId,
             options.connectorId,
-            (_a = options.limit) != null ? _a : 100,
+            (_a2 = options.limit) != null ? _a2 : 100,
             options.pageToken
           );
         }),
@@ -15455,14 +15455,14 @@ var LemmaClient = (() => {
          * callers that still need the response shape while migrating.
          */
         listOrgScoped: (organizationId, options = {}) => {
-          var _a;
+          var _a2;
           return this.http.request(
             "GET",
             `/organizations/${encodePath(organizationId)}/connectors/accounts`,
             {
               params: {
                 connector_id: options.connectorId,
-                limit: (_a = options.limit) != null ? _a : 100,
+                limit: (_a2 = options.limit) != null ? _a2 : 100,
                 page_token: options.pageToken
               }
             }
@@ -15471,10 +15471,10 @@ var LemmaClient = (() => {
       });
       __publicField(this, "authConfigs", {
         list: (organizationId, options = {}) => this.client.request(() => {
-          var _a;
+          var _a2;
           return ConnectorsService.connectorAuthConfigList(
             organizationId,
-            (_a = options.limit) != null ? _a : 100,
+            (_a2 = options.limit) != null ? _a2 : 100,
             options.pageToken
           );
         }),
@@ -15509,8 +15509,8 @@ var LemmaClient = (() => {
     }
     list(options = {}) {
       return this.client.request(() => {
-        var _a;
-        return ConnectorsService.connectorList((_a = options.limit) != null ? _a : 100, options.pageToken);
+        var _a2;
+        return ConnectorsService.connectorList((_a2 = options.limit) != null ? _a2 : 100, options.pageToken);
       });
     }
     get(connectorId) {
@@ -15558,7 +15558,7 @@ var LemmaClient = (() => {
      * OAuth then ran against Lemma's app rather than theirs.
      */
     async enableApp(organizationId, connectorId, options = {}) {
-      var _a, _b;
+      var _a2, _b;
       const describesAParticularInstall = Boolean(
         options.name || options.config || options.config_source === "ORG_CUSTOM"
       );
@@ -15567,7 +15567,7 @@ var LemmaClient = (() => {
         const candidates = configs.items.filter(
           (config) => config.connector_id === connectorId && config.status === "ACTIVE" && (!options.kind || config.kind === options.kind)
         );
-        const existing = (_a = candidates.find((config) => config.is_default)) != null ? _a : candidates[0];
+        const existing = (_a2 = candidates.find((config) => config.is_default)) != null ? _a2 : candidates[0];
         if (existing) return existing;
       }
       return this.authConfigs.create(organizationId, {
@@ -16194,8 +16194,8 @@ var LemmaClient = (() => {
       __publicField(this, "members", {
         list: (orgId, options = {}) => this.client.request(
           () => {
-            var _a, _b;
-            return OrganizationsService.orgMemberList(orgId, (_a = options.limit) != null ? _a : 100, (_b = options.pageToken) != null ? _b : options.cursor);
+            var _a2, _b;
+            return OrganizationsService.orgMemberList(orgId, (_a2 = options.limit) != null ? _a2 : 100, (_b = options.pageToken) != null ? _b : options.cursor);
           }
         ),
         updateRole: (orgId, memberId, role) => this.client.request(
@@ -16205,14 +16205,14 @@ var LemmaClient = (() => {
       });
       __publicField(this, "invitations", {
         listMine: async (options = {}) => {
-          var _a, _b;
+          var _a2, _b;
           if (options.status) {
             return this.client.request(
               () => {
-                var _a2, _b2;
+                var _a3, _b2;
                 return OrganizationsService.orgInvitationListMine(
                   options.status,
-                  (_a2 = options.limit) != null ? _a2 : 100,
+                  (_a3 = options.limit) != null ? _a3 : 100,
                   (_b2 = options.pageToken) != null ? _b2 : options.cursor
                 );
               }
@@ -16220,21 +16220,21 @@ var LemmaClient = (() => {
           }
           return this.http.request("GET", "/organizations/invitations", {
             params: {
-              limit: (_a = options.limit) != null ? _a : 100,
+              limit: (_a2 = options.limit) != null ? _a2 : 100,
               page_token: (_b = options.pageToken) != null ? _b : options.cursor
             }
           });
         },
         list: async (orgId, options = {}) => {
-          var _a, _b;
+          var _a2, _b;
           if (options.status) {
             return this.client.request(
               () => {
-                var _a2, _b2;
+                var _a3, _b2;
                 return OrganizationsService.orgInvitationList(
                   orgId,
                   options.status,
-                  (_a2 = options.limit) != null ? _a2 : 100,
+                  (_a3 = options.limit) != null ? _a3 : 100,
                   (_b2 = options.pageToken) != null ? _b2 : options.cursor
                 );
               }
@@ -16245,7 +16245,7 @@ var LemmaClient = (() => {
             `/organizations/${encodeURIComponent(orgId)}/invitations`,
             {
               params: {
-                limit: (_a = options.limit) != null ? _a : 100,
+                limit: (_a2 = options.limit) != null ? _a2 : 100,
                 page_token: (_b = options.pageToken) != null ? _b : options.cursor
               }
             }
@@ -16260,8 +16260,8 @@ var LemmaClient = (() => {
     list(options = {}) {
       return this.client.request(
         () => {
-          var _a, _b;
-          return OrganizationsService.orgList((_a = options.limit) != null ? _a : 100, (_b = options.pageToken) != null ? _b : options.cursor);
+          var _a2, _b;
+          return OrganizationsService.orgList((_a2 = options.limit) != null ? _a2 : 100, (_b = options.pageToken) != null ? _b : options.cursor);
         }
       );
     }
@@ -16307,8 +16307,8 @@ var LemmaClient = (() => {
     needsYou(orgId, options = {}) {
       return this.client.request(
         () => {
-          var _a;
-          return OrganizationsService.orgNeedsYouList(orgId, (_a = options.limit) != null ? _a : 100);
+          var _a2;
+          return OrganizationsService.orgNeedsYouList(orgId, (_a2 = options.limit) != null ? _a2 : 100);
         }
       );
     }
@@ -16321,10 +16321,10 @@ var LemmaClient = (() => {
     recents(orgId, options = {}) {
       return this.client.request(
         () => {
-          var _a, _b, _c;
+          var _a2, _b, _c;
           return OrganizationsService.orgRecentsGet(
             orgId,
-            (_a = options.days) != null ? _a : 14,
+            (_a2 = options.days) != null ? _a2 : 14,
             (_b = options.chats) != null ? _b : 10,
             (_c = options.timezone) != null ? _c : "UTC"
           );
@@ -16509,8 +16509,8 @@ var LemmaClient = (() => {
     list(podId, options = {}) {
       return this.client.request(
         () => {
-          var _a, _b;
-          return PodMembersService.podMemberList(podId, (_a = options.limit) != null ? _a : 100, (_b = options.pageToken) != null ? _b : options.cursor);
+          var _a2, _b;
+          return PodMembersService.podMemberList(podId, (_a2 = options.limit) != null ? _a2 : 100, (_b = options.pageToken) != null ? _b : options.cursor);
         }
       );
     }
@@ -16748,11 +16748,11 @@ var LemmaClient = (() => {
     list(podId, options = {}) {
       return this.client.request(
         () => {
-          var _a, _b;
+          var _a2, _b;
           return PodJoinRequestsService.podJoinRequestList(
             podId,
             options.status,
-            (_a = options.limit) != null ? _a : 100,
+            (_a2 = options.limit) != null ? _a2 : 100,
             (_b = options.pageToken) != null ? _b : options.cursor
           );
         }
@@ -16761,9 +16761,9 @@ var LemmaClient = (() => {
     approve(podId, joinRequestId, payload = {}) {
       return this.client.request(
         () => {
-          var _a, _b;
+          var _a2, _b;
           return PodJoinRequestsService.podJoinRequestApprove(podId, joinRequestId, {
-            org_role: (_a = payload.org_role) != null ? _a : "ORG_MEMBER" /* ORG_MEMBER */,
+            org_role: (_a2 = payload.org_role) != null ? _a2 : "ORG_MEMBER" /* ORG_MEMBER */,
             pod_role: (_b = payload.pod_role) != null ? _b : "POD_USER" /* POD_USER */
           });
         }
@@ -17592,11 +17592,11 @@ var LemmaClient = (() => {
       });
     }
     list(options = {}) {
-      var _a;
+      var _a2;
       if (options.organizationId) {
         return this.listByOrganization(options.organizationId, {
           limit: options.limit,
-          pageToken: (_a = options.pageToken) != null ? _a : options.cursor
+          pageToken: (_a2 = options.pageToken) != null ? _a2 : options.cursor
         });
       }
       throw new Error("organizationId is required for pods.list(). Use listByOrganization(organizationId).");
@@ -17604,8 +17604,8 @@ var LemmaClient = (() => {
     listByOrganization(organizationId, options = {}) {
       return this.client.request(
         () => {
-          var _a, _b;
-          return PodsService.podList(organizationId, (_a = options.limit) != null ? _a : 100, (_b = options.pageToken) != null ? _b : options.cursor);
+          var _a2, _b;
+          return PodsService.podList(organizationId, (_a2 = options.limit) != null ? _a2 : 100, (_b = options.pageToken) != null ? _b : options.cursor);
         }
       );
     }
@@ -17618,8 +17618,8 @@ var LemmaClient = (() => {
     listJoinable(organizationId, options = {}) {
       return this.client.request(
         () => {
-          var _a, _b;
-          return PodsService.podListJoinable(organizationId, (_a = options.limit) != null ? _a : 100, (_b = options.pageToken) != null ? _b : options.cursor);
+          var _a2, _b;
+          return PodsService.podListJoinable(organizationId, (_a2 = options.limit) != null ? _a2 : 100, (_b = options.pageToken) != null ? _b : options.cursor);
         }
       );
     }
@@ -18664,10 +18664,10 @@ var LemmaClient = (() => {
     list(podId, options = {}) {
       return this.client.request(
         () => {
-          var _a, _b;
+          var _a2, _b;
           return AgentSurfacesService.agentSurfaceList(
             podId,
-            (_a = options.limit) != null ? _a : 100,
+            (_a2 = options.limit) != null ? _a2 : 100,
             (_b = options.pageToken) != null ? _b : options.cursor,
             options.platform,
             options.agentName
@@ -18950,10 +18950,10 @@ var LemmaClient = (() => {
     }
     /** Let `askingPodId` ask `podId`, reading what is named here as well as what is Public. */
     connect(podId, askingPodId, shares = {}) {
-      var _a, _b;
+      var _a2, _b;
       const body = {
         shares: [
-          ...((_a = shares.tables) != null ? _a : []).map((name) => ({
+          ...((_a2 = shares.tables) != null ? _a2 : []).map((name) => ({
             resource_type: "datastore_table",
             resource_name: name,
             permission_ids: ["datastore.table.read", "datastore.record.read"]
@@ -20116,7 +20116,7 @@ var LemmaClient = (() => {
     list(podId, surfaceName, options = {}) {
       return this.client.request(
         () => {
-          var _a;
+          var _a2;
           return ChannelsService.channelList(
             podId,
             void 0,
@@ -20132,7 +20132,7 @@ var LemmaClient = (() => {
             // joined
             surfaceName,
             options.cursor,
-            (_a = options.limit) != null ? _a : 50
+            (_a2 = options.limit) != null ? _a2 : 50
           );
         }
       );
@@ -20168,10 +20168,10 @@ var LemmaClient = (() => {
     identityLink(podId, surfaceId, options = {}) {
       return this.client.request(
         () => {
-          var _a;
+          var _a2;
           return AgentSurfacesService.telegramIdentityLinkCreate(podId, {
             surface_id: surfaceId,
-            contact_id: (_a = options.contactId) != null ? _a : null
+            contact_id: (_a2 = options.contactId) != null ? _a2 : null
           });
         }
       );
@@ -20238,11 +20238,11 @@ var LemmaClient = (() => {
     list(podId, options = {}) {
       return this.client.request(
         () => {
-          var _a, _b, _c, _d, _e;
+          var _a2, _b, _c, _d, _e;
           return ChannelsService.channelList(
             podId,
             options.kind,
-            (_a = options.archived) != null ? _a : false,
+            (_a2 = options.archived) != null ? _a2 : false,
             options.contactId,
             options.assignee,
             (_b = options.unassigned) != null ? _b : false,
@@ -20262,12 +20262,12 @@ var LemmaClient = (() => {
     create(podId, body, options = {}) {
       return this.client.request(
         () => {
-          var _a;
+          var _a2;
           return ChannelsService.channelCreate(
             podId,
             {
               ...body,
-              members: (_a = body.members) != null ? _a : [],
+              members: (_a2 = body.members) != null ? _a2 : [],
               agents: seats(body.agents),
               visibility: body.visibility
             },
@@ -20312,9 +20312,9 @@ var LemmaClient = (() => {
     addMembers(podId, channelId, body) {
       return this.client.request(
         () => {
-          var _a;
+          var _a2;
           return ChannelsService.channelMemberAdd(podId, channelId, {
-            people: (_a = body.people) != null ? _a : [],
+            people: (_a2 = body.people) != null ? _a2 : [],
             agents: seats(body.agents)
           });
         }
@@ -20362,13 +20362,13 @@ var LemmaClient = (() => {
     messages(podId, channelId, options = {}) {
       return this.client.request(
         () => {
-          var _a;
+          var _a2;
           return ChannelsService.channelMessageList(
             podId,
             channelId,
             options.beforeSeq,
             options.afterSeq,
-            (_a = options.limit) != null ? _a : 50
+            (_a2 = options.limit) != null ? _a2 : 50
           );
         }
       );
@@ -20377,13 +20377,13 @@ var LemmaClient = (() => {
     thread(podId, channelId, messageId, options = {}) {
       return this.client.request(
         () => {
-          var _a;
+          var _a2;
           return ChannelsService.channelMessageThread(
             podId,
             channelId,
             messageId,
             options.afterSeq,
-            (_a = options.limit) != null ? _a : 50
+            (_a2 = options.limit) != null ? _a2 : 50
           );
         }
       );
@@ -20463,13 +20463,13 @@ var LemmaClient = (() => {
     search(podId, q, options = {}) {
       return this.client.request(
         () => {
-          var _a, _b, _c, _d;
+          var _a2, _b, _c, _d;
           return ChannelsService.channelSearch(
             podId,
             q,
             options.channelId,
             options.kind,
-            (_a = options.sender) == null ? void 0 : _a.kind,
+            (_a2 = options.sender) == null ? void 0 : _a2.kind,
             (_b = options.sender) == null ? void 0 : _b.id,
             options.since,
             options.until,
@@ -21075,8 +21075,8 @@ var LemmaClient = (() => {
     list(podId, options = {}) {
       return this.client.request(
         () => {
-          var _a;
-          return ContactsService.contactList(podId, (_a = options.limit) != null ? _a : 50, options.cursor);
+          var _a2;
+          return ContactsService.contactList(podId, (_a2 = options.limit) != null ? _a2 : 50, options.cursor);
         }
       );
     }
@@ -21474,8 +21474,8 @@ var LemmaClient = (() => {
         // which is what re-seeding needs. The endpoint and the Python SDK have
         // always accepted it; only this wrapper dropped it.
         create: (table, records, options = {}) => {
-          var _a;
-          const payload = { records, upsert: (_a = options.upsert) != null ? _a : false };
+          var _a2;
+          const payload = { records, upsert: (_a2 = options.upsert) != null ? _a2 : false };
           return this.client.request(() => RecordsService.recordBulkCreate(this.podId(), table, payload));
         },
         update: (table, records) => {
@@ -21515,7 +21515,7 @@ var LemmaClient = (() => {
      * page, so the walk cannot widen halfway through.
      */
     async listAll(table, options = {}) {
-      var _a, _b;
+      var _a2, _b;
       const { filters, sort, offset, pageSize } = options;
       const rows = [];
       let pageToken;
@@ -21528,7 +21528,7 @@ var LemmaClient = (() => {
           limit: pageSize != null ? pageSize : 500,
           pageToken
         });
-        rows.push(...(_a = page.items) != null ? _a : []);
+        rows.push(...(_a2 = page.items) != null ? _a2 : []);
         pageToken = (_b = page.next_page_token) != null ? _b : void 0;
         if (!pageToken) {
           return rows;
@@ -21553,11 +21553,11 @@ var LemmaClient = (() => {
     }
     query(table, payload) {
       return this.client.request(() => {
-        var _a;
+        var _a2;
         return RecordsService.recordList(
           this.podId(),
           table,
-          (_a = payload.limit) != null ? _a : 20,
+          (_a2 = payload.limit) != null ? _a2 : 20,
           payload.offset,
           serializeFilters(payload.filters),
           serializeSort(payload.sort),
@@ -22128,7 +22128,7 @@ var LemmaClient = (() => {
     list(options = {}) {
       return this.client.request(
         () => {
-          var _a;
+          var _a2;
           return SchedulesService.scheduleList(
             this.podId(),
             options.scheduleType,
@@ -22136,7 +22136,7 @@ var LemmaClient = (() => {
             options.agentName,
             options.workflowName,
             options.name,
-            (_a = options.limit) != null ? _a : 100,
+            (_a2 = options.limit) != null ? _a2 : 100,
             options.pageToken
           );
         }
@@ -22169,11 +22169,11 @@ var LemmaClient = (() => {
     runs(scheduleId, options = {}) {
       return this.client.request(
         () => {
-          var _a, _b;
+          var _a2, _b;
           return SchedulesService.scheduleRunList(
             this.podId(),
             scheduleId,
-            (_a = options.limit) != null ? _a : 100,
+            (_a2 = options.limit) != null ? _a2 : 100,
             (_b = options.status) != null ? _b : void 0,
             options.skipped
           );
@@ -22189,11 +22189,11 @@ var LemmaClient = (() => {
     skips(scheduleId, options = {}) {
       return this.client.request(
         () => {
-          var _a, _b;
+          var _a2, _b;
           return SchedulesService.scheduleSkipList(
             this.podId(),
             scheduleId,
-            (_a = options.limit) != null ? _a : 50,
+            (_a2 = options.limit) != null ? _a2 : 50,
             (_b = options.pageToken) != null ? _b : void 0
           );
         }
@@ -22529,8 +22529,8 @@ var LemmaClient = (() => {
     }
     list(options = {}) {
       return this.client.request(() => {
-        var _a;
-        return TablesService.tableList(this.podId(), (_a = options.limit) != null ? _a : 100, options.pageToken);
+        var _a2;
+        return TablesService.tableList(this.podId(), (_a2 = options.limit) != null ? _a2 : 100, options.pageToken);
       });
     }
     create(payload) {
@@ -22717,9 +22717,9 @@ var LemmaClient = (() => {
     /** After a write, a read that started before it, or the auth check's
      *  copy, would answer with the user as they were. */
     async changed(write) {
-      var _a;
+      var _a2;
       const result = await write;
-      (_a = this.auth) == null ? void 0 : _a.forgetRecentUser();
+      (_a2 = this.auth) == null ? void 0 : _a2.forgetRecentUser();
       return result;
     }
     /** Delete the signed-in person's account for good. `confirm_email` is the
@@ -23231,8 +23231,8 @@ var LemmaClient = (() => {
         ),
         list: (workflowName, options = {}) => this.client.request(
           () => {
-            var _a;
-            return WorkflowsService.workflowRunList(this.podId(), workflowName, (_a = options.limit) != null ? _a : 100, options.pageToken);
+            var _a2;
+            return WorkflowsService.workflowRunList(this.podId(), workflowName, (_a2 = options.limit) != null ? _a2 : 100, options.pageToken);
           }
         ),
         /**
@@ -23242,10 +23242,10 @@ var LemmaClient = (() => {
          */
         listInPod: (options = {}) => this.client.request(
           () => {
-            var _a;
+            var _a2;
             return WorkflowsService.workflowRunListForPod(
               this.podId(),
-              (_a = options.limit) != null ? _a : 50,
+              (_a2 = options.limit) != null ? _a2 : 50,
               options.status,
               options.workflowId,
               options.pageToken
@@ -23254,8 +23254,8 @@ var LemmaClient = (() => {
         ),
         waitingAssignedToMe: (options = {}) => this.client.request(
           () => {
-            var _a;
-            return WorkflowsService.workflowRunWaitingAssignedToMe(this.podId(), (_a = options.limit) != null ? _a : 100, options.pageToken);
+            var _a2;
+            return WorkflowsService.workflowRunWaitingAssignedToMe(this.podId(), (_a2 = options.limit) != null ? _a2 : 100, options.pageToken);
           }
         ),
         get: (runId, podId = this.podId()) => this.client.request(() => WorkflowsService.workflowRunGet(podId, runId)),
@@ -23276,8 +23276,8 @@ var LemmaClient = (() => {
          * matter of replacing state. `watch` reads the frames for you.
          */
         stream: (runId, options = {}) => {
-          var _a;
-          return this.http.stream(`/pods/${(_a = options.podId) != null ? _a : this.podId()}/workflow-runs/${runId}/stream`, {
+          var _a2;
+          return this.http.stream(`/pods/${(_a2 = options.podId) != null ? _a2 : this.podId()}/workflow-runs/${runId}/stream`, {
             signal: options.signal
           });
         },
@@ -23292,8 +23292,8 @@ var LemmaClient = (() => {
     }
     list(options = {}) {
       return this.client.request(() => {
-        var _a;
-        return WorkflowsService.workflowList(this.podId(), (_a = options.limit) != null ? _a : 100, options.pageToken);
+        var _a2;
+        return WorkflowsService.workflowList(this.podId(), (_a2 = options.limit) != null ? _a2 : 100, options.pageToken);
       });
     }
     create(payload) {
@@ -23312,7 +23312,7 @@ var LemmaClient = (() => {
       return this.client.request(() => WorkflowsService.workflowVisualize(this.podId(), workflowName));
     }
     async *watchRun(runId, options) {
-      var _a;
+      var _a2;
       let last;
       for await (const event of readSSE(await this.runs.stream(runId, options))) {
         const frame = parseSSEJson(event);
@@ -23324,7 +23324,7 @@ var LemmaClient = (() => {
         yield frame.data;
         if (frame.type === "completed") return;
       }
-      if ((_a = options.signal) == null ? void 0 : _a.aborted) return;
+      if ((_a2 = options.signal) == null ? void 0 : _a2.aborted) return;
       throw new WorkflowRunStreamInterruptedError(
         "The run's stream closed before the run finished. Watch it again to continue.",
         last
@@ -23393,7 +23393,7 @@ var LemmaClient = (() => {
     }
     /** Every event from after `after`, ending with the exit. */
     async *events(after = 0) {
-      var _a;
+      var _a2;
       let sequence = after;
       const factory = this.machines.webSocketFactory();
       if (factory) {
@@ -23413,7 +23413,7 @@ var LemmaClient = (() => {
         }
         sequence = Math.max(sequence, page.next_sequence);
         if (page.exit_code != null || STOPPED_STATES.has(page.state)) {
-          yield { type: "exit", state: page.state, exit_code: (_a = page.exit_code) != null ? _a : null };
+          yield { type: "exit", state: page.state, exit_code: (_a2 = page.exit_code) != null ? _a2 : null };
           return;
         }
       }
@@ -23427,16 +23427,16 @@ var LemmaClient = (() => {
     }
     /** Type into the process: over its socket when one is open, else by request. */
     async input(data) {
-      var _a;
-      if (((_a = this.socket) == null ? void 0 : _a.readyState) === 1) {
+      var _a2;
+      if (((_a2 = this.socket) == null ? void 0 : _a2.readyState) === 1) {
         this.socket.send(JSON.stringify({ type: "input", data }));
         return;
       }
       await this.machines.processes.input(this.ref, this.id, { data });
     }
     async resize(cols, rows) {
-      var _a;
-      if (((_a = this.socket) == null ? void 0 : _a.readyState) === 1) {
+      var _a2;
+      if (((_a2 = this.socket) == null ? void 0 : _a2.readyState) === 1) {
         this.socket.send(JSON.stringify({ type: "resize", cols, rows }));
         return;
       }
@@ -23504,16 +23504,16 @@ var LemmaClient = (() => {
       __publicField(this, "files");
       __publicField(this, "previews");
       __publicField(this, "browser");
-      var _a;
-      this.pollWaitSeconds = (_a = options.pollWaitSeconds) != null ? _a : 20;
+      var _a2;
+      this.pollWaitSeconds = (_a2 = options.pollWaitSeconds) != null ? _a2 : 20;
       this.processes = new MachineProcessesApi(this);
       this.files = new MachineFilesApi(this);
       this.previews = new MachinePreviewsApi(this);
       this.browser = new MachineBrowserApi(this);
     }
     podMachines(podId) {
-      var _a, _b;
-      const chosen = podId != null ? podId : (_b = (_a = this.options).podId) == null ? void 0 : _b.call(_a);
+      var _a2, _b;
+      const chosen = podId != null ? podId : (_b = (_a2 = this.options).podId) == null ? void 0 : _b.call(_a2);
       if (!chosen) {
         throw new Error("podId is required for a pod's machines: pass it, or bind the client to a pod.");
       }
@@ -23535,10 +23535,10 @@ var LemmaClient = (() => {
     }
     /** @internal The URL of a process's output socket. */
     processStreamUrl(ref, processId, after = 0) {
-      var _a, _b;
+      var _a2, _b;
       const query = new URLSearchParams();
       if (after) query.set("after", String(after));
-      const token = (_b = (_a = this.options).bearerToken) == null ? void 0 : _b.call(_a);
+      const token = (_b = (_a2 = this.options).bearerToken) == null ? void 0 : _b.call(_a2);
       if (token) query.set("access_token", token);
       const base = this.http.getBaseUrl().replace(/^http/, "ws");
       const encoded = query.toString();
@@ -23856,11 +23856,11 @@ var LemmaClient = (() => {
      * work for anyone holding the URL until they expire or are revoked.
      */
     create(ref, options) {
-      var _a;
+      var _a2;
       return this.machines.call("POST", `${machinePath(ref)}/previews`, {
         body: {
           port: options.port,
-          visibility: (_a = options.visibility) != null ? _a : "private",
+          visibility: (_a2 = options.visibility) != null ? _a2 : "private",
           ...options.ttlSeconds !== void 0 ? { ttl_seconds: options.ttlSeconds } : {}
         }
       });
@@ -23892,9 +23892,9 @@ var LemmaClient = (() => {
      * the machine if it is paused, so ask whether it is awake first.
      */
     access(ref, options = {}) {
-      var _a;
+      var _a2;
       return this.machines.call("POST", `${machinePath(ref)}/browser:access`, {
-        body: { ttl_seconds: (_a = options.ttlSeconds) != null ? _a : 1800 }
+        body: { ttl_seconds: (_a2 = options.ttlSeconds) != null ? _a2 : 1800 }
       });
     }
     /**
@@ -24018,9 +24018,9 @@ var LemmaClient = (() => {
   var UnresolvableApiUrl = class extends Error {
   };
   function absoluteApiUrl(apiUrl) {
-    var _a;
+    var _a2;
     if (/^[a-z][a-z\d+.-]*:/i.test(apiUrl)) return apiUrl;
-    const origin = (_a = globalThis.location) == null ? void 0 : _a.origin;
+    const origin = (_a2 = globalThis.location) == null ? void 0 : _a2.origin;
     if (!origin || origin === "null") {
       throw new UnresolvableApiUrl(
         `Datastore change stream: apiUrl "${apiUrl}" is relative and there is no page origin to resolve it against; pass an absolute URL`
@@ -24035,8 +24035,8 @@ var LemmaClient = (() => {
     return url.toString();
   }
   function frameCursor(frame) {
-    var _a;
-    const cursor = (_a = frame.cursor) != null ? _a : frame.stream_id;
+    var _a2;
+    const cursor = (_a2 = frame.cursor) != null ? _a2 : frame.stream_id;
     return typeof cursor === "string" && cursor ? cursor : void 0;
   }
   var Subscription = class {
@@ -24052,24 +24052,24 @@ var LemmaClient = (() => {
       this.cursor = options.since;
     }
     setStatus(next) {
-      var _a, _b;
+      var _a2, _b;
       if (this.status === next) return;
       this.status = next;
-      (_b = (_a = this.options).onStatus) == null ? void 0 : _b.call(_a, next);
+      (_b = (_a2 = this.options).onStatus) == null ? void 0 : _b.call(_a2, next);
     }
     cancelRetry() {
       if (this.retryTimer != null) clearTimeout(this.retryTimer);
       this.retryTimer = null;
     }
     subscribeFrame() {
-      var _a;
+      var _a2;
       const frame = {
         op: "subscribe",
         id: this.id,
         topic: "records"
       };
       if (this.options.table) frame.table = this.options.table;
-      if ((_a = this.options.ops) == null ? void 0 : _a.length) frame.ops = this.options.ops;
+      if ((_a2 = this.options.ops) == null ? void 0 : _a2.length) frame.ops = this.options.ops;
       if (this.options.when) frame.when = this.options.when;
       if (this.cursor) frame.since = this.cursor;
       return JSON.stringify(frame);
@@ -24133,9 +24133,9 @@ var LemmaClient = (() => {
       }
     }
     send(text) {
-      var _a;
+      var _a2;
       try {
-        (_a = this.socket) == null ? void 0 : _a.send(text);
+        (_a2 = this.socket) == null ? void 0 : _a2.send(text);
       } catch {
       }
     }
@@ -24145,7 +24145,7 @@ var LemmaClient = (() => {
       void this.connect();
     }
     async connect() {
-      var _a, _b;
+      var _a2, _b;
       if (this.closed) return;
       this.connecting = true;
       let token = null;
@@ -24179,8 +24179,8 @@ var LemmaClient = (() => {
         ws = new WebSocket(url);
       } catch (error) {
         for (const sub of this.subscriptions.values()) {
-          (_b = (_a = sub.options).onError) == null ? void 0 : _b.call(
-            _a,
+          (_b = (_a2 = sub.options).onError) == null ? void 0 : _b.call(
+            _a2,
             error instanceof Error ? error : new Error(String(error))
           );
         }
@@ -24196,7 +24196,7 @@ var LemmaClient = (() => {
       };
     }
     onMessage(event) {
-      var _a, _b, _c, _d, _e, _f;
+      var _a2, _b, _c, _d, _e, _f;
       let frame;
       try {
         const parsed = JSON.parse(
@@ -24226,7 +24226,7 @@ var LemmaClient = (() => {
           sub.cursor = cursor != null ? cursor : sub.cursor;
           sub.retryAttempt = 0;
           sub.setStatus("open");
-          if (sub.cursor) (_b = (_a = sub.options).onReady) == null ? void 0 : _b.call(_a, { since: sub.cursor });
+          if (sub.cursor) (_b = (_a2 = sub.options).onReady) == null ? void 0 : _b.call(_a2, { since: sub.cursor });
           return;
         case "changes": {
           sub.cursor = cursor != null ? cursor : sub.cursor;
@@ -24264,14 +24264,14 @@ var LemmaClient = (() => {
       }
     }
     toFrame(change, cursor) {
-      var _a;
+      var _a2;
       return {
         type: `datastore.record.${change.op}`,
         pod_id: this.podId,
         table_name: change.table,
         record_id: change.record_id,
         operation: change.op,
-        payload: (_a = change.row) != null ? _a : {},
+        payload: (_a2 = change.row) != null ? _a2 : {},
         cursor,
         stream_id: cursor
       };
@@ -24299,22 +24299,22 @@ var LemmaClient = (() => {
       }, delay);
     }
     end(sub, message) {
-      var _a, _b;
+      var _a2, _b;
       sub.cancelRetry();
       this.subscriptions.delete(sub.id);
       sub.stopped = true;
       sub.setStatus("closed");
-      (_b = (_a = sub.options).onError) == null ? void 0 : _b.call(_a, new Error(`Datastore change stream: ${message}`));
+      (_b = (_a2 = sub.options).onError) == null ? void 0 : _b.call(_a2, new Error(`Datastore change stream: ${message}`));
       if (this.subscriptions.size === 0) this.dispose();
     }
     failAll(error) {
-      var _a, _b;
+      var _a2, _b;
       for (const sub of [...this.subscriptions.values()]) {
         sub.cancelRetry();
         this.subscriptions.delete(sub.id);
         sub.stopped = true;
         sub.setStatus("closed");
-        (_b = (_a = sub.options).onError) == null ? void 0 : _b.call(_a, error);
+        (_b = (_a2 = sub.options).onError) == null ? void 0 : _b.call(_a2, error);
       }
       this.dispose();
     }
@@ -24368,9 +24368,9 @@ var LemmaClient = (() => {
       this.scheduleReconnect();
     }
     scheduleReconnect() {
-      var _a, _b;
+      var _a2, _b;
       if (this.closed) return;
-      if (((_b = (_a = this.auth).getState) == null ? void 0 : _b.call(_a).status) === "unauthenticated") {
+      if (((_b = (_a2 = this.auth).getState) == null ? void 0 : _b.call(_a2).status) === "unauthenticated") {
         this.failAll(new Error("Datastore change stream: signed out"));
         return;
       }
@@ -24446,7 +24446,7 @@ var LemmaClient = (() => {
     return connection;
   }
   function watchDatastoreChanges(apiUrl, auth, podId, options) {
-    var _a, _b;
+    var _a2, _b;
     let subscription = null;
     let connection = null;
     let stopped = false;
@@ -24459,7 +24459,7 @@ var LemmaClient = (() => {
         subscription.setStatus("closed");
       }
     };
-    if ((_a = options.signal) == null ? void 0 : _a.aborted) {
+    if ((_a2 = options.signal) == null ? void 0 : _a2.aborted) {
       stopped = true;
     } else {
       (_b = options.signal) == null ? void 0 : _b.addEventListener("abort", close, { once: true });
@@ -24724,11 +24724,11 @@ var LemmaClient = (() => {
       __publicField(this, "contacts");
       /** The caller's own surfaces across all pods (grouped by platform). */
       __publicField(this, "userSurfaces");
-      var _a;
+      var _a2;
       this._config = resolveConfig(overrides);
       this._currentPodId = this._config.podId;
       this._podId = this._config.podId;
-      this.auth = (_a = internalOptions.authManager) != null ? _a : new AuthManager(this._config.apiUrl, this._config.authUrl, this._config.token, this._config.tokenSource);
+      this.auth = (_a2 = internalOptions.authManager) != null ? _a2 : new AuthManager(this._config.apiUrl, this._config.authUrl, this._config.token, this._config.tokenSource);
       this._http = new HttpClient(this._config.apiUrl, this.auth, {
         timeoutMs: this._config.timeoutMs,
         maxRetries: this._config.maxRetries,
@@ -24819,8 +24819,8 @@ var LemmaClient = (() => {
      * no switched-on widget of the app's pod allows the app's address.
      */
     webWidget(name) {
-      var _a;
-      const widgets = (_a = this._config.webWidgets) != null ? _a : [];
+      var _a2;
+      const widgets = (_a2 = this._config.webWidgets) != null ? _a2 : [];
       return name === void 0 ? widgets[0] : widgets.find((widget) => widget.name === name);
     }
     /**
@@ -24852,6 +24852,7 @@ var LemmaClient = (() => {
   };
 
   // src/app-access.ts
+  var import_browser_tabs_lock = __toESM(require_browser_tabs_lock(), 1);
   var COPY = {
     checking: { title: "Opening this app", message: "Checking that it\u2019s shared with you." },
     "signed-out": { title: "Sign in to open this app", message: "This app is private. Sign in with the Lemma account it\u2019s shared with, and you\u2019ll come straight back here." },
@@ -24895,16 +24896,31 @@ var LemmaClient = (() => {
   }
   async function refreshMainSession(options, seen) {
     const signal = deadline();
-    const locks = typeof navigator === "undefined" ? void 0 : navigator.locks;
-    if (!locks) return postRefresh(options, signal);
-    return locks.request(REFRESH_LOCK, { signal }, async () => {
+    const lock = new TabsLock();
+    const locked = await takeRefreshLock(lock, signal);
+    try {
       if (refreshGeneration() !== seen) return true;
       const refreshed = await postRefresh(options, signal);
       if (refreshed) markRefreshed();
       return refreshed;
-    });
+    } finally {
+      if (locked) await lock.releaseLock(REFRESH_LOCK);
+    }
   }
-  var REFRESH_LOCK = "lemma:app-access:session-refresh";
+  async function takeRefreshLock(lock, signal) {
+    try {
+      while (!await lock.acquireLock(REFRESH_LOCK, 1e3)) {
+        if (signal.aborted) throw signal.reason;
+      }
+      return true;
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return false;
+    }
+  }
+  var REFRESH_LOCK = "REFRESH_TOKEN_USE";
+  var _a;
+  var TabsLock = (_a = import_browser_tabs_lock.default.default) != null ? _a : import_browser_tabs_lock.default;
   var REFRESH_GENERATION = "lemma:app-access:session-refresh-generation";
   function refreshGeneration() {
     try {

@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import TabsLock from "browser-tabs-lock";
 import { startAppAccess } from "../app-access.js";
 
 const options = { apiUrl: "https://api.example.test", authUrl: "https://workspace.example.test/auth" };
@@ -89,65 +90,57 @@ describe("app access sign-in page", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  describe("with the browser's cross-tab lock", () => {
-    /** A one-holder `navigator.locks`; `waited` runs as if another tab held it first. */
-    function lockManager(waited?: () => void) {
-      const state = { held: false, requests: [] as string[] };
-      const locks = {
-        request: async (name: string, _options: { signal?: AbortSignal }, callback: () => Promise<unknown>) => {
-          state.requests.push(name);
-          waited?.();
-          state.held = true;
-          try { return await callback(); } finally { state.held = false; }
-        },
-      };
-      Object.defineProperty(navigator, "locks", { value: locks, configurable: true });
-      return state;
-    }
-    afterEach(() => {
-      Reflect.deleteProperty(navigator, "locks");
-      window.localStorage.clear();
-    });
+  describe("with the cross-tab refresh lock", () => {
+    const LOCK_KEY = "browser-tabs-lock-key-REFRESH_TOKEN_USE";
+    const GENERATION = "lemma:app-access:session-refresh-generation";
+    afterEach(() => window.localStorage.clear());
 
-    it("refreshes only while holding it, so two tabs never send one refresh token at once", async () => {
-      const lock = lockManager();
+    it("refreshes only while holding SuperTokens' own lock, so no tab sends one refresh token alongside another", async () => {
       let heldDuringRefresh = false;
-      serve(() => { heldDuringRefresh = lock.held; return new Response("{}"); }, refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
+      serve(() => { heldDuringRefresh = window.localStorage.getItem(LOCK_KEY) !== null; return new Response("{}"); }, refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
       await startAppAccess(options);
-      expect(lock.requests).toEqual(["lemma:app-access:session-refresh"]);
       expect(heldDuringRefresh).toBe(true);
+      expect(window.localStorage.getItem(LOCK_KEY)).toBeNull();
       expect(refreshes()).toBe(1);
       expect(reload).toHaveBeenCalledTimes(1);
     });
 
+    it("asks again without refreshing when another tab refreshed while it waited", async () => {
+      const acquire = TabsLock.prototype.acquireLock;
+      vi.spyOn(TabsLock.prototype, "acquireLock").mockImplementation(function (this: TabsLock, ...args) {
+        window.localStorage.setItem(GENERATION, "1");
+        return acquire.apply(this, args);
+      });
+      serve(() => new Response("{}"), refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
+      await startAppAccess(options);
+      expect(refreshes()).toBe(0);
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
     it("still refreshes after an older refresh, whatever the clock says", async () => {
-      window.localStorage.setItem("lemma:app-access:session-refresh-generation", "7");
-      lockManager();
+      window.localStorage.setItem(GENERATION, "7");
       serve(() => new Response("{}"), refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
       await startAppAccess(options);
       expect(refreshes()).toBe(1);
-      expect(window.localStorage.getItem("lemma:app-access:session-refresh-generation")).toBe("8");
+      expect(window.localStorage.getItem(GENERATION)).toBe("8");
     });
 
     it("counts time queued for the lock against the refresh's deadline", async () => {
       vi.useFakeTimers();
-      Object.defineProperty(navigator, "locks", {
-        configurable: true,
-        value: { request: (_name: string, { signal }: { signal: AbortSignal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))) },
-      });
+      vi.spyOn(TabsLock.prototype, "acquireLock").mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve(false), 1000)));
       serve(() => new Response("{}"), refused(401));
       const started = startAppAccess(options);
-      await vi.advanceTimersByTimeAsync(10_001);
+      await vi.advanceTimersByTimeAsync(11_001);
       await started;
       expect(titleText()).toBe("We couldn’t check your access");
       expect(refreshes()).toBe(0);
     });
 
-    it("asks again without refreshing when another tab refreshed while it waited", async () => {
-      lockManager(() => window.localStorage.setItem("lemma:app-access:session-refresh-generation", "1"));
+    it("refreshes without a lock where there is no storage to hold one in", async () => {
+      vi.spyOn(TabsLock.prototype, "acquireLock").mockRejectedValue(new DOMException("denied", "SecurityError"));
       serve(() => new Response("{}"), refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
       await startAppAccess(options);
-      expect(refreshes()).toBe(0);
+      expect(refreshes()).toBe(1);
       expect(reload).toHaveBeenCalledTimes(1);
     });
   });
