@@ -54,7 +54,14 @@ impl Daemon {
         };
         let record = disk_hygiene::read_record(&self.paths.root);
         let now = disk_hygiene::unix_seconds(SystemTime::now());
-        if disk_hygiene::image_prune_due(record.as_ref(), &release, now) {
+        // Images and the data disk are the VM's. With the Linux sandbox off
+        // there is nothing to prune, and asking an absent guest failed before
+        // the record was written, so it was asked again every hour.
+        let vm_running = self
+            .managed_runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.vm_active());
+        if vm_running && disk_hygiene::image_prune_due(record.as_ref(), &release, now) {
             match self.prune_images_and_trim(&release) {
                 Ok(summary) => {
                     let _ = self.write_daemon_log(&format!("disk hygiene: {summary}"));

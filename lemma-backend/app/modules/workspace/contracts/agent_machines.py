@@ -23,7 +23,7 @@ import re
 from dataclasses import dataclass
 from uuid import UUID
 
-from app.modules.workspace.domain.machine import Machine, MachineKind
+from app.modules.workspace.domain.machine import Machine, MachineFabric, MachineKind
 from app.modules.workspace.domain.machine_access import (
     CallerKind,
     MachineAccess,
@@ -32,6 +32,11 @@ from app.modules.workspace.domain.machine_access import (
 from app.modules.workspace.domain.machine_errors import (
     MachineAccessDenied,
     MachineNotFound,
+)
+from app.modules.workspace.domain.linux_sandbox import LinuxSandboxOff
+from app.modules.workspace.services.linux_sandbox import (
+    in_absent_linux_sandbox,
+    refuse_without_linux_sandbox,
 )
 from sandbox_runtime.paths import RUNS_ROOT
 
@@ -99,6 +104,13 @@ async def resolve_agent_machine(
         )
         await uow.commit()
     machine = resolved.machine
+    # Here, before a slot is taken or a preview minted: every machine tool and
+    # every command on a named machine resolves through this. Not My machine
+    # while it is this Mac: its id is the VM's, but it runs on the Mac.
+    from app.modules.workspace.services.my_machine import is_my_machine_on_this_mac
+
+    if not is_my_machine_on_this_mac(machine):
+        refuse_without_linux_sandbox(machine.id)
     if machine.kind is MachineKind.DEFAULT or run_id is None:
         return AgentMachine(machine=machine, run_workdir=None)
     return AgentMachine(machine=machine, run_workdir=run_workdir(agent_name, run_id))
@@ -199,10 +211,12 @@ async def machines_for_agent(
         await uow.commit()
     usual_ref = (usual or "me").strip()
     summaries: list[dict[str, object]] = []
+    from app.modules.workspace.services.my_machine import present
+
     for resolved in visible:
         if resolved.access < MachineAccess.USE:
             continue
-        machine = resolved.machine
+        machine = await present(resolved.machine)
         ref = (
             machine.ref
             if machine.kind is not MachineKind.POD
@@ -213,14 +227,28 @@ async def machines_for_agent(
                 "ref": ref,
                 "name": machine.display_name,
                 "kind": machine.kind.value,
-                "size": machine.size.label,
+                "size": (
+                    "this Mac"
+                    if machine.fabric is MachineFabric.AGENT_HOST
+                    else machine.size.label
+                ),
                 "template": machine.template.value,
-                "status": machine.status.value,
+                "status": _agent_status(machine),
                 "docker": machine.capabilities.docker,
                 "yours": ref == usual_ref or str(machine.id) == usual_ref,
             }
         )
     return summaries
+
+
+def _agent_status(machine: Machine) -> str:
+    """My machine while it is this Mac is never in the absent VM: it answers
+    for itself. A pod machine lives in the VM, and is off with it."""
+    if machine.fabric is not MachineFabric.AGENT_HOST and in_absent_linux_sandbox(
+        machine.id
+    ):
+        return "unavailable: the Linux sandbox is off"
+    return machine.status.value
 
 
 async def expose_port(
@@ -248,6 +276,49 @@ async def expose_port(
     return preview.url, preview.expires_at.isoformat() if preview.expires_at else None
 
 
+async def expose_host_port(
+    sandbox_id: UUID,
+    *,
+    port: int,
+    visibility: str,
+    ttl_seconds: int | None,
+    created_by: UUID,
+) -> tuple[str, str | None]:
+    """A preview of a port on the user's own Mac, for a host-execution run.
+
+    The server listens on the Mac's loopback, which the person at that Mac
+    opens directly: without a preview domain (Desktop sets none) the answer
+    is that address. With one, a preview of the host sandbox, served through
+    the same proxy as a VM machine's.
+    """
+    from app.core.api.dependencies import get_uow_factory
+    from app.modules.workspace.domain.machine_errors import MachineConflict
+    from app.modules.workspace.services.machine_previews import (
+        MachinePreviews,
+        previews_enabled,
+        refuse_unpreviewable_host_port,
+    )
+
+    refuse_unpreviewable_host_port(port)
+    if not previews_enabled():
+        if visibility == "link":
+            raise MachineConflict(
+                "Link previews need a preview domain, and this Lemma has none. "
+                f"The server is on this Mac: open http://localhost:{port}/ here, "
+                "or ask for a private preview.",
+                code="MACHINE_PREVIEWS_DISABLED",
+            )
+        return f"http://localhost:{port}/", None
+    preview = await MachinePreviews(get_uow_factory()).create(
+        sandbox_id,
+        port=port,
+        visibility=visibility,
+        ttl_seconds=ttl_seconds,
+        created_by=created_by,
+    )
+    return preview.url, preview.expires_at.isoformat() if preview.expires_at else None
+
+
 async def sync_files(
     machine: AgentMachine,
     *,
@@ -258,7 +329,6 @@ async def sync_files(
     user_id: UUID,
     cwd: str,
 ) -> tuple[list[str], int]:
-    import posixpath
 
     from app.core.api.dependencies import get_uow_factory
     from app.modules.workspace.domain.machine_errors import MachineConflict
@@ -266,17 +336,12 @@ async def sync_files(
         sync_from_pod,
         sync_to_pod,
     )
-    from sandbox_runtime.paths import is_inside_home, is_protected
+    from app.modules.workspace.services.machine_roots import roots_of
+    from sandbox_runtime.paths import is_protected
 
-    absolute = posixpath.normpath(
-        machine_path
-        if machine_path.startswith("/")
-        else posixpath.join(cwd, machine_path)
-    )
-    if not is_inside_home(absolute):
-        raise MachineConflict(
-            "Sync files inside the machine's home.", code="MACHINE_PATH_OUTSIDE_HOME"
-        )
+    from app.modules.workspace.services.machine_roots import sync_path
+
+    absolute = sync_path(await roots_of(machine.machine), machine_path, cwd=cwd)
     if direction == "from_pod":
         if is_protected(absolute):
             raise MachineConflict(
@@ -447,16 +512,18 @@ async def machine_brief(
     agent_name: str | None,
     conversation_id: UUID | None,
     run_id: UUID | None,
+    resolve=None,
 ) -> MachineBrief | None:
     """None when the run has no machine it may use. Reads rows and Redis only:
-    building a run's context must never wake a machine."""
+    building a run's context must never wake a machine. ``resolve`` is
+    `resolve_agent_machine`, unless a test hands in its own."""
     from app.core.api.dependencies import get_uow_factory
     from app.modules.workspace.domain.sandbox import SandboxOwnerKind
     from app.modules.workspace.services.compute_meter import verdict_for
     from app.modules.workspace.services.disk_janitor import last_disk_fraction
 
     try:
-        target = await resolve_agent_machine(
+        target = await (resolve or resolve_agent_machine)(
             ref=ref,
             user_id=user_id,
             pod_id=pod_id,
@@ -465,9 +532,11 @@ async def machine_brief(
             conversation_id=conversation_id,
             run_id=run_id,
         )
-    except MachineNotFound, MachineAccessDenied:
+    except MachineNotFound, MachineAccessDenied, LinuxSandboxOff:
         # Held for approval included: the brief says nothing of a machine the
-        # run cannot use yet, and building it must not fail the run.
+        # run cannot use yet, and building it must not fail the run. Nor one
+        # in a Linux sandbox that is off: that failed every Desktop turn,
+        # "hi" included, before the agent said a word.
         return None
     machine = target.machine
     compute_left = None

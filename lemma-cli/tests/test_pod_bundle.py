@@ -2201,6 +2201,11 @@ def test_export_pod_bundle_writes_normalized_surfaces(tmp_path: Path):
                 }
             ],
             "identity": {"allowed_domains": ["example.com"]},
+            # Written at their defaults too: an import onto an existing
+            # surface keeps whatever it is not given.
+            "send_policy": {"allow_send": False},
+            "groups": {"answers_outsiders": True},
+            "contacts": {"answer": "off"},
         },
     }
 

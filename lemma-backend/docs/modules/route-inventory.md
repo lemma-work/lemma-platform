@@ -188,6 +188,8 @@ run `uv run python scripts/generate_route_inventory.py`.
 | --- | --- | --- | --- |
 | DELETE | `/organizations/{organization_id}/connectors/accounts/{account_id}` | `connector.account.delete` | Delete Account |
 | DELETE | `/organizations/{organization_id}/connectors/auth-configs/{auth_config_name}` | `connector.auth_config.delete` | Delete Auth Config |
+| DELETE | `/organizations/{organization_id}/connectors/github/installations/{installation_id}` | `connector.github_installation.release` | Stop Using A GitHub Installation |
+| DELETE | `/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders/{holder_organization_id}` | `connector.github_installation.revoke_holder` | End An Organization's Use Of A GitHub Installation |
 | DELETE | `/pods/{pod_id}/connector-accounts/{pod_account_id}` | `pod.connector_account.remove` | Remove An Account From The Pod |
 | DELETE | `/pods/{pod_id}/connectors/{slug}` | `pod.connector.delete` | Remove Pod Connector |
 | GET | `/connectors` | `connector.list` | List Connectors |
@@ -201,6 +203,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | GET | `/organizations/{organization_id}/connectors/accounts/{account_id}/github/installations` | `connector.account.installations` | Account Installations |
 | GET | `/organizations/{organization_id}/connectors/auth-configs` | `connector.auth_config.list` | List Auth Configs |
 | GET | `/organizations/{organization_id}/connectors/auth-configs/{auth_config_name}` | `connector.auth_config.get` | Get Auth Config |
+| GET | `/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders` | `connector.github_installation.holders` | Organizations Using A GitHub Installation |
 | GET | `/organizations/{organization_id}/connectors/status` | `connector.status.get` | Get Connector Status |
 | GET | `/organizations/{organization_id}/connectors/{auth_config_name}/operations` | `connector.operation.discover` | Discover Connector Operations |
 | GET | `/organizations/{organization_id}/connectors/{auth_config_name}/operations/{operation_name}` | `connector.operation.detail` | Get Connector Operation Details |
@@ -230,6 +233,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | POST | `/pods/{pod_id}/connector-accounts/{pod_account_id}/share-as` | `pod.connector_account.share_as` | Share Your Account As A Pod Connector |
 | POST | `/pods/{pod_id}/connectors` | `pod.connector.create` | Declare A Pod Connector |
 | POST | `/pods/{pod_id}/connectors/{slug}/ask-members` | `pod.connector.ask_members` | Ask Members To Connect |
+| POST | `/pods/{pod_id}/connectors/{slug}/git-credential` | `pod.connector.git_credential.create` | Get An App Git Token For One Repository |
 | POST | `/pods/{pod_id}/connectors/{slug}/operations/{operation_name}/execute` | `pod.connector.operation.execute` | Execute Pod Connector Operation |
 
 ## contacts

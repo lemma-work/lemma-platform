@@ -215,6 +215,40 @@ class IdentitySettings(BaseSettings):
         ),
     )
 
+    auth_core: Literal["supertokens", "embedded"] = Field(
+        default="supertokens",
+        description=(
+            "Which SuperTokens core the session and login recipes talk to. "
+            "``supertokens``: the core at ``SUPERTOKENS_CORE_URL``, everywhere "
+            "by default. ``embedded``: this process answers the core API itself "
+            "(`infrastructure/authcore/`), with no core container -- Lemma "
+            "Desktop only. The SDK, the frontend and every client are the same "
+            "either way. Env: ``AUTH_CORE``."
+        ),
+    )
+    auth_core_secret: Optional[SecretStr] = Field(
+        default=None,
+        description=(
+            "The embedded core's installation secret, from which its signing, "
+            "refresh-token and lookup keys are derived. Required, at least 32 "
+            "characters, when ``AUTH_CORE=embedded``. Changing it ends every "
+            "session. Env: ``AUTH_CORE_SECRET``."
+        ),
+    )
+    auth_core_access_token_validity_seconds: int = Field(
+        default=3600,
+        ge=60,
+        description="Embedded core: access-token lifetime (SuperTokens' default).",
+    )
+    auth_core_refresh_token_validity_seconds: int = Field(
+        default=100 * 24 * 3600,
+        ge=3600,
+        description="Embedded core: sliding session lifetime (SuperTokens' default).",
+    )
+
+    def uses_embedded_auth_core(self) -> bool:
+        return self.auth_core == "embedded"
+
     def effective_signup_mode(self) -> Literal["open", "invite_only", "closed"]:
         # Unset is open on Desktop too: until sharing is on, only the person at
         # this Mac can reach the sign-up page, so there is nobody to keep out.

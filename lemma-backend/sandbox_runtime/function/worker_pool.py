@@ -184,11 +184,19 @@ class RevisionWorker:
         try:
             process = await asyncio.create_subprocess_exec(
                 sys.executable,
+                # A runtime started without site-packages (the host pack's,
+                # whose interpreter's site-packages are the backend's) starts
+                # its workers the same way; PYTHONPATH carries the rest.
+                *(("-S",) if sys.flags.no_site else ()),
                 "-m",
                 "sandbox_runtime.function.worker",
                 "--serve",
                 "--artifact-root",
                 str(root),
+                # Read here, before the worker exists: one that read its own
+                # parent after this runtime died would watch the wrong one.
+                "--runtime-pid",
+                str(os.getpid()),
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,

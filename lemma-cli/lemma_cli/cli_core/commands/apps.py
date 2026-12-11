@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import urlparse, urlunparse
 
@@ -45,6 +47,10 @@ from ...cli_app.app_bundle import (
 )
 
 app = typer.Typer(help="App commands.")
+releases_app = typer.Typer(
+    help="App release commands: what each deploy shipped, and rolling back to one."
+)
+app.add_typer(releases_app, name="releases")
 
 
 def deploy_asks_first(*, yes: bool, interactive: bool) -> bool:
@@ -141,7 +147,77 @@ def _origin(url: str) -> str:
     return f"{parsed.scheme}://{parsed.netloc}"
 
 
-def _run_agent_browser(commands: list[list[str]], *, best_effort: bool = False) -> None:
+#: The keys agent-browser reads from an automatically discovered
+#: `./agent-browser.json`; it ignores the rest as untrusted.
+_PROJECT_CONFIG_KEYS = frozenset(
+    {
+        "headed",
+        "json",
+        "debug",
+        "userAgent",
+        "hideScrollbars",
+        "annotate",
+        "colorScheme",
+        "maxOutput",
+        "screenshotQuality",
+        "screenshotFormat",
+        "idleTimeout",
+    }
+)
+
+
+def _json_object(path: Path) -> dict:
+    """``path`` as a JSON object, or ``{}`` when it is missing or not one --
+    the same files agent-browser would skip."""
+    try:
+        loaded = json.loads(path.read_text(encoding="utf-8"))
+    except OSError, ValueError:
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _agent_browser_config(headers: str) -> str:
+    """A private agent-browser config file carrying ``headers``; returns its path.
+
+    agent-browser 0.42+ refuses a global option such as ``--headers`` inside a
+    batch item ("misplaced global options"), and on the outer command line it
+    would put the bearer in argv. A config file passed with ``--config`` is the
+    remaining way in: only its path is in argv, and the file is the caller's
+    alone (``mkstemp`` creates it 0600). ``--config`` replaces the config
+    agent-browser would have read -- ``$AGENT_BROWSER_CONFIG``, which a
+    workspace sandbox points at its proxy, profile, Chrome and arguments, or
+    else ``~/.agent-browser/config.json`` with the allowlisted keys of
+    ``./agent-browser.json`` over it -- so that is copied in first.
+    """
+    selected = os.environ.get("AGENT_BROWSER_CONFIG")
+    if selected:
+        settings = _json_object(Path(selected))
+    else:
+        settings = _json_object(Path.home() / ".agent-browser" / "config.json")
+        # Default discovery also takes these keys, and only these, from the
+        # project's `./agent-browser.json` -- over the user's own.
+        project = _json_object(Path.cwd() / "agent-browser.json")
+        settings.update(
+            {
+                key: value
+                for key, value in project.items()
+                if key in _PROJECT_CONFIG_KEYS
+            }
+        )
+    # A string of JSON, which is the type agent-browser's config gives it.
+    settings["headers"] = headers
+    descriptor, path = tempfile.mkstemp(prefix="lemma-agent-browser-", suffix=".json")
+    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+        json.dump(settings, handle)
+    return path
+
+
+def _run_agent_browser(
+    commands: list[list[str]],
+    *,
+    best_effort: bool = False,
+    headers: str | None = None,
+) -> None:
     """Drive agent-browser with the command list on stdin, never in argv.
 
     Process arguments are world-readable on Linux -- any other local user can
@@ -149,13 +225,26 @@ def _run_agent_browser(commands: list[list[str]], *, best_effort: bool = False) 
     auditing records them for good afterwards. That makes argv the wrong place
     for a session bearer token. `agent-browser batch` accepts the whole
     sequence as JSON on stdin, so nothing sensitive reaches the process table.
+
+    ``headers`` go through a private config file (`_agent_browser_config`),
+    and agent-browser scopes them to the origin of each ``open`` in the batch.
     """
-    result = subprocess.run(
-        ["agent-browser", "batch", "--bail"],
-        input=json.dumps(commands),
-        capture_output=True,
-        text=True,
-    )
+    config = _agent_browser_config(headers) if headers is not None else None
+    try:
+        result = subprocess.run(
+            [
+                "agent-browser",
+                *(["--config", config] if config else []),
+                "batch",
+                "--bail",
+            ],
+            input=json.dumps(commands),
+            capture_output=True,
+            text=True,
+        )
+    finally:
+        if config:
+            Path(config).unlink(missing_ok=True)
     if result.returncode == 0 or best_effort:
         return
 
@@ -216,6 +305,7 @@ def open_app(
 
     commands: list[list[str]] = []
     cleanup: list[list[str]] = []
+    headers: str | None = None
     if not no_auth:
         use_env = state.server_source == "env"
         try:
@@ -230,10 +320,13 @@ def open_app(
             resolve_auth_url(state.auth_url, state.config, use_env=use_env)
         )
         headers = json.dumps({"Authorization": f"Bearer {token}"})
-        # Register the bearer scoped to the API origin (agent-browser keeps it for
-        # that origin and does not leak it to other origins the app loads) so the
-        # app's direct, non-SDK API calls carry the header.
-        commands.append(["open", api_origin, "--headers", headers])
+        # Register the bearer scoped to the API origin (agent-browser keeps it per
+        # origin and does not leak it to other origins the app loads) so the app's
+        # direct, non-SDK API calls carry the header. It reaches each `open` from
+        # the batch's config, not a per-item `--headers`, which agent-browser
+        # 0.42+ rejects inside a batch; so the app's own origin carries it too,
+        # and that origin is handed the same token in localStorage below.
+        commands.append(["open", api_origin])
         # The browser SDK only treats the session as authenticated when it finds a
         # token in localStorage ("injectedToken" mode); it never reads the bearer
         # header for its auth check, and in cookie mode it short-circuits to
@@ -250,7 +343,7 @@ def open_app(
     else:
         commands.append(["open", app_url])
 
-    _run_agent_browser(commands)
+    _run_agent_browser(commands, headers=headers)
     # Lift the temporary auth-portal block (best-effort; don't fail the open if it
     # errors) so later agent-browser commands in this session aren't blocked.
     if cleanup:
@@ -683,3 +776,66 @@ def init_app(
     console.print()
     console.print(f"[bold]App scaffold ready:[/bold] {options.target_dir.resolve()}")
     console.print(f"Next: cd {options.target_dir.resolve()} && npm run dev")
+
+
+@releases_app.command(
+    "list",
+    epilog=(
+        "Examples:\n\n"
+        "  lemma apps releases list dashboard\n"
+        "  lemma apps releases list dashboard --all --json"
+    ),
+)
+def list_app_releases(
+    ctx: typer.Context,
+    app: str = typer.Argument(...),
+    pod: str | None = typer.Option(None, "--pod"),
+    limit: int = typer.Option(50, "--limit", min=1),
+    page_token: str | None = typer.Option(
+        None, "--page-token", help="next_page_token from the previous page."
+    ),
+    all_pages: bool = typer.Option(
+        False, "--all", help="Every release, paged to the end."
+    ),
+) -> None:
+    """List an app's releases, newest first (the live one is marked).
+
+    Each release has a preview_url that serves exactly that build.
+    """
+    state = state_from_ctx(ctx)
+
+    def run(client, s):  # type: ignore[no-untyped-def]
+        apps = pod_client(client, s, pod).apps
+        if all_pages:
+            return {"items": apps.list_all_releases(app, page_size=limit)}
+        return apps.list_releases(app, limit=limit, page_token=page_token)
+
+    result = run_with_client(ctx, run)
+    if result is not None:
+        emit(state, result)
+
+
+@releases_app.command(
+    "promote",
+    epilog=("Examples:\n\n  lemma apps releases promote dashboard v6   # roll back"),
+)
+def promote_app_release(
+    ctx: typer.Context,
+    app: str = typer.Argument(...),
+    release: str = typer.Argument(
+        ..., help="Release number (7 or v7) or a prefix of its dist digest."
+    ),
+    pod: str | None = typer.Option(None, "--pod"),
+) -> None:
+    """Serve an existing release again -- a rollback, with no rebuild or upload.
+
+    Only the app's current-release pointer moves; promote the newer release to
+    undo it.
+    """
+    state = state_from_ctx(ctx)
+    result = run_with_client(
+        ctx,
+        lambda client, s: pod_client(client, s, pod).apps.promote_release(app, release),
+    )
+    if result is not None:
+        emit(state, result)

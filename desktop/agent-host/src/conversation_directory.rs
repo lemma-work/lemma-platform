@@ -86,6 +86,108 @@ pub fn claim_shared(root: &Path, target: Uuid, relative: &str) -> anyhow::Result
     Ok(path)
 }
 
+/// Make `folder`, a folder under `base`, one real folder at a time, and
+/// answer its canonical path.
+///
+/// For host execution's default workspace roots. Every folder below `base`
+/// must be a real folder, not a link -- a command in a workspace can replace
+/// one with a link to the home folder, and following it would hand the next
+/// workspace opened there the home folder as its root -- and the folder that
+/// results must be under `base` as `base` really is. `base` itself may be a
+/// link: the owner can keep `~/lemma` anywhere.
+pub fn make_beneath(base: &Path, folder: &Path) -> anyhow::Result<PathBuf> {
+    let relative = folder
+        .strip_prefix(base)
+        .map_err(|_| anyhow::anyhow!("{} is not under {}", folder.display(), base.display()))?;
+    anyhow::ensure!(
+        relative
+            .components()
+            .all(|component| matches!(component, std::path::Component::Normal(_))),
+        "{} is not a plain folder under {}",
+        folder.display(),
+        base.display()
+    );
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(base)?;
+    let real_base = std::fs::canonicalize(base)?;
+    let mut path = real_base.clone();
+    // Unix makes each folder relative to the descriptor of the one above it,
+    // never by path: a command that swaps an ancestor for a link between two
+    // steps cannot steer a later step outside `base`, so nothing is made
+    // through a link before the check below would reject the result.
+    #[cfg(unix)]
+    {
+        let start = rustix::fs::open(
+            &real_base,
+            rustix::fs::OFlags::DIRECTORY
+                | rustix::fs::OFlags::RDONLY
+                | rustix::fs::OFlags::CLOEXEC,
+            rustix::fs::Mode::empty(),
+        )
+        .map_err(std::io::Error::from)?;
+        make_chain(
+            start,
+            relative.components().map(std::path::Component::as_os_str),
+        )?;
+        path.push(relative);
+    }
+    #[cfg(not(unix))]
+    for part in relative.components() {
+        path.push(part);
+        directory(&path)?;
+    }
+    let real = std::fs::canonicalize(&path)?;
+    anyhow::ensure!(
+        real == path && real.starts_with(&real_base),
+        "conversation directory cannot contain symbolic links: {}",
+        folder.display()
+    );
+    Ok(real)
+}
+
+/// Make each of `parts` in turn beneath the folder `start` is open on: each
+/// made relative to its parent's descriptor and opened without following a
+/// link, so a link in place of any of them is refused rather than walked
+/// through, however the paths above it change meanwhile.
+#[cfg(unix)]
+fn make_chain<'a>(
+    start: std::os::fd::OwnedFd,
+    parts: impl IntoIterator<Item = &'a std::ffi::OsStr>,
+) -> anyhow::Result<()> {
+    use rustix::fs::{Mode, OFlags};
+
+    let mut parent = start;
+    for part in parts {
+        match rustix::fs::mkdirat(&parent, part, Mode::RWXU) {
+            Ok(()) | Err(rustix::io::Errno::EXIST) => (),
+            Err(error) => return Err(std::io::Error::from(error).into()),
+        }
+        parent = rustix::fs::openat(
+            &parent,
+            part,
+            OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::RDONLY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(|error| {
+            // The I/O error itself, under the sentence: a caller tells a link
+            // or a file in the way (`ELOOP`, `ENOTDIR`) from the filesystem
+            // failing (`EMFILE`, `EACCES`) by downcasting to it.
+            let obstructed = matches!(error, rustix::io::Errno::LOOP | rustix::io::Errno::NOTDIR);
+            let context = if obstructed {
+                "conversation directory cannot contain symbolic links or files"
+            } else {
+                "could not open a conversation directory folder"
+            };
+            anyhow::Error::new(std::io::Error::from(error))
+                .context(format!("{context}: {}", Path::new(part).display()))
+        })?;
+    }
+    Ok(())
+}
+
 fn directory(path: &Path) -> anyhow::Result<()> {
     #[cfg(unix)]
     let created = {
@@ -172,11 +274,24 @@ fn overlapping_owners(
     Ok(found)
 }
 
+/// The folder holding the registry under `root`.
+#[must_use]
+pub fn registry_folder(root: &Path) -> PathBuf {
+    root.join(".lemma")
+}
+
+/// Make the registry under `root` if it is not there yet: before a
+/// workspace rooted at `root` itself starts, so it is the host's and not
+/// something a command there wrote first.
+pub fn ensure_registry(root: &Path) -> anyhow::Result<()> {
+    open_registry(root).map(drop)
+}
+
 /// The registry under `root`, created if it is not there yet.
 fn open_registry(root: &Path) -> anyhow::Result<rusqlite::Connection> {
     anyhow::ensure!(root.is_absolute(), "Lemma workspace root must be absolute");
     directory(root)?;
-    let state = root.join(".lemma");
+    let state = registry_folder(root);
     directory(&state)?;
     let database = state.join("directories.sqlite3");
     if let Ok(metadata) = std::fs::symlink_metadata(&database) {
@@ -470,5 +585,97 @@ mod tests {
         assert!(prepare(temp.path(), target, "/home/user/lemma/project/child").is_err());
         assert!(!outside.path().join("child").exists());
         assert!(prepare(temp.path(), target, "/home/user/lemma/project").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_made_beneath_the_base_never_goes_through_a_link() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(temp.path()).unwrap();
+        // The base itself may be a link the owner made.
+        std::fs::create_dir_all(home.join("elsewhere/lemma")).unwrap();
+        std::os::unix::fs::symlink(home.join("elsewhere/lemma"), home.join("lemma")).unwrap();
+        let base = home.join("lemma");
+        let made = make_beneath(&base, &base.join("c/2026-12-09/s")).unwrap();
+        assert_eq!(made, home.join("elsewhere/lemma/c/2026-12-09/s"));
+        // A folder under it replaced with a link to the home folder is not.
+        std::fs::remove_dir(&made).unwrap();
+        std::os::unix::fs::symlink(&home, &made).unwrap();
+        assert!(make_beneath(&base, &base.join("c/2026-12-09/s")).is_err());
+        std::fs::remove_file(&made).unwrap();
+        std::fs::remove_dir(home.join("elsewhere/lemma/c/2026-12-09")).unwrap();
+        std::os::unix::fs::symlink(&home, home.join("elsewhere/lemma/c/2026-12-09")).unwrap();
+        assert!(make_beneath(&base, &base.join("c/2026-12-09/s")).is_err());
+        assert!(!home.join("s").exists());
+        assert!(make_beneath(&base, &base.join("c/../x")).is_err());
+    }
+
+    /// A link in the way and the filesystem failing are told apart by the
+    /// I/O error under the message, not by its text.
+    #[cfg(unix)]
+    #[test]
+    fn the_io_error_survives_a_failed_walk() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("lemma");
+        std::fs::create_dir_all(base.join("c")).unwrap();
+        // A folder nobody may open: the filesystem refusing, not a link.
+        let shut = base.join("c").join("shut");
+        std::fs::create_dir(&shut).unwrap();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let error = make_beneath(&base, &shut.join("s")).unwrap_err();
+        std::fs::set_permissions(&shut, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let io = error
+            .downcast_ref::<std::io::Error>()
+            .expect("the I/O error is kept");
+        assert_eq!(io.kind(), std::io::ErrorKind::PermissionDenied, "{error:#}");
+
+        // A link where a folder should be, under the link sentence.
+        std::fs::create_dir_all(root.path().join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(root.path().join("elsewhere"), base.join("c").join("link"))
+            .unwrap();
+        let error = make_beneath(&base, &base.join("c/link/s")).unwrap_err();
+        let io = error
+            .downcast_ref::<std::io::Error>()
+            .expect("the I/O error is kept");
+        // ELOOP, or ENOTDIR where `O_DIRECTORY` is checked first (macOS).
+        assert!(
+            [rustix::io::Errno::LOOP, rustix::io::Errno::NOTDIR]
+                .map(|errno| Some(errno.raw_os_error()))
+                .contains(&io.raw_os_error()),
+            "{error:#}"
+        );
+        assert!(format!("{error:#}").contains("symbolic links"), "{error:#}");
+    }
+
+    /// An ancestor swapped for a link after the walk has passed it does not
+    /// steer the rest of the walk: it carries on in the folder it opened.
+    #[cfg(unix)]
+    #[test]
+    fn a_swapped_ancestor_does_not_steer_the_folders_made_after_it() {
+        use rustix::fs::{Mode, OFlags};
+        use std::ffi::OsStr;
+
+        let temp = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(temp.path()).unwrap();
+        let base = home.join("lemma");
+        std::fs::create_dir_all(base.join("c")).unwrap();
+        let opened = rustix::fs::open(
+            base.join("c"),
+            OFlags::DIRECTORY | OFlags::RDONLY,
+            Mode::empty(),
+        )
+        .unwrap();
+        // A command moves `c` aside and puts a link to the home folder there.
+        std::fs::rename(base.join("c"), base.join("moved")).unwrap();
+        std::os::unix::fs::symlink(&home, base.join("c")).unwrap();
+        make_chain(opened, [OsStr::new("d"), OsStr::new("s")]).unwrap();
+        assert!(base.join("moved/d/s").is_dir());
+        assert!(!home.join("d").exists());
+        // And a link met in the walk itself is refused, not followed.
+        let opened =
+            rustix::fs::open(&base, OFlags::DIRECTORY | OFlags::RDONLY, Mode::empty()).unwrap();
+        assert!(make_chain(opened, [OsStr::new("c"), OsStr::new("d")]).is_err());
+        assert!(!home.join("d").exists());
     }
 }

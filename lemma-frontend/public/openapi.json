@@ -197,6 +197,18 @@
               }
             ],
             "title": "Installation Id"
+          },
+          "waiting_on": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With PENDING_APPROVAL, whose act it waits on: `github_admin` (an admin of the GitHub account it is installed on), `github_permission` (an owner accepting the App's Members: read on GitHub), or `lemma_admin` (someone who may install apps for this organization).",
+            "title": "Waiting On"
           }
         },
         "required": [
@@ -5981,6 +5993,62 @@
         "title": "ConnectionCoverage",
         "type": "object"
       },
+      "ConnectionGithub": {
+        "description": "With ``install``: why GitHub is not usable here yet, and the way on.",
+        "properties": {
+          "choices": {
+            "description": "With `choose`: the installations the account can see; otherwise the one in question.",
+            "items": {
+              "$ref": "#/components/schemas/GithubInstallationOffer"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "install_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "With `install`: where the App is installed.",
+            "title": "Install Url"
+          },
+          "login": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The GitHub account the installation in question is on.",
+            "title": "Login"
+          },
+          "manage_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Manage Url"
+          },
+          "wait": {
+            "$ref": "#/components/schemas/GithubWait"
+          }
+        },
+        "required": [
+          "wait"
+        ],
+        "title": "ConnectionGithub",
+        "type": "object"
+      },
       "ConnectionMe": {
         "properties": {
           "account": {
@@ -6003,6 +6071,17 @@
               }
             ],
             "description": "Set with `use_existing`: the account to add."
+          },
+          "github": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionGithub"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set with `install`."
           },
           "standing": {
             "$ref": "#/components/schemas/ConnectionStanding"
@@ -6064,9 +6143,10 @@
         "type": "object"
       },
       "ConnectionStanding": {
-        "description": "What the caller can do about a connector right now.\n\nBy mode: PER_MEMBER is ``ready``, ``connect`` (no account of theirs on the\ninstallation anywhere), ``use_existing`` (one in the organization, not in\nthis pod yet) or ``reconnect``; SHARED and APP are ``ready`` or ``waiting``\n(no account shared; the App not installed); any mode is ``waiting`` when\nits installation is disabled, and ``not_allowed`` without ``connector.use``.",
+        "description": "What the caller can do about a connector right now.\n\nBy mode: PER_MEMBER is ``ready``, ``connect`` (no account of theirs on the\ninstallation anywhere), ``use_existing`` (one in the organization, not in\nthis pod yet) or ``reconnect``; SHARED and APP are ``ready`` or ``waiting``\n(no account shared; the App not installed); any mode is ``waiting`` when\nits installation is disabled, and ``not_allowed`` without ``connector.use``.\nGitHub's PER_MEMBER and SHARED are ``install`` while the account in use\nreaches no GitHub App installation this organization holds; ``github``\non ``me`` says why and what unblocks it.",
         "enum": [
           "ready",
+          "install",
           "connect",
           "reconnect",
           "use_existing",
@@ -9055,7 +9135,7 @@
         "description": "Schema for executing read-only SQL within a datastore.",
         "properties": {
           "query": {
-            "description": "Read-only SQL query executed inside this datastore schema. A single SELECT statement only; mutating statements (INSERT, UPDATE, DELETE, ALTER, DROP, CREATE, TRUNCATE, ...) and cross-schema references are rejected. Joins, aggregates, and subqueries across tables are allowed, including RLS-enabled tables — rows of an RLS table are scoped to the caller unless they administer it. Example: `SELECT id, amount FROM expenses WHERE amount > 100 ORDER BY created_at DESC LIMIT 20`.",
+            "description": "Read-only SQL query executed inside this datastore schema. A single SELECT statement only; mutating statements (INSERT, UPDATE, DELETE, ALTER, DROP, CREATE, TRUNCATE, ...) and cross-schema references are rejected. Joins, aggregates, and subqueries across tables are allowed, including RLS-enabled tables — rows of an RLS table are scoped to the caller, pod admins included, unless the request passes `mode=ADMIN`. Example: `SELECT id, amount FROM expenses WHERE amount > 100 ORDER BY created_at DESC LIMIT 20`.",
             "minLength": 1,
             "title": "Query",
             "type": "string"
@@ -13270,6 +13350,72 @@
         "title": "GenerationSettings",
         "type": "object"
       },
+      "GitCredentialCreateRequest": {
+        "properties": {
+          "access": {
+            "default": "read",
+            "description": "`read` needs `connector.read` and can only read code. `write` needs `connector.use` and can also push and open pull requests.",
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Access",
+            "type": "string"
+          },
+          "repository": {
+            "description": "The one `owner/repo` the token is for.",
+            "maxLength": 140,
+            "minLength": 3,
+            "title": "Repository",
+            "type": "string"
+          }
+        },
+        "required": [
+          "repository"
+        ],
+        "title": "GitCredentialCreateRequest",
+        "type": "object"
+      },
+      "GitCredentialResponse": {
+        "properties": {
+          "access": {
+            "enum": [
+              "read",
+              "write"
+            ],
+            "title": "Access",
+            "type": "string"
+          },
+          "expires_at": {
+            "format": "date-time",
+            "title": "Expires At",
+            "type": "string"
+          },
+          "repository": {
+            "title": "Repository",
+            "type": "string"
+          },
+          "token": {
+            "description": "The App's installation token, narrowed to `repository` and `access`. Put it where only the process that needs it reads it.",
+            "title": "Token",
+            "type": "string"
+          },
+          "username": {
+            "description": "What git sends as the user name: `x-access-token`.",
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "token",
+          "expires_at",
+          "repository",
+          "access"
+        ],
+        "title": "GitCredentialResponse",
+        "type": "object"
+      },
       "GitCredentialsRequest": {
         "properties": {
           "access": {
@@ -13376,6 +13522,125 @@
         },
         "title": "GithubBotInstallation",
         "type": "object"
+      },
+      "GithubInstallationHolderSchema": {
+        "description": "One Lemma organization holding a GitHub App installation.",
+        "properties": {
+          "backing_checked_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "When it was last checked that one of the organization's installation managers is still an admin of it on GitHub.",
+            "title": "Backing Checked At"
+          },
+          "bound_at": {
+            "format": "date-time",
+            "title": "Bound At",
+            "type": "string"
+          },
+          "is_this_organization": {
+            "title": "Is This Organization",
+            "type": "boolean"
+          },
+          "organization_id": {
+            "format": "uuid",
+            "title": "Organization Id",
+            "type": "string"
+          },
+          "organization_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Organization Name"
+          },
+          "proven": {
+            "description": "Whether somebody proved control of it for this organization. False only for a binding derived before proof existed.",
+            "title": "Proven",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "organization_id",
+          "bound_at",
+          "proven",
+          "is_this_organization"
+        ],
+        "title": "GithubInstallationHolderSchema",
+        "type": "object"
+      },
+      "GithubInstallationHoldersSchema": {
+        "description": "Every Lemma organization a GitHub App installation serves.",
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/GithubInstallationHolderSchema"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "title": "GithubInstallationHoldersSchema",
+        "type": "object"
+      },
+      "GithubInstallationOffer": {
+        "properties": {
+          "installation_id": {
+            "title": "Installation Id",
+            "type": "string"
+          },
+          "login": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Login"
+          },
+          "manage_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The installation's settings page on GitHub: where its repositories, and a pending permission, are changed.",
+            "title": "Manage Url"
+          }
+        },
+        "required": [
+          "installation_id"
+        ],
+        "title": "GithubInstallationOffer",
+        "type": "object"
+      },
+      "GithubWait": {
+        "description": "Why a GitHub account here reaches no installation, by who can fix it.",
+        "enum": [
+          "install",
+          "choose",
+          "github_admin",
+          "github_permission",
+          "lemma_admin",
+          "check"
+        ],
+        "title": "GithubWait",
+        "type": "string"
       },
       "GoogleGenAIBackend": {
         "description": "Which host answers the Google Gen AI API, and so how it is signed in to.\n\n``GEMINI_API`` takes an API key. ``VERTEX_AI`` takes a service account --\na stored key file, or for the deployment's own profile, the identity the\nserver already runs as (Application Default Credentials).",
@@ -32934,7 +33199,7 @@
   "info": {
     "description": "Authentication API with JWT, user management, and OAuth support",
     "title": "Lemma Backend",
-    "version": "0.10.1"
+    "version": "0.11.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -38337,6 +38602,250 @@
           "resource": "connector.connect_request",
           "result": "entity",
           "verb": "install"
+        }
+      }
+    },
+    "/organizations/{organization_id}/connectors/github/installations/{installation_id}": {
+      "delete": {
+        "description": "This organization lets go of a GitHub App installation it holds. Other organizations holding the same installation keep theirs. Its accounts naming the installation forget it, and its schedules on it are switched off, with the reason. Only connecting through it again, or picking it on an account, takes it back, and that switches those schedules on again. Needs `org.installation.manage`.",
+        "operationId": "connector.github_installation.release",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "title": "Installation Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponseSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "That organization does not hold that installation"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stop Using A GitHub Installation",
+        "tags": [
+          "Connectors"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "connector.github_installation",
+            "connector.account",
+            "schedule"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "connector.github_installation",
+          "result": "void",
+          "verb": "release"
+        }
+      }
+    },
+    "/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders": {
+      "get": {
+        "description": "Every Lemma organization holding this GitHub App installation, for an admin of it on GitHub: its GitHub user, or an admin of the GitHub organization it is installed on. GitHub is asked with `account_id`'s token; anyone else is refused.",
+        "operationId": "connector.github_installation.holders",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "title": "Installation Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.",
+            "in": "query",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "description": "A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.",
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GithubInstallationHoldersSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Organizations Using A GitHub Installation",
+        "tags": [
+          "Connectors"
+        ],
+        "x-lemma": {
+          "kind": "query",
+          "paginates": false,
+          "resource": "connector.github_installation",
+          "result": "entity",
+          "verb": "holders"
+        }
+      }
+    },
+    "/organizations/{organization_id}/connectors/github/installations/{installation_id}/holders/{holder_organization_id}": {
+      "delete": {
+        "description": "An admin of this GitHub App installation on GitHub ends one Lemma organization's use of it, without uninstalling the App: that organization's accounts forget it and its schedules on it are switched off; every other organization keeps its own. GitHub is asked with `account_id`'s token. The organization can connect it again only on fresh proof.",
+        "operationId": "connector.github_installation.revoke_holder",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Organization Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "installation_id",
+            "required": true,
+            "schema": {
+              "title": "Installation Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "holder_organization_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Holder Organization Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.",
+            "in": "query",
+            "name": "account_id",
+            "required": true,
+            "schema": {
+              "description": "A GitHub account of yours in this organization. GitHub is asked, with its token, whether you administer the installation.",
+              "format": "uuid",
+              "title": "Account Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponseSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "That organization does not hold that installation"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "End An Organization's Use Of A GitHub Installation",
+        "tags": [
+          "Connectors"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "connector.github_installation",
+            "connector.account",
+            "schedule"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "connector.github_installation",
+          "result": "void",
+          "verb": "revoke_holder"
         }
       }
     },
@@ -47058,7 +47567,7 @@
     },
     "/pods/{pod_id}/connections": {
       "get": {
-        "description": "One row per pod connector, judged for the caller: whose account a call by them runs as (`runs_as`), and what they can do about it (`me.standing`: ready, connect, use_existing, reconnect, waiting or not_allowed). `coverage` is filled for PER_MEMBER connectors when the caller may manage the pod's connectors; `github_bot` names the organization's GitHub App installations an APP connector can use. Read-only: it declares and adds nothing.",
+        "description": "One row per pod connector, judged for the caller: whose account a call by them runs as (`runs_as`), and what they can do about it (`me.standing`: ready, install, connect, use_existing, reconnect, waiting or not_allowed). `install` is GitHub's: the account in use reaches no GitHub App installation this organization holds, and `me.github` says why and who can fix it. `coverage` is filled for PER_MEMBER connectors when the caller may manage the pod's connectors; `github_bot` names the organization's GitHub App installations an APP connector can use. It declares no connector and adds no account. For a GitHub account the caller owns it asks GitHub where the account stands, as the account page does, and may bind the installation it reaches to the organization when GitHub says the caller administers it and they may install apps here. For anyone else's account it binds no new installation; it may record on the account one the organization already holds and the account's token reaches.",
         "operationId": "pod.connection.list",
         "parameters": [
           {
@@ -47851,6 +48360,77 @@
           "resource": "pod.connector",
           "result": "entity",
           "verb": "coverage"
+        }
+      }
+    },
+    "/pods/{pod_id}/connectors/{slug}/git-credential": {
+      "post": {
+        "description": "For a connector that acts as the organization's GitHub App: an installation token on one repository, to read code or (with `write`) to push and open pull requests, lasting at most an hour. The installation is the one the organization holds on the repository's owner. A sandbox's git asks for it on every fetch and push. Typed refusals: `GIT_CREDENTIAL_APP_ONLY` (the connector runs as a person's account), `GIT_CREDENTIALS_REPOSITORY_INVALID`, `APP_NOT_INSTALLED`, `GITHUB_APP_UNAVAILABLE`.",
+        "operationId": "pod.connector.git_credential.create",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitCredentialCreateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitCredentialResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get An App Git Token For One Repository",
+        "tags": [
+          "Connectors"
+        ],
+        "x-lemma": {
+          "invalidates": [],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "pod.connector.git_credential",
+          "result": "entity",
+          "verb": "create"
         }
       }
     },

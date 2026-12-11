@@ -2159,3 +2159,27 @@ button.ast__slot[data-state="empty"]:hover .ast__tile {
 .arin__tile[data-state="waiting"] {
     opacity: .5;
 }
+
+/* Something on this Mac is still being found or set up: the glyph turns. */
+.arx__spin {
+    position: relative;
+}
+.arx__spin::after {
+    content: "";
+    position: absolute;
+    inset: -3px;
+    border-radius: inherit;
+    border: 2px solid transparent;
+    border-top-color: currentColor;
+    opacity: 0.55;
+    animation: arx-spin 0.9s linear infinite;
+}
+@keyframes arx-spin {
+    to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .arx__spin::after { animation-duration: 2.4s; }
+}
+.arx__opt--looking {
+    cursor: default;
+}

@@ -32,9 +32,21 @@ from app.modules.workspace.services.browser_relay_client import (
 from app.modules.workspace.services.workspace_sandbox_service import (
     WorkspaceSandboxService,
 )
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
+
+if TYPE_CHECKING:
+    from app.modules.workspace.services.host_browser.relay import (
+        HostBrowserRelay,
+        ViewHandler,
+    )
 
 from app.modules.workspace.contracts.browser import host_of
+from app.modules.workspace.services.host_browser.placement import host_browser_for
+from app.modules.workspace.services.linux_sandbox import linux_sandbox_off
+from app.modules.workspace.domain.linux_sandbox import (
+    NO_BROWSER_WITHOUT_LINUX_SANDBOX,
+    LinuxSandboxOff,
+)
 from app.modules.workspace.providers.base import ProviderGone
 from sandbox_runtime.errors import SandboxCapabilityUnsupported, SandboxUnavailable
 
@@ -60,6 +72,10 @@ class ViewUpstream(NamedTuple):
     headers: dict[str, str]
     #: Names the machine in a WebRTC ticket; see `browser_stream`.
     provider_id: str
+    #: Serves the viewer here instead of carrying its socket to `url`: the
+    #: agent's browser on the person's Mac, whose picture this process makes
+    #: (`host_browser.rfb`).
+    local: ViewHandler | None = None
 
 
 #: What a viewer may ask to do. Watching is the default everywhere; driving is
@@ -87,8 +103,12 @@ async def machine_row(service, key: UUID):
 class BrowserViewService:
     """One machine's browser, reachable from the API."""
 
-    def __init__(self, workspace: WorkspaceSandboxService | None = None) -> None:
+    def __init__(
+        self, workspace: WorkspaceSandboxService | None = None, *, placement=None
+    ) -> None:
         self._workspace = workspace or WorkspaceSandboxService()
+        #: ``host_browser_for``: which browser is this person's.
+        self._placement = placement or host_browser_for
 
     async def close(self) -> None:
         await self._workspace.close()
@@ -115,6 +135,10 @@ class BrowserViewService:
             get_sandbox_service,
         )
 
+        if await host_browser_for(user_id) is not None or linux_sandbox_off():
+            # The browser is on their Mac, or nowhere: there is no sandbox to
+            # keep up for it, and waking the VM's would defeat the point.
+            return
         with suppress(Exception):
             service = get_sandbox_service()
             sandbox = await machine_row(service, user_id)
@@ -128,7 +152,7 @@ class BrowserViewService:
 
     async def _relay(
         self, user_id: UUID, *, start: bool, deliver: bool = True
-    ) -> BrowserRelayClient:
+    ) -> BrowserRelayClient | HostBrowserRelay:
         """The relay for this person's sandbox, with its token delivered.
 
         `start` is the difference between a pane rendering and a person
@@ -150,6 +174,20 @@ class BrowserViewService:
         from app.modules.workspace.services.sandbox_composition import (
             get_sandbox_service,
         )
+
+        # The one seam (`host_browser.placement`): on Desktop the browser is
+        # the Mac's unless the Linux sandbox has it.
+        host = await self._placement(user_id)
+        if host is not None:
+            # Imported here: the CDP client and the RFB server load only on
+            # an install whose browser is the Mac's.
+            from app.modules.workspace.services.host_browser.relay import (
+                HostBrowserRelay,
+            )
+
+            return HostBrowserRelay(host)
+        if linux_sandbox_off():
+            raise LinuxSandboxOff(NO_BROWSER_WITHOUT_LINUX_SANDBOX)
 
         service = get_sandbox_service()
         sandbox = await machine_row(service, user_id)
@@ -194,7 +232,7 @@ class BrowserViewService:
         """
         try:
             relay = await self._relay(user_id, start=False)
-        except SandboxCapabilityUnsupported as exc:
+        except (SandboxCapabilityUnsupported, LinuxSandboxOff) as exc:
             return {"state": "unsupported", "detail": str(exc)}
         except BrowserRelayUnavailable:
             return {"state": "asleep"}
@@ -297,6 +335,12 @@ class BrowserViewService:
             session=None,
             domain=host_of(origin) if origin else None,
         )
+        if _is_host_relay(relay):
+            # The Mac's: no socket to carry it to, the picture is made in
+            # this process.
+            return ViewUpstream(
+                "", {}, relay.provider_id, relay.view_handler(mode=mode)
+            )
         # The session the relay says it used, never one worked out again
         # here -- see the note on `vnc_socket_url` for why this matters even
         # though VNC does not scope the picture by it.
@@ -471,6 +515,13 @@ class BrowserViewService:
         # the agent's own browser afterwards. Nothing is captured now.
         landed = await relay.ensure_browser(origin=origin, session=None, domain=None)
         return landed if report else None
+
+
+def _is_host_relay(relay: object) -> bool:
+    """Whether this is the Mac's browser, whose picture is made in-process."""
+    from app.modules.workspace.services.host_browser.relay import HostBrowserRelay
+
+    return isinstance(relay, HostBrowserRelay)
 
 
 def _relay_detail(response: httpx.Response) -> str:

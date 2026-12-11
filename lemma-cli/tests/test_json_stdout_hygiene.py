@@ -17,7 +17,6 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from typer.testing import CliRunner
 
 from lemma_cli.cli_core.app import app
-from lemma_cli.cli_core.commands import apps, pods, workflows
 
 runner = CliRunner()
 
@@ -37,14 +36,14 @@ def _state() -> SimpleNamespace:
     )
 
 
-def test_pods_create_prints_only_the_pod(patch_run):
+def test_pods_create_prints_only_the_pod(use_client):
     created = {"id": "pod_x", "name": "demo"}
     client = SimpleNamespace(
         pods=SimpleNamespace(create=lambda request: created),
         org_id=_POD,
         organizations=SimpleNamespace(),
     )
-    patch_run(pods, client=client, state=_state())
+    use_client(client=client, state=_state())
 
     result = runner.invoke(app, ["--output", "json", "pods", "create", "demo"])
 
@@ -61,13 +60,13 @@ def _zip(files: dict[str, str]) -> bytes:
     return buffer.getvalue()
 
 
-def test_apps_pull_keeps_its_warning_and_next_step_off_stdout(patch_run, tmp_path):
+def test_apps_pull_keeps_its_warning_and_next_step_off_stdout(use_client, tmp_path):
     fake_apps = SimpleNamespace(
         download_source_archive=lambda name: b"",
         download_dist_archive=lambda name: _zip({"index.html": "<h1>hi</h1>"}),
     )
     client = SimpleNamespace(pod=lambda pod_id: SimpleNamespace(apps=fake_apps))
-    patch_run(apps, client=client, state=_state())
+    use_client(client=client, state=_state())
 
     result = runner.invoke(
         app,
@@ -88,7 +87,7 @@ def test_apps_pull_keeps_its_warning_and_next_step_off_stdout(patch_run, tmp_pat
     assert "Next:" in result.stderr
 
 
-def test_workflow_waits_print_only_the_rows(patch_run):
+def test_workflow_waits_print_only_the_rows(use_client):
     waits = {
         "items": [
             {
@@ -102,7 +101,7 @@ def test_workflow_waits_print_only_the_rows(patch_run):
             workflows=SimpleNamespace(list_my_waits=lambda limit: waits)
         )
     )
-    patch_run(workflows, client=client, state=_state())
+    use_client(client=client, state=_state())
 
     result = runner.invoke(
         app, ["--output", "json", "workflows", "runs", "waiting", "--pod", _POD]

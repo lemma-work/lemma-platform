@@ -207,6 +207,13 @@ export function agentLogo(harness: string): string {
 }
 
 /** The command that signs in to an agent, when this app knows it. */
+/** The sign-in command for an agent named the way the Agent Host names it
+ *  in a failure ("Claude Code"), when this app knows it. */
+export function agentSignInCommandByName(name: string): string {
+    const wanted = name.trim().toLowerCase();
+    return Object.values(AGENTS).find((one) => one.label.toLowerCase() === wanted)?.signIn ?? "";
+}
+
 export function agentSignInCommand(harness: string): string {
     return AGENTS[harness]?.signIn ?? "";
 }
@@ -322,6 +329,17 @@ export function shortModel(name: string): string {
     const marked = trimmed.match(/\/(?:models|routers)\/([^/]+)$/);
     if (marked?.[1]) return marked[1];
     return trimmed.split("/").filter(Boolean).at(-1) || trimmed;
+}
+
+/** What the model picker's first row says the default is.
+ *
+ *  A coding agent may name its own default model "Default (recommended)", so
+ *  that is not wrapped again. An agent that names no model runs on whatever it
+ *  is set to itself -- that is its own choice, not a missing one. */
+export function defaultModelLabel(resolvedLabel: string, runtime: Pick<Runtime, "kind" | "name"> | undefined): string {
+    if (/^default\b/i.test(resolvedLabel)) return resolvedLabel;
+    if (resolvedLabel) return "Default (" + resolvedLabel + ")";
+    return runtime?.kind === "agent" ? `${runtime.name}’s own` : "Default (no model set)";
 }
 
 function readModel(raw: unknown): RuntimeModel | null {

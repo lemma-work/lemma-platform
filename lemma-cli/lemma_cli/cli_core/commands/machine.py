@@ -5,7 +5,7 @@ be a pod's machine or one of your own:
 
   me                     your default machine
   pod:<pod>:<name>       a pod's machine, the pod by id or name
-                         (pod:<name> for the selected pod)
+                         (pod:<name> for the selected pod, or --pod)
   <machine-id>
 
 `exec` and `shell` follow the process over a socket, so what it prints shows up
@@ -19,7 +19,7 @@ import re
 import shlex
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import typer
 
@@ -29,6 +29,7 @@ from ..state import err_console, fail, run_with_client, state_from_ctx
 
 if TYPE_CHECKING:
     from lemma_sdk import Lemma
+    from lemma_sdk.resources.machines import ResetScope
 
     from ..state import CliState
 
@@ -130,6 +131,39 @@ def _resolved(
 
     named, name = split_pod_ref(ref)
     return resolve_pod_id(client, cli_state, named or pod), name
+
+
+def _check_pod_flag(ref: str, pod: str | None) -> None:
+    if pod is not None and not ref.startswith("pod:"):
+        raise typer.BadParameter(
+            f"--pod only applies to a pod's machine (pod:<name>), not {ref!r}",
+            param_hint="--pod",
+        )
+
+
+def _wire_ref(cli_state: CliState, ref: str, pod: str | None) -> str:
+    """The ref as an API path wants it, naming its pod.
+
+    The pod is the ref's own, then --pod's, then the selected pod's; a ref
+    and --pod naming different pods is a usage error. A pod
+    given by name goes to the API as written: the API looks the name up
+    across every pod the caller belongs to, in any organization, which a
+    client-side lookup in the selected organization would not. Any other ref
+    (``me``, an id) names no pod and passes through.
+    """
+    if not ref.startswith("pod:"):
+        return ref
+    from ..context import selected_pod
+
+    named, name = split_pod_ref(ref)
+    if named and pod and named != pod:
+        # Two pods named, and one would be ignored without a word: the bug
+        # W-13 was, the other way round.
+        raise typer.BadParameter(
+            f"{ref!r} names pod {named!r} and --pod names {pod!r}; pass one.",
+            param_hint="--pod",
+        )
+    return f"pod:{named or selected_pod(cli_state, pod)}:{name}"
 
 
 @app.command(
@@ -421,23 +455,15 @@ def _git_credentials(
             f"--git-credentials {connector}:write, or ask for NAME:read.",
             param_hint="--git-permission",
         )
+    levels: dict[str, Literal["read", "write"]] = {
+        name: "write" if level == "write" else "read" for name, level in extra.items()
+    }
     return GitCredentials(
         connector=connector,
         access=access,
         repositories=list(repos) if repos else None,
-        **({"permissions": extra} if extra else {}),
+        **({"permissions": levels} if levels else {}),
     )
-
-
-def _exec_ref(ref: str, pod: str | None) -> str:
-    """``pod:<name>`` in the pod --pod names. Without --pod the client's own
-    pod fills it in -- the selected one: a global ``--pod``, then
-    LEMMA_POD_ID, then the stored default (``client_session``). A ref that
-    names its pod, or is not a pod's, is already whole."""
-    if pod is None or not ref.startswith("pod:"):
-        return ref
-    named, name = split_pod_ref(ref)
-    return ref if named is not None else f"pod:{pod}:{name}"
 
 
 def _exit_code_of(stream: Any) -> int:
@@ -455,6 +481,7 @@ def _exit_code_of(stream: Any) -> int:
         "  lemma machine exec me ls -la\n"
         "  lemma machine exec pod:builder 'npm ci && npm test'\n"
         "  lemma machine exec --cwd /home/user/src me make\n"
+        "  lemma machine exec --pod research pod:qa make test\n"
         "  lemma machine exec --git-credentials github --repo acme/api pod:builder \\\n"
         "      git clone https://github.com/acme/api\n"
         "  lemma machine exec --git-credentials github:write --repo acme/api \\\n"
@@ -477,6 +504,7 @@ def exec_command(
     timeout: int | None = typer.Option(
         None, "--time-limit", help="Stop the command after this many seconds."
     ),
+    pod: str | None = _pod_option(),
     git_credentials: str | None = typer.Option(
         None,
         "--git-credentials",
@@ -503,13 +531,9 @@ def exec_command(
             "CONNECTOR:write."
         ),
     ),
-    pod: str | None = typer.Option(
-        None,
-        "--pod",
-        help="The pod pod:<name> means (id or name), instead of the selected pod.",
-    ),
 ) -> None:
     """Run a command on a machine, stream its output, and exit with its code."""
+    _check_pod_flag(ref, pod)
     state = state_from_ctx(ctx)
     line = _command_line(_exec_command_words(ctx, ref, command))
     environment = _parse_env(env)
@@ -518,7 +542,7 @@ def exec_command(
 
     def call(client: Lemma, _state: CliState) -> dict[str, object]:
         stream = client.machines.exec(
-            _exec_ref(ref, pod),
+            _wire_ref(_state, ref, pod),
             line,
             cwd=cwd,
             env=environment or None,
@@ -563,8 +587,10 @@ def shell(
     command: str = typer.Option(
         "bash -l", "--command", "-c", help="What to run in the terminal."
     ),
+    pod: str | None = _pod_option(),
 ) -> None:
     """Open an interactive terminal on a machine."""
+    _check_pod_flag(ref, pod)
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         fail(
             "`lemma machine shell` needs a terminal. To run one command, use "
@@ -578,7 +604,7 @@ def shell(
     def call(client: Lemma, _state: CliState) -> int:
         from ..machine_shell import run_shell
 
-        return run_shell(client, ref, command)
+        return run_shell(client, _wire_ref(_state, ref, pod), command)
 
     code = run_with_client(ctx, call)
     raise typer.Exit(code=code if isinstance(code, int) else 1)
@@ -588,12 +614,19 @@ def shell(
 
 
 @app.command("ps")
-def list_processes(ctx: typer.Context, ref: str = _ref_option()) -> None:
+def list_processes(
+    ctx: typer.Context,
+    ref: str = _ref_option(),
+    pod: str | None = _pod_option(),
+) -> None:
     """Show what is running on a machine."""
+    _check_pod_flag(ref, pod)
     state = state_from_ctx(ctx)
-    result = run_with_client(
-        ctx, lambda client, _s: client.machines.processes.list(ref)
-    )
+
+    def call(client: Lemma, _state: CliState) -> object:
+        return client.machines.processes.list(_wire_ref(_state, ref, pod))
+
+    result = run_with_client(ctx, call)
     if result is not None:
         emit(state, result)
 
@@ -606,14 +639,18 @@ def kill_process(
     yes: bool = typer.Option(
         False, "--yes", "-y", help="Skip the confirmation prompt."
     ),
+    pod: str | None = _pod_option(),
 ) -> None:
     """Stop a process on a machine."""
+    _check_pod_flag(ref, pod)
     state = state_from_ctx(ctx)
     confirm_destructive(f"Stop process {process_id} on {ref}?", yes)
-    result = run_with_client(
-        ctx,
-        lambda client, _s: client.machines.processes.kill(ref, process_id) or True,
-    )
+
+    def call(client: Lemma, _state: CliState) -> bool:
+        client.machines.processes.kill(_wire_ref(_state, ref, pod), process_id)
+        return True
+
+    result = run_with_client(ctx, call)
     if result is not None:
         emit(state, {"process_id": process_id, "stopped": True})
 
@@ -839,7 +876,10 @@ def reset(
     result = run_with_client(
         ctx,
         lambda client, _s: client.machines.reset(
-            ref, scope, confirm=confirm, forget_logins=forget_logins
+            ref,
+            [cast("ResetScope", name) for name in scope],
+            confirm=confirm,
+            forget_logins=forget_logins,
         ),
     )
     if result is not None:

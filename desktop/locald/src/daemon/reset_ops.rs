@@ -176,6 +176,30 @@ impl Daemon {
         // files and accounts". Someone resetting before handing the machine on
         // would have kept all of it.
         let host_side = crate::paths::discard_host_side_data(&self.paths.root)?;
+        // The databases on this Mac go whole. What the VM still holds is
+        // sandboxes, asked to go if it is running and discarded with its disk
+        // if not -- a reset that kept a workspace would not have erased it.
+        if runtime.runs_services_natively() {
+            let native = runtime.discard_native_data()?;
+            if runtime.vm_active() && runtime.probe().is_healthy() {
+                let removed = runtime.reset_guest_data()?;
+                runtime.stop_infrastructure()?;
+                return Ok(json!({
+                    "strategy": "native",
+                    "removed": removed,
+                    "reclaimed_bytes": native,
+                    "host_bytes": host_side,
+                }));
+            }
+            #[cfg(target_os = "macos")]
+            let disk = runtime.discard_data_disk()?;
+            #[cfg(not(target_os = "macos"))]
+            let disk = 0;
+            return Ok(json!({
+                "strategy": "native",
+                "reclaimed_bytes": native + disk + host_side,
+            }));
+        }
         if runtime.probe().is_healthy() {
             let removed = runtime.reset_guest_data()?;
             runtime.stop_infrastructure()?;

@@ -163,22 +163,34 @@ pub(crate) fn validate_installed(runtime: &InstalledRuntime) -> io::Result<()> {
     if pack["release"].as_str() != Some(&runtime.release) {
         return Err(invalid("installed host pack marker does not match release"));
     }
-    let host_files: &[&str] = if cfg!(windows) {
-        &["backend/python/python.exe", "frontend/node/node.exe"]
+    // Each entry is satisfied by any one of its paths: a macOS pack ships one
+    // Node, under `backend/tools`, and runs the frontend on it.
+    let host_files: &[&[&str]] = if cfg!(windows) {
+        &[&["backend/python/python.exe"], &["frontend/node/node.exe"]]
     } else {
-        &["backend/python/bin/python3", "frontend/node/bin/node"]
+        &[
+            &["backend/python/bin/python3"],
+            &["frontend/node/bin/node", "backend/tools/node/bin/node"],
+        ]
     };
-    if host_files.iter().any(|path| {
+    let present = |path: &&str| {
         runtime
             .host_pack_root
             .join(path)
             .metadata()
-            .map_or(true, |metadata| !metadata.is_file() || metadata.len() == 0)
-    }) {
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
+    };
+    if host_files
+        .iter()
+        .any(|choices| !choices.iter().any(present))
+    {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
             "installed native host pack is incomplete",
         ));
+    }
+    if cfg!(target_os = "macos") && runtime.guest_left_out() {
+        return Ok(());
     }
     let managed_marker = runtime
         .managed_runtime_root

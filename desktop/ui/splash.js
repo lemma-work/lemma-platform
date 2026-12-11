@@ -851,7 +851,7 @@ confirmLocalBtn.addEventListener("click", async () => {
   confirmLocalBtn.disabled = true;
   confirmLocalBtn.textContent = "Starting…";
   hideConnectionChoice();
-  showOperationStatus("Preparing local Lemma.", "Starting the private runtime", "2%");
+  showOperationStatus("Preparing local Lemma.", "Starting Lemma’s services", "2%");
   truth.textContent = "first setup in progress · keep lemma open";
   // Asked now, not after: the call below can take as long as the setup.
   askWhileWaiting({ windowRebuilds: (lastState?.mode ?? bootMode) !== "local" });

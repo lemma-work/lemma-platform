@@ -3,6 +3,7 @@ import type { ApprovalDecisionResponse } from "../openapi_client/models/Approval
 import type { AgentRuntimeConfig } from "../openapi_client/models/AgentRuntimeConfig.js";
 import type { AgentRuntimeProfileListResponse } from "../openapi_client/models/AgentRuntimeProfileListResponse.js";
 import type { AgentRuntimeProfileResponse } from "../openapi_client/models/AgentRuntimeProfileResponse.js";
+import type { AgentRunResponse } from "../openapi_client/models/AgentRunResponse.js";
 import type { AgentRunStartResponse } from "../openapi_client/models/AgentRunStartResponse.js";
 import type { ConversationChangesResponse } from "../openapi_client/models/ConversationChangesResponse.js";
 import type { ConversationListResponse } from "../openapi_client/models/ConversationListResponse.js";
@@ -357,6 +358,14 @@ export class ConversationsNamespace {
   usage(conversationId: string, options: { pod_id?: string | null } = {}): Promise<ConversationUsageResponse> {
     const podId = this.requirePodId(options.pod_id);
     return this.http.request<ConversationUsageResponse>("GET", `/pods/${podId}/conversations/${conversationId}/usage`);
+  }
+
+  /** One run of a conversation: its status, output, error and token usage. The
+   *  latest run is `last_run_id` on the conversation; a send's is
+   *  `agent_run_id` on its answer. */
+  run(conversationId: string, runId: string, options: { pod_id?: string | null } = {}): Promise<AgentRunResponse> {
+    const podId = this.requirePodId(options.pod_id);
+    return this.http.request<AgentRunResponse>("GET", `/pods/${podId}/conversations/${conversationId}/runs/${runId}`);
   }
 
   async update(

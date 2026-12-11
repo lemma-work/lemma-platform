@@ -370,6 +370,26 @@ def cancel_run(
         emit(state, result)
 
 
+@runs_app.command("retry")
+def retry_run(
+    ctx: typer.Context,
+    run: str = typer.Argument(...),
+    pod: str | None = typer.Option(None, "--pod"),
+) -> None:
+    """Resume a failed workflow run from the node that failed.
+
+    Every node before it keeps its output. Refused unless the failed node is a
+    function, decision, loop or wait-until node.
+    """
+    state = state_from_ctx(ctx)
+    result = run_with_client(
+        ctx,
+        lambda client, s: pod_client(client, s, pod).workflows.retry_run(run),
+    )
+    if result is not None:
+        emit(state, result)
+
+
 @runs_app.command("waiting")
 def list_waiting_runs(
     ctx: typer.Context,

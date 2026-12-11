@@ -22,6 +22,7 @@ import pytest
 from app.modules.identity.infrastructure.supertokens_auth.querier_client import (
     close_shared_querier_client,
     install_shared_querier_client,
+    route_querier_to_network,
 )
 
 
@@ -29,8 +30,12 @@ from app.modules.identity.infrastructure.supertokens_auth.querier_client import 
 def querier_module():
     from supertokens_python import querier
 
+    # These tests are about the network client: undo any embedded-core routing
+    # an earlier test in this process left behind, before and after.
+    route_querier_to_network()
     install_shared_querier_client()
     yield querier
+    route_querier_to_network()
 
 
 @pytest.fixture

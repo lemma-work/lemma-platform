@@ -218,6 +218,9 @@ class _NobodyHoldsIt:
     async def execute(self, _statement):
         return SimpleNamespace(first=lambda: None)
 
+    async def scalar(self, _statement):
+        return None
+
 
 async def test_a_claim_without_proof_refuses_with_githubs_reason():
     account = SimpleNamespace(

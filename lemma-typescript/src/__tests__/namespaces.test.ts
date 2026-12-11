@@ -9,6 +9,7 @@ import { AgentsNamespace } from "../namespaces/agents.js";
 import { DecisionsNamespace } from "../namespaces/decisions.js";
 import { PodLinksNamespace } from "../namespaces/pod-links.js";
 import { SchedulesNamespace } from "../namespaces/schedules.js";
+import { TablesNamespace } from "../namespaces/tables.js";
 import { FunctionsNamespace } from "../namespaces/functions.js";
 import { RecordsNamespace } from "../namespaces/records.js";
 import type { ConversationsNamespace } from "../namespaces/conversations.js";
@@ -17,6 +18,7 @@ import { AgentRuntimeService } from "../openapi_client/services/AgentRuntimeServ
 import { AgentAsksService } from "../openapi_client/services/AgentAsksService.js";
 import { DecisionsService } from "../openapi_client/services/DecisionsService.js";
 import { SchedulesService } from "../openapi_client/services/SchedulesService.js";
+import { TablesService } from "../openapi_client/services/TablesService.js";
 import { FunctionsService } from "../openapi_client/services/FunctionsService.js";
 import { RecordsService } from "../openapi_client/services/RecordsService.js";
 
@@ -291,6 +293,18 @@ describe("SchedulesNamespace.runs", () => {
   });
 });
 
+describe("SchedulesNamespace.events", () => {
+  it("lists what a schedule in the bound pod can start on", async () => {
+    const listSpy = vi
+      .spyOn(SchedulesService, "scheduleEventList")
+      .mockResolvedValue({ items: [] } as never);
+    const schedules = new SchedulesNamespace(passthroughAdapter, () => "pod-1");
+
+    await expect(schedules.events()).resolves.toEqual({ items: [] });
+    expect(listSpy).toHaveBeenCalledWith("pod-1");
+  });
+});
+
 describe("SchedulesNamespace.skips", () => {
   it("pages with the token the server returned", async () => {
     const listSpy = vi
@@ -362,5 +376,18 @@ describe("PodLinksNamespace.connect", () => {
     expect(disconnectSpy).toHaveBeenCalledWith("pod-1", "pod-2");
     expect(listSpy).toHaveBeenCalledWith("pod-1");
     expect(askableSpy).toHaveBeenCalledWith("pod-1");
+  });
+});
+
+describe("TablesNamespace.columns.update", () => {
+  it("sends the column change to the bound pod's table", async () => {
+    const updateSpy = vi
+      .spyOn(TablesService, "tableColumnUpdate")
+      .mockResolvedValue({ name: "issues" } as never);
+    const tables = new TablesNamespace(passthroughAdapter, () => "pod-1");
+
+    await tables.columns.update("issues", "status", { options: ["open", "closed", "blocked"] });
+
+    expect(updateSpy).toHaveBeenCalledWith("pod-1", "issues", "status", { options: ["open", "closed", "blocked"] });
   });
 });

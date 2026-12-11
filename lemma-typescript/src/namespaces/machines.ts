@@ -1,6 +1,7 @@
 import { ApiError } from "../http.js";
 import type { HttpClient } from "../http.js";
 import type { BrowserAccessResponse } from "../openapi_client/models/BrowserAccessResponse.js";
+import type { BrowserCommandResponse } from "../openapi_client/models/BrowserCommandResponse.js";
 import type { BrowserStatusResponse } from "../openapi_client/models/BrowserStatusResponse.js";
 import type { CreatePodMachineRequest } from "../openapi_client/models/CreatePodMachineRequest.js";
 import type { ForgetResponse } from "../openapi_client/models/ForgetResponse.js";
@@ -15,6 +16,7 @@ import type { PreviewResponse } from "../openapi_client/models/PreviewResponse.j
 import type { ProcessOutputResponse } from "../openapi_client/models/ProcessOutputResponse.js";
 import type { ProcessResponse } from "../openapi_client/models/ProcessResponse.js";
 import type { ResetResponse } from "../openapi_client/models/ResetResponse.js";
+import type { StreamBeacon } from "../openapi_client/models/StreamBeacon.js";
 import type { SyncResponse } from "../openapi_client/models/SyncResponse.js";
 import type { UpdatePodMachineRequest } from "../openapi_client/models/UpdatePodMachineRequest.js";
 import type { WebLoginListResponse } from "../openapi_client/models/WebLoginListResponse.js";
@@ -813,6 +815,13 @@ export class MachinePreviewsApi {
   }
 }
 
+/** One of the machine browser toolbar's commands. */
+export type MachineBrowserCommand =
+  | { command: "navigate"; url: string }
+  | { command: "back" | "forward" | "reload" }
+  | { command: "tabs" }
+  | { command: "activate" | "close"; target: string };
+
 export class MachineBrowserApi {
   constructor(private readonly machines: MachinesNamespace) {}
 
@@ -842,6 +851,21 @@ export class MachineBrowserApi {
 
   navigate(ref: string, url: string): Promise<NavigateResponse> {
     return this.machines.call("POST", `${machinePath(ref)}/browser:navigate`, { body: { url } });
+  }
+
+  /**
+   * One of the toolbar's browser commands, e.g. `{ command: "back" }` or
+   * `{ command: "navigate", url: "https://example.com" }`; the open tabs
+   * afterwards. The set is closed: back, forward, reload, navigate, tabs,
+   * activate, close. 409 when the browser cannot do it right now.
+   */
+  command(ref: string, action: MachineBrowserCommand): Promise<BrowserCommandResponse> {
+    return this.machines.call("POST", `${machinePath(ref)}/browser:command`, { body: { action } });
+  }
+
+  /** Report how a live screen session went (transport, fps, latency). */
+  beacon(ref: string, report: StreamBeacon): Promise<void> {
+    return this.machines.call("POST", `${machinePath(ref)}/browser:beacon`, { body: report });
   }
 
   /** What page the browser signing in to `origin` is actually showing. */

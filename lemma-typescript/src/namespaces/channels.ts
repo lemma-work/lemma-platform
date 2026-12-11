@@ -342,10 +342,8 @@ export class ChannelsNamespace {
   /** A file a line shares (a `file` part's `file_id`), read as the line's
    *  writer reads it: the bytes, as a `Blob` of the file's content type. */
   file(podId: string, channelId: string, messageId: string, fileId: string): Promise<Blob> {
-    const path = [podId, "channels", channelId, "messages", messageId, "files", fileId]
-      .map(encodeURIComponent)
-      .join("/");
-    return this.http.requestBytes("GET", `/pods/${path}`);
+    const [pod, channel, message, file] = [podId, channelId, messageId, fileId].map(encodeURIComponent);
+    return this.http.requestBytes("GET", `/pods/${pod}/channels/${channel}/messages/${message}/files/${file}`);
   }
 
   /** Try a failed or given-up send again, now. */

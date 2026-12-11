@@ -12,7 +12,7 @@
 
 use std::path::{Path, PathBuf};
 
-use agent_client_protocol::schema::v1::{NewSessionResponse, RequestPermissionRequest};
+use agent_client_protocol::v1::schema::{NewSessionResponse, RequestPermissionRequest};
 use lemma_agent_host::acp::{sanitize_permission_request, session_notification};
 use lemma_agent_host::normalize::{Dialect, Normalized, Normalizer, RunContext};
 use serde_json::{Map, Value, json};

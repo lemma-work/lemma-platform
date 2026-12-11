@@ -150,7 +150,14 @@ impl Daemon {
             ));
         }
 
-        self.announce_stopping(id, 60, "Stopping the database and the private runtime");
+        let stopping = match self.managed_runtime.as_ref() {
+            Some(runtime) if runtime.runs_services_natively() && runtime.vm_active() => {
+                "Stopping the databases and the Linux sandbox"
+            }
+            Some(runtime) if runtime.runs_services_natively() => "Stopping the databases",
+            _ => "Stopping the database and the private runtime",
+        };
+        self.announce_stopping(id, 60, stopping);
         let mut last = Vec::new();
         if let Some(runtime) = self.managed_runtime.as_ref() {
             last.push(Step::new("runtime", || runtime.shutdown_reporting(&report)));

@@ -148,8 +148,9 @@ lemma --output json conversations approvals <conversation-id> --pod <pod>
 lemma conversations stream <conversation-id> --pod <pod>
 ```
 
-Each agent run is a conversation. Preserve the returned `conversation_id` and
-`agent_run_id`, the transcript, structured output, tool/approval evidence,
+Each agent run is a conversation; `--no-wait` returns its `conversation_id`.
+Preserve that id and the run's id (`last_run_id` on `conversations get`,
+`agent_run_id` on each message), the transcript, structured output, tool/approval evidence,
 `last_run_status`, `last_run_error`, runtime, timestamps, and acting `user_id`. Start
 a fresh conversation per independent repetition; reuse one only when conversation
 memory is part of the contract.
@@ -204,6 +205,9 @@ Exercise authorization as a first-class contract, not only as failure debugging:
   and `DELEGATION_EXCEEDS_INVOKER` (the workload *is* granted it and the person it
   acts for is not). Assert the exact code; a suite that accepts "denied" cannot
   tell a correct boundary from a misconfigured one;
+- expect `DESTRUCTIVE_ACTION_REQUIRES_APPROVAL` when a workload without an explicit
+  grant for a delete or member change attempts it with no session approval: it is
+  the approval gate, not a missing role or grant;
 - confirm connector calls run as the account their pod connector's mode implies:
   the invoking member's own (PER_MEMBER) or the owner-shared one (SHARED);
 - confirm called functions and agents use their own grants rather than inheriting
@@ -218,12 +222,13 @@ removed from the pod mid-suite, whose delegations must stop working on the next
 request. A suite that only ever runs as an admin proves neither. The exception is
 a genuinely invoker-less run, which is authorized on the workload's grants alone
 — note that schedules, webhooks and datastore events are *not* invoker-less: they
-fire as the person who owns the schedule, so the ceiling applies to automation
-too.
+fire as a real person (the schedule's owner, or for a change to an RLS row that
+row's owner), so the ceiling applies to automation too.
 
-Treat the built-in default pod assistant as the explicit exception: it has no named
-Agent entity or workload grants and mirrors the invoking member's pod permissions,
-while destructive actions still require approval. Record the member role and pod
+Treat the built-in default pod assistant as the explicit exception: its agent row
+(`pod_default`, selected as `POD_DEFAULT`) holds no workload grants and it mirrors
+the invoking member's pod permissions, while destructive actions still require
+approval. Record the member role and pod
 runtime instead of inventing a permission snapshot for it.
 
 Run positive and negative cases. A suite that proves permitted access but never

@@ -5,8 +5,8 @@ by `rotate`. Every other command shows the hook without it, along with when a
 delivery last arrived and why the last refused one was refused -- which is
 where to look when a form stops reaching the pod.
 
-The endpoints are newer than the SDK's typed resources, so these go through
-its `request` escape hatch.
+These still go through the SDK's `request` escape hatch, written before the
+SDK had typed `pod.hooks`; the paths match the API's `hook.*` operations.
 """
 
 from __future__ import annotations

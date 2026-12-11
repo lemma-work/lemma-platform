@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use agent_client_protocol::schema::v1::RequestPermissionRequest;
+use agent_client_protocol::v1::schema::RequestPermissionRequest;
 use serde_json::json;
 
 use super::{

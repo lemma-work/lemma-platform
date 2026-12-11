@@ -39,7 +39,13 @@ pub(crate) fn packaged_bindings(root: &Path) -> io::Result<Bindings> {
     let node = required_file(
         root,
         "frontend Node.js",
-        &["frontend/node/bin/node", "frontend/node/node.exe"],
+        // One Node on macOS, under `backend/tools` where sandboxed host
+        // commands can read it; the frontend runs on that same binary.
+        &[
+            "frontend/node/bin/node",
+            "frontend/node/node.exe",
+            "backend/tools/node/bin/node",
+        ],
     )?;
     let frontend_launcher = required_file(
         root,
@@ -67,6 +73,8 @@ pub(crate) fn packaged_bindings(root: &Path) -> io::Result<Bindings> {
         skills: backend_dir.join("assets/lemma-skills"),
         lemma_cli: backend_dir.clone(),
         runtime_bundle: backend_dir.join("assets/runtime-bundle"),
+        function_runtime: Some(backend_dir.join("function-runtime")),
+        uv: backend_dir.join("bin/uv"),
         backend_dir,
         frontend_dir: root.join("frontend"),
         node_env: "production",
@@ -102,6 +110,11 @@ pub(crate) fn source_bindings_with(root: &Path, uv: &Path, node: &Path) -> io::R
             "run".to_owned(),
             "--project".to_owned(),
             path_text(&backend_dir)?,
+            // What the pack installs: the document processor and the rest of
+            // the backend's `local` extra. Without it a checkout's venv has
+            // no `xberg`, and every agent run fails building its file list.
+            "--extra".to_owned(),
+            "local".to_owned(),
             "python".to_owned(),
         ],
         frontend_command: vec![
@@ -117,6 +130,8 @@ pub(crate) fn source_bindings_with(root: &Path, uv: &Path, node: &Path) -> io::R
         // `lemma`. `make runtime-bundle` writes the bundle here when wanted.
         lemma_cli: backend_dir.join("dist/lemma-cli"),
         runtime_bundle: backend_dir.join("dist/runtime-bundle"),
+        function_runtime: None,
+        uv: uv.to_path_buf(),
         backend_dir,
         frontend_dir,
         node_env: "development",

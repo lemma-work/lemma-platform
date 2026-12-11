@@ -14,6 +14,7 @@ from app.modules.workspace.api.controllers import (
     machine_files_controller as controller,
 )
 from app.modules.workspace.api.controllers.machine_failures import MachineCallFailed
+from app.modules.workspace.services.machine_roots import SANDBOX_ROOTS
 from app.modules.workspace.providers.runtime_errors import (
     WorkspaceRuntimeFileNotFound,
 )
@@ -80,12 +81,16 @@ def test_a_null_byte_is_refused() -> None:
 class _FakeFiles:
     """The machine's files as the routes reach them, with nothing behind them."""
 
-    def __init__(self, *, running: bool, stats=()):
+    def __init__(self, *, running: bool, stats=(), roots=SANDBOX_ROOTS):
         self._running = running
         self._stats = list(stats)
+        self._roots = roots
         self.woken = 0
         self.deleted: list[str] = []
         self.moved: list[tuple[str, str]] = []
+
+    async def roots(self, machine):
+        return self._roots
 
     async def awake(self, machine_id):
         return self._running

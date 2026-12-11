@@ -201,3 +201,20 @@ def test_a_first_pod_is_named_after_its_person(full_name, expected) -> None:
 def test_title_case_leaves_joining_words_alone_after_the_first() -> None:
     assert to_title_case("bank of england") == "Bank of England"
     assert to_title_case("of course") == "Of Course"
+
+
+def test_the_mac_owners_stand_in_address_names_nobody():
+    """Desktop's owner signs in as `owner@this-mac.example.com` and gives their
+    name a moment later. Read as a name, the address made "Owner's workspace",
+    and the onboarding only renames the unnamed one."""
+    from app.core.email.undeliverable import MAC_OWNER_EMAIL_DOMAIN
+    from app.modules.identity.domain.workspace_names import (
+        UNNAMED_PERSONAL_ORGANIZATION,
+        first_name_from_address,
+        personal_organization_name,
+    )
+
+    stand_in = f"owner@{MAC_OWNER_EMAIL_DOMAIN}"
+    assert first_name_from_address(stand_in) is None
+    assert personal_organization_name(None, stand_in) == UNNAMED_PERSONAL_ORGANIZATION
+    assert personal_organization_name("Ada Lovelace", stand_in) == "Ada's workspace"

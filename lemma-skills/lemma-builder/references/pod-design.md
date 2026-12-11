@@ -30,7 +30,7 @@ Given a problem statement, answer these in order:
    **Reach for the most direct primitive** (heuristic #6): a lone record write is a direct records-API call, not a function; a function earns its place only when the deterministic step does several writes at once, write + compute, or a connector call. And don't wrap an agent in a function — call it directly, or grant it as a tool.
 4. **Process → workflow.** Reach for a workflow when humans must **see progress, approve, or be assigned steps**, or when deterministic and judgment steps interleave in a durable, resumable, observable sequence (heuristics #2, #5). FORM nodes carry assignees, so any multi-actor process — code + agents + one or more humans — is naturally a workflow. A single continuous judgment with no human checkpoint is *just an agent*; single-step automation stays a bare function or agent. Keep the graph minimal — the fewest nodes that satisfy the use case.
 5. **Starts → schedules.** When does work begin? A schedule is **time-based** (`TIME` — cron / one-shot) or **event-based**, and event-based has two sources: a **table write/update** (`DATASTORE`) or a **connector event** (`WEBHOOK`, e.g. inbound email). The table-event source enables **reactive choreography** — a workload writes a row, a `DATASTORE` schedule fires, another workload reacts; chain these for complex pods (heuristic #4), minding the trigger-loop/burst guardrails in `schedules-and-triggers.md`. (Manual runs need no schedule.)
-6. **External actions → connectors.** Which third-party apps are touched (Gmail, Slack, Calendar)? Note the catalog ids, the operations needed, and whose account each call runs as — each member's own (`PER_MEMBER`) or one shared account (`SHARED`). Each becomes a **pod connector** under a slug (`connectors/<slug>/<slug>.json` in the bundle, or `lemma connectors pod-add`), granted to the workloads that call it (`connector:<slug>:use`). The connected accounts are **not** part of the bundle — record in the README who has to connect what (see `connectors.md`).
+6. **External actions → connectors.** Which third-party apps are touched (Gmail, Slack, Calendar)? Note the catalog ids, the operations needed, and whose account each call runs as — each member's own (`PER_MEMBER`), one shared account (`SHARED`), or, for GitHub only, the organization's GitHub App (`APP`, `modelling-patterns.md` §6). Each becomes a **pod connector** under a slug (`connectors/<slug>/<slug>.json` in the bundle, or `lemma connectors pod-add`), granted to the workloads that call it (`connector:<slug>:use`). The connected accounts are **not** part of the bundle — record in the README who has to connect what (see `connectors.md`).
 7. **Experience → chat, surface, or app.** How do users meet the pod? The interface is often the whole product — design it like the thing people will live in, not an afterthought. For an app, the design-doc-first method lives in `apps.md` → "Plan first".
    - occasional Q&A or ad-hoc tasks → agent chat is enough
    - users live in Slack/Teams/Telegram/WhatsApp/email → **surface** (`surfaces.md`)
@@ -118,9 +118,9 @@ Pod **members** (humans) hold one of four roles, assigned by an admin. It is a d
 
 | Role | Can |
 | --- | --- |
-| `POD_VIEWER` | Read tables, records, and files |
+| `POD_VIEWER` | Read tables, records, and files (and make public links to files they can read) |
 | `POD_USER` | + write and delete records (their own rows on an RLS table); run agents, functions, and workflows; use the pod's connectors; create their own schedules |
-| `POD_EDITOR` | + create/update tables, agents, functions, workflows, apps and schedules; write files; declare pod connectors; message the pod's contacts |
+| `POD_EDITOR` | + create/update tables, agents, functions, workflows, apps and schedules; write files; declare pod connectors; use and manage the pod's machines; message the pod's contacts |
 | `POD_ADMIN` | + delete tables/files/agents/functions/workflows/apps/schedules and the pod; manage members and roles |
 
 The `POD_ADMIN` row, plus deleting rows and changing the pod's connectors, is the destructive set from `authorization-model.md` §3: a workload needs a standing grant or the person's session approval for each. An approval only opens the gate, which is why an `EDITOR`'s approval cannot unlock deleting a table, and why a pod whose automation deletes resources needs an admin behind it.
@@ -179,8 +179,9 @@ the next layer onto an unverified one:
    not the first/last (`agents.md`).
 5. **Workflows** — `lemma workflows run <wf> --data '{…}'`, submit each FORM,
    inspect `runs get` (`workflows.md`).
-6. **Schedules** — fire once with a near-future trigger, confirm the run, then
-   **pause test schedules** (`schedules-and-triggers.md`).
+6. **Schedules** — fire a `TIME` schedule once now with `lemma schedules run <name>`
+   (or write a row for a `DATASTORE` one), confirm the run, then **pause test
+   schedules** (`schedules-and-triggers.md`).
 7. **Surfaces / app** — send a real message / walk one DESIGN.md scenario in the
    browser (`surfaces.md`, `apps.md`).
 8. **The whole thing** — run the success-criteria scenario against seed data and

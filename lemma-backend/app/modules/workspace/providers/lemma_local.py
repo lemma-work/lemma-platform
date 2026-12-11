@@ -32,6 +32,10 @@ from pathlib import Path
 from uuid import UUID
 
 
+from app.modules.workspace.domain.linux_sandbox import (
+    LINUX_SANDBOX_OFF,
+    LinuxSandboxOff,
+)
 from app.modules.workspace.domain.sandbox import SandboxKind
 from app.modules.workspace.providers import naming
 from app.modules.workspace.providers.lemma_local_bridge import (
@@ -155,6 +159,8 @@ class LemmaLocalSandboxProvider(LemmaLocalOpsMixin):
     # ------------------------------------------------------------------
 
     async def create(self, spec: ProviderCreateSpec) -> ProviderInstance:
+        if not self._config.vm_enabled:
+            raise ProviderRejected(LINUX_SANDBOX_OFF)
         profile = profile_for(spec.kind)
         image = spec.image or profile.image
         if "@sha256:" not in image:
@@ -265,6 +271,7 @@ class LemmaLocalSandboxProvider(LemmaLocalOpsMixin):
         resolved = self._guest_id_from_name(name)
         if resolved is None:
             return None
+        self._require_vm()
         guest_id, _ = resolved
         try:
             snapshot = await self._find(guest_id, deadline_at=deadline_at)
@@ -299,6 +306,7 @@ class LemmaLocalSandboxProvider(LemmaLocalOpsMixin):
         # package, which must not be a hard import of the provider.
         from sandbox_runtime.errors import SandboxUnavailable
 
+        self._require_vm()
         if kind is not SandboxKind.WORKSPACE:
             # A function sandbox is confirmed through the guest's own view.
             #
@@ -366,7 +374,11 @@ class LemmaLocalSandboxProvider(LemmaLocalOpsMixin):
         sign-ins a person made in the agent's browser among it -- and the
         container is rebuilt on the next ensure, so nothing else would have
         flushed it.
+
+        With the VM off there is nothing running to stop, so nothing is asked.
         """
+        if not self._config.vm_enabled:
+            return
         if kind is SandboxKind.WORKSPACE:
             await self._try_quiesce(instance, deadline_at=deadline_at)
         await self._mutate(
@@ -409,6 +421,8 @@ class LemmaLocalSandboxProvider(LemmaLocalOpsMixin):
     async def list_objects(
         self, *, deadline_at: datetime
     ) -> tuple[ProviderObject, ...]:
+        if not self._config.vm_enabled:
+            return ()
         try:
             listing = await call_bridge(
                 self._executable,
@@ -468,9 +482,15 @@ class LemmaLocalSandboxProvider(LemmaLocalOpsMixin):
     # Bridge plumbing
     # ------------------------------------------------------------------
 
+    def _require_vm(self) -> None:
+        """Refuse in words (a `SandboxRejected`, never a 500) with no guest."""
+        if not self._config.vm_enabled:
+            raise LinuxSandboxOff()
+
     async def _runtime_client(
         self, guest_id: str, *, deadline_at: datetime
     ) -> WorkspaceRuntimeClient:
+        self._require_vm()
         runtime_url = self._remembered_runtime_url(guest_id)
         if runtime_url is None:
             snapshot = await self._status(guest_id, deadline_at=deadline_at)
@@ -532,6 +552,7 @@ class LemmaLocalSandboxProvider(LemmaLocalOpsMixin):
             return None
 
     async def _status(self, guest_id: str, *, deadline_at: datetime) -> BridgeResult:
+        self._require_vm()
         try:
             return await call_bridge(
                 self._executable,
@@ -546,6 +567,7 @@ class LemmaLocalSandboxProvider(LemmaLocalOpsMixin):
     async def _mutate(
         self, operation: str, guest_id: str, *, deadline_at: datetime
     ) -> None:
+        self._require_vm()
         try:
             await call_bridge(
                 self._executable,

@@ -169,6 +169,7 @@ _NAME_TO_MODULE = {
     'ConnectedClientsResponse': 'connected_clients_response',
     'ConnectionAccount': 'connection_account',
     'ConnectionCoverage': 'connection_coverage',
+    'ConnectionGithub': 'connection_github',
     'ConnectionMe': 'connection_me',
     'ConnectionRunsAs': 'connection_runs_as',
     'ConnectionStanding': 'connection_standing',
@@ -372,12 +373,20 @@ _NAME_TO_MODULE = {
     'FunctionSummaryResponse': 'function_summary_response',
     'FunctionType': 'function_type',
     'GenerationSettings': 'generation_settings',
+    'GitCredentialCreateRequest': 'git_credential_create_request',
+    'GitCredentialCreateRequestAccess': 'git_credential_create_request_access',
+    'GitCredentialResponse': 'git_credential_response',
+    'GitCredentialResponseAccess': 'git_credential_response_access',
     'GitCredentialsRequest': 'git_credentials_request',
     'GitCredentialsRequestAccess': 'git_credentials_request_access',
     'GitCredentialsRequestPermissionsType0': 'git_credentials_request_permissions_type_0',
     'GitCredentialsRequestPermissionsType0AdditionalProperty': 'git_credentials_request_permissions_type_0_additional_property',
     'GithubBot': 'github_bot',
     'GithubBotInstallation': 'github_bot_installation',
+    'GithubInstallationHolderSchema': 'github_installation_holder_schema',
+    'GithubInstallationHoldersSchema': 'github_installation_holders_schema',
+    'GithubInstallationOffer': 'github_installation_offer',
+    'GithubWait': 'github_wait',
     'GoogleGenAIBackend': 'google_gen_ai_backend',
     'GranteeRef': 'grantee_ref',
     'GranteeRefGranteeType': 'grantee_ref_grantee_type',
@@ -1101,6 +1110,7 @@ if TYPE_CHECKING:
     from .connected_clients_response import ConnectedClientsResponse
     from .connection_account import ConnectionAccount
     from .connection_coverage import ConnectionCoverage
+    from .connection_github import ConnectionGithub
     from .connection_me import ConnectionMe
     from .connection_runs_as import ConnectionRunsAs
     from .connection_standing import ConnectionStanding
@@ -1304,12 +1314,20 @@ if TYPE_CHECKING:
     from .function_summary_response import FunctionSummaryResponse
     from .function_type import FunctionType
     from .generation_settings import GenerationSettings
+    from .git_credential_create_request import GitCredentialCreateRequest
+    from .git_credential_create_request_access import GitCredentialCreateRequestAccess
+    from .git_credential_response import GitCredentialResponse
+    from .git_credential_response_access import GitCredentialResponseAccess
     from .git_credentials_request import GitCredentialsRequest
     from .git_credentials_request_access import GitCredentialsRequestAccess
     from .git_credentials_request_permissions_type_0 import GitCredentialsRequestPermissionsType0
     from .git_credentials_request_permissions_type_0_additional_property import GitCredentialsRequestPermissionsType0AdditionalProperty
     from .github_bot import GithubBot
     from .github_bot_installation import GithubBotInstallation
+    from .github_installation_holder_schema import GithubInstallationHolderSchema
+    from .github_installation_holders_schema import GithubInstallationHoldersSchema
+    from .github_installation_offer import GithubInstallationOffer
+    from .github_wait import GithubWait
     from .google_gen_ai_backend import GoogleGenAIBackend
     from .grantee_ref import GranteeRef
     from .grantee_ref_grantee_type import GranteeRefGranteeType
@@ -2046,6 +2064,7 @@ __all__ = [
     'ConnectedClientsResponse',
     'ConnectionAccount',
     'ConnectionCoverage',
+    'ConnectionGithub',
     'ConnectionMe',
     'ConnectionRunsAs',
     'ConnectionStanding',
@@ -2249,12 +2268,20 @@ __all__ = [
     'FunctionSummaryResponse',
     'FunctionType',
     'GenerationSettings',
+    'GitCredentialCreateRequest',
+    'GitCredentialCreateRequestAccess',
+    'GitCredentialResponse',
+    'GitCredentialResponseAccess',
     'GitCredentialsRequest',
     'GitCredentialsRequestAccess',
     'GitCredentialsRequestPermissionsType0',
     'GitCredentialsRequestPermissionsType0AdditionalProperty',
     'GithubBot',
     'GithubBotInstallation',
+    'GithubInstallationHolderSchema',
+    'GithubInstallationHoldersSchema',
+    'GithubInstallationOffer',
+    'GithubWait',
     'GoogleGenAIBackend',
     'GranteeRef',
     'GranteeRefGranteeType',

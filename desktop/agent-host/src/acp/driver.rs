@@ -19,7 +19,7 @@ use super::{
 };
 use crate::normalize::{Dialect, Normalizer, RunContext};
 use crate::protocol::{MODEL_OPTION_SET_KEY, RunSpec};
-use agent_client_protocol::schema::v1::SessionId;
+use agent_client_protocol::v1::schema::SessionId;
 
 /// One run's normalizer, shared by the update and permission handlers. Both
 /// run on the ACP receive loop in order, so the lock is never contended; it
@@ -61,7 +61,7 @@ impl AgentDriver for AcpDriver {
         let (mut supervised, transport, stderr) = SupervisedAgent::spawn(&agent)?;
         let stderr = capture_stderr(stderr);
         let outcome = agent_client_protocol::Client
-            .builder()
+            .v1()
             .name("lemma-agent-host-probe")
             .connect_with(transport, |connection: ConnectionTo<Agent>| async move {
                 let initialization = before_prompt_deadline(
@@ -244,7 +244,7 @@ async fn run_once(
     let turn_updates = updates.clone();
     let owed_callbacks = Arc::clone(&callbacks);
     let outcome = agent_client_protocol::Client
-        .builder()
+        .v1()
         .name("lemma-agent-host")
         // First, so nothing typed sees what an agent newer than this host
         // sent before it has been settled. See `tolerance`.
@@ -293,7 +293,7 @@ async fn run_once(
                 .filter(|_| !session_options.mcp_server_in_agent_config)
                 .into_iter()
                 .collect();
-            let mut session = open_session(
+            let session = open_session(
                 &connection,
                 resume_session_id,
                 scratch_directory,
@@ -303,7 +303,7 @@ async fn run_once(
             .await?;
             let options = effective_options(
                 &adapter.spec.key,
-                session.config_options.take(),
+                session.config_options.clone(),
                 published_config_options,
                 session.origin,
             );
@@ -371,10 +371,12 @@ async fn run_once(
 /// probe for one round trip per model.
 pub(crate) const MODEL_OPTION_SET_LIMIT: usize = 32;
 
-/// How long one model's options may take to come back. Shorter than a run's
-/// setup deadline: nothing waits on this but the probe, and an agent that
-/// does not answer one model is not asked about the next.
-pub(crate) const MODEL_OPTION_SET_DEADLINE: Duration = Duration::from_secs(10);
+/// How long one model's options may take to come back. An agent that does not
+/// answer one model is not asked about the next, and the probe is what a new
+/// install's "Which AI?" waits on: Claude Code answers in about a second, and
+/// its first probe on a new Mac spent eight of its nine and a half seconds
+/// here on one model that never answered.
+pub(crate) const MODEL_OPTION_SET_DEADLINE: Duration = Duration::from_secs(3);
 
 /// How long all the models' options may take together.
 ///

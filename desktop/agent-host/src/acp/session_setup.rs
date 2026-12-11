@@ -2,7 +2,11 @@
 //! provider session it holds, the configuration that session is given, and
 //! the prompt itself.
 
-use agent_client_protocol::schema::v1::SessionId;
+use agent_client_protocol::v1::schema::SessionId;
+
+use super::options::{
+    has_policy_option, option_value, preferred_safe_value, refused_policy_option,
+};
 
 use super::{
     AcpCallbacks, AcpRunOutcome, Agent, CancelNotification, ConfigOption, ConnectionTo,
@@ -14,7 +18,7 @@ use super::{
     watch,
 };
 
-pub(crate) type AcpError = agent_client_protocol::schema::v1::Error;
+pub(crate) type AcpError = agent_client_protocol::Error;
 
 /// A failure on Lemma's side of the connection, in the form ACP can carry.
 pub(crate) fn internal(error: impl std::fmt::Display) -> AcpError {
@@ -144,6 +148,7 @@ pub(crate) fn effective_options(
 }
 
 /// One `session/set_config_option` a run will send.
+#[derive(Clone)]
 pub(crate) struct ConfigWrite {
     pub(crate) option_id: String,
     pub(crate) value: SessionConfigOptionValue,
@@ -193,22 +198,7 @@ pub(crate) fn plan_configuration(
     model_name: Option<&str>,
     selections: &JsonMap,
 ) -> Result<ConfigurationPlan, String> {
-    let policy_resets = options
-        .iter()
-        .filter(|option| {
-            option
-                .metadata
-                .get("hostPolicyDefaultOverride")
-                .and_then(Value::as_bool)
-                .unwrap_or(false)
-        })
-        .map(|option| {
-            Ok(ConfigWrite {
-                option_id: option.id.clone(),
-                value: session_config_value(&option.id, &option.current_value)?,
-            })
-        })
-        .collect::<Result<Vec<_>, String>>()?;
+    let policy_resets = plan_policy_resets(options)?;
     let model = match model_name {
         None => ModelChoice::Unrequested,
         Some(model_name) => options
@@ -234,6 +224,26 @@ pub(crate) fn plan_configuration(
         requested: selections.clone(),
         adapter_key: String::new(),
     })
+}
+
+/// A write for each policy option the host moved off the agent's value.
+pub(crate) fn plan_policy_resets(options: &[ConfigOption]) -> Result<Vec<ConfigWrite>, String> {
+    options
+        .iter()
+        .filter(|option| {
+            option
+                .metadata
+                .get("hostPolicyDefaultOverride")
+                .and_then(Value::as_bool)
+                .unwrap_or(false)
+        })
+        .map(|option| {
+            Ok(ConfigWrite {
+                option_id: option.id.clone(),
+                value: session_config_value(&option.id, &option.current_value)?,
+            })
+        })
+        .collect()
 }
 
 /// Each requested selection as a write, or -- when this agent does not offer
@@ -314,8 +324,15 @@ pub(crate) async fn configure_session(
     plan: ConfigurationPlan,
     callbacks: &dyn AcpCallbacks,
 ) -> Result<(), AcpError> {
+    let mut applied = Applied {
+        latest: session.config_options.clone(),
+        written: Vec::new(),
+        unverified: false,
+    };
     for write in plan.policy_resets {
-        set_option(connection, &session.session_id, write).await?;
+        applied
+            .write(connection, &session.session_id, write)
+            .await?;
     }
     // Said to Lemma as well as to the agent. The prompt note tells the agent
     // it is missing the conversation; this is what lets a person see why the
@@ -329,7 +346,9 @@ pub(crate) async fn configure_session(
     match plan.model {
         ModelChoice::Unrequested => {}
         ModelChoice::Set(write) => {
-            let after = set_option(connection, &session.session_id, write).await?;
+            let after = applied
+                .write(connection, &session.session_id, write)
+                .await?;
             // The options a model offers are that model's: plan again against
             // what the agent reports now, not what it offered before.
             let now: Vec<ConfigOption> = after
@@ -337,6 +356,15 @@ pub(crate) async fn configure_session(
                 .filter_map(|option| convert_config_option(&plan.adapter_key, option))
                 .collect();
             if !now.is_empty() {
+                // A model switch can move the mode too: Claude Code leaves
+                // `auto` for `acceptEdits` on a model that cannot run `auto`.
+                // That is a value this host refuses, so it is reset again here
+                // rather than left as the mode the turn runs in.
+                for write in plan_policy_resets(&now).map_err(invalid)? {
+                    applied
+                        .write(connection, &session.session_id, write)
+                        .await?;
+                }
                 (selections, skipped) = plan_selections(&now, &plan.requested).map_err(invalid)?;
             }
         }
@@ -350,9 +378,101 @@ pub(crate) async fn configure_session(
             .map_err(internal)?;
     }
     for write in selections {
-        set_option(connection, &session.session_id, write).await?;
+        applied
+            .write(connection, &session.session_id, write)
+            .await?;
     }
-    Ok(())
+    applied
+        .settle_policy(connection, &session.session_id, &plan.adapter_key)
+        .await
+}
+
+/// The writes a run has sent, and what the agent reported after the last one.
+struct Applied {
+    /// `None` once a write was answered with no options: the agent then
+    /// says nothing about where its settings stand.
+    latest: Option<Vec<SessionConfigOption>>,
+    written: Vec<ConfigWrite>,
+    /// A write was answered with no options while the agent had a policed
+    /// mode, which any write can move (`auto` to `acceptEdits`): now unknown.
+    unverified: bool,
+}
+
+impl Applied {
+    async fn write(
+        &mut self,
+        connection: &ConnectionTo<Agent>,
+        session_id: &SessionId,
+        write: ConfigWrite,
+    ) -> Result<Vec<SessionConfigOption>, AcpError> {
+        self.written.push(write.clone());
+        let after = set_option(connection, session_id, write).await?;
+        self.unverified |=
+            after.is_empty() && self.latest.as_deref().is_some_and(has_policy_option);
+        self.latest = (!after.is_empty()).then(|| after.clone());
+        Ok(after)
+    }
+
+    /// Keep the turn out of a mode this host refuses, whatever was written.
+    ///
+    /// A write can succeed and still land somewhere else. Claude Code keeps
+    /// `auto` on its list for a model that cannot run it, and answers a write
+    /// of `auto` there by moving to `acceptEdits` -- with a success. So the
+    /// mode the agent reports after the last write is checked, and while it
+    /// is one this host refuses, the next value it prefers that has not
+    /// already been written is tried. If none stays put, the turn is refused
+    /// rather than run in that mode.
+    async fn settle_policy(
+        &mut self,
+        connection: &ConnectionTo<Agent>,
+        session_id: &SessionId,
+        adapter_key: &str,
+    ) -> Result<(), AcpError> {
+        loop {
+            let Some(options) = self.latest.as_deref() else {
+                if self.unverified {
+                    return Err(invalid("the agent stopped reporting its permission mode"));
+                }
+                return Ok(());
+            };
+            let Some(refused) = refused_policy_option(adapter_key, options) else {
+                return Ok(());
+            };
+            let untried: Vec<JsonMap> = refused
+                .allowed
+                .into_iter()
+                .filter(|choice| {
+                    option_value(choice)
+                        .and_then(|value| session_config_value(&refused.option_id, value).ok())
+                        .is_some_and(|value| {
+                            !self.written.iter().any(|write| {
+                                write.option_id == refused.option_id && write.value == value
+                            })
+                        })
+                })
+                .collect();
+            let next = (!untried.is_empty())
+                .then(|| preferred_safe_value(adapter_key, &untried))
+                .flatten();
+            let Some(next) = next else {
+                return Err(invalid(format!(
+                    "the agent left {} at {}, which Lemma does not run a turn in, \
+                     and no value it offers for it stays put",
+                    refused.option_id, refused.current
+                )));
+            };
+            let value = session_config_value(&refused.option_id, &next).map_err(invalid)?;
+            self.write(
+                connection,
+                session_id,
+                ConfigWrite {
+                    option_id: refused.option_id,
+                    value,
+                },
+            )
+            .await?;
+        }
+    }
 }
 
 /// One configuration write, bounded by `SET_OPTION_DEADLINE`. Answers with

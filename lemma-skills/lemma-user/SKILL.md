@@ -44,7 +44,13 @@ temp path.
 lemma pods list            # marks the active pod
 lemma pods describe        # tables, agents, functions, workflows, schedules, apps, surfaces, file tree
                            # (two folder levels; --depth N or --full for more)
+lemma pods members         # who is in the pod, and their roles
 ```
+
+People, if you manage them (the server refuses what your role may not do):
+`lemma pods members add|update|remove`, `lemma pods join-requests
+list|approve|reject`, `lemma pods roles list`, and for the organization
+`lemma orgs members` and `lemma orgs invitations create|list|revoke`.
 
 A Lemma machine's shell injects `LEMMA_TOKEN`, `LEMMA_BASE_URL`, `LEMMA_ORG_ID`,
 `LEMMA_POD_ID` and `LEMMA_CONVERSATION_ID`; use them. On a laptop,
@@ -290,6 +296,15 @@ them in their chat with `channels messages post`; write first with
 `lemma channels outreach <contact-id> <handle> "text"` (email any time,
 WhatsApp only within 24 hours of their last message, never after a STOP). A
 refused handle posts nothing and says why.
+
+```bash
+lemma contacts list --search dana                # name, email or number
+lemma contacts get "Dana Reyes"                  # id, name, email or number
+lemma contacts rename +447700900123 "Dana Reyes"
+lemma contacts block <contact>                   # agents stop answering; unblock to undo
+lemma contacts export <contact> --out dana.json  # admins: everything held about them
+lemma contacts delete <contact> --yes            # admins: cannot be undone
+```
 
 ```python
 pod.contacts.list()                  # page with next_cursor

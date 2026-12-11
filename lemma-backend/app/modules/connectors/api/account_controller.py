@@ -21,8 +21,12 @@ from app.modules.connectors.api.schemas import (
 )
 from app.modules.connectors.contracts.github import install_state_for
 from app.modules.connectors.domain.errors import ConnectorValidationError
+from app.modules.connectors.domain.github_installation_errors import (
+    GithubInstallationNotHeldError,
+)
 from app.modules.connectors.services.auth.github_bindings import (
     claim_for_account,
+    record_if_held,
     held_proven_by,
 )
 from app.modules.connectors.services.auth.github_installation import (
@@ -211,6 +215,7 @@ def _installations_response(outcome) -> AccountInstallationsSchema:
     return AccountInstallationsSchema(
         install_state=outcome.state.value,
         installation_id=outcome.installation_id,
+        waiting_on=outcome.waiting_on.value if outcome.waiting_on else None,
         choices=[
             InstallationChoiceSchema(
                 installation_id=choice.installation_id,
@@ -298,8 +303,8 @@ async def bind_account_installation(
     if callable(reveal):
         token = reveal()
     session = connector_service.uow.session
-    # Not this organization's on a proven claim: binding it -- or taking over,
-    # or stamping, a binding migration 0063 derived -- needs proof this person
+    # Not this organization's on a proven claim: binding it here -- or
+    # stamping a binding migration 0063 derived -- needs proof this person
     # controls it on GitHub's side, not only that they can see it (audit H4).
     needs_proof = not await held_proven_by(
         session, data.installation_id, organization_id
@@ -317,8 +322,8 @@ async def bind_account_installation(
         raise ConnectorValidationError(
             "That installation is not one this account can reach."
         )
-    # Reaching it is not owning it (audit H4): one another organization holds
-    # is refused, and one nobody holds needs its GitHub owner -- the refusal
+    # Reaching it is not owning it (audit H4): one this organization does not
+    # hold needs its GitHub owner, whoever else holds it -- and the refusal
     # names why GitHub did not prove it (not an admin, or the installation has
     # not granted `members: read` yet).
     await claim_for_account(
@@ -330,10 +335,10 @@ async def bind_account_installation(
     )
     # The routing key alone: `account` was read before `fresh_credentials`,
     # which may have refreshed its token since, and a whole-row write would
-    # put the spent one back (`AccountRepository.set_external_ref`).
-    await connector_service.account_repository.set_external_ref(
-        account.id, data.installation_id
-    )
+    # put the spent one back. Written under a lock on the binding held to the
+    # commit, so a release racing this claim either clears it or is seen.
+    if not await record_if_held(session, account, data.installation_id):
+        raise GithubInstallationNotHeldError()
     await connector_service.uow.commit()
     account.external_ref = data.installation_id
     await GithubInstallationReconciler(connector_service).invalidate(account.id)

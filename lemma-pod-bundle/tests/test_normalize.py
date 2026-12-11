@@ -22,6 +22,14 @@ from lemma_pod_bundle.normalize import (
     _validate_function_payload,
 )
 
+#: What every exported surface writes even at its defaults, so importing onto
+#: an existing surface resets what the bundle's source left at the default.
+DEFAULT_POLICIES = {
+    "send_policy": {"allow_send": False},
+    "groups": {"answers_outsiders": True},
+    "contacts": {"answer": "off"},
+}
+
 
 def test_normalize_pod_payload():
     pod = {"id": "p1", "name": "demo", "description": "d", "icon_url": None, "extra": 1}
@@ -211,7 +219,7 @@ def test_normalize_surface_payload_channels_identity_telegram_and_status():
     assert payload["platform"] == "SLACK"
     assert payload["default_agent_name"] == "helper"
     assert payload["is_enabled"] is False
-    assert payload["config"] == {
+    assert payload["config"] == DEFAULT_POLICIES | {
         "channels": [{"channel_id": "C1", "channel_name": "general"}],
         "identity": {"allowed_domains": ["example.com"]},
         "telegram": {"app_name": "support-desk"},
@@ -231,7 +239,7 @@ def test_normalize_surface_payload_carries_the_whatsapp_reengage_template():
             },
         }
     )
-    assert payload["config"] == {
+    assert payload["config"] == DEFAULT_POLICIES | {
         "whatsapp": {"reengage_template": "lemma_reengage", "language": "pt_BR"}
     }
 
@@ -245,7 +253,7 @@ def test_normalize_surface_payload_leaves_out_an_unset_whatsapp_template():
             "config": {"whatsapp": {"reengage_template": None, "language": "en_US"}},
         }
     )
-    assert "config" not in payload
+    assert payload["config"] == DEFAULT_POLICIES
 
 
 def test_a_surface_carries_its_pod_connector_and_never_an_account():

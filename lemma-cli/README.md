@@ -37,6 +37,18 @@ lemma decision run -i "Is it urgent?" -e - --schema-file questions.json < email.
 lemma pod init my-pod       # scaffold a new pod bundle on disk to import
 ```
 
+People are managed the same way — the server decides who may (an editor manages
+people up to editor), and the CLI reports its refusal:
+
+```bash
+lemma orgs invitations create sam@example.com --pod Support --pod-role POD_USER
+lemma orgs members update dana@example.com --role ORG_EDITOR
+lemma pods members add dana@example.com --role POD_EDITOR
+lemma pods join-requests approve sam@example.com
+lemma pods roles list
+lemma contacts list --search dana     # people a pod's bots answer who are not members
+```
+
 Working across several pods at once (e.g. a coding agent per repo)? `lemma app init`
 and `lemma pods create --with-starter` write committed `.lemma.<server>.env` files
 that bind the folder per server, so every command from that tree targets the right

@@ -136,7 +136,8 @@ class DatastoreQueryRequest(BaseModel):
             "ALTER, DROP, CREATE, TRUNCATE, ...) and cross-schema references are "
             "rejected. Joins, aggregates, and subqueries across tables are allowed, "
             "including RLS-enabled tables — rows of an RLS table are scoped to the "
-            "caller unless they administer it. Example: "
+            "caller, pod admins included, unless the request passes `mode=ADMIN`. "
+            "Example: "
             "`SELECT id, amount FROM expenses WHERE amount > 100 ORDER BY created_at DESC LIMIT 20`."
         ),
         min_length=1,

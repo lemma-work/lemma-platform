@@ -6,8 +6,8 @@
 #   LEMMA_TOKEN=<token> bash setup_todo.sh
 #   LEMMA_TOKEN=<token> LEMMA_BASE_URL=https://api.lemma.work bash setup_todo.sh
 #
-# Or authenticate via the CLI first:
-#   lemma config set --base-url https://api.lemma.work --token <token>
+# Or sign in with the CLI first, and leave LEMMA_TOKEN unset:
+#   lemma auth login
 #   bash setup_todo.sh
 #
 # For local dev with self-signed certs:
@@ -22,13 +22,13 @@ if [[ "${LEMMA_SSL_NO_VERIFY:-0}" == "1" ]]; then
   SSL_FLAG="--no-verify-ssl"
 fi
 
-if [[ -z "$TOKEN" ]]; then
-  echo "❌  LEMMA_TOKEN is required. Export it before running this script."
-  echo "    LEMMA_TOKEN=<your-token> bash setup_todo.sh"
-  exit 1
+TOKEN_FLAG=""
+if [[ -n "$TOKEN" ]]; then
+  TOKEN_FLAG="--token $TOKEN"
 fi
 
-LEMMA="lemma --base-url $BASE_URL --token $TOKEN $SSL_FLAG"
+# --json: every result below is parsed, and the CLI prints tables by default.
+LEMMA="lemma --json --base-url $BASE_URL $TOKEN_FLAG $SSL_FLAG"
 
 echo "=== Lemma Todo App Setup ==="
 echo "Base URL: $BASE_URL"
@@ -42,7 +42,8 @@ ORGS=$($LEMMA org list)
 ORG_ID=$(echo "$ORGS" | python3 -c "
 import json, sys
 orgs = json.load(sys.stdin)
-items = orgs.get('items', [])
+# A bare list, or an envelope with an items key.
+items = orgs if isinstance(orgs, list) else orgs.get('items', [])
 print(items[0]['id'] if items else 'NO_ORG')
 ")
 
@@ -61,7 +62,7 @@ PODS=$($LEMMA pod list --org "$ORG_ID")
 POD_ID=$(echo "$PODS" | python3 -c "
 import json, sys
 pods = json.load(sys.stdin)
-for p in pods.get('items', []):
+for p in (pods if isinstance(pods, list) else pods.get('items', [])):
     if p.get('name') == 'todolist':
         print(p['id'])
         break
@@ -159,7 +160,6 @@ echo ""
 echo "   Pod ID:    $POD_ID"
 echo "   Table:     todos"
 echo ""
-echo "Run the todo app:"
-echo "   cd lemma-typescript/examples/todo-app"
-echo "   VITE_LEMMA_POD_ID=$POD_ID npm run dev"
+echo "List the todos:"
+echo "   lemma record list todos --pod $POD_ID"
 echo ""

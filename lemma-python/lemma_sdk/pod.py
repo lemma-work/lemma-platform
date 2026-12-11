@@ -24,8 +24,10 @@ if TYPE_CHECKING:
         PodBundleInstalls,
         PodFiles,
         PodFunctions,
+        PodJoinRequests,
         PodMembers,
         PodQueries,
+        PodRoles,
         PodRecords,
         PodSchedules,
         PodLinks,
@@ -128,6 +130,18 @@ class Pod:
         from .resources import PodMembers
 
         return self._resource(PodMembers)
+
+    @cached_property
+    def roles(self) -> "PodRoles":
+        from .resources import PodRoles
+
+        return self._resource(PodRoles)
+
+    @cached_property
+    def join_requests(self) -> "PodJoinRequests":
+        from .resources import PodJoinRequests
+
+        return self._resource(PodJoinRequests)
 
     @cached_property
     def agents(self) -> "PodAgents":

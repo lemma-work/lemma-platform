@@ -97,8 +97,9 @@ and citations back to the originating source where possible.
 
 Inside a Lemma, use `pod_search_files`, `pod_read_file` (with a page range on a
 converted document) and `pod_view_document_pages`: the same search and reading,
-as structured results. A plain text file longer than about 50,000 characters is
-read in parts with `lemma files cat <path> --lines 1-2000`.
+as structured results. `pod_read_file` returns at most about 100,000 characters
+and takes page ranges only for documents, so a plain text file longer than that
+is read in parts with `lemma files cat <path> --lines 1-2000`.
 The commands below are the same steps from outside one.
 
 Search narrowly, then open the exact passage:
@@ -154,8 +155,9 @@ a shared pod folder unless the task authorizes that audience.
 ### Web sources
 
 Discover sources with your own web search — phrase the query specifically, with a
-date or a domain, rather than broadly. There is no CLI search command: search is a
-capability you already have, and the CLI's wrapper around it was removed.
+date or a domain, rather than broadly. Inside a Lemma that is `web_search` (the
+`WEB_SEARCH` toolset: titles, snippets and URLs). There is no CLI search command:
+outside a Lemma, use the search capability your own agent has.
 
 Open promising results and inspect the source itself. Use the browser for
 authentication, form navigation, or anything you have to interact with. Preserve

@@ -125,6 +125,21 @@ impl InstalledRuntime {
         validate_installed(self).is_ok()
     }
 
+    /// Whether the guest runtime is installed, as opposed to left out of a
+    /// Mac's install until the Linux sandbox wants it (`install_runtime`).
+    pub fn has_guest(&self) -> bool {
+        self.managed_runtime_root
+            .join(guest_target())
+            .join("runtime.json")
+            .is_file()
+    }
+
+    /// An empty `managed-runtime/`: installed without its guest on purpose.
+    /// Anything in it -- even a half-written guest -- is not that.
+    pub(crate) fn guest_left_out(&self) -> bool {
+        fs::read_dir(&self.managed_runtime_root).is_ok_and(|mut entries| entries.next().is_none())
+    }
+
     /// Returns true when this runtime was installed from a verified artifact
     /// manifest rather than merely copied into the release directory.
     ///

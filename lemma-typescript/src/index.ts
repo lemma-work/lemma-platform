@@ -59,6 +59,7 @@ export type {
   MachineRunResult,
   Machine,
   MachineBrowserAccess,
+  MachineBrowserCommand,
   MachineBrowserStatus,
   MachineFileEntry,
   MachineFileListResponse,
@@ -288,6 +289,7 @@ export type { AgentHostNamespace } from "./namespaces/agent-host.js";
 export type { AgentRuntimeNamespace } from "./namespaces/agent-runtime.js";
 export type { AgentsNamespace } from "./namespaces/agents.js";
 export type { DatastoreNamespace } from "./namespaces/datastore.js";
+export type { HooksNamespace, HookResponse, HooksResponse, IssuedHookResponse } from "./namespaces/hooks.js";
 export type { ConversationsNamespace } from "./namespaces/conversations.js";
 export type { AppsNamespace } from "./namespaces/apps.js";
 export type { FilesNamespace } from "./namespaces/files.js";
@@ -316,7 +318,8 @@ export type {
 } from "./namespaces/schedules.js";
 export type { TablesNamespace } from "./namespaces/tables.js";
 export type { UsersNamespace } from "./namespaces/users.js";
-export type { WorkflowsNamespace } from "./namespaces/workflows.js";
+export type { WorkflowRunStreamFrame, WorkflowsNamespace } from "./namespaces/workflows.js";
+export { WorkflowRunStreamInterruptedError } from "./namespaces/workflows.js";
 export type {
   PendingSignIn,
   SignInOutcome,

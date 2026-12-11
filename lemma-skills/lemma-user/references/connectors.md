@@ -5,14 +5,15 @@ details behind both paths.
 
 ## Two ways in
 
-- **Direct tools** (the `CONNECTORS` toolset): in-process, no sandbox. They are
-  deferred, so they are not in your prompt prefix: reach them with
-  `search_tools` first, then `search_connector_operations` and
-  `run_connector_operation`. Prefer these when you have them. Other toolsets
-  (sub-agents, messaging, waiting, browser, speech) are deferred the same way.
-  Not seeing a tool in your prefix does not mean you lack it.
+- **Direct tools** (the `CONNECTORS` toolset): in-process, no machine:
+  `search_connector_operations`, then `run_connector_operation`. Prefer these
+  when you have them. As the pod's default assistant you may not see them in
+  your prompt prefix: that agent defers this and other toolsets (sub-agents,
+  messaging, waiting, browser, speech) behind `search_tools`, so search there
+  before concluding you lack a tool. An agent a builder made sees every tool
+  it holds.
 - **The CLI** (`lemma connectors …`, needs `WORKSPACE_CLI`): the same
-  operations through a sandbox round trip. Use it when you are in a shell
+  operations through a round trip to your machine. Use it when you are in a shell
   anyway, or for the discovery views.
 
 The authorization is the same either way: a `connector:<slug>:use` grant per

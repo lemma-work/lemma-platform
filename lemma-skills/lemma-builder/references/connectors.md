@@ -667,6 +667,12 @@ A trigger id is **kind-qualified**: `{app}:{kind}:{slug}` (e.g.
 **WEBHOOK schedule** — see `schedules-and-triggers.md`. A trigger needs a
 **connected account** to deliver events.
 
+An **MCP server** that offers events has no catalog triggers: a WEBHOOK schedule
+names the event itself (`config.source: "mcp"`, `config.event`), listening through
+the pod connector — `pod.schedules.events()` lists what is on offer
+(`schedules-and-triggers.md` → *MCP server events*). A service with no connector at
+all posts to a **hook** (`lemma hooks create`), which adds a table row per delivery.
+
 ## Patterns
 
 - **Outbound action from a workload.** Function/agent is granted `connector.use`

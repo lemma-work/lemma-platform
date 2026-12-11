@@ -1,0 +1,211 @@
+[
+  {
+    "type": "session_update",
+    "object_id": null,
+    "payload": {
+      "commands": [
+        "recorded"
+      ]
+    }
+  },
+  {
+    "type": "session_update",
+    "object_id": null,
+    "payload": {
+      "title": "Tool-call integration test sequence"
+    }
+  },
+  {
+    "type": "session_update",
+    "object_id": null,
+    "payload": {
+      "commands": [
+        "recorded"
+      ]
+    }
+  },
+  {
+    "type": "session_update",
+    "object_id": null,
+    "payload": {
+      "context": {
+        "used": 45680,
+        "size": 1000000,
+        "cost": null
+      }
+    }
+  },
+  {
+    "type": "tool_call",
+    "object_id": "toolu_01N1SG1txeTRF83gzeei57aN",
+    "payload": {
+      "input": {
+        "cmd": "python3 -c \"import time; time.sleep(35)\"; echo slept",
+        "description": "Sleep 35 seconds then print slept"
+      },
+      "parent_call_id": null,
+      "tool": {
+        "name": "exec_command",
+        "source": "native",
+        "server": null,
+        "title": "python3 -c \"import time; time.sleep(35)\"; echo slept",
+        "kind": "execute"
+      }
+    }
+  },
+  {
+    "type": "session_update",
+    "object_id": null,
+    "payload": {
+      "context": {
+        "used": 45834,
+        "size": 1000000,
+        "cost": null
+      }
+    }
+  },
+  {
+    "type": "session_update",
+    "object_id": null,
+    "payload": {
+      "context": {
+        "used": 45834,
+        "size": 1000000,
+        "cost": null
+      }
+    }
+  },
+  {
+    "type": "tool_call_result",
+    "object_id": "toolu_01N1SG1txeTRF83gzeei57aN",
+    "payload": {
+      "error": null,
+      "output": {
+        "stdout": "slept"
+      },
+      "status": "completed"
+    }
+  },
+  {
+    "type": "tool_call",
+    "object_id": "toolu_01WELtcvyotMoXr99ERQ115q",
+    "payload": {
+      "input": {
+        "query": "select:mcp__lemma_tools__lemma_exec_command"
+      },
+      "parent_call_id": null,
+      "tool": {
+        "name": "tool_search",
+        "source": "native",
+        "server": null,
+        "title": "ToolSearch",
+        "kind": null
+      }
+    }
+  },
+  {
+    "type": "tool_call_result",
+    "object_id": "toolu_01WELtcvyotMoXr99ERQ115q",
+    "payload": {
+      "error": null,
+      "output": {
+        "output": "Tool: mcp__lemma_tools__lemma_exec_command"
+      },
+      "status": "completed"
+    }
+  },
+  {
+    "type": "session_update",
+    "object_id": null,
+    "payload": {
+      "context": {
+        "used": 46042,
+        "size": 1000000,
+        "cost": null
+      }
+    }
+  },
+  {
+    "type": "session_update",
+    "object_id": null,
+    "payload": {
+      "context": {
+        "used": 46079,
+        "size": 1000000,
+        "cost": null
+      }
+    }
+  },
+  {
+    "type": "tool_call",
+    "object_id": "toolu_01LzsTfiioSDLnfASfDwoJQN",
+    "payload": {
+      "input": {
+        "cmd": "sleep 65"
+      },
+      "parent_call_id": null,
+      "tool": {
+        "name": "exec_command",
+        "source": "lemma",
+        "server": null,
+        "title": "lemma_tools: lemma_exec_command",
+        "kind": null
+      }
+    }
+  },
+  {
+    "type": "tool_call_result",
+    "object_id": "toolu_01LzsTfiioSDLnfASfDwoJQN",
+    "payload": {
+      "error": null,
+      "output": {
+        "exit_code": 0,
+        "stdout": "",
+        "stderr": ""
+      },
+      "status": "completed"
+    }
+  },
+  {
+    "type": "session_update",
+    "object_id": null,
+    "payload": {
+      "context": {
+        "used": 46109,
+        "size": 1000000,
+        "cost": null
+      }
+    }
+  },
+  {
+    "type": "agent_message_chunk",
+    "object_id": "msg_011Chqewox4j9iywArmr255G",
+    "payload": {
+      "text": "done"
+    }
+  },
+  {
+    "type": "session_update",
+    "object_id": null,
+    "payload": {
+      "context": {
+        "used": 46109,
+        "size": 1000000,
+        "cost": {
+          "amount": 0.1799884,
+          "currency": "USD"
+        }
+      }
+    }
+  },
+  {
+    "type": "usage",
+    "object_id": null,
+    "payload": {
+      "cached_input_tokens": 118872,
+      "input_tokens": 8,
+      "output_tokens": 242,
+      "total_tokens": 138022
+    }
+  }
+]

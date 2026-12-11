@@ -2,6 +2,31 @@
 
 use super::*;
 
+/// The guest's own Postgres and Redis, for a pack without native ones.
+const GUEST_CORE_STAGES: [(&str, &str, &str, u64, &str); 3] = [
+    (
+        "core.images",
+        "infrastructure-images",
+        "Preparing infrastructure images",
+        40,
+        "downloading missing PostgreSQL and Redis layers",
+    ),
+    (
+        "core.postgres",
+        "postgres",
+        "Starting PostgreSQL",
+        50,
+        "preparing Lemma, datastore, and the sandbox runtime databases",
+    ),
+    (
+        "core.redis",
+        "redis",
+        "Starting Redis",
+        58,
+        "preparing local streams, cache, and pub/sub",
+    ),
+];
+
 impl ManagedRuntimeController {
     pub fn prepare_host(&self) -> io::Result<serde_json::Value> {
         self.runtime.prepare_host()
@@ -25,11 +50,46 @@ impl ManagedRuntimeController {
     ) -> io::Result<()> {
         checkpoint()?;
         validate_spec(&self.spec)?;
+        if let Some(native) = self.native.as_ref() {
+            progress(
+                "postgres",
+                "Starting PostgreSQL",
+                40,
+                "starting the Lemma and datastore databases on this Mac",
+            );
+            native.start_postgres()?;
+            checkpoint()?;
+            progress(
+                "redis",
+                "Starting Valkey",
+                55,
+                "starting local streams, cache, and pub/sub",
+            );
+            native.start_valkey()?;
+            checkpoint()?;
+            if !self.linux_sandbox_wanted() {
+                // A VM a previous start booted, before the sandbox was turned
+                // off, would otherwise keep running with nothing using it.
+                if self.vm_active.swap(false, Ordering::SeqCst) {
+                    self.stop_clock_keeper();
+                    self.clear_forwarders();
+                }
+                // Always, not only when this daemon booted it: a VM left by a
+                // daemon that crashed is known only by its process marker,
+                // which `stop` reclaims, and is a no-op without one.
+                let _ = self.runtime.stop();
+                return Ok(());
+            }
+        }
         progress(
             "vm",
-            "Starting private runtime",
+            if self.native.is_some() {
+                "Starting the Linux sandbox"
+            } else {
+                "Starting private runtime"
+            },
             32,
-            "booting the app-owned Linux appliance",
+            "booting the app-owned Linux VM",
         );
         self.runtime.start().inspect_err(|_error| {
             let _ = self.runtime.capture_diagnostics();
@@ -49,30 +109,13 @@ impl ManagedRuntimeController {
         });
         // Postgres and Redis first, and waited for: migrations run against the
         // database before the backend starts, and the backend reaches for both
-        // as it boots.
-        for (operation, component, label, percentage, detail) in [
-            (
-                "core.images",
-                "infrastructure-images",
-                "Preparing infrastructure images",
-                40,
-                "downloading missing PostgreSQL, Redis, and auth layers",
-            ),
-            (
-                "core.postgres",
-                "postgres",
-                "Starting PostgreSQL",
-                50,
-                "preparing Lemma, datastore, the sandbox runtime, and auth databases",
-            ),
-            (
-                "core.redis",
-                "redis",
-                "Starting Redis",
-                58,
-                "preparing local streams, cache, and pub/sub",
-            ),
-        ] {
+        // as it boots. Not at all when they run on the Mac.
+        let guest_services: &[_] = if self.native.is_some() {
+            &[]
+        } else {
+            &GUEST_CORE_STAGES
+        };
+        for &(operation, component, label, percentage, detail) in guest_services {
             checkpoint()?;
             progress(component, label, percentage, detail);
             if let Err(error) = self.runtime.request_cancellable(
@@ -96,10 +139,15 @@ impl ManagedRuntimeController {
         );
         // Guest health proves the services are running inside the VM. Host
         // reachability is a separate gate, including when migrations are cached.
+        let private_services: &[(&str, u16)] = if self.native.is_some() {
+            &[]
+        } else {
+            &PRIVATE_SERVICE_PORTS
+        };
         if let Err(error) = self.ensure_forwarders(&status).and_then(|()| {
             self.wait_for_service_connections(
                 &status,
-                &PRIVATE_SERVICE_PORTS[..2],
+                private_services,
                 Duration::from_secs(30),
                 &checkpoint,
             )
@@ -110,53 +158,43 @@ impl ManagedRuntimeController {
             return Err(error);
         }
 
-        // The auth service starts here and is *waited for* later, because the
-        // backend does not need it to boot.
-        //
-        // `core.supertokens` does not return when the container starts; it
-        // returns when the service answers, and getting a JVM to answer took
-        // 5.13s of a 19.9s cold start on the machine this was measured on. That
-        // wait sat on the critical path in front of a backend that spends its
-        // own ~4s importing and binding, and `initialize_supertokens` only
-        // writes local configuration -- the first call to the auth service
-        // happens on the first authenticated request, long after.
-        //
-        // On a thread rather than by reordering the request, because the guest
-        // control channel is single: the host bridge holds one vsock connection
-        // behind a process-wide mutex and guestd handles connections inline on
-        // its accept loop, so this request occupies that channel either way.
-        // What it must not also occupy is *this* thread, which is what the
-        // daemon needs back in order to start the backend at all.
-        checkpoint()?;
-        progress(
-            "supertokens",
-            "Starting local authentication",
-            64,
-            "preparing the private auth service",
-        );
-        let auth = {
-            let controller = Arc::clone(self);
-            let parameters = parameters.clone();
-            thread::Builder::new()
-                .name("lemma-locald-supertokens".into())
-                .spawn(move || {
-                    controller
-                        .runtime
-                        .request_cancellable(
-                            "core.supertokens",
-                            parameters,
-                            controller.cancellation.clone(),
-                        )
-                        .map(|_| ())
-                })?
-        };
-        *self
-            .pending_auth
-            .lock()
-            .expect("pending auth lock poisoned") = Some(auth);
         *self.status.lock().expect("managed runtime status poisoned") = Some(status);
+        self.vm_active.store(true, Ordering::SeqCst);
         self.start_clock_keeper();
         Ok(())
+    }
+
+    /// Whether this start should boot the VM at all.
+    pub(crate) fn linux_sandbox_wanted(&self) -> bool {
+        self.native.is_none() || linux_sandbox_enabled(&self.linux_sandbox)
+    }
+
+    /// Whether the VM is running for this stack.
+    pub fn vm_active(&self) -> bool {
+        self.vm_active.load(Ordering::SeqCst)
+    }
+
+    /// Whether PostgreSQL and Valkey run on this Mac.
+    pub fn runs_services_natively(&self) -> bool {
+        self.native.is_some()
+    }
+
+    /// What a person should read this runtime as, in status and errors: on a
+    /// native stack its services are the Mac's own databases, and calling
+    /// them a "private runtime" sent people looking for a VM that was off.
+    pub fn display_name(&self) -> &'static str {
+        if self.runs_services_natively() {
+            "local databases"
+        } else {
+            "private runtime"
+        }
+    }
+
+    /// Stop the Mac's PostgreSQL and Valkey and delete their data.
+    pub fn discard_native_data(&self) -> io::Result<u64> {
+        self.native
+            .as_ref()
+            .map_or(Ok(0), NativeInfra::discard_data)
     }
 
     /// Ask the guest to destroy every database, volume and workspace it holds.
@@ -183,7 +221,14 @@ impl ManagedRuntimeController {
     }
 
     pub fn stop_infrastructure(&self) -> io::Result<()> {
+        let guest = self.stop_guest();
+        let native = self.native.as_ref().map_or(Ok(()), NativeInfra::stop);
+        guest.and(native)
+    }
+
+    fn stop_guest(&self) -> io::Result<()> {
         self.stop_clock_keeper();
+        self.vm_active.store(false, Ordering::SeqCst);
         if self.status().is_none() {
             self.clear_forwarders();
             return self.runtime.stop();
@@ -214,6 +259,7 @@ impl ManagedRuntimeController {
             })],
             report,
         );
+        self.vm_active.store(false, Ordering::SeqCst);
         let started = Instant::now();
         let stopped = self.runtime.stop_timed();
         match &stopped {
@@ -239,6 +285,17 @@ impl ManagedRuntimeController {
                 Some(error.to_string()),
             )),
         }
+        // After the backend and the VM, which were its last clients.
+        if let Some(native) = self.native.as_ref() {
+            let started = Instant::now();
+            let result = native.stop();
+            report(&StepOutcome::measured(
+                "runtime.native-services",
+                started.elapsed(),
+                result.as_ref().err().map(ToString::to_string),
+            ));
+            return stopped.map(|_| ()).and(result);
+        }
         stopped.map(|_| ())
     }
 
@@ -255,14 +312,6 @@ impl ManagedRuntimeController {
         // while holding the mutex that thread may itself want is how a
         // shutdown turns into a deadlock, and at best it makes every reader of
         // these two wait for work that is finishing anyway.
-        let auth = self
-            .pending_auth
-            .lock()
-            .expect("pending auth lock poisoned")
-            .take();
-        if let Some(auth) = auth {
-            let _ = auth.join();
-        }
         let images = self
             .pending_images
             .lock()

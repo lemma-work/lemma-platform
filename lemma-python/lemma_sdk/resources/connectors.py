@@ -12,6 +12,9 @@ from ..openapi_client.api.connectors import (
     connector_account_list,
     connector_account_bind_installation,
     connector_account_installations,
+    connector_github_installation_holders,
+    connector_github_installation_release,
+    connector_github_installation_revoke_holder,
     connector_connect_request_create,
     connector_connect_request_install,
     connector_get,
@@ -85,6 +88,9 @@ from ..openapi_client.models.connector_detail_response_schema import (
 from ..openapi_client.models.connector_list_response_schema import (
     ConnectorListResponseSchema,
 )
+from ..openapi_client.models.github_installation_holders_schema import (
+    GithubInstallationHoldersSchema,
+)
 from ..openapi_client.models.operation_detail import OperationDetail
 from ..openapi_client.models.operation_details_batch_request import (
     OperationDetailsBatchRequest,
@@ -106,6 +112,7 @@ from ..openapi_client.api.connectors import (
     pod_connector_create,
     pod_connector_delete,
     pod_connector_get,
+    pod_connector_git_credential_create,
     pod_connector_list,
     pod_connector_operation_execute,
     pod_connector_operation_get,
@@ -122,6 +129,10 @@ from ..openapi_client.models.installation_operation_execution_request import (
 from ..openapi_client.models.pod_operation_execution_request import (
     PodOperationExecutionRequest,
 )
+from ..openapi_client.models.git_credential_create_request import (
+    GitCredentialCreateRequest,
+)
+from ..openapi_client.models.git_credential_response import GitCredentialResponse
 from ..openapi_client.models.pod_account_create_request import PodAccountCreateRequest
 from ..openapi_client.models.pod_account_list_response import PodAccountListResponse
 from ..openapi_client.models.pod_account_response import PodAccountResponse
@@ -503,6 +514,28 @@ class BoundConnectors(BoundResource):
             # pod connectors. The server answers that one with its own warning.
             return self.operations.execute(connector, operation, payload)
 
+    def git_credential(
+        self,
+        connector: str,
+        repository: str,
+        *,
+        access: Literal["read", "write"] = "read",
+    ) -> GitCredentialResponse:
+        """The organization's GitHub App's token on one ``owner/repo``, for
+        git: ``read`` reads code (``connector.read``), ``write`` can also push
+        and open pull requests (``connector.use``). Lasts an hour at most.
+
+        Only for a connector that acts as the App (``GIT_CREDENTIAL_APP_ONLY``
+        otherwise). The token is a secret: hand it to git and nothing else.
+        """
+        return self._call(
+            pod_connector_git_credential_create,
+            self._pod_uuid(),
+            connector,
+            body={"repository": repository, "access": access},
+            body_model=GitCredentialCreateRequest,
+        )
+
     def pod_connectors(self) -> PodConnectorListResponse:
         """The connectors this pod declares, with their mode and status."""
         return self._call(pod_connector_list, self._pod_uuid())
@@ -749,6 +782,54 @@ class BoundConnectors(BoundResource):
             account_id,
             body=compact({"installation_id": installation_id}),
             body_model=InstallationBindSchema,
+        )
+
+    def release_github_installation(self, installation_id: str) -> None:
+        """Stop this organization using a GitHub App installation.
+
+        Other organizations holding the same installation keep theirs. Taking
+        it back is an explicit claim again: picking it on an account, or
+        connecting through it. Needs `org.installation.manage`.
+        """
+        self._call(
+            connector_github_installation_release,
+            self._org_uuid(),
+            str(installation_id),
+        )
+
+    def github_installation_holders(
+        self, installation_id: str, *, account_id: str
+    ) -> GithubInstallationHoldersSchema:
+        """Every Lemma organization holding a GitHub App installation.
+
+        For its GitHub admin only: ``account_id`` is a GitHub account of
+        yours, connected in this organization, and GitHub is asked on every
+        call whether it controls the installation
+        (``GITHUB_INSTALLATION_ADMIN_REQUIRED`` otherwise).
+        """
+        return self._call(
+            connector_github_installation_holders,
+            self._org_uuid(),
+            str(installation_id),
+            account_id=UUID(str(account_id)),
+        )
+
+    def revoke_github_installation_holder(
+        self, installation_id: str, holder_organization_id: str, *, account_id: str
+    ) -> None:
+        """End one Lemma organization's hold on a GitHub App installation.
+
+        For the installation's GitHub admin, proved as in
+        :meth:`github_installation_holders`. Other organizations keep theirs.
+        The organization's accounts forget the installation, its schedules on
+        it stand down, and its pod editors are told.
+        """
+        self._call(
+            connector_github_installation_revoke_holder,
+            self._org_uuid(),
+            str(installation_id),
+            UUID(str(holder_organization_id)),
+            account_id=UUID(str(account_id)),
         )
 
     def status(self) -> dict:
