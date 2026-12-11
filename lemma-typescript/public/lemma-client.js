@@ -24871,6 +24871,15 @@ var LemmaClient = (() => {
     setTimeout(() => controller.abort(new Error("No answer in time")), TIMEOUT_MS);
     return controller.signal;
   }
+  var RefreshFailed = class extends Error {
+    constructor(status) {
+      super(`Session refresh failed (${status})`);
+      __publicField(this, "status", status);
+    }
+  };
+  function hasCookie2(name) {
+    return document.cookie.split(";").some((part) => part.trim().startsWith(`${name}=`));
+  }
   var Refusal = class extends Error {
     constructor(status, code) {
       super(`The API answered ${status}`);
@@ -24904,15 +24913,37 @@ var LemmaClient = (() => {
       if (refreshed) markRefreshed();
       return refreshed;
     } finally {
-      if (locked) await lock.releaseLock(REFRESH_LOCK);
+      if (locked) await untilAborted(lock.releaseLock(REFRESH_LOCK), signal).catch(() => void 0);
     }
+  }
+  function untilAborted(work, signal) {
+    if (signal.aborted) return Promise.reject(signal.reason);
+    return new Promise((resolve2, reject) => {
+      const abort = () => reject(signal.reason);
+      signal.addEventListener("abort", abort, { once: true });
+      work.then(
+        (value) => {
+          signal.removeEventListener("abort", abort);
+          resolve2(value);
+        },
+        (error) => {
+          signal.removeEventListener("abort", abort);
+          reject(error);
+        }
+      );
+    });
   }
   async function takeRefreshLock(lock, signal) {
     try {
-      while (!await lock.acquireLock(REFRESH_LOCK, 1e3)) {
+      for (; ; ) {
+        const attempt = lock.acquireLock(REFRESH_LOCK, 1e3);
+        const acquired = await untilAborted(attempt, signal).catch((error) => {
+          if (signal.aborted) void attempt.then((late) => late ? lock.releaseLock(REFRESH_LOCK) : void 0, () => void 0);
+          throw error;
+        });
+        if (acquired) return true;
         if (signal.aborted) throw signal.reason;
       }
-      return true;
     } catch (error) {
       if (signal.aborted) throw error;
       return false;
@@ -24944,8 +24975,11 @@ var LemmaClient = (() => {
       headers: { rid: "session", "st-auth-mode": "cookie" },
       signal
     });
-    if (response.ok) return true;
-    if (response.status !== 401) throw new Refusal(response.status);
+    if (response.ok) {
+      if (!hasCookie2("sFrontToken")) forgetSessionMarkers();
+      return true;
+    }
+    if (response.status !== 401) throw new RefreshFailed(response.status);
     forgetSessionMarkers();
     return false;
   }

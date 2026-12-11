@@ -57,6 +57,17 @@ function deadline(): AbortSignal {
   return controller.signal;
 }
 
+/** The session service answered a refresh with neither tokens nor "signed out". */
+class RefreshFailed extends Error {
+  constructor(readonly status: number) {
+    super(`Session refresh failed (${status})`);
+  }
+}
+
+function hasCookie(name: string): boolean {
+  return document.cookie.split(";").some((part) => part.trim().startsWith(`${name}=`));
+}
+
 /** An answer from the API that is not a ticket. */
 class Refusal extends Error {
   constructor(readonly status: number, readonly code?: string) {
@@ -103,8 +114,21 @@ async function refreshMainSession(options: AppAccessOptions, seen: number): Prom
     if (refreshed) markRefreshed();
     return refreshed;
   } finally {
-    if (locked) await lock.releaseLock(REFRESH_LOCK);
+    if (locked) await untilAborted(lock.releaseLock(REFRESH_LOCK), signal).catch(() => undefined);
   }
+}
+
+/** `work`, or the deadline's reason once it passes, whichever comes first. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    work.then(
+      (value) => { signal.removeEventListener("abort", abort); resolve(value); },
+      (error: unknown) => { signal.removeEventListener("abort", abort); reject(error); },
+    );
+  });
 }
 
 /**
@@ -116,10 +140,17 @@ async function refreshMainSession(options: AppAccessOptions, seen: number): Prom
  */
 async function takeRefreshLock(lock: TabsLock, signal: AbortSignal): Promise<boolean> {
   try {
-    while (!(await lock.acquireLock(REFRESH_LOCK, 1000))) {
+    for (;;) {
+      // The library times its wait by the wall clock, which can stall it:
+      // the deadline decides, and a lock that arrives after it is let go.
+      const attempt = lock.acquireLock(REFRESH_LOCK, 1000);
+      const acquired = await untilAborted(attempt, signal).catch((error: unknown) => {
+        if (signal.aborted) void attempt.then((late) => (late ? lock.releaseLock(REFRESH_LOCK) : undefined), () => undefined);
+        throw error;
+      });
+      if (acquired) return true;
       if (signal.aborted) throw signal.reason;
     }
-    return true;
   } catch (error) {
     if (signal.aborted) throw error;
     return false;
@@ -162,8 +193,14 @@ async function postRefresh(options: AppAccessOptions, signal: AbortSignal): Prom
     headers: { rid: "session", "st-auth-mode": "cookie" },
     signal,
   });
-  if (response.ok) return true;
-  if (response.status !== 401) throw new Refusal(response.status);
+  if (response.ok) {
+    // The new front token came back in a header this page does not keep. An
+    // update marker left with no front token beside it tells the app's SDK
+    // there is no session, without asking; with neither, it asks the server.
+    if (!hasCookie("sFrontToken")) forgetSessionMarkers();
+    return true;
+  }
+  if (response.status !== 401) throw new RefreshFailed(response.status);
   // The server answered: this session is over. Forget what this host still
   // remembers of it, so the app's own SDK does not offer it again.
   forgetSessionMarkers();

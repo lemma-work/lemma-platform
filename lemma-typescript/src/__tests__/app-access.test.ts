@@ -136,6 +136,34 @@ describe("app access sign-in page", () => {
       expect(refreshes()).toBe(0);
     });
 
+    it("gives up at the deadline on a lock that never answers, and lets go of one that arrives late", async () => {
+      vi.useFakeTimers();
+      let arrive!: (acquired: boolean) => void;
+      vi.spyOn(TabsLock.prototype, "acquireLock").mockImplementation(() => new Promise((resolve) => { arrive = resolve; }));
+      const release = vi.spyOn(TabsLock.prototype, "releaseLock").mockResolvedValue();
+      serve(() => new Response("{}"), refused(401));
+      const started = startAppAccess(options);
+      await vi.advanceTimersByTimeAsync(10_001);
+      await started;
+      expect(titleText()).toBe("We couldn’t check your access");
+      expect(refreshes()).toBe(0);
+      arrive(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(release).toHaveBeenCalledWith("REFRESH_TOKEN_USE");
+    });
+
+    it("does not wait past the deadline for the lock to be let go", async () => {
+      vi.useFakeTimers();
+      vi.spyOn(TabsLock.prototype, "acquireLock").mockResolvedValue(true);
+      vi.spyOn(TabsLock.prototype, "releaseLock").mockImplementation(() => new Promise(() => undefined));
+      serve(() => new Response("{}"), refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
+      const started = startAppAccess(options);
+      await vi.advanceTimersByTimeAsync(10_001);
+      await started;
+      expect(refreshes()).toBe(1);
+      expect(reload).toHaveBeenCalledTimes(1);
+    });
+
     it("refreshes without a lock where there is no storage to hold one in", async () => {
       vi.spyOn(TabsLock.prototype, "acquireLock").mockRejectedValue(new DOMException("denied", "SecurityError"));
       serve(() => new Response("{}"), refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
@@ -143,6 +171,32 @@ describe("app access sign-in page", () => {
       expect(refreshes()).toBe(1);
       expect(reload).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it("does not call a refused refresh a refusal to share the app", async () => {
+    serve(() => refused(403), refused(401));
+    await startAppAccess(options);
+    expect(titleText()).toBe("We couldn’t check your access");
+    expect(retry().hidden).toBe(false);
+    expect(home().hidden).toBe(true);
+  });
+
+  it("clears an update marker a refresh left without a front token, so the app's SDK asks the server", async () => {
+    document.cookie = "st-last-access-token-update=1700000000000; path=/";
+    serve(() => new Response("{}"), refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
+    await startAppAccess(options);
+    expect(document.cookie).not.toContain("st-last-access-token-update");
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves a front token and its marker alone after a refresh", async () => {
+    document.cookie = "st-last-access-token-update=1700000000000; path=/";
+    document.cookie = "sFrontToken=e30=; path=/";
+    serve(() => new Response("{}"), refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
+    await startAppAccess(options);
+    expect(document.cookie).toContain("st-last-access-token-update=1700000000000");
+    document.cookie = "sFrontToken=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
+    document.cookie = "st-last-access-token-update=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/";
   });
 
   it("spends a second refresh on a browser clearing an older cookie domain, and no more", async () => {
