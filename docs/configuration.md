@@ -927,7 +927,7 @@ LEMMA_OPENAI_REASONING_EFFORT=
 LEMMA_OPENAI_REASONING_MODEL_NAMES=
 
 LEMMA_ANTHROPIC_API_KEY=
-LEMMA_ANTHROPIC_DEFAULT_MODEL=claude-sonnet-4-5
+LEMMA_ANTHROPIC_DEFAULT_MODEL=claude-sonnet-4-6
 
 # Google (LEMMA_DEFAULT_MODEL_TYPE=google_genai). With a project set, models run
 # on Vertex AI as a service account: the key file below if given, else the
