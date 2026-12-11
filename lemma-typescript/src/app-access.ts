@@ -40,12 +40,6 @@ const COPY: Record<PageState, { title: string; message: string }> = {
 /** The API's refusal of an agent's login (``AppAgentAccessDeniedError``). */
 const AGENT_REFUSED = "APP_ACCESS_AGENT_REFUSED";
 const TIMEOUT_MS = 10_000;
-/**
- * Set just before the reload that should open the app. Finding it again, a
- * moment later, on this page means the server did not see the cookie it set:
- * the browser refused it. Read instead of asking the server first, which cost
- * a round trip -- and a fetch of the app's page -- on every successful visit.
- */
 /** Refreshes one visit may spend. Two, because a browser still holding a
  *  cookie from an older cookie domain spends the first one clearing it. */
 const MAX_REFRESHES = 2;
