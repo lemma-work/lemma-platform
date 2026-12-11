@@ -94,7 +94,7 @@ describe("app access sign-in page", () => {
     function lockManager(waited?: () => void) {
       const state = { held: false, requests: [] as string[] };
       const locks = {
-        request: async (name: string, callback: () => Promise<unknown>) => {
+        request: async (name: string, _options: { signal?: AbortSignal }, callback: () => Promise<unknown>) => {
           state.requests.push(name);
           waited?.();
           state.held = true;
@@ -120,8 +120,31 @@ describe("app access sign-in page", () => {
       expect(reload).toHaveBeenCalledTimes(1);
     });
 
+    it("still refreshes after an older refresh, whatever the clock says", async () => {
+      window.localStorage.setItem("lemma:app-access:session-refresh-generation", "7");
+      lockManager();
+      serve(() => new Response("{}"), refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
+      await startAppAccess(options);
+      expect(refreshes()).toBe(1);
+      expect(window.localStorage.getItem("lemma:app-access:session-refresh-generation")).toBe("8");
+    });
+
+    it("counts time queued for the lock against the refresh's deadline", async () => {
+      vi.useFakeTimers();
+      Object.defineProperty(navigator, "locks", {
+        configurable: true,
+        value: { request: (_name: string, { signal }: { signal: AbortSignal }) => new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason))) },
+      });
+      serve(() => new Response("{}"), refused(401));
+      const started = startAppAccess(options);
+      await vi.advanceTimersByTimeAsync(10_001);
+      await started;
+      expect(titleText()).toBe("We couldn’t check your access");
+      expect(refreshes()).toBe(0);
+    });
+
     it("asks again without refreshing when another tab refreshed while it waited", async () => {
-      lockManager(() => window.localStorage.setItem("lemma:app-access:session-refreshed-at", String(Date.now() + 1)));
+      lockManager(() => window.localStorage.setItem("lemma:app-access:session-refresh-generation", "1"));
       serve(() => new Response("{}"), refused(401), issued(), json({ expires_in_seconds: 43200 }), new Response("ok"));
       await startAppAccess(options);
       expect(refreshes()).toBe(0);

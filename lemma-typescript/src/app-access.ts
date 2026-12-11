@@ -89,28 +89,31 @@ function apiPath(options: AppAccessOptions, path: string): string {
  * does: the same endpoint, the same headers, the API's cookies. True when it
  * issued one; false when it said the session is over.
  */
-async function refreshMainSession(options: AppAccessOptions): Promise<boolean> {
-  const asked = Date.now();
+async function refreshMainSession(options: AppAccessOptions, seen: number): Promise<boolean> {
+  // One deadline for the whole refresh, time queued behind another tab included.
+  const signal = deadline();
   const locks = typeof navigator === "undefined" ? undefined : navigator.locks;
-  if (!locks) return postRefresh(options);
+  if (!locks) return postRefresh(options, signal);
   // Two tabs of this app refreshing at once would both send the same refresh
   // token; the second reads as token theft and ends the session for both.
-  // One at a time, and a tab that waited on a refresh that just succeeded
-  // already has its cookies: it asks again without spending another.
-  return locks.request(REFRESH_LOCK, async () => {
-    if (refreshedAt() >= asked) return true;
-    const refreshed = await postRefresh(options);
+  // One at a time, and a tab that waited on a refresh that succeeded since
+  // its ticket was refused already has its cookies: it asks again without
+  // spending another.
+  return locks.request(REFRESH_LOCK, { signal }, async () => {
+    if (refreshGeneration() !== seen) return true;
+    const refreshed = await postRefresh(options, signal);
     if (refreshed) markRefreshed();
     return refreshed;
   });
 }
 
 const REFRESH_LOCK = "lemma:app-access:session-refresh";
-const REFRESHED_AT = "lemma:app-access:session-refreshed-at";
+const REFRESH_GENERATION = "lemma:app-access:session-refresh-generation";
 
-function refreshedAt(): number {
+/** How many refreshes this app's tabs have made: an order, where a clock is not. */
+function refreshGeneration(): number {
   try {
-    return Number(window.localStorage.getItem(REFRESHED_AT)) || 0;
+    return Number(window.localStorage.getItem(REFRESH_GENERATION)) || 0;
   } catch {
     return 0;
   }
@@ -118,20 +121,20 @@ function refreshedAt(): number {
 
 function markRefreshed(): void {
   try {
-    window.localStorage.setItem(REFRESHED_AT, String(Date.now()));
+    window.localStorage.setItem(REFRESH_GENERATION, String(refreshGeneration() + 1));
   } catch {
     // Without storage the lock still keeps refreshes apart; each just spends its own.
   }
 }
 
-async function postRefresh(options: AppAccessOptions): Promise<boolean> {
+async function postRefresh(options: AppAccessOptions, signal: AbortSignal): Promise<boolean> {
   const response = await fetch(apiPath(options, "/st/auth/session/refresh"), {
     method: "POST",
     credentials: "include",
     // `rid` is the custom header SuperTokens' anti-CSRF check looks for, and
     // `st-auth-mode` keeps the new tokens in cookies rather than headers.
     headers: { rid: "session", "st-auth-mode": "cookie" },
-    signal: deadline(),
+    signal,
   });
   if (response.ok) return true;
   if (response.status !== 401) throw new Refusal(response.status);
@@ -165,6 +168,7 @@ function forgetSessionMarkers(): void {
 /** A ticket for this page's own origin, read with the API's session cookie. */
 async function requestTicket(options: AppAccessOptions): Promise<AppAccessTicket> {
   for (let refreshes = 0; ; refreshes += 1) {
+    const seen = refreshGeneration();
     // The API names the app from this request's Origin, so there is no body.
     const response = await fetch(apiPath(options, "/apps/access/tickets"), {
       method: "POST",
@@ -180,7 +184,7 @@ async function requestTicket(options: AppAccessOptions): Promise<AppAccessTicket
     );
     const refusal = new Refusal(response.status, code);
     // An expired access token, with a refresh token still good, is a 401 too.
-    if (response.status !== 401 || refreshes >= MAX_REFRESHES || !(await refreshMainSession(options))) throw refusal;
+    if (response.status !== 401 || refreshes >= MAX_REFRESHES || !(await refreshMainSession(options, seen))) throw refusal;
   }
 }
 

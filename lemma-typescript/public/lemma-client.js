@@ -24893,40 +24893,40 @@ var LemmaClient = (() => {
   function apiPath(options, path) {
     return `${options.apiUrl.replace(/\/+$/, "")}${path}`;
   }
-  async function refreshMainSession(options) {
-    const asked2 = Date.now();
+  async function refreshMainSession(options, seen) {
+    const signal = deadline();
     const locks = typeof navigator === "undefined" ? void 0 : navigator.locks;
-    if (!locks) return postRefresh(options);
-    return locks.request(REFRESH_LOCK, async () => {
-      if (refreshedAt() >= asked2) return true;
-      const refreshed = await postRefresh(options);
+    if (!locks) return postRefresh(options, signal);
+    return locks.request(REFRESH_LOCK, { signal }, async () => {
+      if (refreshGeneration() !== seen) return true;
+      const refreshed = await postRefresh(options, signal);
       if (refreshed) markRefreshed();
       return refreshed;
     });
   }
   var REFRESH_LOCK = "lemma:app-access:session-refresh";
-  var REFRESHED_AT = "lemma:app-access:session-refreshed-at";
-  function refreshedAt() {
+  var REFRESH_GENERATION = "lemma:app-access:session-refresh-generation";
+  function refreshGeneration() {
     try {
-      return Number(window.localStorage.getItem(REFRESHED_AT)) || 0;
+      return Number(window.localStorage.getItem(REFRESH_GENERATION)) || 0;
     } catch {
       return 0;
     }
   }
   function markRefreshed() {
     try {
-      window.localStorage.setItem(REFRESHED_AT, String(Date.now()));
+      window.localStorage.setItem(REFRESH_GENERATION, String(refreshGeneration() + 1));
     } catch {
     }
   }
-  async function postRefresh(options) {
+  async function postRefresh(options, signal) {
     const response = await fetch(apiPath(options, "/st/auth/session/refresh"), {
       method: "POST",
       credentials: "include",
       // `rid` is the custom header SuperTokens' anti-CSRF check looks for, and
       // `st-auth-mode` keeps the new tokens in cookies rather than headers.
       headers: { rid: "session", "st-auth-mode": "cookie" },
-      signal: deadline()
+      signal
     });
     if (response.ok) return true;
     if (response.status !== 401) throw new Refusal(response.status);
@@ -24946,6 +24946,7 @@ var LemmaClient = (() => {
   }
   async function requestTicket(options) {
     for (let refreshes = 0; ; refreshes += 1) {
+      const seen = refreshGeneration();
       const response = await fetch(apiPath(options, "/apps/access/tickets"), {
         method: "POST",
         credentials: "include",
@@ -24959,7 +24960,7 @@ var LemmaClient = (() => {
         () => void 0
       );
       const refusal = new Refusal(response.status, code);
-      if (response.status !== 401 || refreshes >= MAX_REFRESHES || !await refreshMainSession(options)) throw refusal;
+      if (response.status !== 401 || refreshes >= MAX_REFRESHES || !await refreshMainSession(options, seen)) throw refusal;
     }
   }
   async function redeem(ticket, embedded) {
