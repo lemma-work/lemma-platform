@@ -251,9 +251,10 @@ function candidatePaths(raw: string): string[] {
  * Raw calls to routes outside the client spec, each with its reason. A route
  * listed here that the source no longer calls fails the test.
  */
-const RAW_ROUTES_OUTSIDE_SPEC: Record<string, string> = {
-  "POST /apps/access/tickets": "App-host access ticket, minted on the API host by the app-access handshake.",
-};
+// `POST /apps/access/tickets` is off-spec too, but its one caller -- the
+// private-app sign-in page's own script, `app-access.ts` -- calls it with plain
+// `fetch` so that it loads none of the client, and this scan reads client calls.
+const RAW_ROUTES_OUTSIDE_SPEC: Record<string, string> = {};
 
 describe("SDK coverage of the OpenAPI spec", () => {
   const ops = specOperations();

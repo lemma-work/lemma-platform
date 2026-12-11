@@ -8,11 +8,11 @@ import re
 import pytest
 
 from app.core.config import settings
-from app.modules.apps.api.app_access_page import render_app_access_page
+from app.modules.apps.api.app_access_page import _script_tags, render_app_access_page
 
 
 def _config(page: str) -> dict[str, str]:
-    match = re.search(r"startAppAccess\((\{.*?\})\);", page)
+    match = re.search(r"startAppAccess\((\{[^{}]*\})\);</script>", page)
     assert match is not None, page
     return json.loads(match.group(1))
 
@@ -35,3 +35,26 @@ def test_elsewhere_the_ticket_is_asked_for_at_the_api_host(
     monkeypatch.setattr(settings, "app_api_via_app_origin", False)
 
     assert _config(render_app_access_page())["apiUrl"] == settings.api_url
+
+
+def test_the_page_carries_its_own_script_and_loads_no_sdk() -> None:
+    """The page loaded all of `lemma-client.js` -- about a megabyte, fetched
+    again on every visit -- to call one function: most of the second a first
+    visit to any private app spent before it opened."""
+    page = render_app_access_page()
+
+    assert "lemma-client.js" not in page
+    assert "<script src=" not in page
+    assert "window.LemmaAppAccess.startAppAccess(" in page
+    assert len(page.encode()) < 32 * 1024
+    # One closing tag per script element: nothing inside ends it early.
+    assert page.lower().count("</script") == page.lower().count("<script")
+
+
+def test_without_the_gate_bundle_the_page_loads_the_sdk_instead() -> None:
+    """An install whose image lacks the bundle (Desktop's host pack today)
+    still opens apps: the SDK exports the same function."""
+    tags = _script_tags('{"apiUrl": "x"}', None)
+
+    assert "/public/sdk/lemma-client.js" in tags
+    assert 'window.LemmaClient.startAppAccess({"apiUrl": "x"});' in tags

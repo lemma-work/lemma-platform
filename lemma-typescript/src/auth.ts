@@ -459,6 +459,12 @@ export class AuthManager {
   private listeners: Set<AuthListener> = new Set();
   private authCheckPromise: Promise<AuthState> | null = null;
   private authRevision = 0;
+  /** When `state.user` was read from `/users/me`, for `recentUser`. */
+  private userReadAt = 0;
+  /** Bumped by every write to the user: a read begun before it is stale. */
+  private userGeneration = 0;
+  /** The `/users/me` read callers are sharing, across every client on this auth. */
+  private sharedUserRead: { generation: number; who: string; promise: Promise<unknown> } | null = null;
   private readonly onUnauthorised = () => this.markUnauthenticated();
 
   /**
@@ -533,6 +539,43 @@ export class AuthManager {
     return this.state;
   }
 
+  /**
+   * The signed-in user as the auth check read it from `/users/me`, if that was
+   * within `maxAgeMs`; otherwise null.
+   *
+   * An app's first screen asked `/users/me` three times in a row -- the auth
+   * check, then the pod-access check, then the page's own `useCurrentUser` --
+   * each a round trip before its data requests could start. The hooks take
+   * the check's answer instead while it is this fresh.
+   */
+  recentUser(maxAgeMs = 30_000): UserInfo | null {
+    if (this.state.status !== "authenticated" || !this.state.user) return null;
+    return Date.now() - this.userReadAt <= maxAgeMs ? this.state.user : null;
+  }
+
+  /** The user changed since the check read them: `recentUser` answers null
+   *  until the next read. */
+  forgetRecentUser(): void {
+    this.userReadAt = 0;
+    this.userGeneration += 1;
+  }
+
+  /**
+   * Run `read`, or join the one already running for the same signed-in
+   * person with no user write since it began. Shared here, not per client,
+   * because `withPod()` clients all sign in through this one manager.
+   */
+  shareUserRead<T>(read: () => Promise<T>): Promise<T> {
+    const who = `${this.state.status}:${this.state.user?.id ?? ""}`;
+    const shared = this.sharedUserRead;
+    if (shared && shared.generation === this.userGeneration && shared.who === who) return shared.promise as Promise<T>;
+    const promise: Promise<T> = read().finally(() => {
+      if (this.sharedUserRead?.promise === promise) this.sharedUserRead = null;
+    });
+    this.sharedUserRead = { generation: this.userGeneration, who, promise };
+    return promise;
+  }
+
   /** True if currently authenticated (status === "authenticated"). */
   isAuthenticated(): boolean {
     return this.state.status === "authenticated";
@@ -549,6 +592,9 @@ export class AuthManager {
   }
 
   private setState(state: AuthState): void {
+    // A read begun under another state (signed out, checking, someone else)
+    // is not the answer for this one, even if the state comes back.
+    if (state.status !== this.state.status || state.user?.id !== this.state.user?.id) this.sharedUserRead = null;
     this.state = state;
     this.notify();
   }
@@ -869,6 +915,7 @@ export class AuthManager {
   }
 
   private async performAuthCheck(revision: number): Promise<AuthState> {
+    const generation = this.userGeneration;
     const unauthenticated = (): AuthState => revision === this.authRevision
       ? this.applyUnauthenticatedState()
       : this.state;
@@ -928,6 +975,9 @@ export class AuthManager {
 
       const user = (await response.json()) as UserInfo;
       if (revision !== this.authRevision) return this.state;
+      // A user write landed while this read was out: its answer still says
+      // who is signed in, but not what their profile now holds.
+      if (generation === this.userGeneration) this.userReadAt = Date.now();
       const next: AuthState = { status: "authenticated", user };
       this.setState(next);
       return next;
@@ -954,6 +1004,7 @@ export class AuthManager {
   async signOut(): Promise<boolean> {
     // A response started before logout must never restore the departing user.
     this.authRevision += 1;
+    this.userGeneration += 1;
     this.authCheckPromise = null;
     if (this.injectedToken) {
       this.clearInjectedToken();

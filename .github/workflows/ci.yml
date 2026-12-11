@@ -749,7 +749,7 @@ jobs:
         working-directory: lemma-frontend
         env:
           NEXT_PUBLIC_DATA: sample
-      - run: git diff --exit-code -- lemma-typescript/public/lemma-client.js lemma-typescript/public/lemma-ui.js
+      - run: git diff --exit-code -- lemma-typescript/public/lemma-client.js lemma-typescript/public/lemma-ui.js lemma-typescript/public/lemma-app-access.js
       # The public website journey from the product scenarios. It ran in a
       # job of its own on every pull request -- backend-only ones included --
       # repeating both `npm ci`s this job has already done. Here it runs when

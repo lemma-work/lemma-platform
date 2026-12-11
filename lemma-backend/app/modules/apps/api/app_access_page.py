@@ -14,7 +14,10 @@ origin, before any session, and must render with nothing else reachable.
 """
 
 import json
+import re
+from functools import lru_cache
 from html import escape
+from pathlib import Path
 
 from app.core.config import settings
 from app.core.runtime_config import app_api_url
@@ -95,6 +98,47 @@ _LOCK = (
 _ARROW = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h13M13 6l6 6-6 6"/></svg>'
 
 
+_SCRIPT_END = re.compile(r"</(script)", re.IGNORECASE)
+
+
+@lru_cache(maxsize=4)
+def _read_inline_script(path: str, mtime: float) -> str:
+    """The gate's script, ready to sit inside a ``<script>`` element.
+
+    Keyed by modification time so a rebuilt bundle is picked up without a
+    restart; the cache holds the few kilobytes of one file, not request data.
+    """
+    del mtime
+    return _SCRIPT_END.sub(r"<\\/\1", Path(path).read_text(encoding="utf-8"))
+
+
+def _gate_script() -> str | None:
+    """The sign-in page's own script, or ``None`` where it was not built."""
+    path = settings.resolve_app_access_script_path()
+    if path is None:
+        return None
+    return _read_inline_script(str(path), path.stat().st_mtime)
+
+
+def _script_tags(config: str, script: str | None) -> str:
+    """Inline the gate's few kilobytes; never make the page fetch the SDK for them.
+
+    The page used to load ``lemma-client.js`` -- about a megabyte, revalidated
+    on every visit -- to call one function: the largest part of a first visit
+    to any private app. The SDK still exports that function, so an install
+    without the gate's bundle loads it instead and works as before.
+    """
+    if script is not None:
+        return f"<script>{script}\nwindow.LemmaAppAccess.startAppAccess({config});</script>"
+    sdk_url = escape(
+        settings.api_url.rstrip("/") + "/public/sdk/lemma-client.js", quote=True
+    )
+    return (
+        f'<script src="{sdk_url}"></script>'
+        f"<script>window.LemmaClient.startAppAccess({config});</script>"
+    )
+
+
 def render_app_access_page() -> str:
     config = json.dumps(
         {
@@ -107,9 +151,6 @@ def render_app_access_page() -> str:
             "homeUrl": settings.frontend_url,
         }
     ).replace("<", "\\u003c")
-    sdk_url = escape(
-        settings.api_url.rstrip("/") + "/public/sdk/lemma-client.js", quote=True
-    )
     home_url = escape(settings.frontend_url or "/", quote=True)
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -135,6 +176,4 @@ def render_app_access_page() -> str:
 <noscript><p class="lede">Turn on JavaScript to sign in and open this app.</p></noscript>
 </section>
 </main>
-<script src="{sdk_url}"></script><script>
-window.LemmaClient.startAppAccess({config});
-</script></body></html>"""
+{_script_tags(config, _gate_script())}</body></html>"""
