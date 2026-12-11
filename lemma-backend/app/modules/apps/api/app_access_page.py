@@ -120,7 +120,7 @@ def _gate_script() -> str | None:
     return _read_inline_script(str(path), path.stat().st_mtime)
 
 
-def _script_tags(config: str) -> str:
+def _script_tags(config: str, script: str | None) -> str:
     """Inline the gate's few kilobytes; never make the page fetch the SDK for them.
 
     The page used to load ``lemma-client.js`` -- about a megabyte, revalidated
@@ -128,7 +128,6 @@ def _script_tags(config: str) -> str:
     to any private app. The SDK still exports that function, so an install
     without the gate's bundle loads it instead and works as before.
     """
-    script = _gate_script()
     if script is not None:
         return f"<script>{script}\nwindow.LemmaAppAccess.startAppAccess({config});</script>"
     sdk_url = escape(
@@ -177,4 +176,4 @@ def render_app_access_page() -> str:
 <noscript><p class="lede">Turn on JavaScript to sign in and open this app.</p></noscript>
 </section>
 </main>
-{_script_tags(config)}</body></html>"""
+{_script_tags(config, _gate_script())}</body></html>"""

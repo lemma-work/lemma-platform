@@ -8,7 +8,7 @@ import re
 import pytest
 
 from app.core.config import settings
-from app.modules.apps.api.app_access_page import render_app_access_page
+from app.modules.apps.api.app_access_page import _script_tags, render_app_access_page
 
 
 def _config(page: str) -> dict[str, str]:
@@ -51,16 +51,10 @@ def test_the_page_carries_its_own_script_and_loads_no_sdk() -> None:
     assert page.lower().count("</script") == page.lower().count("<script")
 
 
-def test_without_the_gate_bundle_the_page_loads_the_sdk_instead(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(settings, "app_access_script_path", None)
-    monkeypatch.setattr(
-        type(settings), "resolve_app_access_script_path", lambda self: None
-    )
+def test_without_the_gate_bundle_the_page_loads_the_sdk_instead() -> None:
+    """An install whose image lacks the bundle (Desktop's host pack today)
+    still opens apps: the SDK exports the same function."""
+    tags = _script_tags('{"apiUrl": "x"}', None)
 
-    page = render_app_access_page()
-
-    assert "/public/sdk/lemma-client.js" in page
-    assert "window.LemmaClient.startAppAccess(" in page
-    assert _config(page)["homeUrl"] == settings.frontend_url
+    assert "/public/sdk/lemma-client.js" in tags
+    assert 'window.LemmaClient.startAppAccess({"apiUrl": "x"});' in tags

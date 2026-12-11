@@ -131,58 +131,52 @@ async def test_client_and_ui_bundles_coexist_in_cache(tmp_path, monkeypatch):
     assert (await sdk.get_browser_sdk(_request())).body == b"CLIENT"
 
 
-@pytest.mark.asyncio
-async def test_gzips_for_a_browser_that_accepts_it(tmp_path, monkeypatch):
+def test_gzips_for_a_browser_that_accepts_it(tmp_path):
     """The load balancer passes bodies through as they are: a megabyte of SDK
     went over the wire uncompressed on every app's first load."""
     bundle = tmp_path / "lemma-client.js"
     bundle.write_text("window.LemmaClient = {};" * 200, encoding="utf-8")
-    monkeypatch.setattr(
-        sdk, "settings", SimpleNamespace(resolve_browser_sdk_path=lambda: bundle)
-    )
-    sdk._bundle_cache.clear()
 
-    response = await sdk.get_browser_sdk(
-        _request(accept_encoding="gzip, deflate, br")
-    )
+    def serve(request):
+        return sdk._bundle_response(request, bundle, label="SDK")
+
+    response = serve(_request(accept_encoding="gzip, deflate, br"))
 
     assert response.headers["content-encoding"] == "gzip"
     assert response.headers["vary"] == "Accept-Encoding"
     assert gzip.decompress(response.body) == bundle.read_bytes()
     assert len(response.body) < len(bundle.read_bytes()) / 10
 
-    refused = await sdk.get_browser_sdk(_request(accept_encoding="gzip;q=0"))
+    refused = serve(_request(accept_encoding="gzip;q=0"))
     assert "content-encoding" not in refused.headers
     assert refused.body == bundle.read_bytes()
 
 
-@pytest.mark.asyncio
-async def test_revalidation_with_the_same_etag_is_a_304(tmp_path, monkeypatch):
+def test_revalidation_with_the_same_etag_is_a_304(tmp_path):
     """`no-cache` revalidates every load; without a validator each of those
     downloaded the bundle again."""
     bundle = tmp_path / "lemma-client.js"
     bundle.write_text("v1", encoding="utf-8")
-    monkeypatch.setattr(
-        sdk, "settings", SimpleNamespace(resolve_browser_sdk_path=lambda: bundle)
-    )
-    sdk._bundle_cache.clear()
 
-    first = await sdk.get_browser_sdk(_request())
+    def serve(request):
+        return sdk._bundle_response(request, bundle, label="SDK")
+
+    first = serve(_request())
     etag = first.headers["etag"]
     assert etag.startswith('"') and etag.endswith('"')
 
-    again = await sdk.get_browser_sdk(_request(if_none_match=etag))
+    again = serve(_request(if_none_match=etag))
     assert again.status_code == 304
     assert again.body == b""
     assert again.headers["etag"] == etag
-    weakened = await sdk.get_browser_sdk(_request(if_none_match=f"W/{etag}"))
+    weakened = serve(_request(if_none_match=f"W/{etag}"))
     assert weakened.status_code == 304
 
     import os
 
     bundle.write_text("v2", encoding="utf-8")
     os.utime(bundle, (bundle.stat().st_atime + 10, bundle.stat().st_mtime + 10))
-    rebuilt = await sdk.get_browser_sdk(_request(if_none_match=etag))
+    rebuilt = serve(_request(if_none_match=etag))
     assert rebuilt.status_code == 200
     assert rebuilt.body == b"v2"
     assert rebuilt.headers["etag"] != etag
