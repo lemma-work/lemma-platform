@@ -286,6 +286,15 @@ class PodService:
             default_runtime = merged_config.get("default_runtime")
             if isinstance(default_runtime, dict) and default_runtime.get("profile_id"):
                 merged_config["default_profile_id"] = default_runtime["profile_id"]
+            elif "default_runtime" in update_data["config"] and default_runtime is None:
+                # Cleared: the mirror goes with it, or the pod keeps resolving
+                # to the old profile through ``resolved_default_runtime``.
+                merged_config.pop("default_profile_id", None)
+            # Stored without the keys rather than as nulls, as a pod nobody
+            # pinned always has been.
+            for key in ("default_runtime", "default_profile_id"):
+                if merged_config.get(key) is None:
+                    merged_config.pop(key, None)
             update_data["config"] = merged_config
             if data.config is not None and "default_runtime" in (
                 data.config.model_fields_set

@@ -329,10 +329,13 @@ class PodConfig(BaseModel):
     @model_serializer(mode="wrap")
     def serialize_without_empty_defaults(self, handler):
         data = handler(self)
-        if data.get("default_profile_id") is None:
-            data.pop("default_profile_id", None)
-        if data.get("default_runtime") is None:
-            data.pop("default_runtime", None)
+        # A ``null`` somebody sent is kept, like ``home_app``'s: an update
+        # merges key by key, so it is the only way to unpin the pod and hand
+        # it back to the organization's default. Dropped, the update saved
+        # nothing and still answered 200.
+        for key in ("default_profile_id", "default_runtime"):
+            if data.get(key) is None and key not in self.model_fields_set:
+                data.pop(key, None)
         if not data.get("recipes"):
             data.pop("recipes", None)
         if data.get("triggers") is None:
