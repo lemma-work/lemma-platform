@@ -281,20 +281,7 @@ class PodService:
             # reads the config and writes it back sends the outcome along, so
             # this is ignored rather than refused.
             merged_config["outcome"] = stored_outcome
-            # Keep the legacy provider-only key in sync with the full runtime so
-            # any code still reading ``default_profile_id`` stays correct.
-            default_runtime = merged_config.get("default_runtime")
-            if isinstance(default_runtime, dict) and default_runtime.get("profile_id"):
-                merged_config["default_profile_id"] = default_runtime["profile_id"]
-            elif "default_runtime" in update_data["config"] and default_runtime is None:
-                # Cleared: the mirror goes with it, or the pod keeps resolving
-                # to the old profile through ``resolved_default_runtime``.
-                merged_config.pop("default_profile_id", None)
-            # Stored without the keys rather than as nulls, as a pod nobody
-            # pinned always has been.
-            for key in ("default_runtime", "default_profile_id"):
-                if merged_config.get(key) is None:
-                    merged_config.pop(key, None)
+            _sync_default_runtime_keys(merged_config, sent=update_data["config"])
             update_data["config"] = merged_config
             if data.config is not None and "default_runtime" in (
                 data.config.model_fields_set
@@ -557,6 +544,26 @@ def _requested_join_policy(requested: object) -> PodJoinPolicy | None:
         return PodJoinPolicy(requested)
     except ValueError as exc:
         raise PodValidationError(f"Unknown pod join policy: {requested}") from exc
+
+
+def _sync_default_runtime_keys(
+    merged_config: dict[str, object], *, sent: dict[str, object]
+) -> None:
+    """Keep the legacy ``default_profile_id`` in step with ``default_runtime``.
+
+    Code still reading the provider-only key must resolve the same pod. A
+    runtime that was cleared takes the mirror with it, or the pod keeps
+    resolving to the old profile through ``resolved_default_runtime``. Both
+    are stored absent rather than null, as a pod nobody pinned always was.
+    """
+    default_runtime = merged_config.get("default_runtime")
+    if isinstance(default_runtime, dict) and default_runtime.get("profile_id"):
+        merged_config["default_profile_id"] = default_runtime["profile_id"]
+    elif "default_runtime" in sent and default_runtime is None:
+        merged_config.pop("default_profile_id", None)
+    for key in ("default_runtime", "default_profile_id"):
+        if merged_config.get(key) is None:
+            merged_config.pop(key, None)
 
 
 def _refuse_auto_join_while_closed(config: PodConfig) -> None:

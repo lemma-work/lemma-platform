@@ -543,7 +543,7 @@ async def test_update_pod_mirrors_default_runtime_profile_id(
 
 
 async def _clear_default_through_the_api(
-    pod_service: PodService, pod: PodEntity, body: dict
+    pod_service: PodService, pod: PodEntity, body: dict[str, object]
 ) -> PodEntity:
     """What ``PUT /pods/{id}`` does with a JSON body, request schema and all."""
     from app.modules.pod.api.schemas.pod_schemas import PodUpdateRequest
@@ -566,7 +566,7 @@ async def _clear_default_through_the_api(
 async def test_a_null_default_runtime_hands_the_pod_back_to_the_organization(
     pod_service: PodService,
     pod_repository_mock: AsyncMock,
-    body: dict,
+    body: dict[str, object],
 ):
     """Picking the organization default again must unpin the pod.
 
