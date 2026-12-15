@@ -4,9 +4,10 @@ To its owner while they are in the schedule's pod. Once they have left, the
 owner can do nothing about it, so the pod's administrators are told instead:
 otherwise the one person mailed is the one person who cannot act.
 
-A PERSONAL schedule stays private in that notice: administrators cannot open
-someone else's PERSONAL schedule in the product, so their copy names neither
-it nor its id. They still learn that one of the leaver's automations stopped.
+A schedule they cannot open stays private in that notice: administrators read
+someone else's PERSONAL schedule never, and a RESTRICTED one only with a grant
+on it, so their copy names a schedule, or gives its id, only when it is POD or
+PUBLIC. They still learn that one of the leaver's automations stopped.
 """
 
 from __future__ import annotations
@@ -53,13 +54,18 @@ async def recipients(
     return await administrators(uow, pod_id), True
 
 
+_READ_BY_ANY_MEMBER = frozenset(
+    {ResourceVisibility.POD.value, ResourceVisibility.PUBLIC.value}
+)
+
+
 def withheld_from(schedule: object | None, *, as_administrator: bool) -> bool:
     """Whether the administrators' copy must leave the schedule unnamed."""
-    return (
-        as_administrator
-        and schedule is not None
-        and getattr(schedule, "visibility", None) == ResourceVisibility.PERSONAL.value
-    )
+    if not as_administrator or schedule is None:
+        return False
+    # An allow-list: anything else -- PERSONAL, RESTRICTED (a grant may not
+    # reach them), a level added later -- is withheld.
+    return getattr(schedule, "visibility", None) not in _READ_BY_ANY_MEMBER
 
 
 async def run_paused_notice(ctx: JobContext, payload: PausedNotice) -> None:

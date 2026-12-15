@@ -25,7 +25,8 @@ def render_schedule_paused_email(
 ) -> tuple[str, RenderedEmail]:
     """``withheld``: the reader may not see this schedule, so name nothing.
 
-    Set for administrators told about a departed member's PERSONAL schedule:
+    Set for administrators told about a departed member's schedule they
+    cannot open (PERSONAL, or RESTRICTED without a grant):
     no name, no id, no link to it -- only that one of their automations
     stopped and why.
     """
@@ -130,10 +131,7 @@ def render_schedule_paused_email(
                 "who is no longer in the space, so every run would have done "
                 "nothing."
             )
-        follow_up = (
-            "It was private to the person who set it up, so it is not named "
-            "here and nobody else can open it. It stays off."
-        )
+        follow_up = "It was not shared with you, so it is not named here. It stays off."
     if reason == "consecutive_failures":
         details.insert(
             1, EmailDetail("Consecutive failures", str(consecutive_failures))
