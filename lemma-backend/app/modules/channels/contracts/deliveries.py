@@ -45,6 +45,7 @@ __all__ = [
     "delivery_unnoted",
     "due_fact",
     "lapsed_delivery",
+    "last_sent_by_conversation",
     "reclaim_delivery",
     "retry_delivery",
 ]
@@ -227,6 +228,26 @@ async def delivery_by_external(
     report says whose it is."""
     return await DeliveryRepository(uow.session).by_external(
         platform=platform, external_message_id=external_message_id, pod_id=pod_id
+    )
+
+
+async def last_sent_by_conversation(
+    uow: SqlAlchemyUnitOfWork,
+    *,
+    conversation_id: UUID,
+    platform: str,
+    recipient_user_id: UUID,
+    source_id: UUID | None = None,
+) -> str | None:
+    """The platform's id for the newest message a conversation's lines sent
+    this person on ``platform`` -- a push, or a send to their place there --
+    or ``None`` if none reached them: what the next message of the same
+    thread replies to."""
+    return await DeliveryRepository(uow.session).last_sent_by_conversation(
+        conversation_id=conversation_id,
+        platform=platform,
+        recipient_user_id=recipient_user_id,
+        source_id=source_id,
     )
 
 

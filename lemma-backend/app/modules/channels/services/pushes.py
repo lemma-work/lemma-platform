@@ -8,7 +8,9 @@ into their push window for the channel (``infrastructure/push_windows``):
 what is due now goes as one delivery each, the rest when its window ends.
 
 A member hears of a line, outside the app, for: a line naming them; a
-question waiting on them; a line in their own channel they did not write; a
+question waiting on them -- but for an agent's paused question at the place
+its run was asked, shown to them there (``calls_for_answer``); a line in
+their own channel they did not write; a
 contact's line in a channel assigned to them (seated or not); and, set to ``ALL``, any line
 written in Lemma in a group they are in. Never an agent's line at a platform
 (seen there) or answering in a thread (seen in the app), nor a line withheld
@@ -42,6 +44,8 @@ from app.modules.channels.domain.entities import (
     Member,
     NotifyLevel,
     Principal,
+    Question,
+    QuestionAsker,
     SenderKind,
 )
 from app.modules.channels.domain.projection import withheld_from
@@ -93,7 +97,7 @@ async def fan_out(
     # A question put to a member is theirs to read, whoever's access made it.
     line = line.model_copy(update={"question": question})
     named = await _named(uow, message_id)
-    awaited = question.awaits.user_id if question is not None else None
+    awaited = calls_for_answer(question, line)
     called = named | ({awaited} if awaited else set())
     told = await _seated_who_hear(uow, channel, line, named=named, awaited=awaited)
     for user_id in await _called_not_seated(uow, channel, line, called):
@@ -166,6 +170,19 @@ async def send_window(uow: SqlAlchemyUnitOfWork, due: PushWindowDue) -> None:
 
 
 # -- who hears ---------------------------------------------------------------------
+
+
+def calls_for_answer(question: Question | None, message: ChannelMessage) -> UUID | None:
+    """Whom a line's question calls: the member it waits on -- unless it is
+    an agent's paused question at the platform place its run was asked,
+    which its surface showed them there as the run stopped. Pushed too, it
+    reached them twice (by email, a second copy in a new chain); it waits for
+    them there and in the app, and a run asked nowhere still calls them."""
+    if question is None:
+        return None
+    if question.asker is QuestionAsker.TOOL and message.place_id is not None:
+        return None
+    return question.awaits.user_id
 
 
 async def _named(uow: SqlAlchemyUnitOfWork, message_id: UUID) -> set[UUID]:

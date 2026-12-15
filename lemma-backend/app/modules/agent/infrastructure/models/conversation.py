@@ -52,6 +52,7 @@ from app.modules.agent.infrastructure.model_converters import (
     default_agent_runtime,
 )
 from app.modules.agent.infrastructure.models.agent import AgentModel
+from app.modules.agent.infrastructure.models import seat_predicates
 from app.modules.agent.infrastructure.models.typed_state import (
     conversation_state_fields,
     conversation_state_values,
@@ -110,7 +111,7 @@ class ConversationModel(UUIDAuditBase):
             "conversation_metadata",
             postgresql_using="gin",
         ),
-        # One live conversation per person, agent and platform (None: Lemma).
+        # One per person, agent and platform -- a member's email, one per thread.
         Index(
             "uq_agent_conversations_channel_person",
             "channel_id",
@@ -118,9 +119,7 @@ class ConversationModel(UUIDAuditBase):
             text("COALESCE(agent_id, pod_id)"),
             text("COALESCE(contact_id, user_id)"),
             unique=True,
-            postgresql_where=text(
-                "channel_id IS NOT NULL AND parent_id IS NULL AND NOT is_archived"
-            ),
+            postgresql_where=text(seat_predicates.HELD_TO_ONE),
         ),
         Index(
             "uq_agent_conversation_origin",

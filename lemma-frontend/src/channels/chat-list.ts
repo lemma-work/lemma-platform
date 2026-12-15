@@ -73,9 +73,15 @@ export function archivedChat(channel: Channel): boolean {
  *  is where it is answered. */
 const CHAT_ORIGINS: ReadonlySet<OriginKind> = new Set<OriginKind>(["chat", "channel"]);
 
+/** An email thread is a conversation of its own, whatever started it -- a
+ *  notice, a schedule's brief somebody answered: so one reached by email is a
+ *  chat, and the thread is where it is read and answered. */
+const EMAIL_PLATFORMS: ReadonlySet<string> = new Set(["RESEND", "EMAIL"]);
+
 export function isChat(conversation: Pick<ConversationRef, "origin" | "waitingOnYou" | "boundTo">): boolean {
     if (conversation.waitingOnYou) return true;
     if (conversation.boundTo) return false;
+    if (EMAIL_PLATFORMS.has(conversation.origin?.platform ?? "")) return true;
     return CHAT_ORIGINS.has(conversation.origin?.kind ?? "chat");
 }
 

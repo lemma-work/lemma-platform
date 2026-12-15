@@ -11,7 +11,10 @@ key it, and says which channel a place heard for the first time belongs to:
   of its own.
 * **An email** between the pod and one person is keyed by that person on the
   inbox -- one place per correspondent, the thread kept on each line. With
-  other people copied in, the thread is a group of its own.
+  other people copied in, the thread is a group of its own. A member's place
+  on the inbox carries several conversations, one per email thread
+  (``email_conversations``): which thread a message goes in is its
+  conversation's to say, never the place's last word.
 
 Every place is in an **account** -- a Slack workspace, a Teams tenant, a bot,
 an inbox, a WhatsApp number (``account_of``) -- so a reinstalled bot
@@ -27,6 +30,7 @@ from uuid import UUID
 
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.agent.contracts import channels as agent_channels
+from app.modules.agent.contracts import email_threads
 
 from app.modules.agent_surfaces.domain.entities import (
     AgentSurfaceEntity,
@@ -51,6 +55,7 @@ from app.modules.channels.contracts import (
     source_for,
 )
 from app.modules.channels.contracts import places
+from app.modules.channels.contracts.deliveries import last_sent_by_conversation
 from app.modules.channels.contracts.places import ReplyAddress
 
 
@@ -76,6 +81,7 @@ class ChannelSeats(Protocol):
         agent_id: UUID | None,
         person_id: UUID,
         platform: str | None,
+        thread: str | None = None,
     ) -> None: ...
 
     async def conversation_in_channel(
@@ -133,6 +139,19 @@ class ChannelSeats(Protocol):
         sender_external_id: str | None = None,
         external_thread_id: str | None = None,
     ) -> UUID | None: ...
+
+    async def last_sent_by_conversation(
+        self,
+        *,
+        conversation_id: UUID,
+        platform: str,
+        recipient_user_id: UUID,
+        source_id: UUID | None = None,
+    ) -> str | None: ...
+
+    async def heard_in(
+        self, conversation_id: UUID, *, source_id: UUID
+    ) -> Mapping[str, object] | None: ...
 
 
 async def find_or_open[R](
@@ -199,7 +218,19 @@ class ChannelSeatsInDatabase:
         agent_id: UUID | None,
         person_id: UUID,
         platform: str | None,
+        thread: str | None = None,
     ) -> None:
+        if thread:
+            await email_threads.lock_person_in_thread(
+                self.uow,
+                channel_id=channel_id,
+                pod_id=pod_id,
+                agent_id=agent_id,
+                person_id=person_id,
+                platform=platform,
+                thread=thread,
+            )
+            return
         await agent_channels.lock_person_in_channel(
             self.uow,
             channel_id=channel_id,
@@ -310,6 +341,27 @@ class ChannelSeatsInDatabase:
             sender_external_id=sender_external_id,
             external_thread_id=external_thread_id,
         )
+
+    async def last_sent_by_conversation(
+        self,
+        *,
+        conversation_id: UUID,
+        platform: str,
+        recipient_user_id: UUID,
+        source_id: UUID | None = None,
+    ) -> str | None:
+        return await last_sent_by_conversation(
+            self.uow,
+            conversation_id=conversation_id,
+            platform=platform,
+            recipient_user_id=recipient_user_id,
+            source_id=source_id,
+        )
+
+    async def heard_in(
+        self, conversation_id: UUID, *, source_id: UUID
+    ) -> Mapping[str, object] | None:
+        return await places.heard_in(self.uow, conversation_id, source_id=source_id)
 
 
 _GROUP = "CHANNEL"

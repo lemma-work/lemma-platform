@@ -122,6 +122,36 @@ class LineAnswers:
         )
         return _entity(row) if row is not None else None
 
+    async def in_thread(
+        self,
+        *,
+        channel_id: UUID,
+        source_id: UUID,
+        thread: str,
+        agent_id: UUID,
+        user_id: UUID,
+    ) -> UUID | None:
+        """The conversation in which this agent last answered something this
+        member said in this thread of a place -- found by the lines, so it is
+        found whether or not the conversation names the thread itself."""
+        answer, line = ChannelLineAnswerModel, ChannelMessageModel
+        return await self.session.scalar(
+            select(answer.conversation_id)
+            .join(
+                line,
+                (line.id == answer.message_id) & (line.channel_id == answer.channel_id),
+            )
+            .where(
+                line.source_id == source_id,
+                line.external_thread_id == thread,
+                line.sender_user_id == user_id,
+                answer.channel_id == channel_id,
+                answer.agent_id == agent_id,
+            )
+            .order_by(line.seq.desc())
+            .limit(1)
+        )
+
     async def settle(
         self,
         answers: Sequence[LineAnswer],

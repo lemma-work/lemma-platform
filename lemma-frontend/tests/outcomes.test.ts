@@ -318,6 +318,11 @@ test("a chat is what a person started; Lemma's own runs are not, unless they wai
     assert.equal(isChat(chat("c", null, { origin: { kind: "schedule", label: "Schedule · digest" } })), false);
     assert.equal(isChat(chat("d", null, { origin: { kind: "schedule", label: "Schedule · digest" }, waitingOnYou: true })), true);
     assert.equal(isChat(chat("e", null, { boundTo: "file:/plan.md" })), false);
+    // An email thread is a conversation of its own: a schedule's brief that
+    // was answered by email, or a notice, is a chat.
+    assert.equal(isChat(chat("f", null, { origin: { kind: "schedule", label: "Schedule · morning brief", platform: "RESEND" } })), true);
+    assert.equal(isChat(chat("g", null, { origin: { kind: "notification", label: "Notification · Email", platform: "RESEND" } })), true);
+    assert.equal(isChat(chat("h", null, { origin: { kind: "notification", label: "Notification · WhatsApp", platform: "WHATSAPP" } })), false);
 });
 
 test("chats from every outcome make one list: waiting on you first, then the rest, newest first", () => {

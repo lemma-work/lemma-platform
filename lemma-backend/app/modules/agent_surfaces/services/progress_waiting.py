@@ -14,7 +14,13 @@ from app.modules.agent.contracts import Conversation
 from app.modules.agent.contracts import (
     AgentEvent,
 )
+from app.modules.agent_surfaces.services.display_resource_renderer import (
+    build_callback_id,
+)
 from app.modules.agent_surfaces.services.pending_envelope import RunFiles
+from app.modules.agent_surfaces.services.shown_prompts import (
+    remember_prompt_asked_in_words,
+)
 
 logger = get_logger(__name__)
 
@@ -163,11 +169,16 @@ class ProgressWaitingMixin:
                 kind=kind,
                 tool_call_id=tool_call_id,
             )
-            if await self._ask_in_plain_words(
+            asked_in_words = await self._ask_in_plain_words(
                 service, conversation, kind, tool_call_id
-            ):
-                return
-            self._allow_waiting_retry(rendered_key)
+            )
+            if not asked_in_words:
+                self._allow_waiting_retry(rendered_key)
+        if asked_in_words and tool_call_id:
+            # Asked: the pause's line is not sent there again.
+            await remember_prompt_asked_in_words(
+                build_callback_id(conversation.id, tool_call_id)
+            )
 
     async def _ask_in_plain_words(
         self, service, conversation: Conversation, kind: str, tool_call_id: str
