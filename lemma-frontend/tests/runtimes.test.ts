@@ -10,6 +10,7 @@ import {
     agentHealth,
     agentLabel,
     agentModels,
+    chatModelGroups,
     chosenModel,
     describeChoice,
     offeredSelections,
@@ -353,4 +354,48 @@ test("a coding agent with no model named runs on its own, not on nothing", () =>
     assert.equal(defaultModelLabel("", undefined), "Default (no model set)");
     assert.equal(defaultModelLabel("opus", { kind: "agent", name: "Claude Code" }), "Default (opus)");
     assert.equal(defaultModelLabel("Default (recommended)", { kind: "agent", name: "Codex" }), "Default (recommended)");
+});
+
+function runtimeFixture(overrides: Partial<Runtime>): Runtime {
+    return {
+        id: "system:lemma",
+        name: "Lemma",
+        kind: "key",
+        harness: "",
+        harnessId: "",
+        models: [],
+        defaultModel: "",
+        selections: {},
+        scope: "system",
+        archived: false,
+        trouble: "",
+        ...overrides,
+    };
+}
+
+const model = (name: string) => ({ name, label: name });
+
+test("a chat on a provider key is offered every key's models, its own first", () => {
+    const lemma = runtimeFixture({ models: [model("deepseek-v4.1-flash"), model("kimi-k3.1-pro")] });
+    const google = runtimeFixture({ id: "system:google", name: "Google", models: [model("gemini-4-hydrogen")] });
+    const retired = runtimeFixture({ id: "org:old", name: "Old key", archived: true, models: [model("old")] });
+    const agent = runtimeFixture({ id: "agent:cc", name: "Claude Code", kind: "agent", harness: "claude-code", models: [model("opus")] });
+
+    const groups = chatModelGroups([google, lemma, retired, agent], lemma);
+    assert.deepEqual(groups.map((group) => group.runtime.id), ["system:lemma", "system:google"]);
+    assert.deepEqual(groups[1].models.map((one) => one.name), ["gemini-4-hydrogen"]);
+
+    // From Google's side the same two, Google first.
+    assert.deepEqual(chatModelGroups([lemma, google, agent], google).map((group) => group.runtime.id), [
+        "system:google",
+        "system:lemma",
+    ]);
+});
+
+test("a chat on a coding agent is offered only that agent's models", () => {
+    const lemma = runtimeFixture({ models: [model("deepseek-v4.1-flash")] });
+    const agent = runtimeFixture({ id: "agent:cc", name: "Claude Code", kind: "agent", harness: "claude-code", models: [model("opus"), model("sonnet")] });
+    const groups = chatModelGroups([lemma, agent], agent);
+    assert.deepEqual(groups.map((group) => group.runtime.id), ["agent:cc"]);
+    assert.deepEqual(chatModelGroups([lemma], undefined), []);
 });
