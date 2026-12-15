@@ -470,7 +470,7 @@ async def test_a_row_whose_owner_may_not_run_the_agent_starts_nothing(
     assert run["metadata"]["skipped_because"] == RUN_PERSON_CANNOT_RUN
 
 
-async def test_a_schedule_whose_owner_left_the_pod_starts_nothing(
+async def test_a_schedule_whose_owner_left_the_pod_starts_nothing_and_turns_off(
     authenticated_client: AsyncClient,
     async_client: AsyncClient,
     fixed_test_org,
@@ -514,6 +514,10 @@ async def test_a_schedule_whose_owner_left_the_pod_starts_nothing(
     )
     assert run["status"] == ScheduleRunStatus.FILTERED.value
     assert run["metadata"]["skipped_because"] == OWNER_NOT_A_MEMBER
+    # And it is off, so it does not skip unseen at every later change.
+    after = await admin.get(f"/pods/{pod_id}/schedules/{schedule['id']}")
+    assert after.status_code == 200, after.text
+    assert after.json()["is_active"] is False
     conversations = await admin.get(
         f"/pods/{pod_id}/conversations", params={"agent_name": agent["name"]}
     )

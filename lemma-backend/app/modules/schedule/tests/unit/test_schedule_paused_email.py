@@ -71,3 +71,20 @@ def test_a_schedule_paused_for_a_dead_fire_says_why():
     )
     assert "Turning it back on schedules its next run." in rendered.text
     assert "Consecutive failures" not in rendered.text
+
+
+def test_a_schedule_whose_owner_left_tells_the_administrators_why():
+    subject, rendered = render_schedule_paused_email(
+        schedule_name="daily_digest",
+        schedule_id=SCHEDULE_ID,
+        consecutive_failures=0,
+        review_url="https://lemma.work",
+        reason="SCHEDULE_OWNER_LEFT_POD",
+        to_administrator=True,
+    )
+    assert subject == (
+        "Daily Digest was turned off because the person who set it up left the space"
+    )
+    assert "set it up again as themselves" in rendered.text
+    assert "because you administer the space" in rendered.text
+    assert "because you created this" not in rendered.text

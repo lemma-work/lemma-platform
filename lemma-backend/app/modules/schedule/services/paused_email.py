@@ -20,6 +20,7 @@ def render_schedule_paused_email(
     consecutive_failures: int,
     review_url: str,
     reason: str = "consecutive_failures",
+    to_administrator: bool = False,
 ) -> tuple[str, RenderedEmail]:
     display_name = humanize_name(schedule_name) if schedule_name else None
     display_name = display_name or f"Schedule {schedule_id}"
@@ -35,6 +36,15 @@ def render_schedule_paused_email(
         "SCHEDULE_REJECTED": (
             "was paused because the scheduler rejected it",
             "Lemma paused this scheduled automation because the scheduler could not accept its configuration.",
+        ),
+        "SCHEDULE_OWNER_LEFT_POD": (
+            "was turned off because the person who set it up left the space",
+            (
+                "Lemma turned off this automation because it runs as someone "
+                "who is no longer in the space, so every run would have done "
+                "nothing. Someone still in the space can set it up again as "
+                "themselves, or delete it."
+            ),
         ),
         "MCP_AUTHOR_LEFT_POD": (
             "was turned off because the person who set it up left the space",
@@ -116,7 +126,12 @@ def render_schedule_paused_email(
         action=EmailAction("Review schedule", review_url),
         details=tuple(details),
         footer=(
-            "You are receiving this because you created this scheduled automation.",
+            (
+                "You are receiving this because you administer the space, and "
+                "the person who created this automation is no longer in it."
+            )
+            if to_administrator
+            else "You are receiving this because you created this scheduled automation.",
         ),
     )
     return f"{display_name} {summary}", rendered

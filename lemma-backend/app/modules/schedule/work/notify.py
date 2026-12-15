@@ -1,9 +1,51 @@
-"""``schedule.paused_notice``: email the owner that the platform paused a schedule."""
+"""``schedule.paused_notice``: email that the platform paused a schedule.
+
+To its owner while they are in the schedule's pod. Once they have left, the
+owner can do nothing about it, so the pod's administrators are told instead:
+otherwise the one person mailed is the one person who cannot act.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
+from uuid import UUID
+
 from app.core.infrastructure.work import JobContext
 from app.modules.schedule.work.kinds import PausedNotice
+
+
+IsMember = Callable[[object, UUID, UUID], Awaitable[bool]]
+Administrators = Callable[[object, UUID], Awaitable[list[UUID]]]
+
+
+async def _is_member(uow: object, pod_id: UUID, user_id: UUID) -> bool:
+    from app.modules.pod.contracts.members import pod_member_id
+
+    return await pod_member_id(uow, pod_id, user_id) is not None
+
+
+async def _administrators(uow: object, pod_id: UUID) -> list[UUID]:
+    from app.modules.pod.contracts.members import (
+        MAX_ADMINISTRATORS_TOLD,
+        pod_administrators,
+    )
+
+    admins = await pod_administrators(uow, pod_id)
+    return [admin.user_id for admin in admins[:MAX_ADMINISTRATORS_TOLD]]
+
+
+async def recipients(
+    uow: object,
+    *,
+    owner_id: UUID,
+    pod_id: UUID | None,
+    is_member: IsMember = _is_member,
+    administrators: Administrators = _administrators,
+) -> tuple[list[UUID], bool]:
+    """Who hears about the pause, and whether they hear as administrators."""
+    if pod_id is None or await is_member(uow, pod_id, owner_id):
+        return [owner_id], False
+    return await administrators(uow, pod_id), True
 
 
 async def run_paused_notice(ctx: JobContext, payload: PausedNotice) -> None:
@@ -20,10 +62,19 @@ async def run_paused_notice(ctx: JobContext, payload: PausedNotice) -> None:
     )
 
     async with ctx.checkpoint() as uow:
-        owner = await user_profile(uow.session, payload.user_id)
         schedule = await ScheduleRepository(uow=uow).get(payload.schedule_id)
-    email = owner.email if owner else None
-    if email is None:
+        people, as_administrator = await recipients(
+            uow,
+            owner_id=payload.user_id,
+            pod_id=schedule.pod_id if schedule else None,
+        )
+        emails = [
+            profile.email
+            for user_id in people
+            if (profile := await user_profile(uow.session, user_id)) is not None
+            and profile.email
+        ]
+    if not emails:
         return
     review_url = settings.frontend_url.rstrip("/")
     if schedule and schedule.pod_id:
@@ -37,10 +88,13 @@ async def run_paused_notice(ctx: JobContext, payload: PausedNotice) -> None:
         consecutive_failures=payload.consecutive_failures,
         review_url=review_url,
         reason=payload.reason,
+        to_administrator=as_administrator,
     )
-    await EmailSender.from_settings().send_email(
-        to_email=email,
-        subject=subject,
-        html_content=rendered.html,
-        text_content=rendered.text,
-    )
+    sender = EmailSender.from_settings()
+    for email in emails:
+        await sender.send_email(
+            to_email=email,
+            subject=subject,
+            html_content=rendered.html,
+            text_content=rendered.text,
+        )
