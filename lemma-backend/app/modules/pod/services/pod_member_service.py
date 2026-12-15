@@ -382,18 +382,16 @@ class PodMemberService:
         # the transaction rolling back a `mark_removed` nobody asked for.
         await self._refuse_if_last_administrator(pod_id, pod_member, verb="remove")
 
+        # Not guarded: `mark_removed` is what tells connectors, channels and
+        # surfaces that this person left. A lookup that fails must fail the
+        # removal, not delete the membership and skip that cleanup unseen.
         removed_user_id: UUID | None = None
-        try:
-            org_member_to_remove = await self.organization_repository.get_member_by_id(
-                pod_member.organization_member_id
-            )
-            if org_member_to_remove:
-                removed_user_id = org_member_to_remove.user_id
-                pod_member.mark_removed(user_id=org_member_to_remove.user_id)
-        except Exception:
-            logger.debug(
-                "pod.pod_member_service.fetch_user_info_event_emission.diagnostic"
-            )
+        org_member_to_remove = await self.organization_repository.get_member_by_id(
+            pod_member.organization_member_id
+        )
+        if org_member_to_remove:
+            removed_user_id = org_member_to_remove.user_id
+            pod_member.mark_removed(user_id=org_member_to_remove.user_id)
 
         deleted = await self.pod_member_repository.delete_entity(pod_member)
         if not deleted:

@@ -170,9 +170,10 @@ class ScheduleRepository(ScheduleRepositoryInterface):
         return entity
 
     async def get_for_update(self, schedule_id: UUID) -> ScheduleEntity | None:
-        """Lock a schedule while applying a target outcome and breaker update."""
+        """Lock a schedule and read it fresh, not a copy the session holds."""
+        stmt = select(Schedule).where(Schedule.id == schedule_id).with_for_update()
         model = await self.session.scalar(
-            select(Schedule).where(Schedule.id == schedule_id).with_for_update()
+            stmt.execution_options(populate_existing=True)
         )
         return model.to_entity() if model is not None else None
 
