@@ -95,17 +95,23 @@ export function ModelPicker({
             ?? chosen.model
         : "";
 
-    /* Nothing to choose between: one model, or none at all. A saved pin is
-       still named, because it is what every later turn of this conversation
+    /* A pin to a model no longer on offer -- its provider archived, the model
+       dropped -- is still what every later turn copies, so it stays a row of
+       its own and the default row beside it can still clear it. */
+    const stale = Boolean(chosen?.model)
+        && !offered.some((one) => valueOf(one.runtime.id, one.model.name) === value);
+    /* Nothing to choose between: one model, or none at all. A saved pin
+       on offer is still named, because it is what every later turn of this conversation
        copies; otherwise the row would be a control that changes nothing, and
        the missing-model case is already said, louder, by the run that fails. */
-    if (offered.length < 2) {
+    if (offered.length < 2 && !stale) {
         return chosen ? (
             <span className="modelpick modelpick--set" title={"This conversation runs on " + chosenLabel}>{chosenLabel}</span>
         ) : null;
     }
 
     const choose = (picked: string) => {
+        if (stale && picked === value) return;
         const one = offered.find((option) => valueOf(option.runtime.id, option.model.name) === picked);
         const next = one ? { runtimeId: one.runtime.id, model: one.model.name } : null;
         if (conversationId) set.mutate(next);
@@ -127,6 +133,7 @@ export function ModelPicker({
                 onChange={(event) => choose(event.target.value)}
             >
                 <option value="">{defaultLabel}</option>
+                {stale ? <option value={value}>{chosenLabel}</option> : null}
                 {groups.length > 1
                     ? groups.map((group) => (
                         <optgroup key={group.runtime.id} label={group.runtime.name}>
