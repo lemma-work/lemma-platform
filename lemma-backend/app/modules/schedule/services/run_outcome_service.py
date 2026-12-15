@@ -276,8 +276,18 @@ class ScheduleRunOutcomeService:
         Its runs would otherwise skip at every fire with nobody told: the
         skip is no failure, so the breaker never trips. The notice goes to
         the pod's administrators, since the owner can no longer act on it.
+
+        ``schedule`` is the caller's unlocked read. Re-read under the row lock
+        and act only while the departed person still owns it: an administrator
+        may have handed it to a current member since, and that schedule is
+        theirs to keep running.
         """
-        if not await self.schedule_repository.deactivate_if_active(schedule.id):
+        current = await self.schedule_repository.get_for_update(schedule.id)
+        if current is None or current.user_id != schedule.user_id:
+            return False
+        if not await self.schedule_repository.deactivate_if_active(
+            schedule.id, reason=OWNER_LEFT_POD
+        ):
             return False
         await stage_paused_notice(
             self.uow,

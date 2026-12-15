@@ -3,9 +3,10 @@ pod's administrators -- never only the one person who can no longer act."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from uuid import uuid4
 
-from app.modules.schedule.work.notify import recipients
+from app.modules.schedule.work.notify import recipients, withheld_from
 
 OWNER = uuid4()
 POD = uuid4()
@@ -41,3 +42,20 @@ async def test_a_schedule_with_no_pod_tells_its_owner():
         [OWNER],
         False,
     )
+
+
+def _schedule(visibility):
+    return SimpleNamespace(visibility=visibility)
+
+
+def test_administrators_never_hear_the_name_of_a_personal_schedule():
+    assert withheld_from(_schedule("PERSONAL"), as_administrator=True) is True
+
+
+def test_administrators_hear_the_name_of_a_schedule_they_can_open():
+    assert withheld_from(_schedule("POD"), as_administrator=True) is False
+    assert withheld_from(_schedule("RESTRICTED"), as_administrator=True) is False
+
+
+def test_an_owner_always_hears_the_name_of_their_own_schedule():
+    assert withheld_from(_schedule("PERSONAL"), as_administrator=False) is False

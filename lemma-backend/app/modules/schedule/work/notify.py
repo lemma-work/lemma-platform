@@ -3,6 +3,10 @@
 To its owner while they are in the schedule's pod. Once they have left, the
 owner can do nothing about it, so the pod's administrators are told instead:
 otherwise the one person mailed is the one person who cannot act.
+
+A PERSONAL schedule stays private in that notice: administrators cannot open
+someone else's PERSONAL schedule in the product, so their copy names neither
+it nor its id. They still learn that one of the leaver's automations stopped.
 """
 
 from __future__ import annotations
@@ -10,6 +14,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from uuid import UUID
 
+from app.core.authorization.context import ResourceVisibility
 from app.core.infrastructure.work import JobContext
 from app.modules.schedule.work.kinds import PausedNotice
 
@@ -48,6 +53,15 @@ async def recipients(
     return await administrators(uow, pod_id), True
 
 
+def withheld_from(schedule: object | None, *, as_administrator: bool) -> bool:
+    """Whether the administrators' copy must leave the schedule unnamed."""
+    return (
+        as_administrator
+        and schedule is not None
+        and getattr(schedule, "visibility", None) == ResourceVisibility.PERSONAL.value
+    )
+
+
 async def run_paused_notice(ctx: JobContext, payload: PausedNotice) -> None:
     from urllib.parse import quote
 
@@ -76,8 +90,9 @@ async def run_paused_notice(ctx: JobContext, payload: PausedNotice) -> None:
         ]
     if not emails:
         return
+    withheld = withheld_from(schedule, as_administrator=as_administrator)
     review_url = settings.frontend_url.rstrip("/")
-    if schedule and schedule.pod_id:
+    if schedule and schedule.pod_id and not withheld:
         review_url = (
             f"{review_url}/t/{quote(str(schedule.pod_id), safe='')}"
             "/about?section=schedules"
@@ -89,6 +104,7 @@ async def run_paused_notice(ctx: JobContext, payload: PausedNotice) -> None:
         review_url=review_url,
         reason=payload.reason,
         to_administrator=as_administrator,
+        withheld=withheld,
     )
     sender = EmailSender.from_settings()
     for email in emails:

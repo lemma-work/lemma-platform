@@ -21,9 +21,18 @@ def render_schedule_paused_email(
     review_url: str,
     reason: str = "consecutive_failures",
     to_administrator: bool = False,
+    withheld: bool = False,
 ) -> tuple[str, RenderedEmail]:
+    """``withheld``: the reader may not see this schedule, so name nothing.
+
+    Set for administrators told about a departed member's PERSONAL schedule:
+    no name, no id, no link to it -- only that one of their automations
+    stopped and why.
+    """
     display_name = humanize_name(schedule_name) if schedule_name else None
     display_name = display_name or f"Schedule {schedule_id}"
+    if withheld:
+        display_name = "One of their automations"
     copy = {
         "SCHEDULE_TOO_FREQUENT": (
             "was paused because it runs too frequently",
@@ -108,6 +117,23 @@ def render_schedule_paused_email(
         EmailDetail("Schedule", display_name),
         EmailDetail("Schedule ID", str(schedule_id)),
     ]
+    follow_up = (
+        "Review the underlying error, then re-enable the schedule when the "
+        "cause has been addressed."
+    )
+    if withheld:
+        details = []
+        if reason == "SCHEDULE_OWNER_LEFT_POD":
+            # Nobody else can open it, so nobody else can delete it.
+            explanation = (
+                "Lemma turned off this automation because it runs as someone "
+                "who is no longer in the space, so every run would have done "
+                "nothing."
+            )
+        follow_up = (
+            "It was private to the person who set it up, so it is not named "
+            "here and nobody else can open it. It stays off."
+        )
     if reason == "consecutive_failures":
         details.insert(
             1, EmailDetail("Consecutive failures", str(consecutive_failures))
@@ -116,14 +142,8 @@ def render_schedule_paused_email(
         preheader=f"{display_name} {summary}.",
         eyebrow="Automation paused",
         heading=f"{display_name} needs attention.",
-        body=(
-            explanation,
-            (
-                "Review the underlying error, then re-enable the schedule when the "
-                "cause has been addressed."
-            ),
-        ),
-        action=EmailAction("Review schedule", review_url),
+        body=(explanation, follow_up),
+        action=None if withheld else EmailAction("Review schedule", review_url),
         details=tuple(details),
         footer=(
             (
