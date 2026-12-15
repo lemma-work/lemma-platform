@@ -342,6 +342,31 @@ export function defaultModelLabel(resolvedLabel: string, runtime: Pick<Runtime, 
     return runtime?.kind === "agent" ? `${runtime.name}’s own` : "Default (no model set)";
 }
 
+/** The models a conversation can be moved onto, by the runtime each runs on.
+ *
+ *  A conversation whose teammate runs on a provider key can run on any key
+ *  the organization has: a turn is the same in-process run whichever provider
+ *  answers it, and the conversation's pin carries the profile with the model.
+ *  Offering only the teammate's own key hid every other provider -- Google
+ *  could be picked as a Lemma's default and nowhere in a chat. The teammate's
+ *  key comes first, so the list opens on what it runs today.
+ *
+ *  A coding agent is not widened. Moving one of its conversations onto a key,
+ *  or a key's onto an agent, changes what runs the conversation -- a computer
+ *  that can be asleep, a session on it -- not only which model answers. */
+export function chatModelGroups(
+    live: Runtime[],
+    fallback: Runtime | undefined,
+): { runtime: Runtime; models: RuntimeModel[] }[] {
+    if (!fallback) return [];
+    const runtimes = fallback.kind === "agent"
+        ? [fallback]
+        : [fallback, ...live.filter((one) => one.kind === "key" && !one.archived && one.id !== fallback.id)];
+    return runtimes
+        .filter((runtime) => runtime.models.length > 0)
+        .map((runtime) => ({ runtime, models: runtime.models }));
+}
+
 function readModel(raw: unknown): RuntimeModel | null {
     const entry = (raw ?? {}) as { name?: string; display_name?: string | null; capabilities?: unknown };
     const name = asString(entry.name);

@@ -2,7 +2,7 @@
 
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { source } from "@/data";
-import { defaultModelLabel, shortModel, type Choice } from "@/data/runtimes";
+import { chatModelGroups, defaultModelLabel, shortModel, type Choice } from "@/data/runtimes";
 import { useRunsOn } from "@/shell/runs-on";
 
 /* The save of a conversation's model, by a key the pane can watch: a first
@@ -18,7 +18,8 @@ export function useSavingModel(): boolean {
 
 /** The model this conversation answers on, beside the paperclip.
  *
- *  One row per model the teammate would otherwise run, and a first row that
+ *  One row per model the conversation could run on -- every provider key's,
+ *  grouped by provider, when the teammate runs on a key -- and a first row that
  *  says what "nothing chosen" currently means — a picker whose default is an
  *  unnamed grey option makes people choose a model just to find out what they
  *  already had. Choosing the first row sends no override at all, so the
@@ -69,12 +70,13 @@ export function ModelPicker({
     });
 
     /* What it runs on when nothing is chosen: the teammate's own pick if it has
-       one, otherwise the organization's. This is the runtime whose models are
-       worth offering — a model from a key this conversation would not reach is
-       a choice that changes nothing. */
+       one, otherwise the organization's. Its models name the default; the
+       others on offer are every provider key's (see `chatModelGroups`). */
     const fallback = choice ?? inherited.data ?? null;
     const runtime = fallback ? live.find((one) => one.id === fallback.runtimeId) : undefined;
     const models = runtime?.models ?? [];
+    const groups = chatModelGroups(live, runtime);
+    const offered = groups.flatMap((group) => group.models.map((model) => ({ runtime: group.runtime, model })));
     /* The model the default resolves to, by the name the options beside it use:
        a runtime that pins nothing runs the model its profile names, and a
        conversation that overrides nothing runs what the teammate runs. Naming
@@ -86,26 +88,34 @@ export function ModelPicker({
     const defaultLabel = defaultModelLabel(resolvedLabel, runtime);
 
     const chosen = conversationId ? pin.data ?? null : picked;
-    const value = chosen?.model ?? "";
+    /* Runtime and model both: the same model name can be offered by two keys. */
+    const value = chosen?.model ? valueOf(chosen.runtimeId, chosen.model) : "";
     const chosenLabel = chosen
-        ? models.find((model) => model.name === chosen.model)?.label ?? chosen.model
+        ? offered.find((one) => one.runtime.id === chosen.runtimeId && one.model.name === chosen.model)?.model.label
+            ?? chosen.model
         : "";
 
     /* Nothing to choose between: one model, or none at all. A saved pin is
        still named, because it is what every later turn of this conversation
        copies; otherwise the row would be a control that changes nothing, and
        the missing-model case is already said, louder, by the run that fails. */
-    if (models.length < 2) {
+    if (offered.length < 2) {
         return chosen ? (
             <span className="modelpick modelpick--set" title={"This conversation runs on " + chosenLabel}>{chosenLabel}</span>
         ) : null;
     }
 
-    const choose = (model: string) => {
-        const next = model ? { runtimeId: runtime?.id ?? "", model } : null;
+    const choose = (picked: string) => {
+        const one = offered.find((option) => valueOf(option.runtime.id, option.model.name) === picked);
+        const next = one ? { runtimeId: one.runtime.id, model: one.model.name } : null;
         if (conversationId) set.mutate(next);
         else onPicked(next);
     };
+    const option = (one: (typeof offered)[number]) => (
+        <option key={valueOf(one.runtime.id, one.model.name)} value={valueOf(one.runtime.id, one.model.name)}>
+            {one.model.label}
+        </option>
+    );
 
     return (
         <label className="modelpick" title="Which model this conversation answers on">
@@ -117,9 +127,13 @@ export function ModelPicker({
                 onChange={(event) => choose(event.target.value)}
             >
                 <option value="">{defaultLabel}</option>
-                {models.map((model) => (
-                    <option key={model.name} value={model.name}>{model.label}</option>
-                ))}
+                {groups.length > 1
+                    ? groups.map((group) => (
+                        <optgroup key={group.runtime.id} label={group.runtime.name}>
+                            {offered.filter((one) => one.runtime.id === group.runtime.id).map(option)}
+                        </optgroup>
+                    ))
+                    : offered.map(option)}
             </select>
             {/* The select snaps back to what was saved, which on its own reads
                 as the click not having landed. Cleared by the next choice,
@@ -131,4 +145,8 @@ export function ModelPicker({
             ) : null}
         </label>
     );
+}
+
+function valueOf(runtimeId: string, model: string): string {
+    return runtimeId + "\n" + model;
 }
