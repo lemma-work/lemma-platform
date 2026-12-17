@@ -11,9 +11,9 @@ The full guide is **[docs/self-hosting.md](../docs/self-hosting.md)**.
 |---|---|---|
 | **A VM you own** | [`compose/`](compose) — `./bootstrap.sh && docker compose up -d` | Local, on the VM's own Docker |
 | A new DigitalOcean Droplet, Hetzner Server, EC2 instance… | [`cloud-init/lemma.yaml`](cloud-init/lemma.yaml) as user data | Local |
-| Render | [`render.yaml`](../render.yaml) | **E2B only** |
-| DigitalOcean App Platform | [`.do/deploy.template.yaml`](../.do/deploy.template.yaml) | **E2B only** |
-| Railway | [`railway/railway.json`](railway/railway.json) | **E2B only** |
+| Render | [`render.yaml`](../render.yaml) | **E2B or Floo only** |
+| DigitalOcean App Platform | [`.do/deploy.template.yaml`](../.do/deploy.template.yaml) | **E2B or Floo only** |
+| Railway | [`railway/railway.json`](railway/railway.json) | **E2B or Floo only** |
 
 ## The thing to know before choosing
 
@@ -23,9 +23,15 @@ daemon, which costs nothing extra and needs no account anywhere.
 
 **Railway, Render and DigitalOcean App Platform do not give a container a Docker
 socket.** No amount of configuration changes that. On those platforms Lemma has
-to rent sandboxes from [E2B](https://e2b.dev) instead — a separate account, a
-separate bill, and an `E2B_API_KEY`. Without one, the product runs and its
-agents do not.
+to rent sandboxes instead — from [E2B](https://e2b.dev) with an `E2B_API_KEY`,
+or from [Floo](https://getfloo.com) with `WORKSPACE_PROVIDER=floo` and a
+`FLOO_API_KEY`. Either way it is a separate account and a separate bill.
+Without one, the product runs and its agents do not.
+
+On Floo, also point `FLOO_WORKSPACE_IMAGE` and `FLOO_FUNCTION_IMAGE` at the
+published Lemma images (`ghcr.io/lemma-work/lemma-workspace@sha256:...` and
+the function equivalent), since Floo pulls an image where E2B builds a
+template. Floo offers a 7-day free trial.
 
 So: a $24/month Droplet running the compose stack does more than a
 managed-platform deployment costing several times that. The managed templates
@@ -35,6 +41,10 @@ worth something — not because they are the better way to run Lemma.
 If you use E2B, set `E2B_METADATA_NAMESPACE` to something unique per
 deployment. Two deployments sharing an E2B account and a namespace will each
 see the other's sandboxes as orphans and destroy them.
+
+The same holds on Floo: give each deployment its own `FLOO_APP_NAME` (or its
+own Floo org), or two deployments sharing an app will reap each other's
+sandboxes.
 
 ## Status of each template
 
