@@ -1198,6 +1198,9 @@
           if (altcha) path += "&altcha=" + encodeURIComponent(altcha);
           return call(path, { form: form });
         });
+      }).then(function (data) {
+        if (data && data.session) adopt(data.session);
+        return data;
       });
     });
   }

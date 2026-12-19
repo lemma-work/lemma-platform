@@ -42,6 +42,23 @@ class PublicRowsResponse(BaseModel):
     )
 
 
+class SessionResponse(BaseModel):
+    access_token: str = Field(
+        description="Send as `Authorization: Bearer` on every other call. Never store it."
+    )
+    secret: str | None = Field(
+        description="Only when new: keep it to come back. Null means keep the one you have."
+    )
+    is_contact: bool
+    display_name: str | None
+    title: str | None = None
+    expires_in: int = Field(description="Seconds until the access token expires.")
+
+
+class Accepted(BaseModel):
+    ok: bool = True
+
+
 class RowRequest(BaseModel):
     table: str = Field(max_length=255)
     values: dict[str, object] = Field(default_factory=dict)
@@ -52,4 +69,15 @@ class RowRequest(BaseModel):
             "A solved `row` challenge. Every answer from somebody the pod has "
             "not confirmed needs its own; a confirmed contact sends none."
         ),
+    )
+
+
+class RowResponse(Accepted):
+    secret: str | None = Field(
+        default=None,
+        description="Only when new: keep it to come back. Null means keep the one you have.",
+    )
+    session: SessionResponse | None = Field(
+        default=None,
+        description="Only when new: credentials to continue chatting.",
     )

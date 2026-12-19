@@ -18,8 +18,10 @@ from app.modules.datastore.domain.public_rows import (
     public_values,
     too_large,
 )
+from app.modules.datastore.services.files.write_plans import CreateFilePlan
 from app.modules.datastore.services.public_rows import (
     add_visitor_row,
+    discard_visitor_row_attachments,
     visitor_table,
 )
 from app.modules.datastore.services.public_rows import (
@@ -28,12 +30,14 @@ from app.modules.datastore.services.public_rows import (
 
 __all__ = [
     "Attachment",
+    "CreateFilePlan",
     "OpenTable",
     "PublicAudience",
     "PublicColumn",
     "PublicRowRefused",
     "PublicRowsClosed",
     "add_visitor_row",
+    "discard_visitor_row_attachments",
     "open_table_names",
     "public_values",
     "too_large",

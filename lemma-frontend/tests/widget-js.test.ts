@@ -15,7 +15,7 @@ const SOURCE = readFileSync(new URL("../../lemma-backend/app/modules/agent_surfa
 const API = "https://api.example";
 const BASE = "/public/web/pk_test";
 
-type Call = { method: string; path: string; body: Record<string, unknown> | null };
+type Call = { method: string; path: string; body: Record<string, unknown> | null; headers: Record<string, string> };
 type Route = (call: Call) => Response | Promise<Response>;
 
 interface Hook {
@@ -111,10 +111,21 @@ function load({ body = "", script = "", routes = {}, motion = false, hook = fals
     const answer = { ...ROUTES, ...routes };
     window.fetch = (async (url: string, init: RequestInit = {}) => {
         const target = new URL(url);
+        const headers: Record<string, string> = {};
+        if (init.headers instanceof Headers) {
+            init.headers.forEach((value, key) => {
+                headers[key.toLowerCase()] = value;
+            });
+        } else if (Array.isArray(init.headers)) {
+            for (const [key, value] of init.headers) headers[key.toLowerCase()] = value;
+        } else if (init.headers) {
+            for (const [key, value] of Object.entries(init.headers)) headers[key.toLowerCase()] = value;
+        }
         const call: Call = {
             method: init.method ?? "GET",
             path: target.pathname.replace(BASE, "") + target.search,
             body: typeof init.body === "string" ? JSON.parse(init.body) : null,
+            headers,
         };
         calls.push(call);
         const route = answer[call.method + " " + target.pathname.replace(BASE, "")];
@@ -546,6 +557,67 @@ test("an unconfirmed visitor's every answer carries its own proof, and a contact
     const row = contact.calls.find((call) => call.path === "/rows");
     assert.deepEqual(row?.body, { table: "signups", values: { full_name: "Cy" } });
     assert.deepEqual(contact.calls.filter((call) => call.path.startsWith("/challenge")).map((call) => call.path), ["/challenge?purpose=session"]);
+});
+
+test("addRow adopts a returned session for subsequent calls", async () => {
+    const runCase = async (isContact: boolean, secret: string, expectedNextCalls: string[]) => {
+        const returnedSession = {
+            access_token: `access-${secret}`,
+            secret,
+            is_contact: isContact,
+            display_name: null,
+            title: "Acme",
+            expires_in: 900,
+        };
+        const page = load({
+            script: QUIET,
+            routes: {
+                "POST /rows": () => json({ ok: true, secret, session: returnedSession }, 201),
+                "GET /rows": () => json({ table: "open_slots", columns: [], rows: [], truncated: false }),
+            },
+        });
+        const lemma = page.window.Lemma as {
+            addRow(table: string, values: Record<string, unknown>): Promise<unknown>;
+            readRows(table: string): Promise<unknown>;
+            isContact(): boolean;
+        };
+        await lemma.addRow("signups", { full_name: "Ana" });
+        assert.equal(lemma.isContact(), isContact);
+        assert.deepEqual(
+            JSON.parse(page.window.localStorage.getItem("lemma-web:pk_test") || "{}"),
+            { secret, isContact, title: "Acme" },
+        );
+        await lemma.readRows("open_slots");
+        await lemma.addRow("signups", { full_name: "Bo" });
+        assert.deepEqual(page.calls.map((c) => c.path), expectedNextCalls);
+        const expectedAuth = `Bearer ${returnedSession.access_token}`;
+        const readCall = page.calls.find((c) => c.method === "GET" && c.path === "/rows?table=open_slots");
+        const secondAddCall = page.calls.filter((c) => c.method === "POST" && c.path === "/rows")[1];
+        assert.equal(readCall?.headers.authorization, expectedAuth);
+        assert.equal(secondAddCall?.headers.authorization, expectedAuth);
+    };
+
+    // Confirmed contact: adopts session and skips /challenge?purpose=row on the next addRow.
+    await runCase(true, "adopted-secret", [
+        "/challenge?purpose=session",
+        "/session",
+        "/challenge?purpose=row",
+        "/rows",
+        "/rows?table=open_slots",
+        "/rows",
+    ]);
+
+    // Anonymous visitor: adopts session (secret & access), stays is_contact=false,
+    // and requests /challenge?purpose=row before the next addRow.
+    await runCase(false, "anon-secret", [
+        "/challenge?purpose=session",
+        "/session",
+        "/challenge?purpose=row",
+        "/rows",
+        "/rows?table=open_slots",
+        "/challenge?purpose=row",
+        "/rows",
+    ]);
 });
 
 test("the hosted form is drawn when no session starts, and says why", async () => {
