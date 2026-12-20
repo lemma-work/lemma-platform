@@ -57,5 +57,6 @@ async def stage_paused_notice(
             reason=reason,
             consecutive_failures=consecutive_failures,
         ),
-        dedup_key=f"schedule-paused:{schedule_id}:{reason}",
+        # Per person: each member's enrolment of one schedule pauses on its own.
+        dedup_key=f"schedule-paused:{schedule_id}:{reason}:{user_id}",
     )

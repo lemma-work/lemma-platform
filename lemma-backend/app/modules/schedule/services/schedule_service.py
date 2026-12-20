@@ -38,6 +38,8 @@ from app.modules.schedule.services.time_schedule_policy import (
     validated_time_schedule_config,
 )
 from app.modules.schedule.services.schedule_run_service import ScheduleRunService
+from app.modules.schedule.services.enrolments import enrol_author
+from app.modules.schedule.services.schedule_kinds import resolve_create_kind
 from app.modules.schedule.services.schedule_target_policy import (
     agent_execute_ref,
     normalize_agent_selector,
@@ -141,7 +143,6 @@ class ScheduleService:
         ctx: Context | None = None,
     ) -> ScheduleEntity:
         """Create a new schedule and schedule/provider-create side effects."""
-
         schedule_create = schedule_create.model_copy(
             update={"name": schedule_name_for(schedule_create)}
         )
@@ -155,6 +156,7 @@ class ScheduleService:
                 "config": authored_config(schedule_create.config),
             }
         )
+        schedule_create.kind = resolve_create_kind(schedule_create)
         await self._validate_name_available(schedule_create)
         await self._validate_target(schedule_create)
         await self._require_target_execute(schedule_create, ctx=ctx)
@@ -172,7 +174,9 @@ class ScheduleService:
             validate_webhook_source(schedule_create, self.webhook_sources)
         schedule = ScheduleEntity(**schedule_create.model_dump())
         if not schedule.listens_through_connector:
-            return await self.schedule_repository.create(schedule)
+            return await enrol_author(
+                self.uow, await self.schedule_repository.create(schedule)
+            )
         return await resub.create_listening(schedule, self)
 
     async def _resolve_create_target(

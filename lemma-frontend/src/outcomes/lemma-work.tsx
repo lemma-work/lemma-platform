@@ -7,7 +7,7 @@ import { connectLinkLabel, failureOf } from "@/data/pod-connectors";
 import { isPodDefaultAgent } from "@/data/agent-names";
 import { readableName } from "@/library/reading";
 import { useRunNow, useScheduleActive, useSchedules } from "@/schedule/queries";
-import { SCHEDULE_EDIT, agoOf, healthOf, may, type ScheduleRun, type StandingJob } from "@/schedule/schedules";
+import { SCHEDULE_EDIT, agoOf, healthOf, may, pauseShortOf, type ScheduleRun, type StandingJob } from "@/schedule/schedules";
 import { isForbidden } from "@/session/auth-state";
 import { capabilityList } from "@/stage/colleagues";
 import { byNewest, sayStatus, sayWhen, type RunRow, type WorkflowRow } from "@/workflow/runs";
@@ -216,6 +216,7 @@ function recent(run: Pick<ScheduleRun, "at" | "startedAt">): boolean {
 function scheduleState(job: StandingJob, busy: boolean): { tone: Tone; last: string } {
     if (busy) return { tone: "busy", last: "Running now…" };
     if (job.pausedByFailures) return { tone: "bad", last: `Stopped after ${job.failures} failures` };
+    if (!job.active && job.pausedReason) return { tone: "bad", last: pauseShortOf(job.pausedReason) };
     if (!job.active && job.lastError.startsWith("Turned off:")) return { tone: "bad", last: "Turned off" };
     if (!job.active) return { tone: "off", last: "Paused" };
     if (job.target.kind === "none") return { tone: "bad", last: "Has nothing to run" };

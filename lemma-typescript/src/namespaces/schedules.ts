@@ -119,4 +119,28 @@ export class SchedulesNamespace {
       SchedulesService.scheduleRunRetry(this.podId(), scheduleId, runId),
     );
   }
+
+  /** Who has a PER_MEMBER schedule on: everyone, if you may change it; otherwise only you. */
+  enrolments(scheduleId: string) {
+    return this.client.request(() =>
+      SchedulesService.scheduleEnrolmentList(this.podId(), scheduleId),
+    );
+  }
+
+  /**
+   * Turn a PER_MEMBER schedule on for yourself: every fire from now on runs
+   * once as you, with your accounts.
+   */
+  turnOnForMe(scheduleId: string) {
+    return this.client.request(() =>
+      SchedulesService.scheduleEnrolmentTurnOn(this.podId(), scheduleId),
+    );
+  }
+
+  /** Turn a PER_MEMBER schedule off for yourself. Others' stay on. */
+  turnOffForMe(scheduleId: string) {
+    return this.client.request(() =>
+      SchedulesService.scheduleEnrolmentTurnOff(this.podId(), scheduleId),
+    );
+  }
 }

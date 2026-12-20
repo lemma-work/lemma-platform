@@ -2,6 +2,7 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { EnrolmentResponse } from './EnrolmentResponse.js';
 import type { ListeningResponse } from './ListeningResponse.js';
 import type { ScheduleFireStatus } from './ScheduleFireStatus.js';
 import type { ScheduleType } from './ScheduleType.js';
@@ -21,6 +22,10 @@ export type ScheduleDetailResponse = {
     connector_trigger_id: (string | null);
     consecutive_failures?: number;
     created_at: string;
+    /**
+     * PER_MEMBER: how many members have it on.
+     */
+    enrolled_count?: (number | null);
     filter_instruction: (string | null);
     filter_output_schema: (Record<string, any> | null);
     id: string;
@@ -28,6 +33,7 @@ export type ScheduleDetailResponse = {
     instruction?: (string | null);
     is_active: boolean;
     is_internal: boolean;
+    kind?: ScheduleDetailResponse.kind;
     last_error?: (string | null);
     last_fire_status?: (ScheduleFireStatus | null);
     last_fired_at?: (string | null);
@@ -36,6 +42,10 @@ export type ScheduleDetailResponse = {
      * For a schedule on an MCP server's event: whether it is still hearing from the server. Absent for every other schedule.
      */
     listening?: (ListeningResponse | null);
+    /**
+     * PER_MEMBER: whether it runs for you, and why not if paused.
+     */
+    my_enrolment?: (EnrolmentResponse | null);
     name: (string | null);
     /**
      * TIME schedules: the next instant it fires, in UTC. Absent while paused, after a one-time schedule has fired, and for other types.
@@ -50,7 +60,11 @@ export type ScheduleDetailResponse = {
      */
     readonly paused_by_failures: boolean;
     /**
-     * Why the platform paused this schedule: `fire_cap` (it fired more than its daily ceiling), `consecutive_failures`, `fire_failed` (a scheduled run could not be started), or another system reason. Absent while it runs, or when a person paused it. Reactivating clears it.
+     * Who paused it, when a person did. Absent for a platform pause.
+     */
+    paused_by_user_id?: (string | null);
+    /**
+     * Why the platform paused this schedule: `fire_cap` (it fired more than its daily ceiling), `consecutive_failures`, `fire_failed` (a scheduled run could not be started), `SCHEDULE_OWNER_LEFT_POD`, `STEWARD_LEFT` (a team schedule's runner left), `MCP_AUTHOR_LEFT_POD`, `MCP_SUBSCRIPTION_LAPSED`, `MCP_CONNECTOR_UNRESOLVED`, `SOURCE_GONE`, `ORG_STOOD_DOWN`, or another system reason. Absent while it runs, or when a person paused it (see `paused_by_user_id`). Reactivating clears it.
      */
     paused_reason?: (string | null);
     /**
@@ -65,3 +79,10 @@ export type ScheduleDetailResponse = {
     workflow_id: (string | null);
     workflow_name?: (string | null);
 };
+export namespace ScheduleDetailResponse {
+    export enum kind {
+        PERSONAL = 'PERSONAL',
+        TEAM = 'TEAM',
+        PER_MEMBER = 'PER_MEMBER',
+    }
+}

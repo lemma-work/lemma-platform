@@ -23,6 +23,10 @@ from app.core.authorization.permissions import Permissions
 from app.modules.schedule.domain.errors import (
     ScheduleValidationError,
 )
+from app.modules.schedule.services.schedule_kinds import (
+    moves_authority,
+    refuse_personal_edit_by_others,
+)
 from app.modules.schedule.domain.schedule import (
     ScheduleCreateEntity,
     ScheduleEntity,
@@ -103,6 +107,7 @@ async def take_ownership_if_behaviour_changes(
         return
     if ctx is None:
         raise RuntimeError("Context is required to change what a schedule does")
+    refuse_personal_edit_by_others(existing, ctx)
     if ctx.user_id is None:
         # Nobody to hand the schedule to: a run with no person behind it
         # cannot take on a schedule's authority.
@@ -117,8 +122,12 @@ async def take_ownership_if_behaviour_changes(
         update={**update_data, "user_id": ctx.user_id, "pod_account_id": None}
     )
     await require_target_execute(candidate, ctx)
-    candidate = await require_connector_use(candidate, ctx)
     update_data["user_id"] = ctx.user_id
+    if not moves_authority(existing):
+        # A per-member definition runs as each enrolled member: its editor
+        # becomes who last changed it, and borrows nobody's authority.
+        return
+    candidate = await require_connector_use(candidate, ctx)
     if candidate.pod_connector_slug is not None:
         update_data["pod_account_id"] = candidate.pod_account_id
 

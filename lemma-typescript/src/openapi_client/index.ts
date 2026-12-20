@@ -216,6 +216,8 @@ export type { EmailDeliveryTestResponse } from './models/EmailDeliveryTestRespon
 export type { EndNode } from './models/EndNode.js';
 export type { EndNodeConfig } from './models/EndNodeConfig.js';
 export type { EndNodeResponse } from './models/EndNodeResponse.js';
+export type { EnrolmentListResponse } from './models/EnrolmentListResponse.js';
+export type { EnrolmentResponse } from './models/EnrolmentResponse.js';
 export type { ErrorResponse } from './models/ErrorResponse.js';
 export type { EventCatalogResponse } from './models/EventCatalogResponse.js';
 export type { EventDescriptorResponse } from './models/EventDescriptorResponse.js';
@@ -550,7 +552,7 @@ export { RuntimeProfileScope } from './models/RuntimeProfileScope.js';
 export { RuntimeProfileStatus } from './models/RuntimeProfileStatus.js';
 export type { RunTokenUsage } from './models/RunTokenUsage.js';
 export type { RunUsageResponse } from './models/RunUsageResponse.js';
-export type { ScheduleDetailResponse } from './models/ScheduleDetailResponse.js';
+export { ScheduleDetailResponse } from './models/ScheduleDetailResponse.js';
 export type { ScheduledWorkflowStartConfigInput } from './models/ScheduledWorkflowStartConfigInput.js';
 export type { ScheduledWorkflowStartConfigOutput } from './models/ScheduledWorkflowStartConfigOutput.js';
 export { ScheduledWorkflowStartConfigType } from './models/ScheduledWorkflowStartConfigType.js';

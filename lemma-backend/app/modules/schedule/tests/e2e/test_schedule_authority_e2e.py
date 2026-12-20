@@ -518,7 +518,9 @@ async def test_a_schedule_whose_owner_left_the_pod_starts_nothing_and_turns_off(
     after = await admin.get(f"/pods/{pod_id}/schedules/{schedule['id']}")
     assert after.status_code == 200, after.text
     assert after.json()["is_active"] is False
-    assert after.json()["paused_reason"] == "SCHEDULE_OWNER_LEFT_POD"
+    # The pod's schedule: it waits for somebody to take it over.
+    assert after.json()["kind"] == "TEAM"
+    assert after.json()["paused_reason"] == "STEWARD_LEFT"
     conversations = await admin.get(
         f"/pods/{pod_id}/conversations", params={"agent_name": agent["name"]}
     )

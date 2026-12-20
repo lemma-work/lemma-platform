@@ -507,3 +507,44 @@ test("a schedule the system turned off says why, rather than reading as paused",
     assert.deepEqual(healthOf(job), { tone: "bad", line: why });
     assert.equal(healthOf(readSchedule({ ...job.raw, last_error: null })).tone, "off", "a plain pause is still just off");
 });
+
+/* ── whose it is, and why it stopped ────────────────────────────────── */
+
+test("a schedule Lemma turned off says why, not just that it is paused", () => {
+    const job = readSchedule({ ...wire, is_active: false, paused_reason: "STEWARD_LEFT" });
+    const health = healthOf(job);
+    assert.equal(health.tone, "bad");
+    assert.match(health.line, /left the space/);
+    assert.match(health.line, /take it over/);
+});
+
+test("an unknown pause reason falls back to what the server wrote", () => {
+    const job = readSchedule({ ...wire, is_active: false, paused_reason: "SOMETHING_NEW", last_error: "Turned off: why." });
+    assert.equal(healthOf(job).line, "Turned off: why.");
+});
+
+test("a person's pause is not a fault", () => {
+    const job = readSchedule({ ...wire, is_active: false, paused_by_user_id: "u2" });
+    assert.equal(healthOf(job).tone, "off");
+    assert.equal(job.pausedBy, "u2");
+});
+
+test("a per-member schedule reads whose it is and the viewer's own enrolment", () => {
+    const job = readSchedule({
+        ...wire,
+        kind: "PER_MEMBER",
+        visibility: "POD",
+        enrolled_count: 3,
+        my_enrolment: { is_active: false, paused_reason: "consecutive_failures", consecutive_failures: 5 },
+    });
+    assert.equal(job.whose, "PER_MEMBER");
+    assert.equal(job.scope, "person");
+    assert.equal(job.enrolledCount, 3);
+    assert.equal(job.myEnrolment?.active, false);
+    assert.match(healthOf(job).line, /^Paused for you\./);
+});
+
+test("a row from a server without kinds reads as PERSONAL", () => {
+    assert.equal(readSchedule(wire).whose, "PERSONAL");
+    assert.equal(readSchedule(wire).myEnrolment, null);
+});

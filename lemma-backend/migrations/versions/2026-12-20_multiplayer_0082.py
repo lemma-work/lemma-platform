@@ -1,0 +1,185 @@
+"""Multiplayer: automations that belong to the team or to each member.
+
+The one migration of the multiplayer effort; every later section of that
+effort adds to this file rather than a new revision. Each section is its own
+helper, documented there.
+
+Revision ID: 0082_multiplayer
+Revises: 0081_github_installation_per_org
+Create Date: 2026-12-20
+"""
+
+from __future__ import annotations
+
+import sqlalchemy as sa
+from alembic import op
+
+revision = "0082_multiplayer"
+down_revision = "0081_github_installation_per_org"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    _upgrade_schedule_kinds()
+
+
+def downgrade() -> None:
+    _downgrade_schedule_kinds()
+
+
+_KINDS = ("PERSONAL", "TEAM", "PER_MEMBER")
+
+
+def _upgrade_schedule_kinds() -> None:
+    """Who a schedule belongs to, and the people it runs for.
+
+    ``kind``:
+
+    - ``PERSONAL``: one member's. It runs as them, and only they change what it
+      does.
+    - ``TEAM``: the pod's. It runs as its steward (``user_id``), and whoever
+      changes what it does becomes the steward, saying so.
+    - ``PER_MEMBER``: one definition, which each member turns on for
+      themselves (``schedule_enrolments``). Every fire runs once per enrolled
+      member, as that member.
+
+    The backfill keeps every schedule doing what it did:
+
+    - a schedule nobody else could see (PERSONAL visibility), or an internal
+      one, is ``PERSONAL``;
+    - every other schedule is ``TEAM``, whose editing rule (the editor becomes
+      the owner) is what all of them already had.
+
+    ``paused_reason`` is widened, so the reasons that only ever reached
+    ``last_error`` or ``config.deactivated_reason`` fit in it. Those reasons are
+    copied in for schedules that are off today. ``paused_by_user_id`` is who
+    paused it, when a person did.
+    """
+    op.add_column(
+        "schedules",
+        sa.Column(
+            "kind",
+            sa.String(16),
+            nullable=False,
+            server_default=sa.text("'PERSONAL'"),
+        ),
+    )
+    op.create_check_constraint(
+        "ck_schedules_kind",
+        "schedules",
+        "kind IN (" + ", ".join(f"'{kind}'" for kind in _KINDS) + ")",
+    )
+    op.execute(
+        """
+        UPDATE schedules SET kind = 'TEAM'
+        WHERE is_internal = false AND visibility <> 'PERSONAL'
+        """
+    )
+    op.add_column(
+        "schedules",
+        sa.Column(
+            "paused_by_user_id",
+            sa.Uuid(),
+            sa.ForeignKey("users.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+    )
+    op.alter_column(
+        "schedules",
+        "paused_reason",
+        type_=sa.String(40),
+        existing_type=sa.String(32),
+        existing_nullable=True,
+    )
+    op.execute(
+        """
+        UPDATE schedules SET paused_reason = CASE
+            WHEN last_error LIKE 'Turned off: the person whose account%'
+                THEN 'MCP_AUTHOR_LEFT_POD'
+            WHEN last_error LIKE 'Turned off: the server stopped accepting%'
+                THEN 'MCP_SUBSCRIPTION_LAPSED'
+            WHEN last_error LIKE 'Turned off: the connector it listens%'
+                THEN 'MCP_CONNECTOR_UNRESOLVED'
+            WHEN config ? 'deactivated_reason' THEN 'SOURCE_GONE'
+        END
+        WHERE is_active = false AND paused_reason IS NULL
+          AND (last_error LIKE 'Turned off:%' OR config ? 'deactivated_reason')
+        """
+    )
+
+    op.create_table(
+        "schedule_enrolments",
+        sa.Column("id", sa.Uuid(), primary_key=True),
+        sa.Column(
+            "schedule_id",
+            sa.Uuid(),
+            sa.ForeignKey("schedules.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column(
+            "user_id",
+            sa.Uuid(),
+            sa.ForeignKey("users.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column(
+            "pod_id",
+            sa.Uuid(),
+            sa.ForeignKey("pods.id", ondelete="CASCADE"),
+            nullable=False,
+        ),
+        sa.Column("is_active", sa.Boolean(), nullable=False, server_default=sa.true()),
+        sa.Column("paused_reason", sa.String(40), nullable=True),
+        sa.Column("failures_reset_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "consecutive_failures",
+            sa.Integer(),
+            nullable=False,
+            server_default=sa.text("0"),
+        ),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.func.now(),
+        ),
+        sa.Column(
+            "updated_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.func.now(),
+        ),
+        sa.UniqueConstraint(
+            "schedule_id", "user_id", name="uq_schedule_enrolments_schedule_user"
+        ),
+    )
+    op.create_index(
+        "ix_schedule_enrolments_user_pod", "schedule_enrolments", ["user_id", "pod_id"]
+    )
+    op.create_index(
+        "ix_schedule_enrolments_active",
+        "schedule_enrolments",
+        ["schedule_id"],
+        postgresql_where=sa.text("is_active"),
+    )
+
+
+def _downgrade_schedule_kinds() -> None:
+    op.drop_index("ix_schedule_enrolments_active", table_name="schedule_enrolments")
+    op.drop_index("ix_schedule_enrolments_user_pod", table_name="schedule_enrolments")
+    op.drop_table("schedule_enrolments")
+    # A reason longer than the old column is one the old code never wrote.
+    op.execute(
+        "UPDATE schedules SET paused_reason = NULL WHERE length(paused_reason) > 32"
+    )
+    op.alter_column(
+        "schedules",
+        "paused_reason",
+        type_=sa.String(32),
+        existing_type=sa.String(40),
+        existing_nullable=True,
+    )
+    op.drop_column("schedules", "paused_by_user_id")
+    op.drop_constraint("ck_schedules_kind", "schedules", type_="check")
+    op.drop_column("schedules", "kind")

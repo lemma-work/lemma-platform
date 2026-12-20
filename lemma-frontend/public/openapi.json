@@ -8792,6 +8792,23 @@
             "description": "What the target should do when this fires, in your own words. Reaches an agent as the run's conversation instructions, layered after the agent's own. Required when targeting the default assistant, which has no standing instruction to fall back on. Distinct from filter_instruction, which decides whether to fire.",
             "title": "Instruction"
           },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PERSONAL",
+                  "TEAM",
+                  "PER_MEMBER"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PERSONAL: yours; it runs as you and only you change what it does. TEAM: the pod's; it runs as whoever last changed what it does. PER_MEMBER: a definition each member turns on for themselves; every fire runs once for each, as them (TIME schedules only). Default: PERSONAL when PERSONAL-visible, otherwise TEAM.",
+            "title": "Kind"
+          },
           "name": {
             "anyOf": [
               {
@@ -10115,6 +10132,77 @@
           "id"
         ],
         "title": "EndNodeResponse",
+        "type": "object"
+      },
+      "EnrolmentListResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/EnrolmentResponse"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "EnrolmentListResponse",
+        "type": "object"
+      },
+      "EnrolmentResponse": {
+        "description": "One member's own instance of a PER_MEMBER schedule.",
+        "properties": {
+          "consecutive_failures": {
+            "default": 0,
+            "title": "Consecutive Failures",
+            "type": "integer"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "is_active": {
+            "title": "Is Active",
+            "type": "boolean"
+          },
+          "paused_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why the platform paused it for this member, e.g. `consecutive_failures` or `NEEDS_YOUR_SETUP`. Absent when they turned it off themselves.",
+            "title": "Paused Reason"
+          },
+          "schedule_id": {
+            "format": "uuid",
+            "title": "Schedule Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "schedule_id",
+          "user_id",
+          "is_active",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "EnrolmentResponse",
         "type": "object"
       },
       "ErrorResponse": {
@@ -23994,6 +24082,18 @@
             "title": "Created At",
             "type": "string"
           },
+          "enrolled_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PER_MEMBER: how many members have it on.",
+            "title": "Enrolled Count"
+          },
           "filter_instruction": {
             "anyOf": [
               {
@@ -24045,6 +24145,16 @@
           "is_internal": {
             "title": "Is Internal",
             "type": "boolean"
+          },
+          "kind": {
+            "default": "PERSONAL",
+            "enum": [
+              "PERSONAL",
+              "TEAM",
+              "PER_MEMBER"
+            ],
+            "title": "Kind",
+            "type": "string"
           },
           "last_error": {
             "anyOf": [
@@ -24101,6 +24211,17 @@
             ],
             "description": "For a schedule on an MCP server's event: whether it is still hearing from the server. Absent for every other schedule."
           },
+          "my_enrolment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EnrolmentResponse"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "PER_MEMBER: whether it runs for you, and why not if paused."
+          },
           "name": {
             "anyOf": [
               {
@@ -24143,6 +24264,19 @@
             "title": "Paused By Failures",
             "type": "boolean"
           },
+          "paused_by_user_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Who paused it, when a person did. Absent for a platform pause.",
+            "title": "Paused By User Id"
+          },
           "paused_reason": {
             "anyOf": [
               {
@@ -24152,7 +24286,7 @@
                 "type": "null"
               }
             ],
-            "description": "Why the platform paused this schedule: `fire_cap` (it fired more than its daily ceiling), `consecutive_failures`, `fire_failed` (a scheduled run could not be started), or another system reason. Absent while it runs, or when a person paused it. Reactivating clears it.",
+            "description": "Why the platform paused this schedule: `fire_cap` (it fired more than its daily ceiling), `consecutive_failures`, `fire_failed` (a scheduled run could not be started), `SCHEDULE_OWNER_LEFT_POD`, `STEWARD_LEFT` (a team schedule's runner left), `MCP_AUTHOR_LEFT_POD`, `MCP_SUBSCRIPTION_LAPSED`, `MCP_CONNECTOR_UNRESOLVED`, `SOURCE_GONE`, `ORG_STOOD_DOWN`, or another system reason. Absent while it runs, or when a person paused it (see `paused_by_user_id`). Reactivating clears it.",
             "title": "Paused Reason"
           },
           "pod_connector": {
@@ -29597,6 +29731,22 @@
               }
             ],
             "title": "Is Active"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "enum": [
+                  "PERSONAL",
+                  "TEAM"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Make a schedule yours (PERSONAL) or the pod's (TEAM). A PER_MEMBER schedule stays one.",
+            "title": "Kind"
           },
           "name": {
             "anyOf": [
@@ -58415,6 +58565,186 @@
           "resource": "schedule",
           "result": "entity",
           "verb": "update"
+        }
+      }
+    },
+    "/pods/{pod_id}/schedules/{schedule_id}/enrolments": {
+      "get": {
+        "description": "Who has a per-member schedule on: everyone, for those who may change\nit; only yourself, for everyone else.",
+        "operationId": "schedule.enrolment.list",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Schedule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrolmentListResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Enrolments",
+        "tags": [
+          "Schedules"
+        ],
+        "x-lemma": {
+          "kind": "query",
+          "paginates": false,
+          "resource": "schedule.enrolment",
+          "result": "collection",
+          "verb": "list"
+        }
+      }
+    },
+    "/pods/{pod_id}/schedules/{schedule_id}/enrolments/me": {
+      "delete": {
+        "description": "Turn a per-member schedule off for yourself. Others' stay on.",
+        "operationId": "schedule.enrolment.turn_off",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Schedule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Turn Off For Me",
+        "tags": [
+          "Schedules"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "schedule.enrolment"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "schedule.enrolment",
+          "result": "void",
+          "verb": "turn_off"
+        }
+      },
+      "put": {
+        "description": "Turn a per-member schedule on for yourself: it runs as you, with your\naccounts, at every fire from now on.",
+        "operationId": "schedule.enrolment.turn_on",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Schedule Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnrolmentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Turn On For Me",
+        "tags": [
+          "Schedules"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "schedule.enrolment"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "schedule.enrolment",
+          "result": "entity",
+          "verb": "turn_on"
         }
       }
     },

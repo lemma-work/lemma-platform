@@ -41,6 +41,10 @@ export type CreateScheduleRequest = {
      */
     instruction?: (string | null);
     /**
+     * PERSONAL: yours; it runs as you and only you change what it does. TEAM: the pod's; it runs as whoever last changed what it does. PER_MEMBER: a definition each member turns on for themselves; every fire runs once for each, as them (TIME schedules only). Default: PERSONAL when PERSONAL-visible, otherwise TEAM.
+     */
+    kind?: ('PERSONAL' | 'TEAM' | 'PER_MEMBER' | null);
+    /**
      * Stable pod-scoped schedule name used for import/export upserts.
      */
     name?: (string | null);

@@ -22008,6 +22008,71 @@ var LemmaClient = (() => {
       });
     }
     /**
+     * List Enrolments
+     * Who has a per-member schedule on: everyone, for those who may change
+     * it; only yourself, for everyone else.
+     * @param podId
+     * @param scheduleId
+     * @returns EnrolmentListResponse Successful Response
+     * @throws ApiError
+     */
+    static scheduleEnrolmentList(podId, scheduleId) {
+      return request(OpenAPI, {
+        method: "GET",
+        url: "/pods/{pod_id}/schedules/{schedule_id}/enrolments",
+        path: {
+          "pod_id": podId,
+          "schedule_id": scheduleId
+        },
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * Turn Off For Me
+     * Turn a per-member schedule off for yourself. Others' stay on.
+     * @param podId
+     * @param scheduleId
+     * @returns void
+     * @throws ApiError
+     */
+    static scheduleEnrolmentTurnOff(podId, scheduleId) {
+      return request(OpenAPI, {
+        method: "DELETE",
+        url: "/pods/{pod_id}/schedules/{schedule_id}/enrolments/me",
+        path: {
+          "pod_id": podId,
+          "schedule_id": scheduleId
+        },
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * Turn On For Me
+     * Turn a per-member schedule on for yourself: it runs as you, with your
+     * accounts, at every fire from now on.
+     * @param podId
+     * @param scheduleId
+     * @returns EnrolmentResponse Successful Response
+     * @throws ApiError
+     */
+    static scheduleEnrolmentTurnOn(podId, scheduleId) {
+      return request(OpenAPI, {
+        method: "PUT",
+        url: "/pods/{pod_id}/schedules/{schedule_id}/enrolments/me",
+        path: {
+          "pod_id": podId,
+          "schedule_id": scheduleId
+        },
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
      * List Schedule Runs
      * @param podId
      * @param scheduleId
@@ -22214,6 +22279,27 @@ var LemmaClient = (() => {
     retryRun(scheduleId, runId) {
       return this.client.request(
         () => SchedulesService.scheduleRunRetry(this.podId(), scheduleId, runId)
+      );
+    }
+    /** Who has a PER_MEMBER schedule on: everyone, if you may change it; otherwise only you. */
+    enrolments(scheduleId) {
+      return this.client.request(
+        () => SchedulesService.scheduleEnrolmentList(this.podId(), scheduleId)
+      );
+    }
+    /**
+     * Turn a PER_MEMBER schedule on for yourself: every fire from now on runs
+     * once as you, with your accounts.
+     */
+    turnOnForMe(scheduleId) {
+      return this.client.request(
+        () => SchedulesService.scheduleEnrolmentTurnOn(this.podId(), scheduleId)
+      );
+    }
+    /** Turn a PER_MEMBER schedule off for yourself. Others' stay on. */
+    turnOffForMe(scheduleId) {
+      return this.client.request(
+        () => SchedulesService.scheduleEnrolmentTurnOff(this.podId(), scheduleId)
       );
     }
   };

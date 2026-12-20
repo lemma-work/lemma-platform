@@ -7,6 +7,7 @@ from uuid import UUID
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.create_schedule_request_kind_type_0 import CreateScheduleRequestKindType0
 from ..models.schedule_type import ScheduleType
 from ..types import UNSET, Unset
 
@@ -60,6 +61,10 @@ class CreateScheduleRequest:
             as the run's conversation instructions, layered after the agent's own. Required when targeting the default
             assistant, which has no standing instruction to fall back on. Distinct from filter_instruction, which decides
             whether to fire.
+        kind (CreateScheduleRequestKindType0 | None | Unset): PERSONAL: yours; it runs as you and only you change what
+            it does. TEAM: the pod's; it runs as whoever last changed what it does. PER_MEMBER: a definition each member
+            turns on for themselves; every fire runs once for each, as them (TIME schedules only). Default: PERSONAL when
+            PERSONAL-visible, otherwise TEAM.
         name (None | str | Unset): Stable pod-scoped schedule name used for import/export upserts.
         pod_connector (None | str | Unset): The pod connector, by slug, a WEBHOOK schedule listens through -- for a
             connector trigger or an MCP server's event. The account it means is the connector's decision: your own for a
@@ -80,6 +85,7 @@ class CreateScheduleRequest:
     ) = UNSET
     include_outside_rows: bool | Unset = False
     instruction: None | str | Unset = UNSET
+    kind: CreateScheduleRequestKindType0 | None | Unset = UNSET
     name: None | str | Unset = UNSET
     pod_connector: None | str | Unset = UNSET
     visibility: None | str | Unset = UNSET
@@ -141,6 +147,14 @@ class CreateScheduleRequest:
         else:
             instruction = self.instruction
 
+        kind: None | str | Unset
+        if isinstance(self.kind, Unset):
+            kind = UNSET
+        elif isinstance(self.kind, CreateScheduleRequestKindType0):
+            kind = self.kind.value
+        else:
+            kind = self.kind
+
         name: None | str | Unset
         if isinstance(self.name, Unset):
             name = UNSET
@@ -188,6 +202,8 @@ class CreateScheduleRequest:
             field_dict["include_outside_rows"] = include_outside_rows
         if instruction is not UNSET:
             field_dict["instruction"] = instruction
+        if kind is not UNSET:
+            field_dict["kind"] = kind
         if name is not UNSET:
             field_dict["name"] = name
         if pod_connector is not UNSET:
@@ -300,6 +316,23 @@ class CreateScheduleRequest:
 
         instruction = _parse_instruction(d.pop("instruction", UNSET))
 
+        def _parse_kind(data: object) -> CreateScheduleRequestKindType0 | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                kind_type_0 = CreateScheduleRequestKindType0(data)
+
+                return kind_type_0
+            except TypeError, ValueError, AttributeError, KeyError:
+                pass
+            return cast(CreateScheduleRequestKindType0 | None | Unset, data)
+
+        kind = _parse_kind(d.pop("kind", UNSET))
+
         def _parse_name(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -346,6 +379,7 @@ class CreateScheduleRequest:
             filter_output_schema=filter_output_schema,
             include_outside_rows=include_outside_rows,
             instruction=instruction,
+            kind=kind,
             name=name,
             pod_connector=pod_connector,
             visibility=visibility,

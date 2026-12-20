@@ -75,6 +75,8 @@ class TriggerEvent:
     #: the owner, and its filter is not asked: the person is the decision the
     #: filter would make, and whoever may start a run may also edit the filter.
     started_by_user_id: UUID | None = None
+    #: The member one fire of a per-member schedule is for. It runs as them.
+    for_user_id: UUID | None = None
 
 
 def run_person(schedule: ScheduleEntity, row_owner_user_id: UUID | None) -> UUID | None:
@@ -183,7 +185,11 @@ async def _fire_trigger(
             uow, schedule, source_event_id=event.source_event_id, work=writer
         )
         return FireOutcome.FIRE_CAP
-    person = event.started_by_user_id or run_person(schedule, event.row_owner_user_id)
+    person = (
+        event.started_by_user_id
+        or event.for_user_id
+        or run_person(schedule, event.row_owner_user_id)
+    )
     if not await admit_fire(
         uow,
         schedule,

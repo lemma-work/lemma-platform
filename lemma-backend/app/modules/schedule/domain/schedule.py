@@ -4,7 +4,10 @@ from enum import Enum
 from typing import Any, ClassVar, Literal
 from uuid import UUID
 
+from typing import Annotated
+
 from pydantic import (
+    BeforeValidator,
     BaseModel,
     Field,
     ValidationError,
@@ -431,6 +434,9 @@ class ScheduleEntity(Entity):
     include_outside_rows: bool = False
 
     visibility: str = "POD"
+    #: ``ScheduleKind``: PERSONAL, TEAM or PER_MEMBER (``domain/kinds.py``).
+    #: An unresolved create (``None``) reads as the column default.
+    kind: Annotated[str, BeforeValidator(lambda v: v or "PERSONAL")] = "PERSONAL"
     is_active: bool = True
     is_internal: bool = (
         False  # Internal schedules are created by flow execution for waits/timeouts.
@@ -447,6 +453,8 @@ class ScheduleEntity(Entity):
     #: Why the platform paused it (``fire_cap``, ``consecutive_failures``, ...);
     #: ``None`` when it is running or a person paused it.
     paused_reason: str | None = None
+    #: Who paused it, when a person did.
+    paused_by_user_id: UUID | None = None
     #: The next instant a TIME schedule is due, in UTC; ``None`` otherwise.
     next_fire_at: datetime | None = None
     #: When a person last reactivated it; the failure streak stops there.
@@ -521,6 +529,9 @@ class ScheduleCreateEntity(BaseModel):
     # None means "caller did not specify": DATASTORE and GLOBAL-workflow
     # schedules default to POD; other schedules default to PERSONAL.
     visibility: str | None = None
+    #: None means "caller did not specify": derived from the visibility and
+    #: the target (``schedule_kinds.resolve_create_kind``).
+    kind: str | None = None
     is_internal: bool = False
     created_by_workload_id: UUID | None = None
     # Not on the HTTP create request: a person turns a schedule off after
@@ -551,6 +562,7 @@ class ScheduleUpdateEntity(BaseModel):
     include_outside_rows: bool | None = None
     is_active: bool | None = None
     visibility: str | None = None
+    kind: str | None = None
 
     @model_validator(mode="after")
     def _validate_run_cap(self) -> "ScheduleUpdateEntity":

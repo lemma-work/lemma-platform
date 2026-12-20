@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.update_schedule_request_kind_type_0 import UpdateScheduleRequestKindType0
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
@@ -50,6 +51,8 @@ class UpdateScheduleRequest:
             is untrusted.
         instruction (None | str | Unset):
         is_active (bool | None | Unset):
+        kind (None | Unset | UpdateScheduleRequestKindType0): Make a schedule yours (PERSONAL) or the pod's (TEAM). A
+            PER_MEMBER schedule stays one.
         name (None | str | Unset):
         visibility (None | str | Unset):
         workflow_name (None | str | Unset):
@@ -64,6 +67,7 @@ class UpdateScheduleRequest:
     include_outside_rows: bool | None | Unset = UNSET
     instruction: None | str | Unset = UNSET
     is_active: bool | None | Unset = UNSET
+    kind: None | Unset | UpdateScheduleRequestKindType0 = UNSET
     name: None | str | Unset = UNSET
     visibility: None | str | Unset = UNSET
     workflow_name: None | str | Unset = UNSET
@@ -125,6 +129,14 @@ class UpdateScheduleRequest:
         else:
             is_active = self.is_active
 
+        kind: None | str | Unset
+        if isinstance(self.kind, Unset):
+            kind = UNSET
+        elif isinstance(self.kind, UpdateScheduleRequestKindType0):
+            kind = self.kind.value
+        else:
+            kind = self.kind
+
         name: None | str | Unset
         if isinstance(self.name, Unset):
             name = UNSET
@@ -160,6 +172,8 @@ class UpdateScheduleRequest:
             field_dict["instruction"] = instruction
         if is_active is not UNSET:
             field_dict["is_active"] = is_active
+        if kind is not UNSET:
+            field_dict["kind"] = kind
         if name is not UNSET:
             field_dict["name"] = name
         if visibility is not UNSET:
@@ -273,6 +287,23 @@ class UpdateScheduleRequest:
 
         is_active = _parse_is_active(d.pop("is_active", UNSET))
 
+        def _parse_kind(data: object) -> None | Unset | UpdateScheduleRequestKindType0:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                kind_type_0 = UpdateScheduleRequestKindType0(data)
+
+                return kind_type_0
+            except TypeError, ValueError, AttributeError, KeyError:
+                pass
+            return cast(None | Unset | UpdateScheduleRequestKindType0, data)
+
+        kind = _parse_kind(d.pop("kind", UNSET))
+
         def _parse_name(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -308,6 +339,7 @@ class UpdateScheduleRequest:
             include_outside_rows=include_outside_rows,
             instruction=instruction,
             is_active=is_active,
+            kind=kind,
             name=name,
             visibility=visibility,
             workflow_name=workflow_name,

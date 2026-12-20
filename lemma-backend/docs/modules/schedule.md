@@ -86,6 +86,8 @@ window rather than a differently cut one.
 | `GET /pods/{pod_id}/schedules/{id}/runs` | A schedule's runs, newest first, with `status` and `skipped` filters |
 | `POST /pods/{pod_id}/schedules/{id}/runs` | Start one run of a TIME schedule now, outside its timing (`schedule.run.create`; see [Runs started by hand](#runs-started-by-hand)) |
 | `POST /pods/{pod_id}/schedules/{id}/runs/{run_id}/retry` | Run a failed or dead-lettered run again, as the person asking |
+| `GET /pods/{pod_id}/schedules/{id}/enrolments` | A PER_MEMBER schedule's enrolments: all of them for whoever may change it, otherwise the caller's own |
+| `PUT`/`DELETE /pods/{pod_id}/schedules/{id}/enrolments/me` | Turn a PER_MEMBER schedule on or off for yourself |
 | `POST /webhooks/{source}` | Verify a delivery against its source plugin, normalize it, match schedules, and publish or enqueue filtering |
 | `GET /webhooks/{source}/verify` | Provider challenge/verification path |
 
@@ -293,6 +295,35 @@ pod's or the schedule's, and are counted. The run list takes `status` and `skipp
 on `status <> 'FILTERED'` keep the breaker's streak and a history without skips
 from walking past them. A `TIME` schedule refuses a new filter -- no event ever
 reaches it -- while one saved before stays editable and can be cleared.
+
+## Whose an automation is
+
+`schedules.kind` says whose an automation is (`domain/kinds.py`;
+`services/schedule_kinds.py` holds the rules):
+
+| Kind | Runs as | Who changes what it does |
+| --- | --- | --- |
+| `PERSONAL` | its owner | its owner only; others who see it may pause it |
+| `TEAM` | whoever last changed what it does (its steward) | any editor, who becomes the steward |
+| `PER_MEMBER` | each enrolled member, once per fire | editors; the edit moves no authority |
+
+A schedule created without a kind is `PERSONAL` when only its owner sees it
+and `TEAM` otherwise; migration 0082 backfilled existing rows the same way.
+`PER_MEMBER` is never implied, is TIME only, and stays `PER_MEMBER` for life.
+
+`schedule_enrolments` holds one row per member who turned a `PER_MEMBER`
+schedule on (unique on schedule and member). The definition keeps one fire
+chain; `work/fire.fire_time_occurrence` fires each occurrence once per active
+enrolment, keyed `<occurrence>:<member>`, so a redelivered fire runs nobody
+twice. Each enrolment has its own failure streak and pause: five failures in a
+row pause that member's enrolment and tell them, not the definition. A member
+who leaves the pod loses their enrolment at their next fire.
+
+Every platform pause writes `paused_reason` (`PauseReason`), whatever turned it
+off -- the breaker, the fire cap, the MCP reconciler, a removed GitHub
+installation (`SOURCE_GONE`), an organization standing down its connection
+(`ORG_STOOD_DOWN`), or a steward leaving (`STEWARD_LEFT`) -- and a person's
+pause writes `paused_by_user_id` instead. Resuming clears both.
 
 ## Authorization and security
 

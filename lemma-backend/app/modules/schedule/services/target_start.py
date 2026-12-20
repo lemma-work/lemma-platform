@@ -27,9 +27,13 @@ from app.core.domain.errors import DomainError
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.work import PermanentFailure
 from app.core.log.log import get_logger
+from app.modules.schedule.domain.kinds import ScheduleKind
 from app.modules.schedule.domain.schedule import ScheduleEntity, ScheduleType
 from app.modules.schedule.infrastructure.models.run import ScheduleRun
 from app.modules.schedule.infrastructure.models.schedule import Schedule
+from app.modules.schedule.repositories.enrolment_repository import (
+    EnrolmentRepository,
+)
 from app.modules.schedule.repositories.fire_ledger import FireLedger, is_unstarted
 from app.modules.schedule.repositories.schedule_run_repository import (
     ScheduleRunRepository,
@@ -85,6 +89,13 @@ async def start_reserved_run(uow: SqlAlchemyUnitOfWork, run_id: UUID) -> None:
             # failure, so the breaker never trips. Off once, and the pod's
             # administrators are told.
             await ScheduleRunOutcomeService(uow).turn_off_for_owner_who_left(schedule)
+        elif (
+            skipped_because == RUN_PERSON_NOT_A_MEMBER
+            and schedule.kind == ScheduleKind.PER_MEMBER.value
+            and run.user_id is not None
+        ):
+            # Their instance was theirs; it ends with their membership.
+            await EnrolmentRepository(uow).end(schedule.id, run.user_id)
         return
     if schedule.workflow_id is not None:
         await _hand_to_workflow(uow, run, schedule)
@@ -116,7 +127,12 @@ async def _why_not_startable(
     """Why this run starts nothing, or ``None`` when it may start."""
     if ctx is None:
         return None
-    for_the_owner = run.user_id == schedule.user_id
+    # A per-member definition's author lends it nothing: each run is its
+    # member's own, asked about like any run for somebody else.
+    for_the_owner = (
+        run.user_id == schedule.user_id
+        and schedule.kind != ScheduleKind.PER_MEMBER.value
+    )
     if not ctx.belongs_to_its_pod():
         return OWNER_NOT_A_MEMBER if for_the_owner else RUN_PERSON_NOT_A_MEMBER
     if for_the_owner or schedule.pod_id is None:

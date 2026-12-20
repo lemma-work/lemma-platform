@@ -56,6 +56,38 @@ def render_schedule_paused_email(
                 "themselves, or delete it."
             ),
         ),
+        "STEWARD_LEFT": (
+            "was paused because the person it runs as left the space",
+            (
+                "Lemma paused this team automation because the person it ran "
+                "as is no longer in the space. Anyone who can edit it can take "
+                "it over: it then runs as them, and picks up where it stopped."
+            ),
+        ),
+        "NEEDS_YOUR_SETUP": (
+            "needs you to confirm it again",
+            (
+                "This automation runs for you, and it changed in a way that "
+                "needs your say: a new input, a new account to connect, or a "
+                "different thing to run. Turn it back on once you have looked."
+            ),
+        ),
+        "SOURCE_GONE": (
+            "was turned off because what it listened to is gone",
+            (
+                "Lemma turned off this automation because the app or "
+                "installation it listened to was removed. Reconnect it, then "
+                "turn the automation back on."
+            ),
+        ),
+        "ORG_STOOD_DOWN": (
+            "was turned off because your organization gave up its connection",
+            (
+                "Lemma turned off this automation because your organization no "
+                "longer holds the connection it listened through. It comes back "
+                "on by itself if the connection is restored."
+            ),
+        ),
         "MCP_AUTHOR_LEFT_POD": (
             "was turned off because the person who set it up left the space",
             (

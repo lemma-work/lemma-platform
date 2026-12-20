@@ -49,8 +49,11 @@ def _routers():
     from app.modules.schedule.api.controllers.webhook_controller import (
         router as webhook,
     )
+    from app.modules.schedule.api.controllers.enrolment_controller import (
+        router as enrolments,
+    )
 
-    return [schedule, events, webhook]
+    return [schedule, events, webhook, enrolments]
 
 
 def _register_work() -> None:

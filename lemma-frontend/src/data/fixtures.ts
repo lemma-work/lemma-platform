@@ -3751,6 +3751,20 @@ export const fixtureSource: PodSource = {
         const skipped = options.skipped ?? false;
         return readRuns((SCHEDULE_RUNS[scheduleId] ?? []).filter((row) => (row["status"] === "FILTERED") === skipped));
     },
+    async setMyEnrolment(_podId: string, scheduleId: string, on: boolean) {
+        await wait(240);
+        SCHEDULES = SCHEDULES.map((row) => {
+            if (row["id"] !== scheduleId) return row;
+            const was = row["my_enrolment"] as Record<string, unknown> | null | undefined;
+            const count = typeof row["enrolled_count"] === "number" ? (row["enrolled_count"] as number) : 0;
+            const wasOn = was?.["is_active"] === true;
+            return {
+                ...row,
+                my_enrolment: { ...(was ?? {}), is_active: on, paused_reason: null, consecutive_failures: 0 },
+                enrolled_count: count + (on && !wasOn ? 1 : !on && wasOn ? -1 : 0),
+            };
+        });
+    },
     async setScheduleActive(_podId: string, scheduleId: string, active: boolean) {
         await wait(320);
         const found = SCHEDULES.find((row) => row["id"] === scheduleId);

@@ -18,6 +18,9 @@ from app.modules.schedule.domain.schedule import (
     ScheduleRunStatus,
     ScheduleType,
 )
+from app.modules.schedule.repositories.enrolment_repository import (
+    EnrolmentRepository,
+)
 from app.modules.schedule.repositories.schedule_repository import ScheduleRepository
 from app.modules.schedule.repositories.schedule_run_repository import (
     ScheduleRunRepository,
@@ -27,6 +30,7 @@ from app.core.observability.product_metrics import (
     record_schedule_run,
     record_schedule_run_duration,
 )
+from app.modules.schedule.domain.kinds import PauseReason, ScheduleKind
 from app.modules.schedule.services.paused_notice import (
     OWNER_LEFT_POD,
     stage_paused_notice,
@@ -128,7 +132,7 @@ class ScheduleRunOutcomeService:
                 status.value,
                 (finished - started_at).total_seconds(),
             )
-        await self._apply_breaker(schedule)
+        await self._apply_breaker(schedule, getattr(schedule_run, "user_id", None))
         if status is ScheduleRunStatus.TARGET_FAILED and error_type == CAPACITY_FAILURE:
             from app.modules.schedule.services.capacity_retry import (
                 after_capacity_failure,
@@ -249,6 +253,7 @@ class ScheduleRunOutcomeService:
     async def _apply_breaker(
         self,
         schedule: ScheduleEntity,
+        run_user_id: UUID | None = None,
     ) -> None:
         """Advance the breaker for the *schedule*, whoever owned the run.
 
@@ -260,7 +265,14 @@ class ScheduleRunOutcomeService:
         schedule for everyone; the owner is emailed on deactivation and can
         reactivate. See
         ``test_five_row_owner_workflow_failures_deactivate_schedule_owner_schedule``.
+
+        A per-member schedule is the exception: each member's runs are their
+        own instance, with their own accounts, and one member's broken account
+        pauses their enrolment only (``_apply_member_breaker``).
         """
+        if schedule.kind == ScheduleKind.PER_MEMBER.value and run_user_id is not None:
+            await self._apply_member_breaker(schedule, run_user_id)
+            return
         count = await self.run_repository.consecutive_terminal_failures(
             schedule.id, since=schedule.failures_reset_at
         )
@@ -269,6 +281,41 @@ class ScheduleRunOutcomeService:
         if threshold <= 0 or count < threshold:
             return
         await self._deactivate(schedule, count)
+
+    async def _apply_member_breaker(
+        self, schedule: ScheduleEntity, member: UUID
+    ) -> None:
+        enrolments = EnrolmentRepository(self.uow)
+        enrolment = await enrolments.get_for_update(schedule.id, member)
+        if enrolment is None or not enrolment.is_active:
+            return
+        count = await self.run_repository.consecutive_terminal_failures(
+            schedule.id, since=enrolment.failures_reset_at, user_id=member
+        )
+        await enrolments.set_consecutive_failures(schedule.id, member, count)
+        threshold = schedule_settings.schedule_max_consecutive_failures
+        if threshold <= 0 or count < threshold:
+            return
+        if not await enrolments.pause(
+            schedule.id, member, reason=PauseReason.CONSECUTIVE_FAILURES.value
+        ):
+            return
+        await stage_paused_notice(
+            self.uow,
+            schedule_id=schedule.id,
+            user_id=member,
+            pod_id=schedule.pod_id,
+            schedule_type=schedule.schedule_type,
+            reason=PauseReason.CONSECUTIVE_FAILURES.value,
+            consecutive_failures=count,
+            work=self.work,
+        )
+        record_schedule_run(schedule.schedule_type, "breaker_tripped")
+        logger.warning(
+            "schedule.enrolment_breaker.tripped",
+            schedule_id=str(schedule.id),
+            consecutive_failures=count,
+        )
 
     async def turn_off_for_owner_who_left(self, schedule: ScheduleEntity) -> bool:
         """Turn off a schedule whose owner is no longer in its pod, once.
@@ -285,8 +332,14 @@ class ScheduleRunOutcomeService:
         current = await self.schedule_repository.get_for_update(schedule.id)
         if current is None or current.user_id != schedule.user_id:
             return False
+        # A team's job waits for somebody to take it over; a person's own stops.
+        reason = (
+            PauseReason.STEWARD_LEFT.value
+            if current.kind == ScheduleKind.TEAM.value
+            else OWNER_LEFT_POD
+        )
         if not await self.schedule_repository.deactivate_if_active(
-            schedule.id, reason=OWNER_LEFT_POD
+            schedule.id, reason=reason
         ):
             return False
         await stage_paused_notice(
@@ -295,7 +348,7 @@ class ScheduleRunOutcomeService:
             user_id=schedule.user_id,
             pod_id=schedule.pod_id,
             schedule_type=schedule.schedule_type,
-            reason=OWNER_LEFT_POD,
+            reason=reason,
             work=self.work,
         )
         record_schedule_run(schedule.schedule_type, "owner_left_pod")

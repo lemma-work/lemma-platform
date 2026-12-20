@@ -397,15 +397,13 @@ class ScheduleRunRepository:
         return model.to_entity()
 
     async def consecutive_terminal_failures(
-        self, schedule_id: UUID, *, since: datetime | None = None
+        self, schedule_id: UUID, *, since: datetime | None = None, user_id=None
     ) -> int:
         """Length of the current failure streak, counted back from the newest run.
 
-        Bounded, because this runs on *every* run completion and the ledger is
-        append-only. Unbounded, it read every completed run the schedule had
-        ever had, plus a sort — work proportional to the schedule's whole
-        history, paid again on each new run, and growing without limit while
-        nothing pruned the ledger.
+        Bounded: this runs on *every* run completion over an append-only
+        ledger, so unbounded it paid for the schedule's whole history each time.
+        ``user_id`` narrows it to one member's runs (a PER_MEMBER enrolment).
 
         The window is safe because of what the caller does with the number: it
         compares against a threshold of five, and ``schedule_max_consecutive_
@@ -439,6 +437,8 @@ class ScheduleRunRepository:
         reactivation forgave.
         """
         after_reset = [] if since is None else [ScheduleRun.completed_at > since]
+        if user_id is not None:
+            after_reset.append(ScheduleRun.user_id == user_id)
         rows = (
             await self.session.execute(
                 select(ScheduleRun.status, ScheduleRun.target_outcome)
