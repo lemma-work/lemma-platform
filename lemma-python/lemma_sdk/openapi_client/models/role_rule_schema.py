@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -20,6 +20,9 @@ class RoleRuleSchema:
     Attributes:
         change (RoleRuleSchemaChange | Unset): Which rows they may add, edit and delete. Default:
             RoleRuleSchemaChange.OWN.
+        hidden_columns (list[str] | Unset): Columns this role never reads, filters, sorts on or writes. Someone with
+            several roles reads a column any of them reads.
+        read_only_columns (list[str] | Unset): Columns this role reads but never writes.
         reassign (bool | Unset): Hand a row they may change to another member. Default: False.
         see (RoleRuleSchemaSee | Unset): NONE: no rows. OWN: rows they own or are named in by a people column. ALL:
             every row. Default: RoleRuleSchemaSee.OWN.
@@ -27,6 +30,8 @@ class RoleRuleSchema:
     """
 
     change: RoleRuleSchemaChange | Unset = RoleRuleSchemaChange.OWN
+    hidden_columns: list[str] | Unset = UNSET
+    read_only_columns: list[str] | Unset = UNSET
     reassign: bool | Unset = False
     see: RoleRuleSchemaSee | Unset = RoleRuleSchemaSee.OWN
     unassigned: bool | Unset = False
@@ -36,6 +41,14 @@ class RoleRuleSchema:
         change: str | Unset = UNSET
         if not isinstance(self.change, Unset):
             change = self.change.value
+
+        hidden_columns: list[str] | Unset = UNSET
+        if not isinstance(self.hidden_columns, Unset):
+            hidden_columns = self.hidden_columns
+
+        read_only_columns: list[str] | Unset = UNSET
+        if not isinstance(self.read_only_columns, Unset):
+            read_only_columns = self.read_only_columns
 
         reassign = self.reassign
 
@@ -50,6 +63,10 @@ class RoleRuleSchema:
         field_dict.update({})
         if change is not UNSET:
             field_dict["change"] = change
+        if hidden_columns is not UNSET:
+            field_dict["hidden_columns"] = hidden_columns
+        if read_only_columns is not UNSET:
+            field_dict["read_only_columns"] = read_only_columns
         if reassign is not UNSET:
             field_dict["reassign"] = reassign
         if see is not UNSET:
@@ -69,6 +86,10 @@ class RoleRuleSchema:
         else:
             change = RoleRuleSchemaChange(_change)
 
+        hidden_columns = cast(list[str], d.pop("hidden_columns", UNSET))
+
+        read_only_columns = cast(list[str], d.pop("read_only_columns", UNSET))
+
         reassign = d.pop("reassign", UNSET)
 
         _see = d.pop("see", UNSET)
@@ -82,6 +103,8 @@ class RoleRuleSchema:
 
         role_rule_schema = cls(
             change=change,
+            hidden_columns=hidden_columns,
+            read_only_columns=read_only_columns,
             reassign=reassign,
             see=see,
             unassigned=unassigned,

@@ -92,6 +92,33 @@ async def trigger_row_view(
     return sees
 
 
+async def trigger_hidden_columns(
+    uow, *, pod_id: UUID, table_name: str, user_id: UUID
+) -> frozenset[str]:
+    """The columns of a table a trigger owned by ``user_id`` may not be
+    handed: those its owner's roles may not read. Empty for most tables."""
+    from app.core.authorization.service import AuthorizationDataService
+    from app.modules.datastore.domain.row_rules import table_rules
+    from app.modules.datastore.services.column_rules import (
+        column_view_for,
+        viewer_in,
+    )
+
+    table = await DatastoreTableRepository(uow).get_by_datastore_and_name(
+        pod_id, table_name
+    )
+    if table is None or table.access is None:
+        return frozenset()
+    rules = table_rules(table)
+    if not rules.named_columns():
+        return frozenset()
+    ctx = await AuthorizationDataService(uow.session).build_user_context(
+        user_id=user_id, pod_id=pod_id
+    )
+    viewer = viewer_in(ctx, owner_user_id=table.user_id, user_id=user_id)
+    return column_view_for(rules, viewer, table_name=table_name).hidden
+
+
 def _as_uuid(value: object) -> UUID | None:
     try:
         return UUID(str(value)) if value is not None else None
@@ -99,4 +126,9 @@ def _as_uuid(value: object) -> UUID | None:
         return None
 
 
-__all__ = ["ScheduleTableTarget", "schedule_table_target", "trigger_row_view"]
+__all__ = [
+    "ScheduleTableTarget",
+    "schedule_table_target",
+    "trigger_hidden_columns",
+    "trigger_row_view",
+]

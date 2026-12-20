@@ -18,7 +18,7 @@ T = TypeVar("T", bound="TableAccessSchema")
 
 @_attrs_define
 class TableAccessSchema:
-    """Which rows of a table each role sees and changes.
+    """Which rows and columns of a table each role sees and changes.
 
     Read with `mode=OWN` (the default) a call returns only the caller's own
     and people-column rows, whatever these rules allow; `mode=VISIBLE` returns

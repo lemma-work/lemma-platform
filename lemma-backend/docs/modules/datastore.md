@@ -383,6 +383,46 @@ Known gaps:
 - Renaming or deleting a role leaves the rules naming it. Its holders fall
   back to `everyone`.
 
+### Column rules
+
+A role's rule may also list `hidden_columns`, which it never reads, filters,
+sorts on or writes, and `read_only_columns`, which it reads but never writes.
+Someone with several roles reads a column if any of their roles reads it; a
+role that sees no rows lends no columns. The table's owner reads every column.
+Someone outside the pod gets `everyone`'s columns. A column is present or
+absent for a person, never blanked per row.
+
+Postgres cannot hide a column from one member when every member reads through
+the pod's one query role, so column rules are enforced where rows leave the
+platform, from the same `RowRuleSet`:
+
+- **Record service** (`services/column_rules.py`): every record returned is
+  projected. A write naming a hidden column is refused as a column the table
+  lacks (400); a read-only one, as not allowed (403). A filter or sort on a
+  hidden column is refused. Agents, channel answers, MCP events and workflow
+  context read through it.
+- **Ad-hoc SQL** (`services/query_columns.py`): only when the caller has
+  hidden columns on a table the query names. `sqlglot`'s qualifier resolves
+  every column against a schema without the hidden ones. A hidden column is
+  refused, and so is a whole-row reference (`to_jsonb(t)`, `t::text`). `*` and
+  `t.*` are rewritten to the visible columns. The error lists the columns the
+  caller can read.
+- **Live socket:** each change is projected per subscriber; the encode cache
+  keys on the hidden set, and `when` is applied to the projected row.
+- **Table triggers:** a run is handed only the columns its owner reads
+  (`trigger_hidden_columns`). An update that changed only hidden columns does
+  not fire.
+- **Table schema:** `GET .../tables/{name}` leaves hidden columns out of
+  `columns` and out of the rules it shows.
+
+Setting column rules follows the row rules' conferral, and also needs the
+setter to see every column. Rules may not name a column the table lacks, the
+key, `user_id`, the timestamps, or hide a people column.
+
+Known gaps: bundle export writes every column (it runs as the table's owner);
+the table list's `column_count` counts hidden columns; outcome measures that
+name a hidden column fail for a person who cannot read it.
+
 ## Dependencies and consumers
 
 Agents expose datastore/file tools; DATASTORE triggers and MCP event

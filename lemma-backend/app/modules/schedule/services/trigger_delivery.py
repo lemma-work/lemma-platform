@@ -30,7 +30,7 @@ nothing.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
@@ -136,6 +136,34 @@ def write_mode(
 #: Which rows of a table with row rules the trigger's owner reads
 #: (``trigger_row_view``): given the row's owner and the row.
 RowView = Callable[[UUID | None, Mapping[str, JsonValue]], bool]
+
+
+def without_columns(
+    changes: Sequence[TriggerChange], hidden: frozenset[str]
+) -> list[TriggerChange]:
+    """``changes`` without the ``hidden`` columns, and without any update
+    that changed only those."""
+    if not hidden:
+        return list(changes)
+    out: list[TriggerChange] = []
+    for change in changes:
+        changed = change.changed
+        if changed is not None:
+            kept = [name for name in changed if name not in hidden]
+            if changed and not kept:
+                continue
+            changed = kept
+        out.append(
+            replace(
+                change,
+                row={k: v for k, v in change.row.items() if k not in hidden},
+                changed=changed,
+                previous=None
+                if change.previous is None
+                else {k: v for k, v in change.previous.items() if k not in hidden},
+            )
+        )
+    return out
 
 
 def owner_can_see(

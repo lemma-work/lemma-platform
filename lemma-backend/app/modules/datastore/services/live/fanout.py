@@ -8,7 +8,7 @@ once per table, and encode each change once for every socket that sends it.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from uuid import UUID
 
 from opentelemetry import metrics
@@ -89,14 +89,21 @@ async def encode_batch(
                 )
             )
         rows[table_id] = fetched
-    cache: dict[tuple[UUID, str], EncodedChange | None] = {}
+    # Keyed on the columns a viewer may not read as well: one encoding per
+    # row per distinct column set, shared by every socket with that set.
+    cache: dict[tuple[UUID, str, frozenset[str]], EncodedChange | None] = {}
     out: dict[LiveSubscription, list[EncodedChange]] = {}
     for subscription, merged in pending.items():
         encoded: list[EncodedChange] = []
         for record_id, entry in merged.items():
-            key = (entry.change.table_id, record_id)
+            table_id = entry.change.table_id
+            hidden = subscription.hidden_columns(table_id)
+            key = (table_id, record_id, hidden)
             if key not in cache:
-                cache[key] = _encode_change(entry, names, rows)
+                whole = (table_id, record_id, frozenset())
+                if whole not in cache:
+                    cache[whole] = _encode_change(entry, names, rows)
+                cache[key] = _without(cache[whole], hidden)
             item = cache[key]
             if item is None:
                 continue
@@ -106,6 +113,17 @@ async def encode_batch(
         if encoded:
             out[subscription] = encoded
     return out
+
+
+def _without(
+    item: EncodedChange | None, hidden: frozenset[str]
+) -> EncodedChange | None:
+    """``item`` without the columns ``hidden`` names; ``when`` then sees only
+    what the viewer may read, so it cannot be used to probe the rest."""
+    if item is None or item.row is None or not hidden:
+        return item
+    row = {key: value for key, value in item.row.items() if key not in hidden}
+    return replace(item, row=row, _live=None)
 
 
 def _encode_change(

@@ -83,7 +83,7 @@ def sync_detailed(
     Args:
         pod_id (UUID):
         table_name (str):
-        body (TableAccessSchema): Which rows of a table each role sees and changes.
+        body (TableAccessSchema): Which rows and columns of a table each role sees and changes.
 
             Read with `mode=OWN` (the default) a call returns only the caller's own
             and people-column rows, whatever these rules allow; `mode=VISIBLE` returns
@@ -126,7 +126,7 @@ def sync(
     Args:
         pod_id (UUID):
         table_name (str):
-        body (TableAccessSchema): Which rows of a table each role sees and changes.
+        body (TableAccessSchema): Which rows and columns of a table each role sees and changes.
 
             Read with `mode=OWN` (the default) a call returns only the caller's own
             and people-column rows, whatever these rules allow; `mode=VISIBLE` returns
@@ -164,7 +164,7 @@ async def asyncio_detailed(
     Args:
         pod_id (UUID):
         table_name (str):
-        body (TableAccessSchema): Which rows of a table each role sees and changes.
+        body (TableAccessSchema): Which rows and columns of a table each role sees and changes.
 
             Read with `mode=OWN` (the default) a call returns only the caller's own
             and people-column rows, whatever these rules allow; `mode=VISIBLE` returns
@@ -205,7 +205,7 @@ async def asyncio(
     Args:
         pod_id (UUID):
         table_name (str):
-        body (TableAccessSchema): Which rows of a table each role sees and changes.
+        body (TableAccessSchema): Which rows and columns of a table each role sees and changes.
 
             Read with `mode=OWN` (the default) a call returns only the caller's own
             and people-column rows, whatever these rules allow; `mode=VISIBLE` returns

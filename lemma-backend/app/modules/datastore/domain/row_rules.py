@@ -8,13 +8,20 @@ A table's ``access`` names, per role, a scope to **see** and a scope to
   column* (a USER column listed in ``people_columns``).
 - ``ALL``: every row.
 
-and two abilities:
+two abilities:
 
 - ``unassigned``: also sees and edits rows nobody owns (``user_id IS
   NULL``), and may claim one -- make it their own.
 - ``reassign``: may hand a row they may change to another member.
 
-A person holding several roles gets the union. Roles not named fall back to
+and which columns stay out of their reach:
+
+- ``hidden_columns``: never read, filtered, sorted on or written.
+- ``read_only_columns``: read, never written.
+
+A person holding several roles gets the union: every row any of their roles
+sees, every column any of them sees (a role that sees no rows lends no
+columns). A column is present or absent for a person -- never blanked per row. Roles not named fall back to
 ``everyone``. A table's owner keeps ``ALL`` unless ``owner_sees_all`` is off.
 
 The vocabulary is closed -- no expressions -- so a rule reads as a sentence
@@ -86,22 +93,44 @@ class RoleRule:
     change: RowScope = RowScope.OWN
     unassigned: bool = False
     reassign: bool = False
+    hidden_columns: frozenset[str] = frozenset()
+    read_only_columns: frozenset[str] = frozenset()
+
+    @property
+    def unwritable_columns(self) -> frozenset[str]:
+        return self.hidden_columns | self.read_only_columns
 
     def __or__(self, other: "RoleRule") -> "RoleRule":
+        # A role that sees no rows lends no columns; otherwise a column is
+        # out of reach only if it is out of reach for every role.
+        if self.see is RowScope.NONE and other.see is not RowScope.NONE:
+            hidden, unwritable = other.hidden_columns, other.unwritable_columns
+        elif other.see is RowScope.NONE and self.see is not RowScope.NONE:
+            hidden, unwritable = self.hidden_columns, self.unwritable_columns
+        else:
+            hidden = self.hidden_columns & other.hidden_columns
+            unwritable = self.unwritable_columns & other.unwritable_columns
         return RoleRule(
             see=self.see | other.see,
             change=self.change | other.change,
             unassigned=self.unassigned or other.unassigned,
             reassign=self.reassign or other.reassign,
+            hidden_columns=hidden,
+            read_only_columns=unwritable - hidden,
         )
 
     def as_json(self) -> dict[str, object]:
-        return {
+        out: dict[str, object] = {
             "see": self.see.value,
             "change": self.change.value,
             "unassigned": self.unassigned,
             "reassign": self.reassign,
         }
+        if self.hidden_columns:
+            out["hidden_columns"] = sorted(self.hidden_columns)
+        if self.read_only_columns:
+            out["read_only_columns"] = sorted(self.read_only_columns)
+        return out
 
 
 NOTHING = RoleRule(see=RowScope.NONE, change=RowScope.NONE)
@@ -165,6 +194,18 @@ class RowRuleSet:
 
     def sees_all(self, viewer: Viewer) -> bool:
         return self.rule_for(viewer).see is RowScope.ALL
+
+    def column_rule(self, viewer: Viewer) -> RoleRule:
+        """The columns out of ``viewer``'s reach. Someone who is not a member
+        -- a contact, an outsider -- gets ``everyone``'s."""
+        if viewer.user_id is None:
+            return self.everyone
+        return self.rule_for(viewer)
+
+    def named_columns(self) -> frozenset[str]:
+        """Every column some rule hides or keeps read-only."""
+        rules = [self.everyone, *self.roles.values()]
+        return frozenset().union(*(rule.unwritable_columns for rule in rules))
 
     def is_narrow(self) -> bool:
         """Whether anyone sees less than every row: the table needs policies."""
@@ -249,7 +290,14 @@ def _role_key(key: object) -> RoleKey:
 def _rule(raw: object, *, where: str) -> RoleRule:
     if not isinstance(raw, Mapping):
         raise DatastoreValidationError(f"access.{where} must be an object")
-    unknown = set(raw) - {"see", "change", "unassigned", "reassign"}
+    unknown = set(raw) - {
+        "see",
+        "change",
+        "unassigned",
+        "reassign",
+        "hidden_columns",
+        "read_only_columns",
+    }
     if unknown:
         raise DatastoreValidationError(
             f"Unknown fields in access.{where}: {', '.join(sorted(unknown))}"
@@ -264,12 +312,26 @@ def _rule(raw: object, *, where: str) -> RoleRule:
         raise DatastoreValidationError(
             f"access.{where}: a role cannot change rows it cannot see"
         )
+    hidden = _columns(raw.get("hidden_columns"), where=f"{where}.hidden_columns")
+    read_only = _columns(
+        raw.get("read_only_columns"), where=f"{where}.read_only_columns"
+    )
     return RoleRule(
         see=see,
         change=change,
         unassigned=raw.get("unassigned") is True,
         reassign=raw.get("reassign") is True,
+        hidden_columns=hidden,
+        read_only_columns=read_only - hidden,
     )
+
+
+def _columns(raw: object, *, where: str) -> frozenset[str]:
+    if raw is None:
+        return frozenset()
+    if not isinstance(raw, list) or not all(isinstance(c, str) and c for c in raw):
+        raise DatastoreValidationError(f"access.{where} must list column names")
+    return frozenset(raw)
 
 
 def _scope(value: object, *, where: str) -> RowScope:

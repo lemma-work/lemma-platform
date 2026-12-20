@@ -79,6 +79,16 @@ class LiveSubscription:
         # (no owner) reaches every reader of the table.
         return owner_user_id is None or owner_user_id == self.connection.user_id
 
+    def hidden_columns(self, table_id: UUID) -> frozenset[str]:
+        """The columns of ``table_id`` this viewer may not read."""
+        ruled = self.rules.get(table_id)
+        if ruled is None:
+            return frozenset()
+        rules, viewer = ruled
+        if not rules.named_columns():
+            return frozenset()
+        return rules.column_rule(viewer).hidden_columns
+
     def release(self) -> None:
         if not self.active:
             return

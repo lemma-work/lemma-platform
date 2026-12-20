@@ -10,7 +10,12 @@ What is refused, rather than guessed at:
 - a role the pod does not have (a typo would leave the people it meant with
   only ``everyone``'s rows);
 - a people column that is not one of the table's USER columns;
-- a contact-owned table, whose rows already follow the contact they name.
+- a contact-owned table, whose rows already follow the contact they name;
+- a hidden or read-only column the table lacks, or one no rule may keep from
+  anyone (the key, ``user_id``, the timestamps, a hidden people column).
+
+Column rules follow the same conferral: only someone who sees every column
+may set them.
 
 The rules are stored with the table and compiled to its policies in the pod
 database (``row_rules_apply``), which turns row security on if it was off.
@@ -35,6 +40,7 @@ from app.modules.datastore.domain.errors import (
 )
 from app.modules.datastore.domain.row_rules import RowRuleSet, Viewer, table_rules
 from app.modules.datastore.domain.row_security import row_role_keys
+from app.modules.datastore.services.column_rules import validate_column_rules
 
 
 if TYPE_CHECKING:
@@ -75,9 +81,15 @@ async def set_table_access(
         table_name=table.table_name,
         ctx=ctx,
     )
-    if not table_rules(table).sees_all(viewer_of(ctx, table)):
+    current = table_rules(table)
+    viewer = viewer_of(ctx, table)
+    if not current.sees_all(viewer):
         raise DatastoreAccessDeniedError(
             "Only someone who sees every row of this table can say who sees which"
+        )
+    if current.column_rule(viewer).hidden_columns:
+        raise DatastoreAccessDeniedError(
+            "Only someone who sees every column of this table can say who sees which"
         )
     if table.contact_owned:
         raise DatastoreValidationError(
@@ -101,6 +113,12 @@ async def set_table_access(
         raise DatastoreValidationError(
             f"People columns must be USER columns of this table: {', '.join(wrong)}"
         )
+
+    validate_column_rules(
+        rules,
+        columns=[column.name for column in table.columns],
+        primary_key=table.primary_key_column,
+    )
 
     await table_service.schema_manager.apply_row_rules(
         pod_id, table.table_name, rules, table.user_id

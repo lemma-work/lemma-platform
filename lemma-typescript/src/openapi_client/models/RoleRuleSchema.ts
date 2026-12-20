@@ -11,6 +11,14 @@ export type RoleRuleSchema = {
      */
     change?: RoleRuleSchema.change;
     /**
+     * Columns this role never reads, filters, sorts on or writes. Someone with several roles reads a column any of them reads.
+     */
+    hidden_columns?: Array<string>;
+    /**
+     * Columns this role reads but never writes.
+     */
+    read_only_columns?: Array<string>;
+    /**
      * Hand a row they may change to another member.
      */
     reassign?: boolean;

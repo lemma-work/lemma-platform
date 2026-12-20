@@ -475,7 +475,9 @@ async def set_record_owner(
         )
     ctx = await _get_table_context(pod_id, table_name, table_service, pod_ctx)
     ensure_table_mutable(ctx.table_name)
-    record = await record_service.set_record_owner(
-        ctx, record_id, user.id, data.user_id
+    from app.modules.datastore.services.record_owner import set_record_owner
+
+    record = await set_record_owner(
+        record_service, ctx, record_id, user.id, data.user_id
     )
     return record.data

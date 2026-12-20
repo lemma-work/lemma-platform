@@ -198,10 +198,19 @@ class RoleRuleSchema(BaseModel):
         default=False,
         description="Hand a row they may change to another member.",
     )
+    hidden_columns: List[str] = Field(
+        default_factory=list,
+        description="Columns this role never reads, filters, sorts on or "
+        "writes. Someone with several roles reads a column any of them reads.",
+    )
+    read_only_columns: List[str] = Field(
+        default_factory=list,
+        description="Columns this role reads but never writes.",
+    )
 
 
 class TableAccessSchema(BaseModel):
-    """Which rows of a table each role sees and changes.
+    """Which rows and columns of a table each role sees and changes.
 
     Read with `mode=OWN` (the default) a call returns only the caller's own
     and people-column rows, whatever these rules allow; `mode=VISIBLE` returns

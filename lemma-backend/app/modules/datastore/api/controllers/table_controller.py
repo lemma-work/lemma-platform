@@ -42,7 +42,9 @@ router = APIRouter(
 async def _table_detail_response(
     table: DatastoreTableEntity,
 ) -> TableDetailResponse:
-    return detail_response(TableDetailResponse, TableResponse, table)
+    from app.modules.datastore.services.column_rules import table_as_seen
+
+    return detail_response(TableDetailResponse, TableResponse, table_as_seen(table))
 
 
 @router.post(

@@ -8,6 +8,7 @@ sits in one place rather than interleaved with the loop that authorizes.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from uuid import UUID
 
 from app.core.authorization.context import Context, ResourceRef
@@ -21,6 +22,14 @@ from app.modules.datastore.services.table_access import viewer_of
 from app.modules.datastore.services.table_service import TableService
 
 
+@dataclass(frozen=True, slots=True)
+class QueryScope:
+    """Whether a query reads as admin, and the tables it names."""
+
+    is_pod_admin: bool = False
+    tables: dict[str, DatastoreTableEntity] = field(default_factory=dict)
+
+
 async def resolve_query_row_scope(
     *,
     pod_id: UUID,
@@ -30,8 +39,8 @@ async def resolve_query_row_scope(
     ctx: Context,
     admin_mode: bool | RowAccess,
     ensure_index: Callable[[DatastoreTableEntity], Awaitable[None]] | None = None,
-) -> bool:
-    """Authorize every referenced table and return whether to read as admin.
+) -> QueryScope:
+    """Authorize every referenced table and say whether to read as admin.
 
     ``DATASTORE_TABLE_READ`` is enforced per table, through the same
     ``ctx.require`` as a single-table read — what is batched is the lookup, in
@@ -53,7 +62,7 @@ async def resolve_query_row_scope(
         # A query naming no registered table (e.g. a set-returning function).
         # The caller has already fallen back to a pod-level read check, and
         # there is nothing here to look up, index or scope.
-        return False
+        return QueryScope()
     tables = await table_service.get_tables(pod_id, sorted(table_names), ctx=ctx)
     # Reading a table's schema is not reading its rows. A query returns rows,
     # so it needs what the records API needs: a grant of ``table.update`` alone
@@ -89,12 +98,12 @@ async def resolve_query_row_scope(
             admin_on_all_rls = False
 
     if not (admin_mode and saw_rls):
-        return False
+        return QueryScope(tables=tables)
     if not admin_on_all_rls:
         if admin_mode == RowAccess.VISIBLE:
-            return False  # each such table shows the caller their own
+            return QueryScope(tables=tables)  # each shows the caller their own
         raise DatastoreAccessDeniedError(
             "Admin mode requires seeing every row of every RLS-enabled "
             "table referenced by the query."
         )
-    return True
+    return QueryScope(is_pod_admin=True, tables=tables)

@@ -23804,6 +23804,22 @@
             "title": "Change",
             "type": "string"
           },
+          "hidden_columns": {
+            "description": "Columns this role never reads, filters, sorts on or writes. Someone with several roles reads a column any of them reads.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Hidden Columns",
+            "type": "array"
+          },
+          "read_only_columns": {
+            "description": "Columns this role reads but never writes.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Read Only Columns",
+            "type": "array"
+          },
           "reassign": {
             "default": false,
             "description": "Hand a row they may change to another member.",
@@ -27685,7 +27701,7 @@
         "type": "object"
       },
       "TableAccessSchema": {
-        "description": "Which rows of a table each role sees and changes.\n\nRead with `mode=OWN` (the default) a call returns only the caller's own\nand people-column rows, whatever these rules allow; `mode=VISIBLE` returns\neverything they allow.",
+        "description": "Which rows and columns of a table each role sees and changes.\n\nRead with `mode=OWN` (the default) a call returns only the caller's own\nand people-column rows, whatever these rules allow; `mode=VISIBLE` returns\neverything they allow.",
         "properties": {
           "everyone": {
             "$ref": "#/components/schemas/RoleRuleSchema",

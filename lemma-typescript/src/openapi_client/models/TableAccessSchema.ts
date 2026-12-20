@@ -4,7 +4,7 @@
 /* eslint-disable */
 import type { RoleRuleSchema } from './RoleRuleSchema.js';
 /**
- * Which rows of a table each role sees and changes.
+ * Which rows and columns of a table each role sees and changes.
  *
  * Read with `mode=OWN` (the default) a call returns only the caller's own
  * and people-column rows, whatever these rules allow; `mode=VISIBLE` returns
