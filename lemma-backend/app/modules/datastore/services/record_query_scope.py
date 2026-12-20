@@ -14,8 +14,10 @@ from app.core.authorization.context import Context, ResourceRef
 from app.core.authorization.permissions import Permissions
 from app.modules.datastore.domain.datastore_entities import DatastoreTableEntity
 from app.modules.datastore.domain.errors import DatastoreAccessDeniedError
+from app.modules.datastore.domain.row_rules import RowAccess, table_rules
 from app.modules.datastore.services.authorization import DatastoreAuthorization
 from app.modules.datastore.services.table_context import TableHydration
+from app.modules.datastore.services.table_access import viewer_of
 from app.modules.datastore.services.table_service import TableService
 
 
@@ -26,7 +28,7 @@ async def resolve_query_row_scope(
     table_service: TableService,
     authz: DatastoreAuthorization | None,
     ctx: Context,
-    admin_mode: bool,
+    admin_mode: bool | RowAccess,
     ensure_index: Callable[[DatastoreTableEntity], Awaitable[None]] | None = None,
 ) -> bool:
     """Authorize every referenced table and return whether to read as admin.
@@ -71,28 +73,28 @@ async def resolve_query_row_scope(
         for table in tables.values():
             await ensure_index(table)
 
+    # A table with stored rules decides by its policies, per role, once the
+    # session reads as VISIBLE; only the tables without rules ride on the one
+    # session-wide "sees every row" flag, so only they are asked about here.
     saw_rls = False
     admin_on_all_rls = True
     for table_name in sorted(table_names):
         table = tables[table_name]
-        if not table.enable_rls:
+        if not table.enable_rls or table.access is not None:
             continue
         saw_rls = True
         if not admin_mode:
             continue
-        if authz is None or not await authz.can_admin_table(
-            pod_id=pod_id,
-            table_id=table.id,
-            ctx=ctx,
-            hydration=TableHydration.of(table),
-        ):
+        if authz is None or not table_rules(table).sees_all(viewer_of(ctx, table)):
             admin_on_all_rls = False
 
     if not (admin_mode and saw_rls):
         return False
     if not admin_on_all_rls:
+        if admin_mode == RowAccess.VISIBLE:
+            return False  # each such table shows the caller their own
         raise DatastoreAccessDeniedError(
-            "Admin mode requires permission to administer every "
-            "RLS-enabled table referenced by the query."
+            "Admin mode requires seeing every row of every RLS-enabled "
+            "table referenced by the query."
         )
     return True

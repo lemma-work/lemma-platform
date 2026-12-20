@@ -41,6 +41,7 @@ from app.core.live.protocol import (
     dumps as _dumps,
     parse_params,
 )
+from app.modules.datastore.domain.row_rules import RowRuleSet, Viewer
 
 #: The value of a row as the client sees it: column name to JSON value.
 RowPayload = dict[str, JsonValue]
@@ -164,6 +165,11 @@ class LivePage:
 class LiveTable:
     id: UUID
     name: str
+    #: A table with stored row rules, and who is watching as they ask; ``None``
+    #: keeps the rule every table had: a row reaches its owner, an unowned
+    #: row reaches every reader.
+    rules: "RowRuleSet | None" = None
+    viewer: "Viewer | None" = None
 
 
 class LiveCursorExpired(Exception):

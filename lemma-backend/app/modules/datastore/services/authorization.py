@@ -8,6 +8,8 @@ from app.core.authorization.current import get_current_context
 from app.core.authorization.permissions import Permissions
 from app.core.authorization.context import ResourceVisibility
 from app.core.log.log import get_logger
+from app.modules.datastore.domain.row_rules import RowAccess, Viewer
+from app.modules.datastore.domain.row_security import row_role_keys
 from app.modules.datastore.domain.errors import DatastoreAccessDeniedError
 from app.modules.datastore.domain.file_entities import DatastoreFileEntity
 from app.modules.datastore.services.table_context import TableContext, TableHydration
@@ -289,7 +291,7 @@ class DatastoreAuthorization:
         *,
         user_id: UUID,
         ctx: TableContext,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
     ) -> bool:
         """Whether record rows must be scoped to the caller's own ``user_id``.
 
@@ -306,14 +308,23 @@ class DatastoreAuthorization:
             return False
         if not admin_mode:
             return True
-        if not await self._context().can(
-            Permissions.DATASTORE_TABLE_DELETE,
-            ResourceRef.table(ctx.pod_id, ctx.table_id),
-        ):
-            raise DatastoreAccessDeniedError(
-                "Admin mode requires permission to administer this table."
-            )
-        return False
+        if ctx.has_rules:
+            # Its policies decide, per role, what a VISIBLE read returns.
+            return False
+        auth_ctx = self._context()
+        person = auth_ctx.delegating_user_id if auth_ctx.is_delegated else user_id
+        viewer = Viewer(
+            user_id=person,
+            role_keys=frozenset(row_role_keys(auth_ctx)),
+            owns_table=person is not None and person == ctx.owner_user_id,
+        )
+        if ctx.row_rules.sees_all(viewer):
+            return False
+        if admin_mode == RowAccess.VISIBLE:
+            return True  # their own rows, which is all they may see
+        raise DatastoreAccessDeniedError(
+            "Admin mode requires seeing every row of this table."
+        )
 
     async def get_user_role_names(
         self,

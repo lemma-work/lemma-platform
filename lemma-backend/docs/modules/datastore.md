@@ -326,6 +326,63 @@ one takes reading it. A pod keeps at most 50 hooks.
 - Signed URLs are purpose-bound, expire, and can have a Redis-enforced hit cap.
 - The changes WebSocket filters emitted rows through the caller's visibility.
 
+### Row rules
+
+A table's `access` (`PUT .../tables/{name}/access`) says, per role, which
+rows it **sees** and **changes** (`NONE`, `OWN`, `ALL`). It can also grant two
+abilities: `unassigned` sees, edits and claims rows nobody owns, and
+`reassign` hands a row it may change to another member. A person with several
+roles gets the union of their rules. Roles the rules don't name fall back to
+`everyone`. The table's owner keeps every row unless `owner_sees_all` is off.
+`people_columns` names USER columns whose person counts as the row's own,
+alongside `user_id`.
+
+The rules are stored once and read in two places:
+
+- **The database:** `infrastructure/row_policies.py` compiles them to `rr_*`
+  Postgres policies. These read `app.role_keys`, `app.read_mode` and
+  `app.current_user_id` from the session's `RowPrincipal`, and they serve
+  every record read and write.
+- **Python:** `RowRuleSet.sees` (`domain/row_rules.py`) is used by readers
+  that see every row and decide per person, namely the live socket and table
+  triggers (`trigger_row_view`).
+
+`tests/e2e/test_row_rules_e2e.py` checks the two give the same answers.
+
+**Read mode.** Rules are a ceiling, not a default. A record or query call
+reads as `mode=USER`, which returns the caller's own rows and rows a people
+column names them in, whatever their role. That way an app built on "my rows"
+stays that way when a Lead opens it. `mode=VISIBLE` returns everything the
+caller's rules allow and is never refused. `mode=ADMIN` is deprecated: it
+means the same as VISIBLE, but on a table without stored rules it is refused
+(403) to anyone who doesn't see every row.
+
+**Without stored rules** a table keeps its old policy, and the defaults decide
+who reads every row of it. A shared table gives everyone `ALL`. A per-user
+table gives `POD_ADMIN` and the table's owner `ALL`, and everyone else `OWN`.
+This used to be a `datastore.table.delete` grant, which let an editor read
+every member's rows.
+
+**Who may set rules:** anyone with `table.update` who sees every row of the
+table under its current rules. Nobody can grant sight of rows they can't see
+themselves. A role the pod doesn't have is refused, as is a people column that
+isn't a USER column. A contact-owned table takes no rules. Setting rules on a
+shared table turns it per-user: existing rows stay unowned, so only roles
+with `unassigned` or `ALL` see them. Once a table has rules, the
+`enable_rls` switch is refused.
+
+**Handing a row on:** `POST .../records/{id}/owner` is the only write that
+sets `user_id`; every other path drops it. Both the policies and the service
+check the rules, because a policy can't tell a row's owner before the write
+from after it.
+
+Known gaps:
+
+- The live socket decides per change without the row, so a people column does
+  not, by itself, bring a row to someone whose rules don't otherwise see it.
+- Renaming or deleting a role leaves the rules naming it. Its holders fall
+  back to `everyone`.
+
 ## Dependencies and consumers
 
 Agents expose datastore/file tools; DATASTORE triggers and MCP event

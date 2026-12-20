@@ -19,6 +19,7 @@ otherwise pay for it.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -55,4 +56,47 @@ async def schedule_table_target(
     )
 
 
-__all__ = ["ScheduleTableTarget", "schedule_table_target"]
+async def trigger_row_view(
+    uow, *, pod_id: UUID, table_name: str, user_id: UUID
+) -> Callable[[UUID | None, Mapping[str, object]], bool] | None:
+    """Which changed rows a trigger owned by ``user_id`` may be handed, on a
+    table with row rules: those the owner's rules let them read, as the
+    policies decide. ``None`` for a table without rules, which keeps the rule
+    every table had (a row reaches its owner; an unowned row, every reader).
+    """
+    from app.core.authorization.service import AuthorizationDataService
+    from app.modules.datastore.domain.row_rules import ReadMode, Viewer, table_rules
+    from app.modules.datastore.domain.row_security import row_role_keys
+
+    table = await DatastoreTableRepository(uow).get_by_datastore_and_name(
+        pod_id, table_name
+    )
+    if table is None or table.access is None:
+        return None
+    ctx = await AuthorizationDataService(uow.session).build_user_context(
+        user_id=user_id, pod_id=pod_id
+    )
+    rules = table_rules(table)
+    viewer = Viewer(
+        user_id=user_id,
+        role_keys=frozenset(row_role_keys(ctx)),
+        owns_table=table.user_id == user_id,
+    )
+
+    def sees(owner_id: UUID | None, row: Mapping[str, object]) -> bool:
+        people = [_as_uuid(row.get(name)) for name in rules.people_columns]
+        return rules.sees(
+            viewer, owner_id=owner_id, people=people, mode=ReadMode.VISIBLE
+        )
+
+    return sees
+
+
+def _as_uuid(value: object) -> UUID | None:
+    try:
+        return UUID(str(value)) if value is not None else None
+    except ValueError:
+        return None
+
+
+__all__ = ["ScheduleTableTarget", "schedule_table_target", "trigger_row_view"]

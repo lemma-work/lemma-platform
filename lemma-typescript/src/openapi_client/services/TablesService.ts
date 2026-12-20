@@ -6,6 +6,7 @@ import type { AddColumnRequest } from '../models/AddColumnRequest.js';
 import type { CreateTableRequest } from '../models/CreateTableRequest.js';
 import type { OpenTableRequest } from '../models/OpenTableRequest.js';
 import type { OpenTablesResponse } from '../models/OpenTablesResponse.js';
+import type { TableAccessSchema } from '../models/TableAccessSchema.js';
 import type { TableDetailResponse } from '../models/TableDetailResponse.js';
 import type { TableListResponse } from '../models/TableListResponse.js';
 import type { TableOpeningResponse } from '../models/TableOpeningResponse.js';
@@ -155,6 +156,34 @@ export class TablesService {
         return __request(OpenAPI, {
             method: 'PATCH',
             url: '/pods/{pod_id}/datastore/tables/{table_name}',
+            path: {
+                'pod_id': podId,
+                'table_name': tableName,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Set Row Rules
+     * Say which rows each role sees and changes. Needs table.update, and that you see every row of the table yourself. Turns row security on for a shared table; existing rows keep their owner or stay unowned.
+     * @param podId
+     * @param tableName
+     * @param requestBody
+     * @returns TableDetailResponse Successful Response
+     * @throws ApiError
+     */
+    public static tableAccessSet(
+        podId: string,
+        tableName: string,
+        requestBody: TableAccessSchema,
+    ): CancelablePromise<TableDetailResponse> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/pods/{pod_id}/datastore/tables/{table_name}/access',
             path: {
                 'pod_id': podId,
                 'table_name': tableName,

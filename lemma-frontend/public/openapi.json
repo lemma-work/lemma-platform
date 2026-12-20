@@ -23190,9 +23190,10 @@
         "type": "object"
       },
       "RecordAccessMode": {
-        "description": "Row-visibility mode for record reads/writes on RLS-enabled tables.\n\n``USER`` (the default when the ``mode`` param is omitted) scopes rows to the\ncaller's own ``user_id`` so app apps keep their per-user semantics — pod\nadmins included. ``ADMIN`` returns and operates on every member's rows and\nrequires the caller to administer the table (otherwise the request is\nrejected). The mode is a no-op for non-RLS tables, whose rows are shared by\nevery member regardless.\n\nEndpoints expose this as an *optional* query param (default ``None`` ==\n``USER``) rather than one defaulting to ``RecordAccessMode.USER``: a named\nenum query param carrying a literal default makes the TypeScript generator\nemit ``mode: RecordAccessMode = 'USER'``, which fails strict typecheck (a raw\nstring is not assignable to the enum). An optional param generates the valid\n``mode?: RecordAccessMode`` while keeping one shared, CAPS-valued enum type.",
+        "description": "Row-visibility mode for record reads/writes on RLS-enabled tables.\n\n``USER`` (the default when the ``mode`` param is omitted) scopes rows to the\ncaller's own ``user_id`` -- and rows a people column names them in -- so\napps keep their per-user semantics, pod admins included. ``VISIBLE``\nreturns and operates on every row the caller's row rules allow. The mode is a no-op for non-RLS tables, whose rows are shared by\nevery member regardless.\n\nEndpoints expose this as an *optional* query param (default ``None`` ==\n``USER``) rather than one defaulting to ``RecordAccessMode.USER``: a named\nenum query param carrying a literal default makes the TypeScript generator\nemit ``mode: RecordAccessMode = 'USER'``, which fails strict typecheck (a raw\nstring is not assignable to the enum). An optional param generates the valid\n``mode?: RecordAccessMode`` while keeping one shared, CAPS-valued enum type.",
         "enum": [
           "USER",
+          "VISIBLE",
           "ADMIN"
         ],
         "title": "RecordAccessMode",
@@ -23289,6 +23290,21 @@
           "limit"
         ],
         "title": "RecordListResponse",
+        "type": "object"
+      },
+      "RecordOwnerRequest": {
+        "properties": {
+          "user_id": {
+            "description": "The member the row becomes theirs. Your own id claims an unowned row.",
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id"
+        ],
+        "title": "RecordOwnerRequest",
         "type": "object"
       },
       "ReportFeedbackRequest": {
@@ -23773,6 +23789,47 @@
         ],
         "title": "ResourceVisibility",
         "type": "string"
+      },
+      "RoleRuleSchema": {
+        "description": "What one role sees and changes of a table's rows.",
+        "properties": {
+          "change": {
+            "default": "OWN",
+            "description": "Which rows they may add, edit and delete.",
+            "enum": [
+              "NONE",
+              "OWN",
+              "ALL"
+            ],
+            "title": "Change",
+            "type": "string"
+          },
+          "reassign": {
+            "default": false,
+            "description": "Hand a row they may change to another member.",
+            "title": "Reassign",
+            "type": "boolean"
+          },
+          "see": {
+            "default": "OWN",
+            "description": "NONE: no rows. OWN: rows they own or are named in by a people column. ALL: every row.",
+            "enum": [
+              "NONE",
+              "OWN",
+              "ALL"
+            ],
+            "title": "See",
+            "type": "string"
+          },
+          "unassigned": {
+            "default": false,
+            "description": "Also see rows nobody owns, and claim them.",
+            "title": "Unassigned",
+            "type": "boolean"
+          }
+        },
+        "title": "RoleRuleSchema",
+        "type": "object"
       },
       "RowRequest": {
         "properties": {
@@ -27627,6 +27684,39 @@
         "title": "TabCommand",
         "type": "object"
       },
+      "TableAccessSchema": {
+        "description": "Which rows of a table each role sees and changes.\n\nRead with `mode=OWN` (the default) a call returns only the caller's own\nand people-column rows, whatever these rules allow; `mode=VISIBLE` returns\neverything they allow.",
+        "properties": {
+          "everyone": {
+            "$ref": "#/components/schemas/RoleRuleSchema",
+            "description": "For anyone whose roles are not named above."
+          },
+          "owner_sees_all": {
+            "default": true,
+            "description": "The table's owner sees and changes every row.",
+            "title": "Owner Sees All",
+            "type": "boolean"
+          },
+          "people_columns": {
+            "description": "USER columns whose person counts as owning the row, e.g. `assignee`.",
+            "items": {
+              "type": "string"
+            },
+            "title": "People Columns",
+            "type": "array"
+          },
+          "roles": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RoleRuleSchema"
+            },
+            "description": "Per role, by name (POD_ADMIN, POD_EDITOR, or a custom role's name). Someone with several roles gets the union.",
+            "title": "Roles",
+            "type": "object"
+          }
+        },
+        "title": "TableAccessSchema",
+        "type": "object"
+      },
       "TableColumn": {
         "properties": {
           "description": {
@@ -27678,6 +27768,17 @@
       "TableDetailResponse": {
         "description": "Schema for table detail response.",
         "properties": {
+          "access": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TableAccessSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Which rows each role sees and changes: the stored rules, or the defaults the table has always had."
+          },
           "allowed_actions": {
             "items": {
               "type": "string"
@@ -52934,6 +53035,79 @@
         }
       }
     },
+    "/pods/{pod_id}/datastore/tables/{table_name}/access": {
+      "put": {
+        "description": "Say which rows each role sees and changes. Needs table.update, and that you see every row of the table yourself. Turns row security on for a shared table; existing rows keep their owner or stay unowned.",
+        "operationId": "table.access.set",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "table_name",
+            "required": true,
+            "schema": {
+              "title": "Table Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TableAccessSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TableDetailResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Row Rules",
+        "tags": [
+          "tables"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "table.access"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "table.access",
+          "result": "entity",
+          "verb": "set"
+        }
+      }
+    },
     "/pods/{pod_id}/datastore/tables/{table_name}/columns": {
       "post": {
         "description": "Add a new column to a table. Column names must be unique and compatible with existing table schema rules.",
@@ -54105,6 +54279,90 @@
           "resource": "record",
           "result": "entity",
           "verb": "update"
+        }
+      }
+    },
+    "/pods/{pod_id}/datastore/tables/{table_name}/records/{record_id}/owner": {
+      "post": {
+        "description": "Make a row another member's, or claim one nobody owns. The table's row rules decide who may: a role with `reassign` hands on rows it may change, one with `unassigned` claims unowned rows. A row you may not hand on reads as not found.",
+        "operationId": "record.owner.set",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "table_name",
+            "required": true,
+            "schema": {
+              "title": "Table Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "record_id",
+            "required": true,
+            "schema": {
+              "title": "Record Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordOwnerRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Record.Owner.Set",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Hand On or Claim a Record",
+        "tags": [
+          "records"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "record.owner"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "record.owner",
+          "result": "entity",
+          "verb": "set"
         }
       }
     },

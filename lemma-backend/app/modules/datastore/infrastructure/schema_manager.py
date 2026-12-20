@@ -575,6 +575,14 @@ class SchemaManager:
             memo=self._ensured_record_indexes,
         )
 
+    async def apply_row_rules(self, pod_id: UUID, table_name: str, rules, owner):
+        """Put ``rules`` in force on a table; see ``row_rules_apply``."""
+        from app.modules.datastore.infrastructure.row_rules_apply import apply_row_rules
+
+        self._sanitize_identifier(table_name)
+        schema = self._get_schema_name(pod_id)
+        await apply_row_rules(self._engine, schema, table_name, rules, owner=owner)
+
     async def set_rls_context(
         self, session: AsyncSession, principal: RowPrincipal
     ) -> None:

@@ -685,7 +685,9 @@ async def test_rls_list_records_scopes_pod_admin_by_default():
 
 async def test_rls_list_records_admin_mode_bypasses_scope_for_admin():
     auth_context = AsyncMock()
-    auth_context.can.return_value = True  # caller administers the table
+    auth_context.can.return_value = True
+    auth_context.is_delegated = False
+    auth_context.role_names = ["POD_ADMIN"]
     ctx = _table_context()
     user_id = uuid4()
     record_repository = AsyncMock()
@@ -754,11 +756,13 @@ def _rls_table_entity() -> DatastoreTableEntity:
     )
 
 
-def _member_ctx() -> AsyncMock:
+def _member_ctx(*roles: str) -> AsyncMock:
     """A member's context: no contact on it, and not an outsider."""
     ctx = AsyncMock()
     ctx.contact_id = None
     ctx.is_outsider = False
+    ctx.is_delegated = False
+    ctx.role_names = list(roles)
     return ctx
 
 
@@ -795,7 +799,7 @@ async def test_execute_readonly_query_scopes_to_user_by_default_even_for_admin()
 
 
 async def test_execute_readonly_query_admin_mode_grants_admin_rows_when_admin_on_all_rls_tables():
-    ctx = _member_ctx()
+    ctx = _member_ctx("POD_ADMIN")
     ctx.can.return_value = True  # caller administers the table
     table_service = AsyncMock()
     table_service.get_tables.return_value = {"expenses": _rls_table_entity()}

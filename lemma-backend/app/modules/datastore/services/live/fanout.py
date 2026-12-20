@@ -55,7 +55,7 @@ def route_change(
     for subscription in subscriptions:
         if subscription in too_many or change.position <= subscription.position:
             continue
-        if not subscription.wants(change.op, change.owner_user_id):
+        if not subscription.wants(change.op, change.owner_user_id, change.table_id):
             continue
         merged = pending.setdefault(subscription, {})
         merged[change.record_id] = merge_change(merged.get(change.record_id), change)

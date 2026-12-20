@@ -29,7 +29,7 @@ nothing.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
@@ -133,8 +133,16 @@ def write_mode(
     return TriggerWriteMode.EACH
 
 
+#: Which rows of a table with row rules the trigger's owner reads
+#: (``trigger_row_view``): given the row's owner and the row.
+RowView = Callable[[UUID | None, Mapping[str, JsonValue]], bool]
+
+
 def owner_can_see(
-    schedule: ScheduleEntity, config: DatastoreScheduleConfig, change: TriggerChange
+    schedule: ScheduleEntity,
+    config: DatastoreScheduleConfig,
+    change: TriggerChange,
+    row_view: RowView | None = None,
 ) -> bool:
     """Whether a ``rows: OWNER_READABLE`` trigger may be handed ``change``.
 
@@ -144,6 +152,8 @@ def owner_can_see(
     """
     if config.rows != "OWNER_READABLE":
         return True
+    if row_view is not None:
+        return row_view(change.row_user_id, change.row)
     return change.row_user_id is None or change.row_user_id == schedule.user_id
 
 
@@ -177,13 +187,14 @@ def _sort(
     config: DatastoreScheduleConfig,
     changes: Sequence[TriggerChange],
     pod_bulk_default: TriggerWriteMode | None,
+    row_view: RowView | None = None,
 ) -> _Sorted:
     """The page's matching changes, by what the trigger does with each."""
     sorted_page = _Sorted()
     for change in sorted(changes, key=lambda c: c.position):
         if config.operations and change.operation not in config.operations:
             continue
-        if not owner_can_see(schedule, config, change):
+        if not owner_can_see(schedule, config, change, row_view):
             # Not even counted as a skip: how often other people's rows
             # change is itself something the owner could not read.
             continue
@@ -261,12 +272,13 @@ async def deliver_page(
     *,
     pod_bulk_default: TriggerWriteMode | None = None,
     work: WorkWriter | None = None,
+    row_view: RowView | None = None,
 ) -> PageResult:
     config = schedule.datastore_config
     if config is None or not schedule.is_active:
         return PageResult()
     records = TriggerRecords(uow.session)
-    sorted_page = _sort(schedule, config, changes, pod_bulk_default)
+    sorted_page = _sort(schedule, config, changes, pod_bulk_default, row_view)
     page = _Page(
         uow, schedule, work or WorkWriter.of(uow), await fires_left_today(uow, schedule)
     )
@@ -401,6 +413,7 @@ __all__ = [
     "TriggerChange",
     "WriteIntent",
     "deliver_page",
+    "RowView",
     "owner_can_see",
     "skip_reason",
     "write_mode",

@@ -10,7 +10,8 @@ from app.modules.datastore.domain.datastore_entities import (
     DatastoreTableEntity,
 )
 from app.modules.datastore.domain.errors import DatastoreValidationError
-from app.modules.datastore.domain.row_security import RowPrincipal
+from app.modules.datastore.domain.row_rules import RowRuleSet, table_rules
+from app.modules.datastore.domain.row_security import RowPrincipal, row_role_keys
 from app.modules.datastore.services.value_converter import ValueConverter
 
 
@@ -60,6 +61,11 @@ class TableContext:
     #: The contact a write to a contact-owned table is made for -- by a
     #: function they called -- so the row policy reads the session as them.
     for_contact: UUID | None = None
+    #: Which rows each role sees and changes, and whether the table stores
+    #: its own (``row_rules``) or keeps the defaults ``enable_rls`` implies.
+    rules: RowRuleSet | None = None
+    has_rules: bool = False
+    owner_user_id: UUID | None = None
     _column_map: Dict[str, ColumnSchema] = field(default_factory=dict, init=False)
 
     def __post_init__(self) -> None:
@@ -84,6 +90,24 @@ class TableContext:
             events_enabled=events_enabled,
             contact_owned=table.contact_owned,
             outside_actor=outside_actor,
+            rules=table_rules(table),
+            has_rules=table.access is not None,
+            owner_user_id=table.user_id,
+        )
+
+    @property
+    def row_rules(self) -> RowRuleSet:
+        return self.rules or RowRuleSet.default(enable_rls=self.enable_rls)
+
+    def own_rows_sql(self, alias: str = "") -> str:
+        """The rows a person reads as theirs in ``OWN`` mode: those they own,
+        and those a people column names them in. Binds ``:current_user_id``."""
+        prefix = f"{alias}." if alias else ""
+        names = ["user_id", *self.row_rules.people_columns]
+        return (
+            "("
+            + " OR ".join(f'{prefix}"{name}" = :current_user_id' for name in names)
+            + ")"
         )
 
     def row_principal(
@@ -97,13 +121,18 @@ class TableContext:
         A contact-owned one names the contact the work is for, or else the
         member, whose audience sees every contact's rows.
         """
+        roles = ambient_role_keys()
         if self.enable_rls:
-            return RowPrincipal.for_user(user_id, is_pod_admin=is_pod_admin)
+            return RowPrincipal.for_user(
+                user_id, is_pod_admin=is_pod_admin, role_keys=roles
+            )
         if not self.contact_owned:
             return None
         if self.for_contact is not None:
             return RowPrincipal.contact(self.for_contact)
-        return RowPrincipal.for_user(user_id, is_pod_admin=is_pod_admin)
+        return RowPrincipal.for_user(
+            user_id, is_pod_admin=is_pod_admin, role_keys=roles
+        )
 
     def get_column(self, name: str) -> Optional[ColumnSchema]:
         return self._column_map.get(name)
@@ -133,3 +162,12 @@ class TableContext:
             return ValueConverter.parse_primary_key(value, pk_col)
         except ValueError as exc:
             raise DatastoreValidationError(str(exc)) from exc
+
+
+def ambient_role_keys() -> tuple[str, ...]:
+    """The caller's roles, for a table with row rules. Authorization travels
+    in the ambient context, not in this object."""
+    from app.core.authorization.current import get_current_context
+
+    ctx = get_current_context()
+    return row_role_keys(ctx) if ctx is not None else ()

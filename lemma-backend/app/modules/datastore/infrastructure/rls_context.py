@@ -19,17 +19,11 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncSession
 
 from app.core.log.log import get_logger
 from app.modules.datastore.domain.errors import DatastoreQueryError
-from app.modules.datastore.domain.row_security import (
-    ADMIN_SETTING,
-    AUDIENCE_SETTING,
-    CONTACT_SETTING,
-    USER_SETTING,
-    RowPrincipal,
-)
+from app.modules.datastore.domain.row_security import ALL_SETTINGS, RowPrincipal
 
 logger = get_logger(__name__)
 
-_SETTINGS = (USER_SETTING, ADMIN_SETTING, AUDIENCE_SETTING, CONTACT_SETTING)
+_SETTINGS = ALL_SETTINGS
 
 _APPLY_SQL = text(
     "SELECT "
@@ -45,7 +39,7 @@ _READ_SQL = text(
 async def apply_row_principal(
     session: AsyncSession | AsyncConnection, principal: RowPrincipal
 ) -> None:
-    """Name the principal for this transaction, all four settings, in one trip.
+    """Name the principal for this transaction, every setting, in one trip.
 
     This runs before every RLS-guarded read and write, so a second statement
     here is a second round trip on the hottest path there is. Every setting is

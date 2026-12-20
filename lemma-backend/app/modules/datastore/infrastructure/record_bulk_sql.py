@@ -161,14 +161,14 @@ def unnest_update_statement(
     aliases = ", ".join(f"c{index}" for index in range(len(types)))
     sets = [f'"{column}" = v.c{index + 1}' for index, column in enumerate(columns)]
     sets.append('"updated_at" = CURRENT_TIMESTAMP')
-    scope = ' AND t."user_id" = :current_user_id' if scoped_to_user else ""
+    scope = " AND " + ctx.own_rows_sql("t") if scoped_to_user else ""
     source = f"unnest({_unnest_sql(types)}) AS v({aliases})"
     if previous_alias is None:
         return (
             f"UPDATE {table} AS t SET {', '.join(sets)} FROM {source} "
             f'WHERE t."{primary_key}" = v.c0{scope} RETURNING t.*'
         )
-    prev_scope = ' AND "user_id" = :current_user_id' if scoped_to_user else ""
+    prev_scope = " AND " + ctx.own_rows_sql() if scoped_to_user else ""
     return (
         f"UPDATE {table} AS t SET {', '.join(sets)} FROM {source}, "
         f'(SELECT * FROM {table} WHERE "{primary_key}" = ANY(CAST(:c0 AS '
@@ -183,7 +183,7 @@ def unnest_delete_statement(ctx: TableContext, *, scoped_to_user: bool) -> str |
     element = array_element_type(ctx, ctx.primary_key_column)
     if element is None:
         return None
-    scope = ' AND "user_id" = :current_user_id' if scoped_to_user else ""
+    scope = " AND " + ctx.own_rows_sql() if scoped_to_user else ""
     return (
         f'DELETE FROM "{ctx.schema_name}"."{ctx.table_name}" '
         f'WHERE "{ctx.primary_key_column}" = ANY(CAST(:ids AS {element}[]))'

@@ -25,6 +25,7 @@ from pydantic import JsonValue
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.log.log import get_logger
 from app.core.origin import Origin, OriginKind, origin_scope
+from app.modules.datastore.contracts.schedule_tables import trigger_row_view
 from app.modules.datastore.contracts.changes import (
     Change,
     ChangeOp,
@@ -124,6 +125,14 @@ class ScheduleChangeSubscriber:
         page = [
             trigger_change(change, table_name=config.table_name) for change in changes
         ]
+        row_view = None
+        if config.rows == "OWNER_READABLE" and schedule.user_id is not None:
+            row_view = await trigger_row_view(
+                uow,
+                pod_id=pod_id,
+                table_name=config.table_name,
+                user_id=schedule.user_id,
+            )
         # This work exists because a table changed, whatever the write came
         # through: runs it starts say so.
         with origin_scope(Origin(OriginKind.DATA_TRIGGER)):
@@ -132,6 +141,7 @@ class ScheduleChangeSubscriber:
                 schedule,
                 page,
                 pod_bulk_default=TriggerWriteMode(pod_default) if pod_default else None,
+                row_view=row_view,
             )
         if result.paused:
             logger.info(

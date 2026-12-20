@@ -71,6 +71,8 @@ def test_a_member_reads_as_themselves():
         "app.current_user_is_pod_admin": "true",
         "app.rls_audience": "member",
         "app.current_contact_id": "",
+        "app.role_keys": "[]",
+        "app.read_mode": "visible",
     }
 
 

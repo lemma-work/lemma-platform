@@ -2,6 +2,7 @@ import type { GeneratedClientAdapter } from "../generated.js";
 import type { AddColumnRequest } from "../openapi_client/models/AddColumnRequest.js";
 import type { CreateTableRequest } from "../openapi_client/models/CreateTableRequest.js";
 import type { OpenTableRequest } from "../openapi_client/models/OpenTableRequest.js";
+import type { TableAccessSchema } from "../openapi_client/models/TableAccessSchema.js";
 import type { UpdateColumnRequest } from "../openapi_client/models/UpdateColumnRequest.js";
 import type { UpdateTableRequest } from "../openapi_client/models/UpdateTableRequest.js";
 import { TablesService } from "../openapi_client/services/TablesService.js";
@@ -42,6 +43,13 @@ export class TablesNamespace {
 
   update(tableName: string, payload: UpdateTableRequest) {
     return this.client.request(() => TablesService.tableUpdate(this.podId(), tableName, payload));
+  }
+
+  /** Say which rows each role sees and changes. Needs table.update and that
+   * you see every row yourself. Read rows with `mode: "VISIBLE"` to get all
+   * your rules allow; the default stays your own rows. */
+  setAccess(tableName: string, rules: TableAccessSchema) {
+    return this.client.request(() => TablesService.tableAccessSet(this.podId(), tableName, rules));
   }
 
   delete(tableName: string) {

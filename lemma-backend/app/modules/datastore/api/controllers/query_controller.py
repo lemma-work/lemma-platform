@@ -66,7 +66,7 @@ async def execute_query(
         user_id=user.id,
         table_service=table_service,
         ctx=ctx,
-        admin_mode=mode == RecordAccessMode.ADMIN,
+        admin_mode=(mode or RecordAccessMode.USER).row_access,
     )
     return DatastoreQueryResponse(
         # Postgres numerics (avg/sum/… and NUMERIC columns) arrive as Decimal,

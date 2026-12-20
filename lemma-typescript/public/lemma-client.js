@@ -21449,6 +21449,32 @@ var LemmaClient = (() => {
         }
       });
     }
+    /**
+     * Hand On or Claim a Record
+     * Make a row another member's, or claim one nobody owns. The table's row rules decide who may: a role with `reassign` hands on rows it may change, one with `unassigned` claims unowned rows. A row you may not hand on reads as not found.
+     * @param podId
+     * @param tableName
+     * @param recordId
+     * @param requestBody
+     * @returns any Successful Response
+     * @throws ApiError
+     */
+    static recordOwnerSet(podId, tableName, recordId, requestBody) {
+      return request(OpenAPI, {
+        method: "POST",
+        url: "/pods/{pod_id}/datastore/tables/{table_name}/records/{record_id}/owner",
+        path: {
+          "pod_id": podId,
+          "table_name": tableName,
+          "record_id": recordId
+        },
+        body: requestBody,
+        mediaType: "application/json",
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
   };
 
   // src/namespaces/records.ts
@@ -21550,6 +21576,11 @@ var LemmaClient = (() => {
     }
     delete(table, recordId) {
       return this.client.request(() => RecordsService.recordDelete(this.podId(), table, recordId));
+    }
+    /** Hand a row to another member, or claim an unowned one (your own id). The
+     * table's row rules decide who may. */
+    setOwner(table, recordId, userId) {
+      return this.client.request(() => RecordsService.recordOwnerSet(this.podId(), table, recordId, { user_id: userId }));
     }
     query(table, payload) {
       return this.client.request(() => {
@@ -22439,6 +22470,30 @@ var LemmaClient = (() => {
       });
     }
     /**
+     * Set Row Rules
+     * Say which rows each role sees and changes. Needs table.update, and that you see every row of the table yourself. Turns row security on for a shared table; existing rows keep their owner or stay unowned.
+     * @param podId
+     * @param tableName
+     * @param requestBody
+     * @returns TableDetailResponse Successful Response
+     * @throws ApiError
+     */
+    static tableAccessSet(podId, tableName, requestBody) {
+      return request(OpenAPI, {
+        method: "PUT",
+        url: "/pods/{pod_id}/datastore/tables/{table_name}/access",
+        path: {
+          "pod_id": podId,
+          "table_name": tableName
+        },
+        body: requestBody,
+        mediaType: "application/json",
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
      * Add Column
      * Add a new column to a table. Column names must be unique and compatible with existing table schema rules.
      * @param podId
@@ -22627,6 +22682,12 @@ var LemmaClient = (() => {
     }
     update(tableName, payload) {
       return this.client.request(() => TablesService.tableUpdate(this.podId(), tableName, payload));
+    }
+    /** Say which rows each role sees and changes. Needs table.update and that
+     * you see every row yourself. Read rows with `mode: "VISIBLE"` to get all
+     * your rules allow; the default stays your own rows. */
+    setAccess(tableName, rules) {
+      return this.client.request(() => TablesService.tableAccessSet(this.podId(), tableName, rules));
     }
     delete(tableName) {
       return this.client.request(() => TablesService.tableDelete(this.podId(), tableName));

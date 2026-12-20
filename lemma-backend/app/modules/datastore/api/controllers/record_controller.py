@@ -4,12 +4,13 @@ from typing import Any
 from uuid import UUID
 
 from fastapi import APIRouter, Query, Response, status
+from pydantic import BaseModel, Field
 
 from app.core.api.pagination import (
     decode_offset_page_token,
     encode_offset_page_token,
 )
-from app.core.api.dependencies import CurrentUser
+from app.core.api.dependencies import CurrentUser, UoWDep
 from app.core.authorization.context import Context
 from app.core.authorization.dependencies import PodContextDep
 from app.modules.datastore.api.dependencies import (
@@ -185,7 +186,7 @@ async def list_records(
         offset,
         sorts,
         filters or None,
-        admin_mode=mode == RecordAccessMode.ADMIN,
+        admin_mode=(mode or RecordAccessMode.USER).row_access,
     )
     next_offset = offset + len(items)
     return RecordListResponse(
@@ -233,7 +234,7 @@ async def get_record(
         ctx,
         record_id,
         user.id,
-        admin_mode=mode == RecordAccessMode.ADMIN,
+        admin_mode=(mode or RecordAccessMode.USER).row_access,
     )
     return record.data
 
@@ -277,7 +278,7 @@ async def update_record(
         record_id,
         data.data,
         user.id,
-        admin_mode=mode == RecordAccessMode.ADMIN,
+        admin_mode=(mode or RecordAccessMode.USER).row_access,
         expected_updated_at=data.expected_updated_at,
     )
     return updated.data
@@ -314,7 +315,7 @@ async def delete_record(
         ctx,
         record_id,
         user.id,
-        admin_mode=mode == RecordAccessMode.ADMIN,
+        admin_mode=(mode or RecordAccessMode.USER).row_access,
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -388,7 +389,7 @@ async def bulk_update_records(
         ctx,
         data.records,
         user.id,
-        admin_mode=mode == RecordAccessMode.ADMIN,
+        admin_mode=(mode or RecordAccessMode.USER).row_access,
         intent=data.intent,
     )
     return DatastoreCountResponse(count=count)
@@ -426,7 +427,55 @@ async def bulk_delete_records(
         ctx,
         data.record_ids,
         user.id,
-        admin_mode=mode == RecordAccessMode.ADMIN,
+        admin_mode=(mode or RecordAccessMode.USER).row_access,
         intent=data.intent,
     )
     return DatastoreCountResponse(count=count)
+
+
+class RecordOwnerRequest(BaseModel):
+    user_id: UUID = Field(
+        description="The member the row becomes theirs. Your own id claims an "
+        "unowned row."
+    )
+
+
+@router.post(
+    "/{record_id}/owner",
+    response_model=dict[str, Any],
+    operation_id="record.owner.set",
+    summary="Hand On or Claim a Record",
+    description=(
+        "Make a row another member's, or claim one nobody owns. The table's "
+        "row rules decide who may: a role with `reassign` hands on rows it may "
+        "change, one with `unassigned` claims unowned rows. A row you may not "
+        "hand on reads as not found."
+    ),
+)
+async def set_record_owner(
+    pod_id: UUID,
+    table_name: str,
+    record_id: str,
+    data: RecordOwnerRequest,
+    record_service: RecordServiceDep,
+    table_service: TableServiceDep,
+    pod_ctx: PodContextDep,
+    user: CurrentUser,
+    uow: UoWDep,
+) -> dict[str, object]:
+    from app.modules.datastore.domain.errors import DatastoreValidationError
+    from app.modules.pod.contracts.members import pod_member_id
+
+    if (
+        data.user_id != user.id
+        and await pod_member_id(uow, pod_id, data.user_id) is None
+    ):
+        raise DatastoreValidationError(
+            "A row can only be handed to a member of this space"
+        )
+    ctx = await _get_table_context(pod_id, table_name, table_service, pod_ctx)
+    ensure_table_mutable(ctx.table_name)
+    record = await record_service.set_record_owner(
+        ctx, record_id, user.id, data.user_id
+    )
+    return record.data

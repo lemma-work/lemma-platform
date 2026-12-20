@@ -6,7 +6,11 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from app.core.authorization.context import Context
-from app.modules.datastore.domain.errors import DatastoreValidationError
+from app.modules.datastore.domain.row_rules import ReadMode, RowAccess, Viewer
+from app.modules.datastore.domain.errors import (
+    DatastoreAccessDeniedError,
+    DatastoreValidationError,
+)
 from app.modules.datastore.domain.ports import DatastoreRecordRepositoryPort
 from app.modules.datastore.domain.row_security import CONTACT_COLUMN, RowPrincipal
 from app.modules.datastore.services.authorization import (
@@ -23,11 +27,15 @@ from app.modules.datastore.services.record_validator import (
 )
 from app.modules.datastore.services.sql_introspection import analyze_query
 from app.modules.datastore.services.record_idempotency import keyed_primary_key
-from app.modules.datastore.services.table_context import TableContext
+from app.modules.datastore.services.table_context import (
+    TableContext,
+    ambient_role_keys,
+)
 from app.modules.datastore.services.record_query_scope import resolve_query_row_scope
 
 if TYPE_CHECKING:
     from app.modules.datastore.changes.capture import ChangeCapture
+    from app.modules.datastore.domain.record_entities import RecordEntity
     from app.modules.datastore.services.table_service import TableService
 from app.modules.datastore.domain.write_intent import WriteIntent
 from app.modules.datastore.services.record_user_references import (
@@ -103,7 +111,7 @@ class RecordService:
         *,
         user_id: UUID,
         ctx: TableContext,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
     ) -> bool:
         if self.authz is None:
             # No authorization gateway wired (trusted in-process caller, e.g. the
@@ -177,7 +185,7 @@ class RecordService:
         record_id,
         user_id: UUID,
         *,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
     ):
         await self._require_record_read(user_id=user_id, ctx=ctx)
         return await self.record_repository.get_record(
@@ -207,7 +215,7 @@ class RecordService:
         user_id: UUID,
         table_service: "TableService",
         ctx: Context,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
     ) -> tuple[list[dict], int, bool]:
         """Validate, authorize, and run an ad-hoc read-only SQL query.
 
@@ -251,7 +259,11 @@ class RecordService:
         return await self.record_repository.execute_readonly_query(
             pod_id=pod_id,
             query=query,
-            principal=RowPrincipal.of(ctx, is_pod_admin=is_pod_admin),
+            principal=RowPrincipal.of(
+                ctx,
+                is_pod_admin=is_pod_admin,
+                read_mode=ReadMode.VISIBLE if admin_mode else ReadMode.OWN,
+            ),
         )
 
     async def list_records(
@@ -263,7 +275,7 @@ class RecordService:
         sorts: list[tuple[str, str]] | None = None,
         filters: list[tuple[str, str, Any]] | None = None,
         *,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
     ):
         await self._require_record_read(user_id=user_id, ctx=ctx)
         return await self.record_repository.list_records(
@@ -287,7 +299,7 @@ class RecordService:
         data: dict[str, Any],
         user_id: UUID,
         *,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
         expected_updated_at: datetime | None = None,
         intent: WriteIntent = WriteIntent.NORMAL,
     ):
@@ -349,7 +361,7 @@ class RecordService:
         record_id: Any,
         user_id: UUID,
         *,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
         intent: WriteIntent = WriteIntent.NORMAL,
     ) -> bool:
         await self._require_record_delete(user_id=user_id, ctx=ctx)
@@ -368,6 +380,63 @@ class RecordService:
         )
         await self.change_log.after_commit(changes)
         return True
+
+    async def set_record_owner(
+        self,
+        ctx: TableContext,
+        record_id: str,
+        user_id: UUID,
+        new_owner: UUID,
+        *,
+        intent: WriteIntent = WriteIntent.NORMAL,
+    ) -> RecordEntity:
+        """Hand a row to ``new_owner``, or claim it (``new_owner`` is you).
+
+        Read as VISIBLE, so a role that may reassign or claim reaches the rows
+        its rules allow; the table's policy decides the rest. The caller checks
+        that ``new_owner`` belongs to the pod.
+        """
+        from app.modules.datastore.infrastructure.record_owner_write import (
+            set_owner_logged,
+        )
+
+        await self._require_record_write(user_id=user_id, ctx=ctx, creates=False)
+        if not ctx.enable_rls:
+            raise DatastoreValidationError(
+                "This table's rows have no owner; give it row rules first"
+            )
+        # The policies cannot tell a row's owner before from after, so someone
+        # a people column names could hand it on; the rules say who may.
+        rule = ctx.row_rules.rule_for(
+            Viewer(
+                user_id=user_id,
+                role_keys=frozenset(ambient_role_keys()),
+                owns_table=user_id == ctx.owner_user_id,
+            )
+        )
+        if not (
+            rule.reassign if new_owner != user_id else rule.unassigned or rule.reassign
+        ):
+            raise DatastoreAccessDeniedError(
+                "Your role cannot hand rows on"
+                if new_owner != user_id
+                else "Your role cannot claim rows"
+            )
+        enforce_user_scope = await self._should_enforce_user_scope(
+            user_id=user_id, ctx=ctx, admin_mode=RowAccess.VISIBLE
+        )
+        changes = await self.change_log.capture(ctx, intent)
+        entity = await set_owner_logged(
+            self.record_repository,
+            ctx,
+            record_id,
+            user_id,
+            new_owner,
+            changes,
+            enforce_user_scope=enforce_user_scope,
+        )
+        await self.change_log.after_commit(changes)
+        return entity
 
     async def bulk_create_records(
         self,
@@ -431,7 +500,7 @@ class RecordService:
         updates: list[dict[str, Any]],
         user_id: UUID,
         *,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
         intent: WriteIntent = WriteIntent.BULK,
     ) -> int:
         await self._require_record_write(user_id=user_id, ctx=ctx)
@@ -490,7 +559,7 @@ class RecordService:
         record_ids: list[Any],
         user_id: UUID,
         *,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
         intent: WriteIntent = WriteIntent.BULK,
     ) -> int:
         """Delete every named row, or none of them (`PS-DATA-013`).
