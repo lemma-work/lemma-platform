@@ -90,9 +90,11 @@ async def _run(
         await schema_manager.set_rls_context(session, principal)
 
         # Run the user's SQL as this pod's non-superuser, NOBYPASSRLS role, so
-        # RLS policies are enforced (the app's own connection bypasses RLS)
-        # and no other pod's schema is reachable at all. Set after the
-        # RLS-context GUCs above, which the policies read.
+        # it holds no privilege of the app's own role, which owns the tables,
+        # and no other pod's schema is reachable at all. Row policies bind
+        # both roles (they are forced on the owner); only a superuser, such as
+        # the e2e database's, passes them. Set after the RLS-context GUCs
+        # above, which the policies read.
         await session.execute(text(f'SET LOCAL ROLE "{query_role}"'))
 
         await guard_query_plan(session, query, schema_name=schema_name)

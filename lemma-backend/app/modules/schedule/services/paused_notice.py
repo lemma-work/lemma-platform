@@ -21,6 +21,9 @@ from app.modules.schedule.work.kinds import (
     schedule_namespace,
 )
 
+#: Why a schedule was turned off: the person it runs as left its pod.
+OWNER_LEFT_POD = "SCHEDULE_OWNER_LEFT_POD"
+
 
 async def stage_paused_notice(
     uow: SqlAlchemyUnitOfWork,

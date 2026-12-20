@@ -488,6 +488,11 @@ class SchemaManager:
         policy_name = f"{table_name}_user_isolation"
         try:
             async with self._engine.begin() as conn:
+                # Counted as a reader that passes every row policy. A deployment's
+                # role owns the table under FORCE row security, so a count that
+                # names no principal matches nothing, and disabling isolation
+                # would pass the emptiness check on a table full of rows.
+                await apply_row_principal(conn, RowPrincipal.every_row())
                 count = await conn.execute(
                     text(f'SELECT COUNT(*) FROM "{schema_name}"."{table_name}"')
                 )

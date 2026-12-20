@@ -27,7 +27,10 @@ from app.core.observability.product_metrics import (
     record_schedule_run,
     record_schedule_run_duration,
 )
-from app.modules.schedule.services.paused_notice import stage_paused_notice
+from app.modules.schedule.services.paused_notice import (
+    OWNER_LEFT_POD,
+    stage_paused_notice,
+)
 
 logger = get_logger(__name__)
 
@@ -266,6 +269,38 @@ class ScheduleRunOutcomeService:
         if threshold <= 0 or count < threshold:
             return
         await self._deactivate(schedule, count)
+
+    async def turn_off_for_owner_who_left(self, schedule: ScheduleEntity) -> bool:
+        """Turn off a schedule whose owner is no longer in its pod, once.
+
+        Its runs would otherwise skip at every fire with nobody told: the
+        skip is no failure, so the breaker never trips. The notice goes to
+        the pod's administrators, since the owner can no longer act on it.
+
+        ``schedule`` is the caller's unlocked read. Re-read under the row lock
+        and act only while the departed person still owns it: an administrator
+        may have handed it to a current member since, and that schedule is
+        theirs to keep running.
+        """
+        current = await self.schedule_repository.get_for_update(schedule.id)
+        if current is None or current.user_id != schedule.user_id:
+            return False
+        if not await self.schedule_repository.deactivate_if_active(
+            schedule.id, reason=OWNER_LEFT_POD
+        ):
+            return False
+        await stage_paused_notice(
+            self.uow,
+            schedule_id=schedule.id,
+            user_id=schedule.user_id,
+            pod_id=schedule.pod_id,
+            schedule_type=schedule.schedule_type,
+            reason=OWNER_LEFT_POD,
+            work=self.work,
+        )
+        record_schedule_run(schedule.schedule_type, "owner_left_pod")
+        logger.info("schedule.owner_left_pod.turned_off", schedule_id=str(schedule.id))
+        return True
 
     async def _deactivate(self, schedule: ScheduleEntity, count: int) -> bool:
         if not await self.schedule_repository.deactivate_if_active(schedule.id):
