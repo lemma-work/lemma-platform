@@ -114,6 +114,11 @@ gcp-kms = [
 e2b = [
     "e2b>=2.37.0",
 ]
+# Floo cloud sandboxes, beside E2B. Optional and lazily imported, for the
+# same reason: a Docker-only deployment never loads the SDK.
+floo = [
+    "floo-sandbox>=0.2.0",
+]
 # OS keychain backend for local dev (secret_key_provider=keychain).
 keychain = [
     "keyring>=25.0.0",

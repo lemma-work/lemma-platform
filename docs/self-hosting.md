@@ -101,6 +101,14 @@ sandboxes on [E2B](https://e2b.dev) instead. Give each deployment its own
 `E2B_METADATA_NAMESPACE`, or two deployments sharing an account will delete each
 other's sandboxes.
 
+[Floo](https://getfloo.com) is the other remote option:
+`WORKSPACE_PROVIDER=floo` with a `FLOO_API_KEY`, plus
+`FLOO_WORKSPACE_IMAGE` and `FLOO_FUNCTION_IMAGE` naming the published Lemma
+images in a registry Floo can pull (`ghcr.io/lemma-work/lemma-workspace`
+and `lemma-function`, pinned by digest). Give each deployment its own
+`FLOO_APP_NAME`, for the same reason as the E2B namespace above. Floo offers
+a 7-day free trial.
+
 ## Use your own load balancer
 
 Comment out `COMPOSE_PROFILES=caddy` in `.env` to skip the bundled Caddy. Expose
