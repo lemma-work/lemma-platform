@@ -414,11 +414,11 @@ class AgentSettings(BaseSettings):
         description="Base URL for the server-provided Anthropic-compatible Lemma model profile.",
     )
     lemma_anthropic_default_model: str = Field(
-        default="claude-sonnet-4-5",
+        default="claude-sonnet-4-6",
         description="Default public model name for the server-provided Anthropic-compatible Lemma profile.",
     )
     lemma_anthropic_model_names: str = Field(
-        default="claude-sonnet-4-5,claude-haiku-4-5",
+        default="claude-sonnet-4-6,claude-haiku-4-5",
         description="Comma-separated public model names for the server-provided Anthropic-compatible Lemma profile.",
     )
     lemma_default_model_type: Literal[
