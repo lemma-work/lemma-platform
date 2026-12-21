@@ -49,7 +49,10 @@ from app.modules.identity.services.email_challenges import (
     ChallengeRejected,
     EmailChallengeService,
 )
-from app.modules.identity.services.verified_accounts import complete_verified_account
+from app.modules.identity.services.verified_accounts import (
+    admit_browser_email_signup,
+    complete_verified_account,
+)
 
 logger = get_logger(__name__)
 
@@ -406,6 +409,18 @@ async def continue_email_login(
     return answer
 
 
+async def require_start_proof(request: Request) -> None:
+    """`/start` always asks for a proof-of-work.
+
+    No first-party client calls it -- the web app's door is `/continue`, which
+    meters and asks for a proof once an address is looked up too often -- so the
+    only callers are scripts. A no-op where ALTCHA is off.
+    """
+    await get_auth_abuse_store().verify_altcha(
+        request.headers.get("x-altcha-payload"), purpose="signin-risk"
+    )
+
+
 @router.post("/start", response_model=EmailLoginReceipt)
 async def start_email_login(
     data: StartEmailLogin,
@@ -413,6 +428,13 @@ async def start_email_login(
     challenges: EmailChallengeService = Depends(get_email_login_challenges),
 ) -> EmailLoginReceipt:
     binding = _binding(request, data.nonce)
+    try:
+        await require_start_proof(request)
+    except AltchaRejected as error:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "EMAIL_LOGIN_PROOF_REJECTED", "message": str(error)},
+        ) from error
     try:
         receipt = await challenges.start_challenge(
             email=str(data.email),
@@ -464,6 +486,7 @@ async def verify_email_login(
             operation_id=data.challenge_id,
             binding=binding,
             purpose="browser_login",
+            admit_signup=admit_browser_email_signup,
         )
     except ChallengeRejected as error:
         raise _challenge_error(error) from error

@@ -573,6 +573,16 @@ class Settings(BaseSettings):
         default=True,
         description="Enable Redis-backed limits on SuperTokens and Telegram auth routes",
     )
+    pod_join_requests_per_day: int = Field(
+        default=3,
+        ge=1,
+        description=(
+            "How many pods, in organizations they do not belong to, one account "
+            "may ask to join (or join, where the pod is public) in 24 hours. "
+            "Joining pods in their own organization is not counted. "
+            "Env: ``POD_JOIN_REQUESTS_PER_DAY``."
+        ),
+    )
     auth_altcha_enabled: bool = Field(
         default=False,
         description="Require self-hosted ALTCHA proof-of-work on email-generating auth APIs",

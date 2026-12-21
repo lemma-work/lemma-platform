@@ -12,6 +12,7 @@ from app.modules.identity.domain.organization_entities import (
 from app.modules.pod.domain.errors import (
     PodAccessDeniedError,
     PodConflictError,
+    PodJoinRateLimitedError,
     PodJoinRequestNotFoundError,
 )
 from app.modules.pod.domain.events import (
@@ -857,3 +858,81 @@ async def test_a_decision_reads_the_request_locked():
     await service.reject_join_request(join_request.pod_id, join_request.id, approver_id)
 
     join_repo.get.assert_awaited_once_with(join_request.id, lock=True)
+
+
+def _outsider_setup(
+    *, used: int, join_policy: PodJoinPolicy = PodJoinPolicy.INVITE_ONLY
+):
+    pod_id, org_id, user_id = uuid4(), uuid4(), uuid4()
+    pod_repo = AsyncMock()
+    pod_repo.get.return_value = PodEntity(
+        id=pod_id,
+        user_id=uuid4(),
+        organization_id=org_id,
+        name="Pod",
+        config=PodConfig(join_policy=join_policy),
+    )
+    join_repo = AsyncMock()
+    join_repo.get_pending_by_pod_and_user.return_value = None
+    join_repo.count_by_user_since.return_value = used
+    join_repo.create.side_effect = lambda entity: entity
+    org_repo = AsyncMock()
+    org_repo.get_member.return_value = None
+    service = PodJoinRequestService(
+        pod_join_request_repository=join_repo,
+        pod_member_repository=AsyncMock(),
+        pod_repository=pod_repo,
+        organization_repository=org_repo,
+    )
+    return service, join_repo, org_repo, pod_id, user_id
+
+
+@pytest.mark.asyncio
+async def test_a_stranger_past_three_a_day_cannot_ask_to_join_another_pod():
+    """A pod id is printed on every public app's page, so it cannot be what keeps
+    a stranger out; the count of reaches into other organizations does.
+    """
+    service, join_repo, _, pod_id, user_id = _outsider_setup(used=3)
+
+    with pytest.raises(PodJoinRateLimitedError) as refused:
+        await service.request_join(pod_id, user_id)
+
+    assert refused.value.status_code == 429
+    join_repo.create.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_stranger_under_the_limit_can_still_ask():
+    service, join_repo, _, pod_id, user_id = _outsider_setup(used=2)
+
+    result, _ = await service.request_join(pod_id, user_id)
+
+    assert result.status == PodJoinRequestStatus.PENDING
+    join_repo.create.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_the_limit_cannot_be_stepped_around_by_joining_a_public_pod():
+    service, _, _, pod_id, user_id = _outsider_setup(
+        used=3, join_policy=PodJoinPolicy.PUBLIC
+    )
+
+    with pytest.raises(PodJoinRateLimitedError):
+        await service.join_pod(pod_id, user_id)
+
+
+@pytest.mark.asyncio
+async def test_an_organization_member_is_not_counted_against_the_limit():
+    service, join_repo, org_repo, pod_id, user_id = _outsider_setup(used=500)
+    org_repo.get_member.return_value = OrganizationMemberEntity(
+        id=uuid4(),
+        organization_id=(await service.pod_repository.get(pod_id)).organization_id,
+        user_id=user_id,
+        role=OrganizationRole.ORG_MEMBER,
+    )
+    service.pod_member_repository.get_by_pod_and_org_member.return_value = None
+
+    result, _ = await service.request_join(pod_id, user_id)
+
+    assert result.status == PodJoinRequestStatus.PENDING
+    join_repo.count_by_user_since.assert_not_called()

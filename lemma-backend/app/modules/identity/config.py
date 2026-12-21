@@ -201,6 +201,20 @@ class IdentitySettings(BaseSettings):
         ),
     )
 
+    email_signup_enabled: bool = Field(
+        default=True,
+        description=(
+            "Whether a NEW account may be created from the browser with an email "
+            "address -- email/password sign-up or an emailed code. Off, those "
+            'are refused with "Please continue with Google" while Google and '
+            "other providers still create accounts, existing accounts still "
+            "sign in every way they could, an address holding a pending "
+            "organization invitation is still admitted, and chat onboarding "
+            "(WhatsApp/Telegram, which proves a phone number) is unaffected. "
+            "Env: ``EMAIL_SIGNUP_ENABLED``."
+        ),
+    )
+
     def is_desktop_installation(self) -> bool:
         return self.deployment_kind == "desktop"
 

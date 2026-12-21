@@ -71,6 +71,7 @@ EXPECTED = [
     ("session_cookie_secure", "SESSION_COOKIE_SECURE", None),
     ("lemma_local_owner_key", "LEMMA_LOCAL_OWNER_KEY", None),
     ("signup_mode", "SIGNUP_MODE", None),
+    ("email_signup_enabled", "EMAIL_SIGNUP_ENABLED", True),
     ("supertokens_api_base_path", "SUPERTOKENS_API_BASE_PATH", "/auth"),
     ("supertokens_api_gateway_path", "SUPERTOKENS_API_GATEWAY_PATH", "/st"),
     ("telegram_oidc_client_id", "TELEGRAM_OIDC_CLIENT_ID", None),

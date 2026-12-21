@@ -115,6 +115,11 @@ _SIGNUP_INVITE_ONLY_MESSAGE = (
     "This Lemma is invite-only. Ask someone already on it for an invitation."
 )
 _SIGNUP_CLOSED_MESSAGE = "This Lemma is not accepting new accounts."
+_EMAIL_SIGNUP_DISABLED = "EMAIL_SIGNUP_DISABLED"
+_EMAIL_SIGNUP_DISABLED_MESSAGE = (
+    "New accounts can't be created with an email address right now. "
+    "Please continue with Google."
+)
 
 
 class SignupNotAllowedError(IdentityDomainError):
@@ -133,16 +138,19 @@ class SignupNotAllowedError(IdentityDomainError):
 
     INVITE_ONLY = _SIGNUP_INVITE_ONLY
     CLOSED = "SIGNUP_CLOSED"
+    #: Email sign-up is off (``EMAIL_SIGNUP_ENABLED=false``); a provider such
+    #: as Google still creates accounts.
+    EMAIL_DISABLED = _EMAIL_SIGNUP_DISABLED
 
     INVITE_ONLY_MESSAGE = _SIGNUP_INVITE_ONLY_MESSAGE
     CLOSED_MESSAGE = _SIGNUP_CLOSED_MESSAGE
+    EMAIL_DISABLED_MESSAGE = _EMAIL_SIGNUP_DISABLED_MESSAGE
 
     def __init__(self, code: str):
-        message = (
-            _SIGNUP_INVITE_ONLY_MESSAGE
-            if code == _SIGNUP_INVITE_ONLY
-            else _SIGNUP_CLOSED_MESSAGE
-        )
+        message = {
+            _SIGNUP_INVITE_ONLY: _SIGNUP_INVITE_ONLY_MESSAGE,
+            _EMAIL_SIGNUP_DISABLED: _EMAIL_SIGNUP_DISABLED_MESSAGE,
+        }.get(code, _SIGNUP_CLOSED_MESSAGE)
         super().__init__(message, code=code, status_code=403)
 
 

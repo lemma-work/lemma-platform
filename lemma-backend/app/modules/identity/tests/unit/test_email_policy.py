@@ -44,6 +44,64 @@ async def test_email_policy_rejects_disposable_domain_with_allowlist(monkeypatch
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "address",
+    [
+        # Neither was on the short list sign-up used to check.
+        "someone@euploading.com",
+        "someone@guerrillamailblock.com",
+        # A disposable service answers for any label put in front of it.
+        "someone@x7.euploading.com",
+        # Dropped upstream, kept blocked here.
+        "someone@33mail.com",
+    ],
+)
+async def test_sign_up_refuses_disposable_addresses(monkeypatch, address):
+    monkeypatch.setattr(settings, "auth_email_deliverability_checks_enabled", False)
+    monkeypatch.setattr(settings, "auth_disposable_email_domains_enabled", True)
+    monkeypatch.setattr(identity_settings, "auth_disposable_email_allowlist", [])
+
+    with pytest.raises(EmailPolicyError) as exc:
+        await email_policy.validate_auth_email(address)
+    assert exc.value.rejection.reason == "DISPOSABLE_DOMAIN"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "address",
+    [
+        "a@gmail.com",
+        "a@outlook.com",
+        "a@yahoo.com",
+        "a@icloud.com",
+        "a@proton.me",
+        "a@lemma.work",
+        "a@mail.example.co.uk",
+    ],
+)
+async def test_sign_up_admits_mainstream_and_company_addresses(monkeypatch, address):
+    monkeypatch.setattr(settings, "auth_email_deliverability_checks_enabled", False)
+    monkeypatch.setattr(settings, "auth_disposable_email_domains_enabled", True)
+    monkeypatch.setattr(identity_settings, "auth_disposable_email_allowlist", [])
+
+    assert await email_policy.validate_auth_email(address) == address
+
+
+@pytest.mark.asyncio
+async def test_the_allowlist_covers_a_listed_domain_s_subdomains(monkeypatch):
+    monkeypatch.setattr(settings, "auth_email_deliverability_checks_enabled", False)
+    monkeypatch.setattr(settings, "auth_disposable_email_domains_enabled", True)
+    monkeypatch.setattr(
+        identity_settings, "auth_disposable_email_allowlist", ["mailinator.com"]
+    )
+
+    assert (
+        await email_policy.validate_auth_email("a@team.mailinator.com")
+        == "a@team.mailinator.com"
+    )
+
+
+@pytest.mark.asyncio
 async def test_dns_invalid_is_permanent_but_unexpected_dns_failure_is_retryable(
     monkeypatch,
 ):

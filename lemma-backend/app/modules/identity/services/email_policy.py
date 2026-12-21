@@ -20,8 +20,10 @@ from app.core.concurrency.offload import run_blocking
 from app.modules.identity.config import identity_settings
 
 
-_DISPOSABLE_FILE = (
-    Path(__file__).resolve().parents[1] / "data" / "disposable_email_domains.txt"
+_DATA = Path(__file__).resolve().parents[1] / "data"
+_DISPOSABLE_FILES = (
+    _DATA / "disposable_email_domains.txt",
+    _DATA / "disposable_email_domains_extra.txt",
 )
 
 
@@ -40,14 +42,37 @@ class EmailPolicyError(ValueError):
 
 @lru_cache(maxsize=1)
 def _disposable_domains() -> frozenset[str]:
-    try:
-        return frozenset(
+    domains: set[str] = set()
+    for path in _DISPOSABLE_FILES:
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except FileNotFoundError:
+            continue
+        domains.update(
             line.strip().lower()
-            for line in _DISPOSABLE_FILE.read_text(encoding="utf-8").splitlines()
+            for line in lines
             if line.strip() and not line.startswith("#")
         )
-    except FileNotFoundError:
-        return frozenset()
+    return frozenset(domains)
+
+
+def _is_disposable(domain: str, allowlist: set[str]) -> bool:
+    """`domain`, or any domain it sits under, is on the list and not allowed.
+
+    A disposable service answers for every subdomain it is given --
+    ``x7.example-temp.com`` reaches the same inbox as ``example-temp.com`` -- so an
+    exact match alone is stepped around by adding a label. Never the bare
+    top-level label, which no list carries.
+    """
+    labels = domain.split(".")
+    listed = _disposable_domains()
+    for start in range(len(labels) - 1):
+        candidate = ".".join(labels[start:])
+        if candidate in allowlist:
+            return False
+        if candidate in listed:
+            return True
+    return False
 
 
 async def _validate_with_dns(email: str):
@@ -98,10 +123,8 @@ async def validate_auth_email(email: str) -> str:
         item.strip().lower()
         for item in identity_settings.auth_disposable_email_allowlist
     }
-    if (
-        settings.auth_disposable_email_domains_enabled
-        and domain not in allowlist
-        and domain in _disposable_domains()
+    if settings.auth_disposable_email_domains_enabled and _is_disposable(
+        domain, allowlist
     ):
         raise EmailPolicyError(
             EmailPolicyRejection("DISPOSABLE_DOMAIN", "oss-domain-list")

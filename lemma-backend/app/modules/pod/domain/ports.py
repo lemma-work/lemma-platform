@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+from datetime import datetime
 from typing import Optional, Protocol, Sequence, Tuple
 from uuid import UUID
 
@@ -155,6 +156,16 @@ class PodJoinRequestRepositoryPort(Protocol):
         limit: int = 100,
         cursor: Optional[str] = None,
     ) -> Tuple[Sequence[PodJoinRequestEntity], Optional[str]]: ...
+
+    async def count_by_user_since(self, user_id: UUID, since: datetime) -> int:
+        """How many times `user_id` has reached into an organization since `since`.
+
+        Every join request counts, whatever became of it. So does every
+        organization they were let into by a self-join with no request behind
+        it (``join_pod`` on a public pod), so the limit cannot be stepped
+        around by joining instead of asking.
+        """
+        ...
 
 
 class OwnedPodsPort(Protocol):

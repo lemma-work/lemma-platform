@@ -28,6 +28,7 @@ from app.modules.pod.domain.ports import (
     PodMemberRepositoryPort,
     PodRepositoryPort,
 )
+from app.modules.pod.services.pod_join_limits import cap_joins
 from app.modules.pod.services.pod_role_service import PodRoleService
 from app.modules.pod.domain.visibility import normalize_role_list
 from app.core.authorization.permissions import Permissions
@@ -213,6 +214,7 @@ class PodJoinRequestService:
         org_member = await self.organization_repository.get_member(
             requester_user_id, pod.organization_id
         )
+        await cap_joins(self.pod_join_request_repository, org_member, requester_user_id)
         if org_member:
             if org_member.role == OrganizationRole.ORG_OWNER:
                 raise PodConflictError("Org owner has access to all pods by default")
@@ -305,6 +307,7 @@ class PodJoinRequestService:
 
         if org_member and org_member.role == OrganizationRole.ORG_OWNER:
             raise PodConflictError("Org owner has access to all pods by default")
+        await cap_joins(self.pod_join_request_repository, org_member, requester_user_id)
 
         org_member, created_org_member = await self._ensure_org_membership_for_join(
             pod=pod,

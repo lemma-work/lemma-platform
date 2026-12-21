@@ -77,6 +77,7 @@ async def _admit_signup(email: str, invitation_id: str | None) -> object:
         email,
         invitation_id=invitation_id,
         email_proven=settings.auth_email_verification_required,
+        by_email=True,
     )
 
 
