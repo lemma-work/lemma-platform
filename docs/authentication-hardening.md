@@ -136,4 +136,8 @@ loaded.
 
 ## Disposable-domain snapshot
 
-The bundled list at `lemma-backend/app/modules/identity/data/disposable_email_domains.txt` is a reviewed, pinned subset of the MIT-licensed [disposable/disposable-email-domains](https://github.com/disposable/disposable-email-domains) list. Updates must be reviewed and committed; production never fetches a remote list at request time. Add known false positives to `AUTH_DISPOSABLE_EMAIL_ALLOWLIST` before rollout.
+The bundled list at `lemma-backend/app/modules/identity/data/disposable_email_domains.txt` is the full MIT-licensed [disposable/disposable-email-domains](https://github.com/disposable/disposable-email-domains) list, pinned to a commit; `disposable_email_domains_extra.txt` keeps domains upstream later dropped. Refresh with `scripts/refresh_disposable_email_domains.sh` and review the diff; production never fetches a remote list at request time. A listed domain's subdomains are refused too, and internationalized domains are compared in their IDNA form. Add known false positives to `AUTH_DISPOSABLE_EMAIL_ALLOWLIST` (which covers subdomains of an allowed domain).
+
+The list governs creating an account and mail to addresses with no account. Mail to an existing account (verification, password reset, notices) ignores it, so adding a domain never cuts off someone who already signed up with it.
+
+`/auth/email-code/start` always requires an ALTCHA proof when ALTCHA is enabled; the web app signs in through `/auth/email-code/continue`, which asks for one only once an address is looked up too often.

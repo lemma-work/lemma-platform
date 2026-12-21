@@ -874,7 +874,7 @@ def _outsider_setup(
     )
     join_repo = AsyncMock()
     join_repo.get_pending_by_pod_and_user.return_value = None
-    join_repo.count_by_user_since.return_value = used
+    join_repo.lock_and_count_outsider_joins.return_value = used
     join_repo.create.side_effect = lambda entity: entity
     org_repo = AsyncMock()
     org_repo.get_member.return_value = None
@@ -935,4 +935,21 @@ async def test_an_organization_member_is_not_counted_against_the_limit():
     result, _ = await service.request_join(pod_id, user_id)
 
     assert result.status == PodJoinRequestStatus.PENDING
-    join_repo.count_by_user_since.assert_not_called()
+    join_repo.lock_and_count_outsider_joins.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_retrying_a_pending_request_at_the_limit_returns_it_rather_than_429():
+    service, join_repo, _, pod_id, user_id = _outsider_setup(used=3)
+    pending = PodJoinRequestEntity(
+        pod_id=pod_id,
+        organization_id=(await service.pod_repository.get(pod_id)).organization_id,
+        user_id=user_id,
+        status=PodJoinRequestStatus.PENDING,
+    )
+    join_repo.get_pending_by_pod_and_user.return_value = pending
+
+    result, _ = await service.request_join(pod_id, user_id)
+
+    assert result is pending
+    join_repo.create.assert_not_called()

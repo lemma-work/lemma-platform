@@ -157,13 +157,16 @@ class PodJoinRequestRepositoryPort(Protocol):
         cursor: Optional[str] = None,
     ) -> Tuple[Sequence[PodJoinRequestEntity], Optional[str]]: ...
 
-    async def count_by_user_since(self, user_id: UUID, since: datetime) -> int:
-        """How many times `user_id` has reached into an organization since `since`.
+    async def lock_and_count_outsider_joins(
+        self, user_id: UUID, since: datetime
+    ) -> int:
+        """Hold `user_id`'s join count until the transaction ends, and read it.
 
-        Every join request counts, whatever became of it. So does every
-        organization they were let into by a self-join with no request behind
-        it (``join_pod`` on a public pod), so the limit cannot be stepped
-        around by joining instead of asking.
+        Locked so two joins at once are serialised: the second counts the
+        first. Counted: every join request since `since` that `user_id` made
+        from outside the pod's organization -- whatever became of it, and
+        whether or not they later left. A request made as an existing member
+        of that organization is not counted, and neither is an invitation.
         """
         ...
 

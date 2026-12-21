@@ -102,6 +102,34 @@ async def test_the_allowlist_covers_a_listed_domain_s_subdomains(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_an_allowlisted_parent_wins_over_a_listed_subdomain(monkeypatch):
+    """`foo.mailinator.com` is listed in its own right; allowing `mailinator.com`
+    still covers it."""
+    monkeypatch.setattr(settings, "auth_email_deliverability_checks_enabled", False)
+    monkeypatch.setattr(settings, "auth_disposable_email_domains_enabled", True)
+    monkeypatch.setattr(
+        identity_settings, "auth_disposable_email_allowlist", ["mailinator.com"]
+    )
+
+    assert (
+        await email_policy.validate_auth_email("a@foo.mailinator.com")
+        == "a@foo.mailinator.com"
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_internationalized_listed_domain_is_refused(monkeypatch):
+    """The list is written in IDNA form; the validator returns Unicode."""
+    monkeypatch.setattr(settings, "auth_email_deliverability_checks_enabled", False)
+    monkeypatch.setattr(settings, "auth_disposable_email_domains_enabled", True)
+    monkeypatch.setattr(identity_settings, "auth_disposable_email_allowlist", [])
+
+    with pytest.raises(EmailPolicyError) as refused:
+        await email_policy.validate_auth_email("a@xn--4dbceig1b7e.com")
+    assert refused.value.rejection.reason == "DISPOSABLE_DOMAIN"
+
+
+@pytest.mark.asyncio
 async def test_dns_invalid_is_permanent_but_unexpected_dns_failure_is_retryable(
     monkeypatch,
 ):

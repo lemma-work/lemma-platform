@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime
 from typing import Optional, Sequence, Tuple
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
+from app.core.infrastructure.db.transaction_locks import mark_transaction_scoped_lock
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
-from app.modules.identity.contracts import OrganizationRole
 from app.modules.identity.contracts.orm import OrganizationMember, User
 from app.modules.pod.domain.pod_entities import (
     PodJoinRequestEntity,
@@ -124,34 +125,40 @@ class PodJoinRequestRepository(PodJoinRequestRepositoryPort):
         instance, user = row
         return self._entity_with_user(instance, user)
 
-    async def count_by_user_since(self, user_id: UUID, since: datetime) -> int:
-        requests = await self.session.scalar(
-            select(func.count())
-            .select_from(PodJoinRequest)
-            .where(
-                PodJoinRequest.user_id == user_id, PodJoinRequest.created_at >= since
-            )
+    async def lock_and_count_outsider_joins(
+        self, user_id: UUID, since: datetime
+    ) -> int:
+        digest = hashlib.blake2b(
+            str(user_id).encode(), digest_size=8, person=b"lemma-pod-joins"
+        ).digest()
+        await self.session.execute(
+            text("SELECT pg_advisory_xact_lock(:key)"),
+            {"key": int.from_bytes(digest, "big", signed=True)},
         )
-        asked_in_org = (
-            select(PodJoinRequest.id)
+        mark_transaction_scoped_lock(self.session)
+        # A member's own request finds their membership already there; an
+        # outsider's finds none, or one created by its own approval later.
+        # Timestamps, not current membership: approving or leaving must not
+        # erase a reach already made.
+        member_before = (
+            select(OrganizationMember.id)
             .where(
-                PodJoinRequest.user_id == user_id,
-                PodJoinRequest.organization_id == OrganizationMember.organization_id,
-                PodJoinRequest.created_at >= since,
+                OrganizationMember.user_id == user_id,
+                OrganizationMember.organization_id == PodJoinRequest.organization_id,
+                OrganizationMember.created_at < PodJoinRequest.requested_at,
             )
             .exists()
         )
-        joined_without_asking = await self.session.scalar(
+        count = await self.session.scalar(
             select(func.count())
-            .select_from(OrganizationMember)
+            .select_from(PodJoinRequest)
             .where(
-                OrganizationMember.user_id == user_id,
-                OrganizationMember.role == OrganizationRole.ORG_MEMBER.value,
-                OrganizationMember.created_at >= since,
-                ~asked_in_org,
+                PodJoinRequest.user_id == user_id,
+                PodJoinRequest.requested_at >= since,
+                ~member_before,
             )
         )
-        return int(requests or 0) + int(joined_without_asking or 0)
+        return int(count or 0)
 
     async def list_by_pod(
         self,

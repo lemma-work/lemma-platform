@@ -97,7 +97,9 @@ class SignupGate:
         deployment there is nobody who could have sent an invitation.
         """
         if by_email and not self._settings.email_signup_enabled:
-            await self._refuse_email_signup_unless_invited(email, email_proven)
+            await self._refuse_email_signup_unless_invited(
+                email, email_proven, invitation_id
+            )
         mode = self._settings.effective_signup_mode()
         if mode == "open":
             return Admission.OPEN
@@ -124,16 +126,23 @@ class SignupGate:
         raise SignupNotAllowedError(code)
 
     async def _refuse_email_signup_unless_invited(
-        self, email: str, email_proven: bool
+        self, email: str, email_proven: bool, invitation_id: str | None
     ) -> None:
         """`by_email` sign-ups while ``EMAIL_SIGNUP_ENABLED`` is off.
 
         Someone an organization invited by this address is still let through:
         the invitation, not the address, is what admits them, and turning them
-        away would strand a teammate who was told to sign up with it.
+        away would strand a teammate who was told to sign up with it. The same
+        proof as invite-only mode: a proven address, or else the invitation's
+        own id from its link, matching the address.
         """
-        if email_proven and await self._store.has_pending_invitation(
-            email, now=datetime.now(timezone.utc)
+        presented = _invitation_uuid(invitation_id)
+        if (email_proven or presented is not None) and (
+            await self._store.has_pending_invitation(
+                email,
+                now=datetime.now(timezone.utc),
+                invitation_id=None if email_proven else presented,
+            )
         ):
             return
         logger.info(

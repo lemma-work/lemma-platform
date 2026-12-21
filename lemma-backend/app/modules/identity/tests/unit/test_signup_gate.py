@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -203,3 +203,34 @@ async def test_email_signup_is_on_by_default() -> None:
     gate = _gate(_Store())
 
     assert await gate.admit("someone@example.com", by_email=True) is Admission.OPEN
+
+
+@pytest.mark.asyncio
+async def test_email_signup_off_admits_an_unproven_invitee_only_with_their_invitation_id() -> (
+    None
+):
+    """Verification off: the invitation's id from its link is the proof, as in
+    invite-only mode -- the address alone is not."""
+    store = _Store(
+        invited={"guest@example.com"}, invitation_ids={"guest@example.com": INVITATION}
+    )
+    gate = _gate(store, email_signup_enabled=False)
+
+    assert (
+        await gate.admit(
+            "guest@example.com",
+            by_email=True,
+            email_proven=False,
+            invitation_id=str(INVITATION),
+        )
+        is Admission.OPEN
+    )
+    for presented in (None, str(uuid4())):
+        with pytest.raises(SignupNotAllowedError) as refused:
+            await gate.admit(
+                "guest@example.com",
+                by_email=True,
+                email_proven=False,
+                invitation_id=presented,
+            )
+        assert refused.value.code == SignupNotAllowedError.EMAIL_DISABLED

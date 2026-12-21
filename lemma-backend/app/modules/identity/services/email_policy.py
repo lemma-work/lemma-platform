@@ -65,14 +65,34 @@ def _is_disposable(domain: str, allowlist: set[str]) -> bool:
     top-level label, which no list carries.
     """
     labels = domain.split(".")
+    suffixes = [".".join(labels[start:]) for start in range(len(labels) - 1)]
+    # Every allowlisted suffix first: listing `foo.mailinator.com` must not
+    # override an operator's allowance for `mailinator.com`.
+    if any(suffix in allowlist for suffix in suffixes):
+        return False
     listed = _disposable_domains()
-    for start in range(len(labels) - 1):
-        candidate = ".".join(labels[start:])
-        if candidate in allowlist:
-            return False
-        if candidate in listed:
-            return True
-    return False
+    return any(suffix in listed for suffix in suffixes)
+
+
+def _refuse_disposable(domain: str) -> None:
+    allowlist = {
+        _ascii_domain(item)
+        for item in identity_settings.auth_disposable_email_allowlist
+    }
+    if settings.auth_disposable_email_domains_enabled and _is_disposable(
+        _ascii_domain(domain), allowlist
+    ):
+        raise EmailPolicyError(
+            EmailPolicyRejection("DISPOSABLE_DOMAIN", "oss-domain-list")
+        )
+
+
+def _ascii_domain(domain: str) -> str:
+    """The IDNA (``xn--``) form the list is written in; unchanged if not encodable."""
+    try:
+        return domain.strip().lower().encode("idna").decode("ascii")
+    except UnicodeError:
+        return domain.strip().lower()
 
 
 async def _validate_with_dns(email: str):
@@ -104,8 +124,13 @@ def _dns_rejection(exc: EmailUndeliverableError) -> EmailPolicyRejection | None:
     )
 
 
-async def validate_auth_email(email: str) -> str:
-    """Normalize and validate an auth email without probing its SMTP recipient."""
+async def validate_auth_email(email: str, *, refuse_disposable: bool = True) -> str:
+    """Normalize and validate an auth email without probing its SMTP recipient.
+
+    `refuse_disposable` is for creating an account. Mail to an account that
+    already exists passes False: a domain added to the list later must not cut
+    an existing person off from their codes, resets and security notices.
+    """
     try:
         syntax_result = validate_email(str(email).strip(), check_deliverability=False)
     except EmailSyntaxError as exc:
@@ -118,17 +143,10 @@ async def validate_auth_email(email: str) -> str:
         ) from exc
 
     normalized = normalize_identity_email(syntax_result.normalized)
-    domain = normalized.rsplit("@", 1)[1]
-    allowlist = {
-        item.strip().lower()
-        for item in identity_settings.auth_disposable_email_allowlist
-    }
-    if settings.auth_disposable_email_domains_enabled and _is_disposable(
-        domain, allowlist
-    ):
-        raise EmailPolicyError(
-            EmailPolicyRejection("DISPOSABLE_DOMAIN", "oss-domain-list")
-        )
+    # The list is ASCII (IDNA); the validator hands back a Unicode domain.
+    domain = syntax_result.ascii_domain.lower()
+    if refuse_disposable:
+        _refuse_disposable(domain)
 
     if settings.auth_email_deliverability_checks_enabled:
         try:
@@ -164,12 +182,16 @@ async def validate_auth_email(email: str) -> str:
 
 async def validate_outbound_email(email: str) -> str:
     """Validate an address and refuse mail to a deactivated local account."""
-    normalized = await validate_auth_email(email)
+    normalized = await validate_auth_email(email, refuse_disposable=False)
     async with async_session_maker() as session:
         user = await session.scalar(
             select(User).where(func.lower(User.email) == normalized)
         )
-    if user is not None and (not user.is_active or user.is_deleted):
+    if user is None:
+        # No account behind the address (an email code for a would-be sign-up):
+        # sign-up's disposable rule applies. An existing account is exempt.
+        _refuse_disposable(normalized.rsplit("@", 1)[1])
+    elif not user.is_active or user.is_deleted:
         raise EmailPolicyError(
             EmailPolicyRejection("ACCOUNT_INACTIVE", "local-user-state")
         )
