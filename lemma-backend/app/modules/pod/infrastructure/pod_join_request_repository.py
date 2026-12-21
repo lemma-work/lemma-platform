@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Optional, Sequence, Tuple
 from uuid import UUID
 
-from sqlalchemy import func, select, text
+from sqlalchemy import select, text
 
 from app.core.infrastructure.db.transaction_locks import mark_transaction_scoped_lock
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -125,9 +125,9 @@ class PodJoinRequestRepository(PodJoinRequestRepositoryPort):
         instance, user = row
         return self._entity_with_user(instance, user)
 
-    async def lock_and_count_outsider_joins(
+    async def lock_and_list_outsider_pods(
         self, user_id: UUID, since: datetime
-    ) -> int:
+    ) -> set[UUID]:
         digest = hashlib.blake2b(
             str(user_id).encode(), digest_size=8, person=b"lemma-pod-joins"
         ).digest()
@@ -149,17 +149,16 @@ class PodJoinRequestRepository(PodJoinRequestRepositoryPort):
             )
             .exists()
         )
-        # Distinct pods: asking the same pod again after a refusal is one reach.
-        count = await self.session.scalar(
-            select(func.count(func.distinct(PodJoinRequest.pod_id)))
-            .select_from(PodJoinRequest)
+        pods = await self.session.scalars(
+            select(PodJoinRequest.pod_id)
             .where(
                 PodJoinRequest.user_id == user_id,
                 PodJoinRequest.requested_at >= since,
                 ~member_before,
             )
+            .distinct()
         )
-        return int(count or 0)
+        return set(pods)
 
     async def list_by_pod(
         self,

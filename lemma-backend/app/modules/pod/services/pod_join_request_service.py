@@ -227,8 +227,9 @@ class PodJoinRequestService:
                 raise PodConflictError("User is already a member of this pod")
 
         if self._policy_allows_self_join(pod.config.join_policy, org_member):
+            outsider = org_member is None
             asked_at = await cap_joins(
-                self.pod_join_request_repository, org_member, requester_user_id
+                self.pod_join_request_repository, org_member, requester_user_id, pod_id
             )
             org_member, created_org_member = await self._ensure_org_membership_for_join(
                 pod=pod,
@@ -247,6 +248,7 @@ class PodJoinRequestService:
                 requester_user_id=requester_user_id,
                 org_role=org_member.role,
                 asked_at=asked_at,
+                outsider=outsider,
             )
             return created_request, created_org_member
 
@@ -258,9 +260,10 @@ class PodJoinRequestService:
         )
         if existing_pending:
             return existing_pending, None
-        # After the pending check, so retrying an existing request at the limit
-        # still answers with that request instead of a 429.
-        await cap_joins(self.pod_join_request_repository, org_member, requester_user_id)
+        # After the pending check: a retry at the limit returns that request.
+        await cap_joins(
+            self.pod_join_request_repository, org_member, requester_user_id, pod_id
+        )
 
         entity = PodJoinRequestEntity(
             pod_id=pod_id,
@@ -294,7 +297,7 @@ class PodJoinRequestService:
         if org_member and org_member.role == OrganizationRole.ORG_OWNER:
             raise PodConflictError("Org owner has access to all pods by default")
         asked_at = await cap_joins(
-            self.pod_join_request_repository, org_member, requester_user_id
+            self.pod_join_request_repository, org_member, requester_user_id, pod_id
         )
 
         org_member, created_org_member = await self._ensure_org_membership_for_join(
@@ -315,6 +318,7 @@ class PodJoinRequestService:
                 requester_user_id=requester_user_id,
                 org_role=org_member.role,
                 asked_at=asked_at,
+                outsider=True,
             )
         return created, created_org_member
 

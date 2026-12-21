@@ -72,31 +72,49 @@ async def reconcile(*, apply: bool) -> dict[str, int]:
                     counts["duplicate_emailpassword_identity"] += 1
                     continue
                 seen_user_ids.add(user_id)
+                # Read, then close: DNS and SuperTokens are external calls,
+                # and no DB session is held across them.
                 async with async_session_maker() as session:
+                    local_user = await session.get(User, user_id)
+                    local_email = None if local_user is None else local_user.email
+                if local_email is None:
+                    counts["missing_local_user"] += 1
+                    continue
+                try:
+                    emails_match = normalize_identity_email(
+                        local_email
+                    ) == normalize_identity_email(email)
+                except ValueError:
+                    emails_match = False
+                if not emails_match:
+                    counts["email_conflict"] += 1
+                    continue
+
+                rejection = None
+                try:
+                    # DNS evidence decides deactivation; the disposable list
+                    # alone never does, so it must not stop the check before
+                    # DNS runs.
+                    await validate_auth_email(email, refuse_disposable=False)
+                except EmailPolicyError as exc:
+                    rejection = exc.rejection
+                deactivate = bool(
+                    rejection and rejection.reason in DEACTIVATION_REASONS
+                )
+                verified = (
+                    False
+                    if deactivate
+                    else await is_email_verified(login_method.recipe_user_id, email)
+                )
+
+                async with async_session_maker() as session:
+                    # Re-read: the account may have changed while we were out.
                     local_user = await session.get(User, user_id)
                     if local_user is None:
                         counts["missing_local_user"] += 1
                         continue
-                    try:
-                        emails_match = normalize_identity_email(
-                            local_user.email
-                        ) == normalize_identity_email(email)
-                    except ValueError:
-                        emails_match = False
-                    if not emails_match:
-                        counts["email_conflict"] += 1
-                        continue
-
-                    rejection = None
-                    try:
-                        # DNS evidence decides deactivation; the disposable
-                        # list alone never does, so it must not stop the check
-                        # before DNS runs.
-                        await validate_auth_email(email, refuse_disposable=False)
-                    except EmailPolicyError as exc:
-                        rejection = exc.rejection
-
-                    if rejection and rejection.reason in DEACTIVATION_REASONS:
+                    if deactivate:
+                        assert rejection is not None
                         counts[f"deactivate_{rejection.reason.lower()}"] += 1
                         if apply:
                             local_user.is_active = False
@@ -109,10 +127,6 @@ async def reconcile(*, apply: bool) -> dict[str, int]:
                             await revoke_all_sessions_for_user(str(user_id))
                         continue
 
-                    verified = await is_email_verified(
-                        login_method.recipe_user_id,
-                        email,
-                    )
                     if verified:
                         counts["verified"] += 1
                         if apply and not local_user.is_verified:

@@ -22,6 +22,7 @@ async def cap_joins(
     join_requests: PodJoinRequestRepositoryPort,
     org_member: Optional[OrganizationMemberEntity],
     requester_user_id: UUID,
+    pod_id: UUID,
 ) -> datetime:
     """Refuse a stranger's next reach into another organization past the limit.
 
@@ -35,10 +36,10 @@ async def cap_joins(
         return now
     limit = settings.pod_join_requests_per_day
     since = now - timedelta(days=1)
-    used = int(
-        await join_requests.lock_and_count_outsider_joins(requester_user_id, since)
-    )
-    if used >= limit:
+    reached = await join_requests.lock_and_list_outsider_pods(requester_user_id, since)
+    # The limit is on distinct pods: asking one already counted -- again, after
+    # a refusal -- reaches nobody new.
+    if pod_id not in reached and len(reached) >= limit:
         raise PodJoinRateLimitedError(limit=limit, window="24 hours")
     return now
 
@@ -51,6 +52,7 @@ async def record_self_join(
     requester_user_id: UUID,
     org_role: OrganizationRole,
     asked_at: datetime,
+    outsider: bool,
 ) -> PodJoinRequestEntity:
     """Record a self-join as an approved request, reusing a pending one.
 
@@ -74,8 +76,11 @@ async def record_self_join(
         approved_by_user_id=requester_user_id, org_role=org_role, pod_role=PodRole.USER
     )
     if existing is not None:
-        # Charged now, not when first asked: an old pending request must not
-        # let a join made today fall outside today's window.
-        request.requested_at = asked_at
+        if outsider:
+            # Charged now, not when first asked: an old pending request must
+            # not let a join made today fall outside today's window. Not for a
+            # member, whose join is not charged -- moving the time past their
+            # membership would erase the charge their earlier ask carries.
+            request.requested_at = asked_at
         return await join_requests.update(request)
     return await join_requests.create(request)

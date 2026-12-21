@@ -874,7 +874,7 @@ def _outsider_setup(
     )
     join_repo = AsyncMock()
     join_repo.get_pending_by_pod_and_user.return_value = None
-    join_repo.lock_and_count_outsider_joins.return_value = used
+    join_repo.lock_and_list_outsider_pods.return_value = {uuid4() for _ in range(used)}
     join_repo.create.side_effect = lambda entity: entity
     org_repo = AsyncMock()
     org_repo.get_member.return_value = None
@@ -935,7 +935,7 @@ async def test_an_organization_member_is_not_counted_against_the_limit():
     result, _ = await service.request_join(pod_id, user_id)
 
     assert result.status == PodJoinRequestStatus.PENDING
-    join_repo.lock_and_count_outsider_joins.assert_not_called()
+    join_repo.lock_and_list_outsider_pods.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -953,3 +953,14 @@ async def test_retrying_a_pending_request_at_the_limit_returns_it_rather_than_42
 
     assert result is pending
     join_repo.create.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_asking_again_for_a_pod_already_counted_is_not_a_new_reach():
+    """A refused pod asked again at the limit reaches nobody new."""
+    service, join_repo, _, pod_id, user_id = _outsider_setup(used=2)
+    join_repo.lock_and_list_outsider_pods.return_value |= {pod_id}
+
+    result, _ = await service.request_join(pod_id, user_id)
+
+    assert result.status == PodJoinRequestStatus.PENDING
