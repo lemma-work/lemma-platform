@@ -142,6 +142,35 @@ async def test_email_signup_off_refuses_a_new_account_and_points_at_google(
     assert (await db_session.scalar(select(User).where(User.email == email))) is None
 
 
+async def test_a_disposable_address_is_told_so_instead_of_retry(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    test_app,
+) -> None:
+    """No code goes to a disposable address, and the person is told why rather
+    than "the code could not be delivered; retry"."""
+    monkeypatch.setattr(settings, "auth_disposable_email_domains_enabled", True)
+    mailbox = Mailbox()
+    _with_email_code_service(
+        test_app, monkeypatch, _challenge_service(db_session, mailbox)
+    )
+    origin = settings.auth_frontend_url.rstrip("/")
+    headers = {"origin": origin}
+    nonce = await _bind_browser(async_client, origin)
+
+    answered = await async_client.post(
+        "/auth/email-code/continue",
+        json={"email": f"x{uuid4().hex[:8]}@sub.euploading.com", "nonce": nonce},
+        headers=headers,
+    )
+
+    assert answered.status_code == 400, answered.text
+    assert answered.json()["code"] == "EMAIL_LOGIN_DISPOSABLE_EMAIL"
+    assert "non-disposable" in answered.json()["message"]
+    assert not mailbox.code
+
+
 async def test_start_always_asks_for_a_proof_of_work(
     async_client: AsyncClient,
     db_session: AsyncSession,

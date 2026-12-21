@@ -89,7 +89,10 @@ async def reconcile(*, apply: bool) -> dict[str, int]:
 
                     rejection = None
                     try:
-                        await validate_auth_email(email)
+                        # DNS evidence decides deactivation; the disposable
+                        # list alone never does, so it must not stop the check
+                        # before DNS runs.
+                        await validate_auth_email(email, refuse_disposable=False)
                     except EmailPolicyError as exc:
                         rejection = exc.rejection
 

@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 
+import idna
 from email_validator import (
     EmailNotValidError,
     EmailSyntaxError,
@@ -74,23 +75,32 @@ def _is_disposable(domain: str, allowlist: set[str]) -> bool:
     return any(suffix in listed for suffix in suffixes)
 
 
-def _refuse_disposable(domain: str) -> None:
+def is_disposable_domain(domain: str) -> bool:
+    """Whether sign-up's disposable rule refuses `domain` (Unicode or IDNA)."""
+    if not settings.auth_disposable_email_domains_enabled:
+        return False
     allowlist = {
         _ascii_domain(item)
         for item in identity_settings.auth_disposable_email_allowlist
     }
-    if settings.auth_disposable_email_domains_enabled and _is_disposable(
-        _ascii_domain(domain), allowlist
-    ):
+    return _is_disposable(_ascii_domain(domain), allowlist)
+
+
+def _refuse_disposable(domain: str) -> None:
+    if is_disposable_domain(domain):
         raise EmailPolicyError(
             EmailPolicyRejection("DISPOSABLE_DOMAIN", "oss-domain-list")
         )
 
 
 def _ascii_domain(domain: str) -> str:
-    """The IDNA (``xn--``) form the list is written in; unchanged if not encodable."""
+    """The IDNA (``xn--``) form the list is written in; unchanged if not encodable.
+
+    IDNA 2008 with UTS 46 mapping, as email-validator's ``ascii_domain`` uses --
+    the stdlib codec is IDNA 2003 and maps some names (``ß``) differently.
+    """
     try:
-        return domain.strip().lower().encode("idna").decode("ascii")
+        return idna.encode(domain.strip().lower(), uts46=True).decode("ascii")
     except UnicodeError:
         return domain.strip().lower()
 

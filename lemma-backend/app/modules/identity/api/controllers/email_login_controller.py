@@ -45,6 +45,7 @@ from app.modules.identity.services.auth_abuse import (
     client_ip,
     get_auth_abuse_store,
 )
+from app.modules.identity.services.email_policy import is_disposable_domain
 from app.modules.identity.services.email_challenges import (
     ChallengeRejected,
     EmailChallengeService,
@@ -336,6 +337,7 @@ async def _method_for(
             # correcting a typo. If a live challenge really is still in the way,
             # `start_challenge` refuses next and says it in words they can act on.
             logger.info("identity.email_login.abandon_ignored")
+    _refuse_disposable_code(email)
     # Before a challenge is minted, so nobody is left waiting for a code that
     # has nowhere to go -- a Lemma Desktop nobody has set email up on. The
     # answer is the same for every address that reaches here, so it says
@@ -409,6 +411,19 @@ async def continue_email_login(
     return answer
 
 
+def _refuse_disposable_code(email: str) -> None:
+    """No code to a disposable address, said as such rather than "retry".
+
+    The same answer whether or not an account sits behind the address, so it
+    discloses nothing: every address that reaches the code method is asked.
+    """
+    if is_disposable_domain(email.rsplit("@", 1)[-1]):
+        raise ChallengeRejected(
+            "Please use a valid, non-disposable email address.",
+            code="EMAIL_LOGIN_DISPOSABLE_EMAIL",
+        )
+
+
 async def require_start_proof(request: Request) -> None:
     """`/start` always asks for a proof-of-work.
 
@@ -436,6 +451,7 @@ async def start_email_login(
             detail={"code": "EMAIL_LOGIN_PROOF_REJECTED", "message": str(error)},
         ) from error
     try:
+        _refuse_disposable_code(normalize_identity_email(str(data.email)))
         receipt = await challenges.start_challenge(
             email=str(data.email),
             binding=binding,

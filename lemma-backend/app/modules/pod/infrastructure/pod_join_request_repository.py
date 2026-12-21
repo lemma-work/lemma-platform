@@ -149,8 +149,9 @@ class PodJoinRequestRepository(PodJoinRequestRepositoryPort):
             )
             .exists()
         )
+        # Distinct pods: asking the same pod again after a refusal is one reach.
         count = await self.session.scalar(
-            select(func.count())
+            select(func.count(func.distinct(PodJoinRequest.pod_id)))
             .select_from(PodJoinRequest)
             .where(
                 PodJoinRequest.user_id == user_id,

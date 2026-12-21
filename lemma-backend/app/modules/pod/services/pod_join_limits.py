@@ -59,8 +59,10 @@ async def record_self_join(
     before the membership was made, which is how the count tells an outsider's
     join (membership after the ask) from a member's (membership before it).
     """
+    # Locked: a manager deciding this request at the same moment must not have
+    # their rejection overwritten by a stale copy.
     existing = await join_requests.get_pending_by_pod_and_user(
-        pod_id, requester_user_id
+        pod_id, requester_user_id, lock=True
     )
     request = existing or PodJoinRequestEntity(
         pod_id=pod_id,
@@ -72,5 +74,8 @@ async def record_self_join(
         approved_by_user_id=requester_user_id, org_role=org_role, pod_role=PodRole.USER
     )
     if existing is not None:
+        # Charged now, not when first asked: an old pending request must not
+        # let a join made today fall outside today's window.
+        request.requested_at = asked_at
         return await join_requests.update(request)
     return await join_requests.create(request)
