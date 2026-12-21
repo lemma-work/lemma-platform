@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.core.config import settings
+from app.modules.identity.tests.e2e.test_identity_e2e import _solve_altcha
 from app.modules.identity.api.controllers import email_login_controller
 from app.modules.identity.infrastructure.models.user_models import User
 from app.modules.identity.services.email_challenges import EmailChallengeService
@@ -95,6 +96,120 @@ async def test_browser_otp_requires_binding_and_creates_a_usable_session(
     )
     assert workspace.status_code == 200, workspace.text
     assert workspace.json()["pod_id"] and workspace.json()["assistant_id"]
+
+
+async def test_email_signup_off_refuses_a_new_account_and_points_at_google(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    test_app,
+) -> None:
+    """``EMAIL_SIGNUP_ENABLED=false``: a code no longer makes an account.
+
+    Refused at ``verify``, the step that would create the account -- not at
+    ``continue``, which must answer an absent address and a code account the
+    same way or it becomes an account-existence oracle.
+    """
+    from app.modules.identity.config import identity_settings
+
+    monkeypatch.setattr(identity_settings, "email_signup_enabled", False)
+    assert db_session.bind is not None
+    mailbox = Mailbox()
+    _with_email_code_service(
+        test_app, monkeypatch, _challenge_service(db_session, mailbox)
+    )
+    origin = settings.auth_frontend_url.rstrip("/")
+    headers = {"origin": origin}
+    nonce = await _bind_browser(async_client, origin)
+    email = f"no-email-signup-{uuid4().hex}@gmail.com"
+    started = await async_client.post(
+        "/auth/email-code/start", json={"email": email, "nonce": nonce}, headers=headers
+    )
+    assert started.status_code == 200, started.text
+    verified = await async_client.post(
+        "/auth/email-code/verify",
+        json={
+            "challenge_id": started.json()["challenge_id"],
+            "nonce": nonce,
+            "code": mailbox.code,
+        },
+        headers=headers,
+    )
+
+    assert verified.status_code == 400, verified.text
+    assert verified.json()["code"] == "EMAIL_SIGNUP_DISABLED"
+    assert "continue with Google" in verified.json()["message"]
+    assert (await db_session.scalar(select(User).where(User.email == email))) is None
+
+
+async def test_a_disposable_address_is_told_so_instead_of_retry(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    test_app,
+) -> None:
+    """No code goes to a disposable address, and the person is told why rather
+    than "the code could not be delivered; retry"."""
+    monkeypatch.setattr(settings, "auth_disposable_email_domains_enabled", True)
+    mailbox = Mailbox()
+    _with_email_code_service(
+        test_app, monkeypatch, _challenge_service(db_session, mailbox)
+    )
+    origin = settings.auth_frontend_url.rstrip("/")
+    headers = {"origin": origin}
+    nonce = await _bind_browser(async_client, origin)
+
+    answered = await async_client.post(
+        "/auth/email-code/continue",
+        json={"email": f"x{uuid4().hex[:8]}@sub.euploading.com", "nonce": nonce},
+        headers=headers,
+    )
+
+    assert answered.status_code == 400, answered.text
+    assert answered.json()["code"] == "EMAIL_LOGIN_DISPOSABLE_EMAIL"
+    assert "non-disposable" in answered.json()["message"]
+    assert not mailbox.code
+
+
+async def test_start_always_asks_for_a_proof_of_work(
+    async_client: AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    test_app,
+) -> None:
+    """`/start` is a script's door -- the web app uses `/continue` -- so with
+    ALTCHA on it refuses a request without a proof and sends no code."""
+    from app.modules.identity.config import identity_settings
+
+    monkeypatch.setattr(settings, "auth_altcha_enabled", True)
+    monkeypatch.setattr(
+        identity_settings, "auth_altcha_hmac_key", SecretStr("e2e-altcha-key")
+    )
+    monkeypatch.setattr(identity_settings, "auth_altcha_max_number", 100)
+    mailbox = Mailbox()
+    _with_email_code_service(
+        test_app, monkeypatch, _challenge_service(db_session, mailbox)
+    )
+    origin = settings.auth_frontend_url.rstrip("/")
+    headers = {"origin": origin}
+    nonce = await _bind_browser(async_client, origin)
+    body = {"email": f"start-proof-{uuid4().hex}@gmail.com", "nonce": nonce}
+
+    bare = await async_client.post("/auth/email-code/start", json=body, headers=headers)
+    assert bare.status_code == 400, bare.text
+    assert bare.json()["code"] == "EMAIL_LOGIN_PROOF_REJECTED"
+    assert not mailbox.code
+
+    challenge = await async_client.get(
+        "/auth/altcha/challenge", params={"purpose": "signin-risk"}
+    )
+    proved = await async_client.post(
+        "/auth/email-code/start",
+        json=body,
+        headers={**headers, "x-altcha-payload": _solve_altcha(challenge.json())},
+    )
+    assert proved.status_code == 200, proved.text
+    assert mailbox.code
 
 
 async def test_browser_origin_normalizes_default_https_port(

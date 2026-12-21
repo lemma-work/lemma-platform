@@ -62,6 +62,24 @@ class PodJoinRequestNotFoundError(PodDomainError):
         super().__init__(message, "POD_JOIN_REQUEST_NOT_FOUND", status_code=404)
 
 
+class PodJoinRateLimitedError(PodDomainError):
+    """Too many requests to join pods in organizations the person is not in.
+
+    A pod's id is not a secret -- a public app's page carries it -- so the id
+    alone must not let one account ask its way into many strangers'
+    organizations, emailing every owner as it goes. 429, so a client can say
+    "wait" rather than "no".
+    """
+
+    def __init__(self, *, limit: int, window: str):
+        super().__init__(
+            f"You've asked to join {limit} pods in the last {window}. "
+            "Try again later, or ask someone in the pod to invite you.",
+            "POD_JOIN_RATE_LIMITED",
+            status_code=429,
+        )
+
+
 class PodLimitReachedError(DomainError):
     """The person already owns as many pods as their plan allows.
 

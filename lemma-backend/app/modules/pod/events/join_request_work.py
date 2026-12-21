@@ -90,8 +90,10 @@ async def _read_email(
     from app.modules.identity.contracts import OrganizationRole
     from app.modules.pod.domain.visibility import normalize_role_list
     from app.modules.pod.domain.pod_entities import PodJoinRequestStatus
-    from app.modules.pod.infrastructure.pod_repositories import (
+    from app.modules.pod.infrastructure.pod_join_request_repository import (
         PodJoinRequestRepository,
+    )
+    from app.modules.pod.infrastructure.pod_repositories import (
         PodMemberRepository,
         PodRepository,
     )

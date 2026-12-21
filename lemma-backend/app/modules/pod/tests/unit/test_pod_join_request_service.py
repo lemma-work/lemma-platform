@@ -12,6 +12,7 @@ from app.modules.identity.domain.organization_entities import (
 from app.modules.pod.domain.errors import (
     PodAccessDeniedError,
     PodConflictError,
+    PodJoinRateLimitedError,
     PodJoinRequestNotFoundError,
 )
 from app.modules.pod.domain.events import (
@@ -30,6 +31,13 @@ from app.modules.pod.domain.pod_entities import (
 from app.modules.pod.services.pod_join_request_service import PodJoinRequestService
 
 
+def _join_repo() -> AsyncMock:
+    """A join-request repository for an account with no outsider joins yet."""
+    repo = AsyncMock()
+    repo.lock_and_count_outsider_pods.return_value = (0, False)
+    return repo
+
+
 @pytest.mark.asyncio
 async def test_request_join_is_idempotent_for_pending_request():
     pod_id = uuid4()
@@ -44,7 +52,7 @@ async def test_request_join_is_idempotent_for_pending_request():
         name="Pod",
     )
 
-    join_repo = AsyncMock()
+    join_repo = _join_repo()
     pending = PodJoinRequestEntity(
         pod_id=pod_id,
         organization_id=org_id,
@@ -85,7 +93,7 @@ async def test_request_join_rejects_when_user_already_has_pod_access_via_org_rol
         name="Pod",
     )
 
-    join_repo = AsyncMock()
+    join_repo = _join_repo()
     pod_member_repo = AsyncMock()
     org_repo = AsyncMock()
     org_repo.get_member.return_value = type(
@@ -124,7 +132,7 @@ async def test_request_join_rejects_owner_with_expected_message():
         name="Pod",
     )
 
-    join_repo = AsyncMock()
+    join_repo = _join_repo()
     pod_member_repo = AsyncMock()
     org_repo = AsyncMock()
     org_repo.get_member.return_value = type(
@@ -173,7 +181,7 @@ async def test_request_join_allows_editor_if_not_pod_member():
         status=PodJoinRequestStatus.PENDING,
     )
 
-    join_repo = AsyncMock()
+    join_repo = _join_repo()
     join_repo.get_pending_by_pod_and_user.return_value = None
     join_repo.create.return_value = created_request
 
@@ -232,7 +240,7 @@ async def test_approve_join_request_adds_org_and_pod_membership_when_missing():
         status=PodJoinRequestStatus.PENDING,
     )
 
-    join_repo = AsyncMock()
+    join_repo = _join_repo()
     join_repo.get.return_value = join_request
     join_repo.update.side_effect = lambda entity: entity
 
@@ -309,7 +317,7 @@ def _approve_setup(*, approver_role, requester_pod_roles=None):
         user_id=target_user_id,
         status=PodJoinRequestStatus.PENDING,
     )
-    join_repo = AsyncMock()
+    join_repo = _join_repo()
     join_repo.get.return_value = join_request
     join_repo.update.side_effect = lambda entity: entity
 
@@ -422,7 +430,7 @@ async def test_request_join_emits_join_requested_event():
         captured.append(entity)
         return entity
 
-    join_repo = AsyncMock()
+    join_repo = _join_repo()
     join_repo.get_pending_by_pod_and_user.return_value = None
     join_repo.create.side_effect = _create
 
@@ -465,7 +473,7 @@ async def test_join_pod_invite_only_is_rejected():
     org_repo.get_member.return_value = None
 
     service = PodJoinRequestService(
-        pod_join_request_repository=AsyncMock(),
+        pod_join_request_repository=_join_repo(),
         pod_member_repository=AsyncMock(),
         pod_repository=pod_repo,
         organization_repository=org_repo,
@@ -486,7 +494,7 @@ async def test_join_pod_org_members_requires_org_membership():
     org_repo.get_member.return_value = None
 
     service = PodJoinRequestService(
-        pod_join_request_repository=AsyncMock(),
+        pod_join_request_repository=_join_repo(),
         pod_member_repository=AsyncMock(),
         pod_repository=pod_repo,
         organization_repository=org_repo,
@@ -521,7 +529,7 @@ async def test_join_pod_public_creates_org_and_pod_membership():
     )
 
     service = PodJoinRequestService(
-        pod_join_request_repository=AsyncMock(),
+        pod_join_request_repository=_join_repo(),
         pod_member_repository=pod_member_repo,
         pod_repository=pod_repo,
         organization_repository=org_repo,
@@ -560,7 +568,7 @@ async def test_join_pod_org_member_joins_without_new_org_member():
     )
 
     service = PodJoinRequestService(
-        pod_join_request_repository=AsyncMock(),
+        pod_join_request_repository=_join_repo(),
         pod_member_repository=pod_member_repo,
         pod_repository=pod_repo,
         organization_repository=org_repo,
@@ -598,7 +606,7 @@ async def test_request_join_public_pod_auto_joins_and_returns_approved():
         roles=[PodRole.USER.value],
     )
 
-    join_repo = AsyncMock()
+    join_repo = _join_repo()
     join_repo.get_pending_by_pod_and_user.return_value = None
     join_repo.create.side_effect = lambda entity: entity
 
@@ -642,7 +650,7 @@ async def test_request_join_org_members_pod_auto_joins_existing_member():
         roles=[PodRole.USER.value],
     )
 
-    join_repo = AsyncMock()
+    join_repo = _join_repo()
     join_repo.get_pending_by_pod_and_user.return_value = None
     join_repo.create.side_effect = lambda entity: entity
 
@@ -672,7 +680,7 @@ async def test_request_join_org_members_pod_creates_pending_for_non_member():
     org_repo = AsyncMock()
     org_repo.get_member.return_value = None
 
-    join_repo = AsyncMock()
+    join_repo = _join_repo()
     join_repo.get_pending_by_pod_and_user.return_value = None
     join_repo.create.side_effect = lambda entity: entity
 
@@ -734,7 +742,7 @@ async def test_an_open_door_admitting_the_asker_sends_no_answer():
     pod_member_repo = AsyncMock()
     pod_member_repo.get_by_pod_and_org_member.return_value = None
     pod_member_repo.create.side_effect = lambda entity: entity
-    join_repo = AsyncMock()
+    join_repo = _join_repo()
     join_repo.get_pending_by_pod_and_user.return_value = None
     join_repo.create.side_effect = lambda entity: entity
     service = PodJoinRequestService(
@@ -805,7 +813,7 @@ async def test_withdraw_takes_back_my_pending_request_quietly():
     pending = PodJoinRequestEntity(
         pod_id=pod_id, organization_id=org_id, user_id=user_id
     )
-    join_repo = AsyncMock()
+    join_repo = _join_repo()
     join_repo.get_pending_by_pod_and_user.return_value = pending
     join_repo.update.side_effect = lambda entity: entity
     service = PodJoinRequestService(
@@ -831,7 +839,7 @@ async def test_withdraw_with_nothing_pending_is_not_found():
     pod_repo.get.return_value = _pod_with_policy(
         pod_id, org_id, PodJoinPolicy.INVITE_ONLY
     )
-    join_repo = AsyncMock()
+    join_repo = _join_repo()
     join_repo.get_pending_by_pod_and_user.return_value = None
     service = PodJoinRequestService(
         pod_join_request_repository=join_repo,
@@ -857,3 +865,109 @@ async def test_a_decision_reads_the_request_locked():
     await service.reject_join_request(join_request.pod_id, join_request.id, approver_id)
 
     join_repo.get.assert_awaited_once_with(join_request.id, lock=True)
+
+
+def _outsider_setup(
+    *, used: int, join_policy: PodJoinPolicy = PodJoinPolicy.INVITE_ONLY
+):
+    pod_id, org_id, user_id = uuid4(), uuid4(), uuid4()
+    pod_repo = AsyncMock()
+    pod_repo.get.return_value = PodEntity(
+        id=pod_id,
+        user_id=uuid4(),
+        organization_id=org_id,
+        name="Pod",
+        config=PodConfig(join_policy=join_policy),
+    )
+    join_repo = _join_repo()
+    join_repo.get_pending_by_pod_and_user.return_value = None
+    join_repo.lock_and_count_outsider_pods.return_value = (used, False)
+    join_repo.create.side_effect = lambda entity: entity
+    org_repo = AsyncMock()
+    org_repo.get_member.return_value = None
+    service = PodJoinRequestService(
+        pod_join_request_repository=join_repo,
+        pod_member_repository=AsyncMock(),
+        pod_repository=pod_repo,
+        organization_repository=org_repo,
+    )
+    return service, join_repo, org_repo, pod_id, user_id
+
+
+@pytest.mark.asyncio
+async def test_a_stranger_past_three_a_day_cannot_ask_to_join_another_pod():
+    """A pod id is printed on every public app's page, so it cannot be what keeps
+    a stranger out; the count of reaches into other organizations does.
+    """
+    service, join_repo, _, pod_id, user_id = _outsider_setup(used=3)
+
+    with pytest.raises(PodJoinRateLimitedError) as refused:
+        await service.request_join(pod_id, user_id)
+
+    assert refused.value.status_code == 429
+    join_repo.create.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_a_stranger_under_the_limit_can_still_ask():
+    service, join_repo, _, pod_id, user_id = _outsider_setup(used=2)
+
+    result, _ = await service.request_join(pod_id, user_id)
+
+    assert result.status == PodJoinRequestStatus.PENDING
+    join_repo.create.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_the_limit_cannot_be_stepped_around_by_joining_a_public_pod():
+    service, _, _, pod_id, user_id = _outsider_setup(
+        used=3, join_policy=PodJoinPolicy.PUBLIC
+    )
+
+    with pytest.raises(PodJoinRateLimitedError):
+        await service.join_pod(pod_id, user_id)
+
+
+@pytest.mark.asyncio
+async def test_an_organization_member_is_not_counted_against_the_limit():
+    service, join_repo, org_repo, pod_id, user_id = _outsider_setup(used=500)
+    org_repo.get_member.return_value = OrganizationMemberEntity(
+        id=uuid4(),
+        organization_id=(await service.pod_repository.get(pod_id)).organization_id,
+        user_id=user_id,
+        role=OrganizationRole.ORG_MEMBER,
+    )
+    service.pod_member_repository.get_by_pod_and_org_member.return_value = None
+
+    result, _ = await service.request_join(pod_id, user_id)
+
+    assert result.status == PodJoinRequestStatus.PENDING
+    join_repo.lock_and_count_outsider_pods.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_retrying_a_pending_request_at_the_limit_returns_it_rather_than_429():
+    service, join_repo, _, pod_id, user_id = _outsider_setup(used=3)
+    pending = PodJoinRequestEntity(
+        pod_id=pod_id,
+        organization_id=(await service.pod_repository.get(pod_id)).organization_id,
+        user_id=user_id,
+        status=PodJoinRequestStatus.PENDING,
+    )
+    join_repo.get_pending_by_pod_and_user.return_value = pending
+
+    result, _ = await service.request_join(pod_id, user_id)
+
+    assert result is pending
+    join_repo.create.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_asking_again_for_a_pod_already_counted_is_not_a_new_reach():
+    """A refused pod asked again at the limit reaches nobody new."""
+    service, join_repo, _, pod_id, user_id = _outsider_setup(used=3)
+    join_repo.lock_and_count_outsider_pods.return_value = (3, True)
+
+    result, _ = await service.request_join(pod_id, user_id)
+
+    assert result.status == PodJoinRequestStatus.PENDING

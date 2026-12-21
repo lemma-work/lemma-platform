@@ -45,11 +45,15 @@ from app.modules.identity.services.auth_abuse import (
     client_ip,
     get_auth_abuse_store,
 )
+from app.modules.identity.services.email_policy import is_disposable_domain
 from app.modules.identity.services.email_challenges import (
     ChallengeRejected,
     EmailChallengeService,
 )
-from app.modules.identity.services.verified_accounts import complete_verified_account
+from app.modules.identity.services.verified_accounts import (
+    admit_browser_email_signup,
+    complete_verified_account,
+)
 
 logger = get_logger(__name__)
 
@@ -333,6 +337,7 @@ async def _method_for(
             # correcting a typo. If a live challenge really is still in the way,
             # `start_challenge` refuses next and says it in words they can act on.
             logger.info("identity.email_login.abandon_ignored")
+    _refuse_disposable_code(email)
     # Before a challenge is minted, so nobody is left waiting for a code that
     # has nowhere to go -- a Lemma Desktop nobody has set email up on. The
     # answer is the same for every address that reaches here, so it says
@@ -406,6 +411,31 @@ async def continue_email_login(
     return answer
 
 
+def _refuse_disposable_code(email: str) -> None:
+    """No code to a disposable address, said as such rather than "retry".
+
+    The same answer whether or not an account sits behind the address, so it
+    discloses nothing: every address that reaches the code method is asked.
+    """
+    if is_disposable_domain(email.rsplit("@", 1)[-1]):
+        raise ChallengeRejected(
+            "Please use a valid, non-disposable email address.",
+            code="EMAIL_LOGIN_DISPOSABLE_EMAIL",
+        )
+
+
+async def require_start_proof(request: Request) -> None:
+    """`/start` always asks for a proof-of-work.
+
+    No first-party client calls it -- the web app's door is `/continue`, which
+    meters and asks for a proof once an address is looked up too often -- so the
+    only callers are scripts. A no-op where ALTCHA is off.
+    """
+    await get_auth_abuse_store().verify_altcha(
+        request.headers.get("x-altcha-payload"), purpose="signin-risk"
+    )
+
+
 @router.post("/start", response_model=EmailLoginReceipt)
 async def start_email_login(
     data: StartEmailLogin,
@@ -414,6 +444,14 @@ async def start_email_login(
 ) -> EmailLoginReceipt:
     binding = _binding(request, data.nonce)
     try:
+        await require_start_proof(request)
+    except AltchaRejected as error:
+        raise HTTPException(
+            status_code=400,
+            detail={"code": "EMAIL_LOGIN_PROOF_REJECTED", "message": str(error)},
+        ) from error
+    try:
+        _refuse_disposable_code(normalize_identity_email(str(data.email)))
         receipt = await challenges.start_challenge(
             email=str(data.email),
             binding=binding,
@@ -464,6 +502,7 @@ async def verify_email_login(
             operation_id=data.challenge_id,
             binding=binding,
             purpose="browser_login",
+            admit_signup=admit_browser_email_signup,
         )
     except ChallengeRejected as error:
         raise _challenge_error(error) from error

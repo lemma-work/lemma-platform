@@ -207,6 +207,11 @@ Existing apps shall remain reachable in their own tabs.
   is real, and put a pending request in front of its admins — is bounded by the
   request being visible, decidable and refusable, and by there being nothing
   behind it to read.
+- If an account outside the pod's organization has already asked to join, or
+  joined, `POD_JOIN_REQUESTS_PER_DAY` pods in other organizations in the last
+  24 hours (3 by default), then the system shall refuse the next one as rate
+  limited, so knowing many pod ids does not let one account reach into many
+  strangers' organizations. Retrying a request still pending returns it.
 
 **Contracts:** `pod.join_request.create`, `pod.join_request.approve`, `pod.join_request.list`, `pod.join_request.me`
 

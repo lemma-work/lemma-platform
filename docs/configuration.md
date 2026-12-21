@@ -675,6 +675,10 @@ AUTH_EMAIL_VERIFICATION_REQUIRED=true
 AUTH_ABUSE_PROTECTION_ENABLED=true
 # open | invite_only | closed. Unset means open.
 SIGNUP_MODE=
+# false: no new accounts by email (password or code); providers still work.
+EMAIL_SIGNUP_ENABLED=true
+# Pods in other organizations one account may ask to join (or join) per 24h.
+POD_JOIN_REQUESTS_PER_DAY=3
 ```
 
 ### Who may sign up
@@ -701,6 +705,17 @@ account before exposing the sign-up page.
 Unset means `open` on Lemma Desktop too. Desktop sets `SIGNUP_MODE` only while
 the installation is shared, from its *Who can join* choice; see
 [Desktop security](architecture/desktop-security.md).
+
+`EMAIL_SIGNUP_ENABLED=false` narrows any mode further: a new account cannot be
+created with an email address, by password or by emailed code, and the person
+is told "Please continue with Google." Provider sign-up, existing accounts and
+an invitee (a proven address, or the invitation's link) are unaffected.
+
+`POD_JOIN_REQUESTS_PER_DAY` (default 3) caps how many pods, in organizations an
+account does not belong to, it may ask to join or join in 24 hours. Joining
+pods in your own organization is not counted, and neither is accepting an
+invitation. Over the cap the request is refused with `429
+POD_JOIN_RATE_LIMITED`.
 
 ### Signing in with Google, Microsoft or Apple
 

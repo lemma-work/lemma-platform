@@ -66,7 +66,7 @@ def _install_fakes(monkeypatch, *, local_user, verified=False, rejection=None):
     async def list_users(*_args, **_kwargs):
         return _page(local_user.id, local_user.email)
 
-    async def validate(email):
+    async def validate(email, *, refuse_disposable=True):
         if rejection is not None:
             raise EmailPolicyError(rejection)
         return email

@@ -265,3 +265,35 @@ async def test_mail_that_cannot_be_sent_is_a_warning_that_says_why(
     ]
     assert entry["kind"] == "invitation"
     assert "RESEND_API_KEY" in entry["reason"]
+
+
+async def test_mail_to_an_existing_account_ignores_the_disposable_list(
+    async_client: AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A domain listed after someone signed up must not cut them off from their
+    codes, resets and notices; an address with no account is still refused."""
+    from sqlalchemy import text
+
+    from app.core.infrastructure.db.session import async_session_maker
+    from app.modules.identity.config import identity_settings
+    from app.modules.identity.services.email_policy import (
+        EmailPolicyError,
+        validate_outbound_email,
+    )
+    from app.modules.test_support.e2e_authz import signup_user
+
+    monkeypatch.setattr(settings, "auth_email_deliverability_checks_enabled", False)
+    monkeypatch.setattr(settings, "auth_disposable_email_domains_enabled", True)
+    monkeypatch.setattr(identity_settings, "auth_disposable_email_allowlist", [])
+    user = await signup_user(async_client, f"listed-later-{uuid4().hex[:8]}")
+    existing = f"existing-{uuid4().hex[:8]}@euploading.com"
+    async with async_session_maker() as session:
+        await session.execute(
+            text("UPDATE users SET email = :email WHERE id = :id"),
+            {"email": existing, "id": user["id"]},
+        )
+        await session.commit()
+
+    assert await validate_outbound_email(existing) == existing
+    with pytest.raises(EmailPolicyError):
+        await validate_outbound_email(f"stranger-{uuid4().hex[:8]}@euploading.com")
