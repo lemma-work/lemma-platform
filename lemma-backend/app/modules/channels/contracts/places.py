@@ -23,6 +23,7 @@ from app.modules.channels.domain.entities import (
     Source,
 )
 from app.modules.channels.infrastructure.accounts import AccountRepository
+from app.modules.channels.infrastructure.heard_refs import heard_ref
 from app.modules.channels.infrastructure.members import MemberRepository
 from app.modules.channels.infrastructure.repository import ChannelRepository
 from app.modules.channels.infrastructure.rows import now
@@ -50,6 +51,7 @@ __all__ = [
     "find_place",
     "forget_chat",
     "forget_pending_group",
+    "heard_in",
     "joined_place",
     "left_place",
     "open_pending_group",
@@ -126,6 +128,16 @@ async def reply_address(
         asked = await sources.get(at_source_id)
         found = (asked, asked.delivery_ref) if asked is not None else None
     return ReplyAddress(source=found[0], ref=found[1]) if found else None
+
+
+async def heard_in(
+    uow: SqlAlchemyUnitOfWork, conversation_id: UUID, *, source_id: UUID
+) -> dict[str, object] | None:
+    """What answers the latest line a person said at ``source_id`` in this
+    conversation -- its reply target -- or None if they have said nothing
+    there in it. Never the place's last word, which may be another
+    conversation's."""
+    return await heard_ref(uow.session, conversation_id, source_id=source_id)
 
 
 async def places_hearing(

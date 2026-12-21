@@ -4,8 +4,12 @@ When a run pauses on ``ask_user`` or ``request_approval``, the question is a
 line -- in the channel the conversation lives in (in the thread of the line it
 answers), or, for a conversation in no channel (a chat in Lemma, a scheduled
 task), in the member's own channel -- so it is in their inbox as something
-waiting on them, wherever they are. It is answered there (``answer_tool``), in
-the conversation, on a platform's card or in a reply typed on the platform;
+waiting on them, wherever they are. A run asked at a platform place has had
+its prompt shown there by the surface: the line is that prompt, placed and
+delivered at that place and pushed to nobody, so the question reaches them
+once; a run asked nowhere has its line pushed (``pause_places``). It is
+answered there (``answer_tool``), in the conversation, on a platform's card
+or in a reply typed on the platform;
 whichever way, once a run of the conversation ends its questions are brought
 in line with what is still undecided (``sync_pause_questions``): a question
 decided elsewhere closes with that decision, one nobody can answer any more is
@@ -54,6 +58,7 @@ from app.modules.agent.infrastructure.models.conversation import MessageModel
 from app.modules.agent.infrastructure.db.conversations import Conversations
 from app.modules.agent.infrastructure.db.pauses import Pauses
 from app.modules.agent.services.approval_action import approval_action
+from app.modules.agent.services.pause_places import PausePlace, run_place
 from app.modules.agent.application.pauses.decide import DecidePause
 from app.modules.channels.contracts import (
     Asker,
@@ -216,6 +221,11 @@ async def _ask(uow: SqlAlchemyUnitOfWork, conversation, pause: Pause, ref: str) 
     channel_id, thread_root = await _where_to_ask(
         uow, conversation, run_id=pause.run_id
     )
+    # Asked at a platform place, the question is the prompt the surface showed
+    # there: placed and delivered there, and pushed to nobody (``pause_places``).
+    place = await run_place(
+        uow, conversation.id, run_id=pause.run_id, channel_id=channel_id
+    ) or PausePlace(thread_root_id=thread_root)
     agent_id = effective_agent_id(conversation.agent_id, pod_id=conversation.pod_id)
     text, question = shown(pause)
     if narration := await _narration(uow, conversation.id, pause):
@@ -238,8 +248,12 @@ async def _ask(uow: SqlAlchemyUnitOfWork, conversation, pause: Pause, ref: str) 
             client_message_id=line_client_id(ref),
             conversation_id=conversation.id,
             agent_run_id=pause.run_id,
-            thread_root_id=thread_root,
+            thread_root_id=place.thread_root_id,
+            target_source_id=place.target_source_id,
+            reply_to_id=place.reply_to_id,
+            external_thread_id=place.external_thread_id,
         ),
+        deliver_to=place.deliver_to,
         question=NewQuestion(
             kind=QuestionKind.APPROVAL if approval else QuestionKind.ASK,
             ref=ref,

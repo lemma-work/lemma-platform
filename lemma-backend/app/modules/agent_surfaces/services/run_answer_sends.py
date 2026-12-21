@@ -104,11 +104,14 @@ async def _streamed_already(run_id: UUID, text: str) -> bool:
 
 
 def is_run_answer(line: ChannelMessage) -> bool:
-    """A run's answer (or its failure notice), posted for it to be delivered."""
+    """A run's answer (or its failure notice), posted for it to be delivered.
+    Not the question a paused run asks, a line of the run too: it carries
+    none of the run's files and closes no stream (``shown_prompts``)."""
     return (
         line.sender.kind is SenderKind.AGENT
         and line.agent_run_id is not None
         and line.conversation_id is not None
+        and line.question is None
     )
 
 
