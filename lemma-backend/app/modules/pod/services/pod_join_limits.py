@@ -36,10 +36,12 @@ async def cap_joins(
         return now
     limit = settings.pod_join_requests_per_day
     since = now - timedelta(days=1)
-    reached = await join_requests.lock_and_list_outsider_pods(requester_user_id, since)
+    used, already_counted = await join_requests.lock_and_count_outsider_pods(
+        requester_user_id, since, pod_id
+    )
     # The limit is on distinct pods: asking one already counted -- again, after
     # a refusal -- reaches nobody new.
-    if pod_id not in reached and len(reached) >= limit:
+    if not already_counted and used >= limit:
         raise PodJoinRateLimitedError(limit=limit, window="24 hours")
     return now
 

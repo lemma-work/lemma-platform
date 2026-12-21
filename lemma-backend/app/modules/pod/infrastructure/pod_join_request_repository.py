@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Optional, Sequence, Tuple
 from uuid import UUID
 
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 
 from app.core.infrastructure.db.transaction_locks import mark_transaction_scoped_lock
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -125,9 +125,9 @@ class PodJoinRequestRepository(PodJoinRequestRepositoryPort):
         instance, user = row
         return self._entity_with_user(instance, user)
 
-    async def lock_and_list_outsider_pods(
-        self, user_id: UUID, since: datetime
-    ) -> set[UUID]:
+    async def lock_and_count_outsider_pods(
+        self, user_id: UUID, since: datetime, pod_id: UUID
+    ) -> tuple[int, bool]:
         digest = hashlib.blake2b(
             str(user_id).encode(), digest_size=8, person=b"lemma-pod-joins"
         ).digest()
@@ -149,16 +149,19 @@ class PodJoinRequestRepository(PodJoinRequestRepositoryPort):
             )
             .exists()
         )
-        pods = await self.session.scalars(
-            select(PodJoinRequest.pod_id)
-            .where(
-                PodJoinRequest.user_id == user_id,
-                PodJoinRequest.requested_at >= since,
-                ~member_before,
+        row = (
+            await self.session.execute(
+                select(
+                    func.count(func.distinct(PodJoinRequest.pod_id)),
+                    func.coalesce(func.bool_or(PodJoinRequest.pod_id == pod_id), False),
+                ).where(
+                    PodJoinRequest.user_id == user_id,
+                    PodJoinRequest.requested_at >= since,
+                    ~member_before,
+                )
             )
-            .distinct()
-        )
-        return set(pods)
+        ).one()
+        return int(row[0] or 0), bool(row[1])
 
     async def list_by_pod(
         self,
