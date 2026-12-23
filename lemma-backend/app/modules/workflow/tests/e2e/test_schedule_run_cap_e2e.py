@@ -38,6 +38,7 @@ async def _capped_agent_schedule(
     response = await client.post(
         f"/pods/{pod_id}/schedules",
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": "TIME",
             "agent_name": agent_name,
             # Never due during the test; it is fired by hand below.

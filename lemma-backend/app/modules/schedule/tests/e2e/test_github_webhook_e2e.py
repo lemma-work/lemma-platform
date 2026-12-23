@@ -331,6 +331,7 @@ async def test_a_schedule_on_a_connector_its_author_cannot_use_says_how_to_conne
     refused = await authenticated_client.post(
         f"/pods/{pod_id}/schedules",
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": ScheduleType.WEBHOOK.value,
             "agent_name": agent["name"],
             "pod_connector": connector,
