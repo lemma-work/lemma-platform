@@ -8,9 +8,13 @@ the older code would run them as whoever edited them last.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -18,6 +22,7 @@ import psycopg
 import pytest
 
 from app.core.test_utils import get_postgres_container, get_postgres_url
+from app.modules.test_support.e2e.waiters import eventually
 
 # A chain walk on its own Postgres, like the other migration tests: the nightly
 # protected lane.
@@ -105,6 +110,70 @@ def _run(
     return run_id
 
 
+def _wait_until_it_tries_again(connection: psycopg.Connection) -> None:
+    """Until the downgrade has found the tables busy and is between tries."""
+
+    async def between_tries() -> bool:
+        waiting = connection.execute(
+            "SELECT 1 FROM pg_stat_activity WHERE wait_event = 'PgSleep' "
+            "AND datname = current_database()"
+        ).fetchone()
+        connection.rollback()  # the activity view is fixed per transaction
+        return waiting is not None
+
+    asyncio.run(
+        eventually(
+            label="the downgrade to find the tables busy",
+            probe=between_tries,
+            done=bool,
+            timeout_seconds=60,
+            interval_seconds=0.05,
+        )
+    )
+
+
+def _downgrade_amid_a_fire_and_a_start_that_gives_up(
+    database_url: str, plain_url: str, schedule_id: UUID, user_id: UUID, run_id: UUID
+) -> UUID:
+    """Go back while each holds what the other order would want first.
+
+    Neither may be cancelled: whichever takes its second lock while the
+    downgrade is trying gets it, commits, and what it wrote is kept.
+    """
+    lock_schedule = "SELECT id FROM schedules WHERE id = %s FOR UPDATE"
+    with (
+        ThreadPoolExecutor(max_workers=1) as pool,
+        psycopg.connect(plain_url) as watching,
+        psycopg.connect(plain_url) as start,
+        psycopg.connect(plain_url) as fire,
+    ):
+        for connection in (start, fire):
+            connection.execute("SET lock_timeout = '10s'")
+            connection.commit()
+        start.execute(
+            "SELECT id FROM schedule_runs WHERE id = %s FOR UPDATE", (run_id,)
+        )
+        downgrade = pool.submit(_migrate, database_url, "downgrade", BEFORE)
+        _wait_until_it_tries_again(watching)
+        start.execute(lock_schedule, (schedule_id,))
+        start.execute(
+            "UPDATE schedule_runs SET status = 'DEAD_LETTERED' WHERE id = %s", (run_id,)
+        )
+        # The fire queues behind the start for the schedule, as they do in life.
+        waiting_fire = threading.Thread(
+            target=fire.execute, args=(lock_schedule, (schedule_id,))
+        )
+        waiting_fire.start()
+        time.sleep(0.2)
+        start.commit()
+        waiting_fire.join()
+        _wait_until_it_tries_again(watching)
+        fired = _run(fire, schedule_id, user_id, attempts=0)
+        fire.commit()
+        downgrade.result(timeout=120)
+    return fired
+
+
 def test_schedules_get_a_kind_and_the_reason_they_are_off() -> None:
     with get_postgres_container() as container:
         database_url = get_postgres_url(container)
@@ -161,6 +230,7 @@ def test_schedules_get_a_kind_and_the_reason_they_are_off() -> None:
             waiting = _run(connection, seen, people[0], attempts=0)
             started = _run(connection, seen, people[0], attempts=1)
             others = _run(connection, private, people[0], attempts=0)
+            giving_up = _run(connection, seen, people[0], attempts=0)
             connection.commit()
             with pytest.raises(psycopg.errors.UniqueViolation):
                 connection.execute(enrol, (uuid4(), seen, *people))
@@ -169,7 +239,9 @@ def test_schedules_get_a_kind_and_the_reason_they_are_off() -> None:
                 connection.execute("UPDATE schedules SET kind = 'NOBODYS'")
             connection.rollback()
 
-        _migrate(database_url, "downgrade", BEFORE)
+        fired = _downgrade_amid_a_fire_and_a_start_that_gives_up(
+            database_url, plain_url, seen, people[0], giving_up
+        )
         with psycopg.connect(plain_url) as connection:
             active = dict(
                 connection.execute("SELECT id, is_active FROM schedules").fetchall()
@@ -183,6 +255,8 @@ def test_schedules_get_a_kind_and_the_reason_they_are_off() -> None:
                 waiting: "FILTERED",
                 started: "PROCESSING",
                 others: "PROCESSING",
+                giving_up: "DEAD_LETTERED",
+                fired: "FILTERED",
             }
 
         _migrate(database_url, "upgrade", REVISION)
