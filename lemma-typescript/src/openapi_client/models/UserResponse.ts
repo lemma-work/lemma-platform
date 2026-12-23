@@ -20,6 +20,10 @@ export type UserResponse = {
     is_superuser: boolean;
     is_verified: boolean;
     last_name?: (string | null);
+    /**
+     * Whether agents use what they remember about this person when answering them in a chat other people read. Only on the current user's own record.
+     */
+    memory_in_shared_chats?: (boolean | null);
     mobile_number?: (string | null);
     mobile_verified_at?: (string | null);
     timezone?: (string | null);

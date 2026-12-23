@@ -11803,6 +11803,20 @@
             "description": "Optional JMESPath expression resolving to a pod member id. Takes precedence over assignee_pod_member_id.",
             "title": "Assignee Pod Member Id Expression"
           },
+          "assignee_role": {
+            "anyOf": [
+              {
+                "maxLength": 255,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Instead of one member, a role of the pod by name (e.g. POD_ADMIN, or a custom role): everybody who holds it is asked, and the first of them to submit answers for all.",
+            "title": "Assignee Role"
+          },
           "input_schema": {
             "additionalProperties": true,
             "description": "JSON Schema for user input",
@@ -25329,6 +25343,21 @@
         "title": "SharedAccountSummary",
         "type": "object"
       },
+      "SharedChatMemoryRequest": {
+        "description": "Whether agents may use what they keep about the person in shared chats.",
+        "properties": {
+          "allowed": {
+            "description": "True lets agents answering this person in a group or channel other people read use what they remember about them. Their own chats always do, and nothing is ever added to it from a shared chat.",
+            "title": "Allowed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "allowed"
+        ],
+        "title": "SharedChatMemoryRequest",
+        "type": "object"
+      },
       "SharedResourceBody": {
         "properties": {
           "permission_ids": {
@@ -30935,6 +30964,18 @@
             ],
             "title": "Last Name"
           },
+          "memory_in_shared_chats": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whether agents use what they remember about this person when answering them in a chat other people read. Only on the current user's own record.",
+            "title": "Memory In Shared Chats"
+          },
           "mobile_number": {
             "anyOf": [
               {
@@ -33039,6 +33080,17 @@
             ],
             "title": "Assigned Pod Member Id"
           },
+          "assigned_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned Role"
+          },
           "completed_at": {
             "anyOf": [
               {
@@ -33159,6 +33211,18 @@
             ],
             "description": "The pod member a FORM wait is assigned to, when it is.",
             "title": "Assigned Pod Member Id"
+          },
+          "assigned_role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Instead of a member, the pod role a FORM wait is put to: any one of its holders may submit it.",
+            "title": "Assigned Role"
           },
           "node_id": {
             "title": "Node Id",
@@ -66586,6 +66650,58 @@
           "resource": "user.profile",
           "result": "entity",
           "verb": "upsert"
+        }
+      }
+    },
+    "/users/me/shared-chat-memory": {
+      "put": {
+        "description": "Whether agents answering the current user in a group or channel other people read may use what they remember about them. Off until turned on. Their own chats always use it. Returns the user.",
+        "operationId": "users.shared_chat_memory.set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SharedChatMemoryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Whether Shared Chats Use Your Memory",
+        "tags": [
+          "Users"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "users.shared_chat_memory"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "users.shared_chat_memory",
+          "result": "entity",
+          "verb": "set"
         }
       }
     },

@@ -47,6 +47,8 @@ class WaitRequest(BaseModel):
     wait_type: WorkflowRunWaitType
     external_ref: str | None = None
     assigned_pod_member_id: UUID | None = None
+    #: Instead of a member: whoever holds this role in the pod, by name.
+    assigned_role: str | None = None
     scheduled_at: datetime | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
 
@@ -62,10 +64,17 @@ class WorkflowRunWaitEntity(AggregateRoot):
     status: WorkflowRunWaitStatus = WorkflowRunWaitStatus.ACTIVE
 
     assigned_pod_member_id: UUID | None = None
+    #: Instead of a member: whoever holds this role in the pod, by name.
+    assigned_role: str | None = None
     external_ref: str | None = None
     scheduled_at: datetime | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
     completed_at: datetime | None = None
+
+    @property
+    def is_assigned(self) -> bool:
+        """Whether somebody in particular was asked, rather than anyone."""
+        return self.assigned_pod_member_id is not None or self.assigned_role is not None
 
     def complete(self, payload: dict[str, Any] | None = None) -> None:
         self.status = WorkflowRunWaitStatus.COMPLETED

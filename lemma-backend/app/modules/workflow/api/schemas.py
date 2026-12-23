@@ -346,6 +346,11 @@ class WorkflowRunWaitingOn(BaseModel):
         default=None,
         description="The pod member a FORM wait is assigned to, when it is.",
     )
+    assigned_role: str | None = Field(
+        default=None,
+        description="Instead of a member, the pod role a FORM wait is put to: "
+        "any one of its holders may submit it.",
+    )
     since: datetime | None = Field(
         default=None,
         description="When the run started waiting here.",
@@ -404,6 +409,7 @@ class WorkflowRunWaitResponse(BaseModel):
     wait_type: WorkflowRunWaitType
     status: WorkflowRunWaitStatus
     assigned_pod_member_id: UUID | None = None
+    assigned_role: str | None = None
     external_ref: str | None = None
     payload: dict[str, Any] = Field(default_factory=dict)
     created_at: datetime | None = None
@@ -473,6 +479,7 @@ def waiting_on_from_domain(
         node_id=wait.node_id,
         wait_type=wait.wait_type,
         assigned_pod_member_id=wait.assigned_pod_member_id,
+        assigned_role=wait.assigned_role,
         since=wait.created_at,
     )
 

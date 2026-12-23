@@ -19,6 +19,10 @@ from dataclasses import dataclass
 
 
 from app.modules.agent.domain.agent_memory_paths import AgentMemoryPaths
+from app.modules.agent.domain.personal_memory import (
+    PersonalMemory,
+    personal_memory_refusal,
+)
 from app.modules.agent.domain.value_objects import JsonObject
 from app.modules.agent.domain.context import ToolContext
 from app.modules.agent.domain.tools import (
@@ -53,6 +57,8 @@ class MemoryScope:
     """Which paths one agent's memory pass may read and write."""
 
     paths: AgentMemoryPaths
+    #: Less than ``FULL`` after a turn in a shared chat.
+    personal: PersonalMemory = PersonalMemory.FULL
 
     def refusal(self, path: str | None, *, write: bool) -> JsonObject | None:
         """``None`` when the pass may touch ``path``, else the result saying why not."""
@@ -62,6 +68,11 @@ class MemoryScope:
             normalized = normalize_datastore_path(path)
         except DatastoreValidationError:
             return _refused(path, "That is not a valid path.")
+        shared_chat = personal_memory_refusal(
+            self.personal, normalized, user_id=None, write=write
+        )
+        if shared_chat is not None:
+            return _refused(path, shared_chat)
         allowed = self.may_write(normalized) if write else self.may_read(normalized)
         if allowed:
             return None

@@ -23,9 +23,11 @@ depends_on = None
 def upgrade() -> None:
     _upgrade_schedule_kinds()
     _upgrade_row_rules()
+    _upgrade_role_asks()
 
 
 def downgrade() -> None:
+    _downgrade_role_asks()
     _downgrade_row_rules()
     _downgrade_schedule_kinds()
 
@@ -45,6 +47,38 @@ def _upgrade_row_rules() -> None:
 
 def _downgrade_row_rules() -> None:
     op.drop_column("datastore_tables", "access")
+
+
+def _upgrade_role_asks() -> None:
+    """A question put to everybody who holds a role.
+
+    ``channel_questions.group_ref`` ties the lines it was asked in, one per
+    person: the first answer closes the others. ``workflow_run_waits`` names
+    the role a form waits on, instead of a member.
+    """
+    op.add_column("channel_questions", sa.Column("group_ref", sa.Text(), nullable=True))
+    op.create_index(
+        "ix_channel_questions_group",
+        "channel_questions",
+        ["pod_id", "group_ref"],
+        postgresql_where=sa.text("group_ref IS NOT NULL"),
+    )
+    op.add_column(
+        "workflow_run_waits", sa.Column("assigned_role", sa.String(255), nullable=True)
+    )
+    op.create_index(
+        "ix_workflow_run_waits_role_active",
+        "workflow_run_waits",
+        ["pod_id", "assigned_role"],
+        postgresql_where=sa.text("status = 'ACTIVE' AND assigned_role IS NOT NULL"),
+    )
+
+
+def _downgrade_role_asks() -> None:
+    op.drop_index("ix_workflow_run_waits_role_active", table_name="workflow_run_waits")
+    op.drop_column("workflow_run_waits", "assigned_role")
+    op.drop_index("ix_channel_questions_group", table_name="channel_questions")
+    op.drop_column("channel_questions", "group_ref")
 
 
 _KINDS = ("PERSONAL", "TEAM", "PER_MEMBER")

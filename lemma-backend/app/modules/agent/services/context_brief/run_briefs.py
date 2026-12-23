@@ -30,6 +30,7 @@ from app.modules.agent.services.context_brief.attached_document import (
 from app.modules.agent.services.context_brief.lines import run_trigger_of
 from app.modules.agent.services.context_brief.link import link_brief
 from app.modules.agent.services.context_brief.outsider import outsider_brief
+from app.modules.agent.services.personal_memory import personal_memory_of
 from app.modules.agent.domain.context import ToolContext
 from app.modules.agent.domain.prompt.surface import is_group_conversation
 
@@ -58,6 +59,11 @@ async def run_briefs(
     grant_rows: list[tuple[str, UUID, str]] | None = None,
 ) -> None:
     """Set the run's brief, attached document, open questions and run context."""
+    if ctx.memory_enabled:
+        async with uow_factory() as uow:
+            ctx.personal_memory = await personal_memory_of(
+                uow, conversation, user_id=user_id
+            )
     run_brief = await _brief(
         ctx,
         uow_factory,
@@ -187,6 +193,7 @@ async def _brief(
             run_trigger=run_trigger_of(agent_run),
             platform=platform,
             surface_kind=ctx.place_kind,
+            personal_memory=ctx.personal_memory,
             # Read once by the run's session, for its toolsets and this brief.
             grant_rows=grant_rows,
         )

@@ -26,12 +26,15 @@ class FormNodeConfig:
         assignee_pod_member_id (None | Unset | UUID): Pod member assigned to submit this form.
         assignee_pod_member_id_expression (None | str | Unset): Optional JMESPath expression resolving to a pod member
             id. Takes precedence over assignee_pod_member_id.
+        assignee_role (None | str | Unset): Instead of one member, a role of the pod by name (e.g. POD_ADMIN, or a
+            custom role): everybody who holds it is asked, and the first of them to submit answers for all.
         ui_schema (FormNodeConfigUiSchemaType0 | None | Unset): UI configuration
     """
 
     input_schema: FormNodeConfigInputSchema
     assignee_pod_member_id: None | Unset | UUID = UNSET
     assignee_pod_member_id_expression: None | str | Unset = UNSET
+    assignee_role: None | str | Unset = UNSET
     ui_schema: FormNodeConfigUiSchemaType0 | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -56,6 +59,12 @@ class FormNodeConfig:
         else:
             assignee_pod_member_id_expression = self.assignee_pod_member_id_expression
 
+        assignee_role: None | str | Unset
+        if isinstance(self.assignee_role, Unset):
+            assignee_role = UNSET
+        else:
+            assignee_role = self.assignee_role
+
         ui_schema: dict[str, Any] | None | Unset
         if isinstance(self.ui_schema, Unset):
             ui_schema = UNSET
@@ -77,6 +86,8 @@ class FormNodeConfig:
             field_dict["assignee_pod_member_id_expression"] = (
                 assignee_pod_member_id_expression
             )
+        if assignee_role is not UNSET:
+            field_dict["assignee_role"] = assignee_role
         if ui_schema is not UNSET:
             field_dict["ui_schema"] = ui_schema
 
@@ -124,6 +135,15 @@ class FormNodeConfig:
             d.pop("assignee_pod_member_id_expression", UNSET)
         )
 
+        def _parse_assignee_role(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        assignee_role = _parse_assignee_role(d.pop("assignee_role", UNSET))
+
         def _parse_ui_schema(
             data: object,
         ) -> FormNodeConfigUiSchemaType0 | None | Unset:
@@ -147,6 +167,7 @@ class FormNodeConfig:
             input_schema=input_schema,
             assignee_pod_member_id=assignee_pod_member_id,
             assignee_pod_member_id_expression=assignee_pod_member_id_expression,
+            assignee_role=assignee_role,
             ui_schema=ui_schema,
         )
 

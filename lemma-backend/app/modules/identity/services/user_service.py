@@ -129,6 +129,16 @@ class UserService:
         await self._cache_after_commit(updated)
         return updated
 
+    async def set_memory_in_shared_chats(
+        self, user_id: UUID, allowed: bool
+    ) -> UserEntity:
+        """Whether agents use what they keep about this person in shared chats."""
+        updated = await self.user_repository.set_memory_in_shared_chats(
+            user_id, allowed
+        )
+        await self._cache_after_commit(updated)
+        return updated
+
     async def update_user(self, entity: UserEntity) -> UserEntity:
         await self._ensure_identifiers_unique(entity)
         updated = await self.user_repository.update(entity)

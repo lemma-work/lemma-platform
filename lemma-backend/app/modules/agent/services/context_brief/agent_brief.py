@@ -40,6 +40,7 @@ from app.core.log.log import get_logger
 from app.core.observability.dependency_incident import DependencyIncident
 from app.modules.agent.domain.agent_memory_paths import memory_is_active
 from app.modules.agent.domain.entities import Agent, Conversation
+from app.modules.agent.domain.personal_memory import PersonalMemory
 from app.modules.agent.domain.value_objects import AgentToolset, RunTrigger
 from app.modules.agent.config import agent_settings
 from app.modules.agent.infrastructure.context_brief_repository import (
@@ -253,6 +254,7 @@ class AgentContextBriefBuilder:
         run_trigger: RunTrigger | None = None,
         platform: str | None = None,
         surface_kind: str | None = None,
+        personal_memory: PersonalMemory = PersonalMemory.FULL,
         grant_rows: list[tuple[str, UUID, str]] | None = None,
     ) -> ContextBrief:
         # The pod default assistant runs with the user's permissions and sees the
@@ -281,7 +283,11 @@ class AgentContextBriefBuilder:
             # Outside the cache, and for the same reason memory is: this varies
             # per conversation, and the cache is deliberately not keyed by one.
             memory = await self._memory_section(
-                agent=agent, pod_id=pod_id, user_id=user_id, toolsets=toolsets
+                agent=agent,
+                pod_id=pod_id,
+                user_id=user_id,
+                toolsets=toolsets,
+                personal=personal_memory,
             )
             asks: list[str] = []
             if is_default:
@@ -314,6 +320,7 @@ class AgentContextBriefBuilder:
         pod_id: UUID,
         user_id: UUID,
         toolsets: Collection[AgentToolset],
+        personal: PersonalMemory,
     ) -> str:
         """The memory section, which is cached and invalidated apart.
 
@@ -328,7 +335,7 @@ class AgentContextBriefBuilder:
         if not memory_is_active(toolsets):
             return ""
         return await AgentMemoryBriefBuilder(self.uow_factory).build(
-            agent=agent, pod_id=pod_id, user_id=user_id
+            agent=agent, pod_id=pod_id, user_id=user_id, personal=personal
         )
 
     async def _build_uncached(

@@ -5,6 +5,7 @@ from typing import Any
 from ..openapi_client.api.users import user_profile_get, user_profile_upsert
 from ..openapi_client.api.users import user_email_delivery_get, user_email_delivery_test
 from ..openapi_client.api.users import users_ensure_first_workspace, users_work_set
+from ..openapi_client.api.users import users_shared_chat_memory_set
 from ..openapi_client.models.email_delivery_status_response import (
     EmailDeliveryStatusResponse,
 )
@@ -13,6 +14,9 @@ from ..openapi_client.models.email_delivery_test_response import (
 )
 from ..openapi_client.models.first_workspace_request import FirstWorkspaceRequest
 from ..openapi_client.models.first_workspace_response import FirstWorkspaceResponse
+from ..openapi_client.models.shared_chat_memory_request import (
+    SharedChatMemoryRequest,
+)
 from ..openapi_client.models.user_profile_request import UserProfileRequest
 from ..openapi_client.models.user_response import UserResponse
 from ..openapi_client.models.work_answer_request import WorkAnswerRequest
@@ -50,6 +54,15 @@ class User(Resource):
             users_work_set,
             body=request,
             body_model=WorkAnswerRequest,
+        )
+
+    def set_shared_chat_memory(self, allowed: bool) -> UserResponse:
+        """Whether agents answering you in a chat other people read may use
+        what they remember about you."""
+        return self._call(
+            users_shared_chat_memory_set,
+            body={"allowed": allowed},
+            body_model=SharedChatMemoryRequest,
         )
 
     def email_delivery(self) -> EmailDeliveryStatusResponse:

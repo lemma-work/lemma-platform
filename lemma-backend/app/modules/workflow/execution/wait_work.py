@@ -133,10 +133,7 @@ async def write_wait_items(
             run_at=deadline,
             dedup_key=wait_expire_key(wait.id),
         )
-    if (
-        wait.wait_type is WorkflowRunWaitType.HUMAN
-        and wait.assigned_pod_member_id is not None
-    ):
+    if wait.wait_type is WorkflowRunWaitType.HUMAN and wait.is_assigned:
         await work.add(
             WORKFLOW_NOTIFY_FORM,
             ns,

@@ -11,6 +11,7 @@ one rule, so the authorizer asks before acting on either.
 
 from __future__ import annotations
 
+import asyncio
 from uuid import UUID, uuid4
 
 import pytest
@@ -65,6 +66,7 @@ from app.modules.channels.contracts import (
     NewQuestion,
     Place,
     Principal,
+    QuestionAsker,
     QuestionKind,
     QuestionState,
     Sender,
@@ -528,3 +530,63 @@ async def test_a_member_since_gone_reads_as_outside_wherever_the_line_is_read(
             ],
         )
     assert [background.lines[0].outside_pod for background in shown] == [True, True]
+
+
+async def test_a_question_to_a_role_is_answered_by_whoever_answers_first(scenario):
+    """Everybody who holds the role is asked; the first answer is the answer,
+    and nobody else is left with a question already settled."""
+    seeded = await seeded_conversation(scenario)
+    first, second = await _colleague(scenario), await _colleague(scenario)
+    run_id = await running_run(seeded)
+
+    sent = await channel_post(
+        _ctx(seeded, run_id=run_id, call="role"),
+        ChannelPostRequest(text="Refund them?", to="pod_editor", wants_answer=True),
+    )
+    assert sent.success, sent.error
+    assert "2 people who hold POD_EDITOR" in sent.message
+
+    async with create_uow_from_session_maker(async_session_maker) as uow:
+        asked = await channel_questions.questions_asked_by(
+            uow, QuestionAsker.MESSAGE, conversation_id=seeded.conversation_id
+        )
+    by_person = {question.awaits.user_id: question for question in asked}
+    assert set(by_person) == {UUID(first["id"]), UUID(second["id"])}
+
+    async def answer(person: dict[str, str], text: str):
+        return await channel_questions.answer(
+            SessionUnitOfWorkFactory(async_session_maker),
+            message_id=by_person[UUID(person["id"])].message_id,
+            by=Principal.member(UUID(person["id"])),
+            given={"text": text},
+        )
+
+    # Both at once: exactly one of them takes it.
+    results = await asyncio.gather(
+        answer(first, "Yes"), answer(second, "No"), return_exceptions=True
+    )
+    taken = [r for r in results if not isinstance(r, BaseException)]
+    refused = [r for r in results if isinstance(r, BaseException)]
+    assert len(taken) == 1 and taken[0].state is QuestionState.ANSWERED
+    assert [type(r) for r in refused] == [channel_questions.AnswerRefused]
+
+    # The agent reads one question, answered; the batch waits on nobody.
+    read = await channel_read(_ctx(seeded), ChannelReadRequest(asked_by_me=True))
+    assert [line.question_state for line in read.lines] == ["ANSWERED"]
+    async with create_uow_from_session_maker(async_session_maker) as uow:
+        progress = await channel_questions.batch_progress(
+            uow, pod_id=seeded.pod_id, batch_id=asked[0].batch_id or ""
+        )
+    assert progress.settled
+
+
+async def test_a_role_nobody_else_holds_is_not_a_silent_success(scenario):
+    seeded = await seeded_conversation(scenario)
+    alone = await channel_post(
+        _ctx(seeded), ChannelPostRequest(text="Anyone?", to="POD_ADMIN")
+    )
+    assert not alone.success and "Only the person you work for" in (alone.error or "")
+    nobody = await channel_post(
+        _ctx(seeded), ChannelPostRequest(text="Anyone?", to="POD_VIEWER")
+    )
+    assert not nobody.success and "Nobody in this pod holds" in (nobody.error or "")

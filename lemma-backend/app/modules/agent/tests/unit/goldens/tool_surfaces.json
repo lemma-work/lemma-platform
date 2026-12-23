@@ -34,7 +34,7 @@
    "tool:lemma_listen@83948b9e46d7",
    "tool:lemma_say@8c3f749a4015",
    "tool:lemma_list_voices@456c8a6b28c8",
-   "tool:lemma_channel_post@9759b3c46574",
+   "tool:lemma_channel_post@69d4ea354e53",
    "tool:lemma_channel_read@99f3d2a17a48",
    "tool:lemma_channel_search@1ace0332f580",
    "tool:lemma_channel_list@5893c565b547",
@@ -86,7 +86,7 @@
    "tool:lemma_list_skills@eece34b30247",
    "tool:lemma_load_skill@7d76de13ed50",
    "tool:lemma_wait_for@06bf9a3e76bc",
-   "tool:lemma_channel_post@9759b3c46574",
+   "tool:lemma_channel_post@69d4ea354e53",
    "tool:lemma_channel_read@99f3d2a17a48",
    "tool:lemma_channel_search@1ace0332f580",
    "tool:lemma_channel_list@5893c565b547",
@@ -136,7 +136,7 @@
    "tool:lemma_list_skills@eece34b30247",
    "tool:lemma_load_skill@7d76de13ed50",
    "tool:lemma_wait_for@06bf9a3e76bc",
-   "tool:lemma_channel_post@9759b3c46574",
+   "tool:lemma_channel_post@69d4ea354e53",
    "tool:lemma_channel_read@99f3d2a17a48",
    "tool:lemma_channel_search@1ace0332f580",
    "tool:lemma_channel_list@5893c565b547",
@@ -197,7 +197,7 @@
    "tool:lemma_listen@83948b9e46d7",
    "tool:lemma_say@8c3f749a4015",
    "tool:lemma_list_voices@456c8a6b28c8",
-   "tool:lemma_channel_post@9759b3c46574",
+   "tool:lemma_channel_post@69d4ea354e53",
    "tool:lemma_channel_read@99f3d2a17a48",
    "tool:lemma_channel_search@1ace0332f580",
    "tool:lemma_channel_list@5893c565b547",
@@ -244,7 +244,7 @@
    "tool:lemma_listen@83948b9e46d7",
    "tool:lemma_say@8c3f749a4015",
    "tool:lemma_list_voices@456c8a6b28c8",
-   "tool:lemma_channel_post@9759b3c46574",
+   "tool:lemma_channel_post@69d4ea354e53",
    "tool:lemma_channel_read@99f3d2a17a48",
    "tool:lemma_channel_search@1ace0332f580",
    "tool:lemma_channel_list@5893c565b547",
@@ -338,7 +338,7 @@
     "tool:listen@c7db4bf7e5d1",
     "tool:say@7339467b0594",
     "tool:list_voices@d94982302171",
-    "tool:channel_post@67e239e1afc2",
+    "tool:channel_post@9d28e275f061",
     "tool:channel_read@dc33f06f8a44",
     "tool:channel_search@c2d5cdeb27a1",
     "tool:channel_list@bb071f8c1829",
@@ -457,7 +457,7 @@
     "tool:list_skills@30784cfcaef3",
     "tool:load_skill@9bf1ccea2858",
     "tool:wait_for@f5d608244341",
-    "tool:channel_post@2e6077b8761d",
+    "tool:channel_post@3b153437838a",
     "tool:channel_read@02e1baf246ff",
     "tool:channel_search@75fbf066b971",
     "tool:channel_list@19531b7be4d1",
@@ -567,7 +567,7 @@
     "tool:list_skills@30784cfcaef3",
     "tool:load_skill@9bf1ccea2858",
     "tool:wait_for@f5d608244341",
-    "tool:channel_post@2e6077b8761d",
+    "tool:channel_post@3b153437838a",
     "tool:channel_read@02e1baf246ff",
     "tool:channel_search@75fbf066b971",
     "tool:channel_list@19531b7be4d1",
@@ -686,7 +686,7 @@
     "tool:listen@c7db4bf7e5d1",
     "tool:say@7339467b0594",
     "tool:list_voices@d94982302171",
-    "tool:channel_post@67e239e1afc2",
+    "tool:channel_post@9d28e275f061",
     "tool:channel_read@dc33f06f8a44",
     "tool:channel_search@c2d5cdeb27a1",
     "tool:channel_list@bb071f8c1829",
@@ -783,7 +783,7 @@
     "tool:listen@c7db4bf7e5d1",
     "tool:say@7339467b0594",
     "tool:list_voices@d94982302171",
-    "tool:channel_post@67e239e1afc2",
+    "tool:channel_post@9d28e275f061",
     "tool:channel_read@dc33f06f8a44",
     "tool:channel_search@c2d5cdeb27a1",
     "tool:channel_list@bb071f8c1829",
@@ -869,7 +869,7 @@
     "tool:list_skills@30784cfcaef3",
     "tool:load_skill@9bf1ccea2858",
     "tool:wait_for@f5d608244341",
-    "tool:channel_post@2e6077b8761d",
+    "tool:channel_post@3b153437838a",
     "tool:channel_read@02e1baf246ff",
     "tool:channel_search@75fbf066b971",
     "tool:channel_list@19531b7be4d1",
@@ -1511,7 +1511,7 @@
    "unless_tool_kind": null,
    "with_native": "tool_search"
   },
-  "tool:channel_post@2e6077b8761d": {
+  "tool:channel_post@3b153437838a": {
    "defer_loading": false,
    "description": "Write to a member of the pod who is not in this conversation, or in a\nchannel.\n\nWith `to`, it goes to their own channel in Lemma, and they are told where\nthey are. With `channel_id`, a line in the channel of the person you work\nfor -- never a group: it would speak for them in front of the others, and\nit is not carried to the chat a group mirrors. It does **not**\npause your turn, and an answer never comes back as a tool result. When you\nneed answers, set `wants_answer` on each (only with `to`), send them all,\nthen **finish your turn**: you get a fresh one here once the last person\nanswers, and `channel_read(asked_by_me=True)` shows what they said. When\nthe answer is one of a few, offer them as `choices`: they show as buttons\nin the person's chat and in what waits on them.\n\nTo answer the person you are already talking to, just reply.",
    "include_return_schema": null,
@@ -1563,7 +1563,7 @@
        }
       ],
       "default": null,
-      "description": "A pod member id, user id, or email address: it goes to their own channel in Lemma, and they are told where they are. Use list_pod_members to find someone by name."
+      "description": "A pod member id, user id, or email address: it goes to their own channel in Lemma, and they are told where they are. Use list_pod_members to find someone by name. Or the name of a role in the pod, like POD_ADMIN: everybody who holds it is told, and with `wants_answer` the first of them to answer answers for all."
      },
      "wants_answer": {
       "default": false,
@@ -1587,7 +1587,7 @@
    "unless_tool_kind": null,
    "with_native": null
   },
-  "tool:channel_post@67e239e1afc2": {
+  "tool:channel_post@9d28e275f061": {
    "defer_loading": true,
    "description": "Write to a member of the pod who is not in this conversation, or in a\nchannel.\n\nWith `to`, it goes to their own channel in Lemma, and they are told where\nthey are. With `channel_id`, a line in the channel of the person you work\nfor -- never a group: it would speak for them in front of the others, and\nit is not carried to the chat a group mirrors. It does **not**\npause your turn, and an answer never comes back as a tool result. When you\nneed answers, set `wants_answer` on each (only with `to`), send them all,\nthen **finish your turn**: you get a fresh one here once the last person\nanswers, and `channel_read(asked_by_me=True)` shows what they said. When\nthe answer is one of a few, offer them as `choices`: they show as buttons\nin the person's chat and in what waits on them.\n\nTo answer the person you are already talking to, just reply.",
    "include_return_schema": null,
@@ -1639,7 +1639,7 @@
        }
       ],
       "default": null,
-      "description": "A pod member id, user id, or email address: it goes to their own channel in Lemma, and they are told where they are. Use list_pod_members to find someone by name."
+      "description": "A pod member id, user id, or email address: it goes to their own channel in Lemma, and they are told where they are. Use list_pod_members to find someone by name. Or the name of a role in the pod, like POD_ADMIN: everybody who holds it is told, and with `wants_answer` the first of them to answer answers for all."
      },
      "wants_answer": {
       "default": false,
@@ -3346,7 +3346,7 @@
    },
    "name": "lemma_channel_list"
   },
-  "tool:lemma_channel_post@9759b3c46574": {
+  "tool:lemma_channel_post@69d4ea354e53": {
    "description": "Write to a member of the pod who is not in this conversation, or in a\nchannel.\n\nWith `to`, it goes to their own channel in Lemma, and they are told where\nthey are. With `channel_id`, a line in the channel of the person you work\nfor -- never a group: it would speak for them in front of the others, and\nit is not carried to the chat a group mirrors. It does **not**\npause your turn, and an answer never comes back as a tool result. When you\nneed answers, set `wants_answer` on each (only with `to`), send them all,\nthen **finish your turn**: you get a fresh one here once the last person\nanswers, and `channel_read(asked_by_me=True)` shows what they said. When\nthe answer is one of a few, offer them as `choices`: they show as buttons\nin the person's chat and in what waits on them.\n\nTo answer the person you are already talking to, just reply.",
    "input_schema": {
     "properties": {
@@ -3392,7 +3392,7 @@
        }
       ],
       "default": null,
-      "description": "A pod member id, user id, or email address: it goes to their own channel in Lemma, and they are told where they are. Use list_pod_members to find someone by name."
+      "description": "A pod member id, user id, or email address: it goes to their own channel in Lemma, and they are told where they are. Use list_pod_members to find someone by name. Or the name of a role in the pod, like POD_ADMIN: everybody who holds it is told, and with `wants_answer` the first of them to answer answers for all."
      },
      "wants_answer": {
       "default": false,

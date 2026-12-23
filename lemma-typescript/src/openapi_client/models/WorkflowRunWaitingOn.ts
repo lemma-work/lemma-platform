@@ -13,6 +13,10 @@ export type WorkflowRunWaitingOn = {
      * The pod member a FORM wait is assigned to, when it is.
      */
     assigned_pod_member_id?: (string | null);
+    /**
+     * Instead of a member, the pod role a FORM wait is put to: any one of its holders may submit it.
+     */
+    assigned_role?: (string | null);
     node_id: string;
     /**
      * When the run started waiting here.

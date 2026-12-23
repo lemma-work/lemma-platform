@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, and_, func, or_, select, update
+from sqlalchemy import ColumnElement, and_, func, not_, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -61,6 +61,8 @@ class NewQuestion:
     awaits: Principal
     batch_id: str | None = None
     expires_at: datetime | None = None
+    #: The same for every person one question is put to; see ``Question``.
+    group_ref: str | None = None
 
 
 def still_waiting() -> ColumnElement[bool]:
@@ -138,6 +140,7 @@ class QuestionRepository:
                 asker_workflow_run_id=new.asker.workflow_run_id,
                 asker_key=new.asker.key,
                 batch_id=new.batch_id,
+                group_ref=new.group_ref,
                 kind=new.kind.value,
                 question=dict(new.question),
                 awaits_user_id=new.awaits.user_id,
@@ -169,10 +172,24 @@ class QuestionRepository:
     # -- answering ------------------------------------------------------------------
 
     async def claim(self, message_id: UUID, *, at: datetime) -> Question | None:
-        """Take the question to answer it; ``None`` if somebody else has it or
-        it is closed."""
+        """Take the question to answer it; ``None`` if somebody else has it --
+        this line, or another person's line of the same question -- or it is
+        closed."""
         q = ChannelQuestionModel
         await touch_lines(self.session, [message_id])
+        asked = (
+            await self.session.execute(
+                select(q.pod_id, q.group_ref).where(q.message_id == message_id)
+            )
+        ).one_or_none()
+        if (
+            asked is not None
+            and asked.group_ref is not None
+            and await self._taken_by_another(
+                message_id, asked.pod_id, asked.group_ref, at
+            )
+        ):
+            return None
         row = await self.session.scalar(
             update(q)
             .where(
@@ -183,6 +200,30 @@ class QuestionRepository:
             .returning(q)
         )
         return question_entity(row) if row is not None else None
+
+    async def _taken_by_another(
+        self, message_id: UUID, pod_id: UUID, group_ref: str, at: datetime
+    ) -> bool:
+        """Whether somebody else this question was put to has answered it, or
+        is answering it now. Two of them claiming at once take turns here."""
+        q = ChannelQuestionModel
+        await self.session.execute(
+            select(func.pg_advisory_xact_lock(func.hashtextextended(group_ref, 0)))
+        )
+        taken = await self.session.scalar(
+            select(q.message_id)
+            .where(
+                q.group_ref == group_ref,
+                q.message_id != message_id,
+                q.pod_id == pod_id,
+                or_(
+                    q.state == QuestionState.ANSWERED.value,
+                    and_(q.state == QuestionState.ANSWERING.value, not_(_lapsed(at))),
+                ),
+            )
+            .limit(1)
+        )
+        return taken is not None
 
     async def release(self, message_id: UUID) -> None:
         """The asker refused the answer, or failed: the question is open again."""
@@ -238,6 +279,13 @@ class QuestionRepository:
                 ),
                 still_waiting(),
             )
+        )
+
+    async def cancel_group(self, *, pod_id: UUID, group_ref: str) -> list[Question]:
+        """Close the lines of one question still waiting on anybody."""
+        q = ChannelQuestionModel
+        return await self._cancel(
+            and_(q.pod_id == pod_id, q.group_ref == group_ref, still_waiting())
         )
 
     async def cancel_orphaned(self, *, limit: int) -> list[Question]:

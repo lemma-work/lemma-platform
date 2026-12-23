@@ -18,6 +18,11 @@ Answering, in order:
    back -- or expires it, if its time ran out meanwhile.
 4. The question closes with the answer that took effect, and is announced.
 
+One question may be put to several people -- everybody who holds a role -- as a
+line each (``group_ref``). Whoever answers first answers it: a claim is refused
+while another of its lines is claimed or answered, and the answer closes the
+rest.
+
 A question answered somewhere else -- in the conversation, on a platform's
 button -- is closed here by the module that saw it (``close``). One whose time
 ran out is expired by a sweeper; one whose asking conversation or run was
@@ -207,6 +212,21 @@ async def close(
     )
     if closed is not None:
         await announce_closed(uow, closed)
+        if closed.group_ref is not None and state is QuestionState.ANSWERED:
+            await close_group(uow, pod_id=closed.pod_id, group_ref=closed.group_ref)
+    return closed
+
+
+async def close_group(
+    uow: SqlAlchemyUnitOfWork, *, pod_id: UUID, group_ref: str
+) -> list[Question]:
+    """One of the people a question was put to answered it, or it was answered
+    elsewhere: nobody else is asked any more."""
+    closed = await QuestionRepository(uow.session).cancel_group(
+        pod_id=pod_id, group_ref=group_ref
+    )
+    for question in closed:
+        await announce_closed(uow, question)
     return closed
 
 

@@ -17,7 +17,7 @@ from collections.abc import Sequence
 from uuid import UUID
 
 from sqlalchemy import and_ as sa_and
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.authorization.models import (
@@ -138,6 +138,53 @@ async def members_who_can(
         .limit(limit)
     )
     return [(member, user) for member, user in (await session.execute(stmt)).all()]
+
+
+def _holding(pod_id: UUID, role: str) -> Select[tuple[UUID]]:
+    """The memberships assigned the role named ``role``."""
+    return (
+        select(RoleAssignmentModel.principal_id)
+        .join(RoleModel, RoleModel.id == RoleAssignmentModel.role_id)
+        .where(
+            RoleAssignmentModel.principal_type == "POD_MEMBER",
+            RoleModel.pod_id == pod_id,
+            RoleModel.name == role,
+        )
+    )
+
+
+async def member_has_role(
+    session: AsyncSession, *, pod_id: UUID, user_id: UUID, role: str
+) -> bool:
+    found = await session.scalar(
+        select(PodMember.id)
+        .join(
+            OrganizationMember,
+            OrganizationMember.id == PodMember.organization_member_id,
+        )
+        .where(
+            PodMember.pod_id == pod_id,
+            OrganizationMember.user_id == user_id,
+            PodMember.id.in_(_holding(pod_id, role)),
+        )
+        .limit(1)
+    )
+    return found is not None
+
+
+async def members_with_role(
+    session: AsyncSession, *, pod_id: UUID, role: str, limit: int
+) -> list[UUID]:
+    """The user ids of this pod's members assigned the role named ``role``,
+    longest a member first, ``limit`` at most."""
+    found = await session.scalars(
+        select(OrganizationMember.user_id)
+        .join(PodMember, PodMember.organization_member_id == OrganizationMember.id)
+        .where(PodMember.pod_id == pod_id, PodMember.id.in_(_holding(pod_id, role)))
+        .order_by(PodMember.created_at, PodMember.id)
+        .limit(limit)
+    )
+    return list(found)
 
 
 async def member_holds(
