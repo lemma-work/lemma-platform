@@ -37,6 +37,7 @@ from app.modules.schedule.domain.schedule import ScheduleEntity, runs_as_row_own
 from app.modules.schedule.repositories.fire_ledger import FireLedger
 from app.modules.schedule.services.fire_cap import at_daily_ceiling, pause_at_fire_cap
 from app.modules.schedule.services.run_admission import admit_fire
+from app.modules.schedule.services.schedule_processor import has_filter
 from app.modules.schedule.work import registration as _registration  # noqa: F401  registers the kinds this writes
 from app.modules.schedule.work.kinds import (
     SCHEDULE_FILTER,
@@ -163,7 +164,7 @@ async def _fire_trigger(
     writer = work or WorkWriter.of(uow)
     if not schedule.is_active:
         return FireOutcome.INACTIVE
-    if schedule.filter_instruction and event.started_by_user_id is None:
+    if has_filter(schedule.filter_instruction) and event.started_by_user_id is None:
         await writer.add(
             SCHEDULE_FILTER,
             schedule_namespace(schedule.pod_id),
