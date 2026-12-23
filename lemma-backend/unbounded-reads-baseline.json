@@ -23,6 +23,7 @@
     "app/modules/channels/infrastructure/inbox.py::InboxReads.unread::unbounded-read": 1,
     "app/modules/channels/infrastructure/lines.py::_with_question::unbounded-statement": 1,
     "app/modules/channels/infrastructure/repository.py::ChannelRepository.list_for::unbounded-read": 1,
+    "app/modules/channels/infrastructure/settled_deliveries.py::SettledDeliveries.at_places::unbounded-read": 1,
     "app/modules/channels/infrastructure/source_repository.py::_with_surface::unbounded-statement": 1,
     "app/modules/connectors/infrastructure/repositories/account_repository.py::AccountRepository.list_by_auth_config::unbounded-read": 1,
     "app/modules/connectors/infrastructure/repositories/connector_operation_repository.py::ConnectorOperationRepository.list_by_connector::unbounded-read": 1,

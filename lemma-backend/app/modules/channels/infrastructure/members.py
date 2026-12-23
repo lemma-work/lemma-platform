@@ -76,6 +76,16 @@ class MemberRepository(ReadState):
     def __init__(self, session: AsyncSession) -> None:
         self.session = session
 
+    async def has_contacts(self, channel_id: UUID) -> bool:
+        """Whether anybody from outside the pod is known to be in it."""
+        seat = ChannelMemberModel
+        found = await self.session.scalar(
+            select(seat.id)
+            .where(seat.channel_id == channel_id, seat.contact_id.is_not(None))
+            .limit(1)
+        )
+        return found is not None
+
     async def add_person(
         self,
         channel: Channel,

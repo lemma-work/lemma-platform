@@ -20,6 +20,8 @@ SURFACE_REPLY: Final = "surface.reply"
 SURFACE_REPLY_FOR_RUN: Final = "surface.reply_for_run"
 #: Sends one channel delivery: a line to a place, or a push to a member.
 SURFACE_CHANNEL_DELIVERY: Final = "surface.channel_delivery"
+#: A deleted line's sent copy, deleted on its platform.
+SURFACE_LINE_RETRACT: Final = "surface.line_retract"
 #: A perpetual poller for one credential (Telegram, Slack socket, Resend).
 SURFACE_RECEIVER: Final = "surface.receiver"
 #: Provider-side follow-ups of a webhook that is not a message (statuses, lifecycle).
@@ -54,6 +56,10 @@ def channel_delivery_key(delivery_id: UUID) -> str:
     return f"channel-delivery:{delivery_id}"
 
 
+def line_retract_key(delivery_id: UUID) -> str:
+    return f"line-retract:{delivery_id}"
+
+
 def channel_delivery_target_key(target: str, delivery_id: UUID) -> str:
     """One target's sends run one at a time (``Delivery.target_key``)."""
     return f"channel-delivery-target:{target or delivery_id}"
@@ -82,6 +88,7 @@ __all__ = [
     "RECEIVERS_RECONCILE_PERIODIC",
     "SURFACE_INGEST",
     "SURFACE_CHANNEL_DELIVERY",
+    "SURFACE_LINE_RETRACT",
     "SURFACE_MOBILE_CHANGED",
     "SURFACE_PLATFORM_UPDATE",
     "SURFACE_RECEIVER",
@@ -95,6 +102,7 @@ __all__ = [
     "ingest_key",
     "channel_delivery_key",
     "channel_delivery_target_key",
+    "line_retract_key",
     "receiver_key",
     "slack_manager_key",
     "slack_manager_message_key",

@@ -316,6 +316,23 @@ async def end_progress(
         )
 
 
+async def delete_message(
+    call: Callable[[str, dict[str, Any]], Awaitable[object]],
+    event: ParsedInboundSurfaceEvent,
+    message_id: str,
+) -> None:
+    """Delete one of the bot's own messages. Telegram refuses one older than
+    two days; one already gone is deleted."""
+    chat_id = (
+        reply_target_as(event, TelegramReplyTarget).chat_id or event.external_channel_id
+    )
+    try:
+        await call("deleteMessage", {"chat_id": chat_id, "message_id": int(message_id)})
+    except TelegramApiError as exc:
+        if "message to delete not found" not in str(exc.description or "").lower():
+            raise
+
+
 def can_fallback_from_rich_message(exc: TelegramApiError) -> bool:
     description = str(exc.description or "").lower()
     return exc.status_code in {400, 404} and (

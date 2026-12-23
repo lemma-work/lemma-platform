@@ -473,6 +473,9 @@ class ChannelSourceModel(UUIDAuditBase):
     shared_externally: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
+    #: An agent's answer for a member waits for their OK here. Unset: when
+    #: people outside the pod are known to be in it (``services/drafts``).
+    confirm_answers: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     invite_link: Mapped[str | None] = mapped_column(String(512), nullable=True)
     request_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
 

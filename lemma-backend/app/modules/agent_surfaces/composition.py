@@ -85,6 +85,7 @@ from app.modules.agent_surfaces.services.direct_messages import DirectMessages
 from app.modules.agent_surfaces.services.member_pushes import MemberPushes
 from app.modules.agent_surfaces.services.notification_rate_limiter import EmailBudget
 from app.modules.agent_surfaces.services.pod_name_lookup import pod_name_for
+from app.modules.agent_surfaces.services.retractions import Retractions
 from app.modules.agent_surfaces.services.surface_connection_resolver import (
     SurfaceConnectionResolver,
 )
@@ -258,6 +259,11 @@ def build_member_pushes(uow: SqlAlchemyUnitOfWork) -> MemberPushes:
         surface_provisioner=_build_system_email_provisioner(uow),
         email_budget=EmailBudget(),
     )
+
+
+def build_retractions(uow_factory: UnitOfWorkFactory) -> Retractions:
+    """Deleting what was sent, once its line is deleted here."""
+    return Retractions(uow_factory, egress_for=build_surface_egress)
 
 
 def build_channel_deliveries(uow_factory: UnitOfWorkFactory) -> ChannelDeliveries:

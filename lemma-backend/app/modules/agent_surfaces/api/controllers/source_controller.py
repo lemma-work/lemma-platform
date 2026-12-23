@@ -378,15 +378,20 @@ async def update_source(
     ctx: PodContextDep,
     uow: UoWDep,
 ) -> SourceSettingsResponse:
-    """Switch outsiders on or off in one group, or take it over (`owner: "me"`).
-    Absent is unchanged; neither can be cleared.
+    """Switch outsiders on or off in one group, take it over (`owner: "me"`),
+    or say whether agents' answers wait for an OK there (`confirm_answers`,
+    which `null` leaves to who is in the group). Absent is unchanged.
 
     The member who answers for the group may; so may anybody who configures the
     bot when nobody in the pod answers for it, and an admin of the pod, whose
     change the member is told about.
     """
     named = set(request.model_fields_set)
-    cleared = sorted(field for field in named if getattr(request, field) is None)
+    cleared = sorted(
+        field
+        for field in named - {"confirm_answers"}
+        if getattr(request, field) is None
+    )
     if cleared:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -414,11 +419,12 @@ async def update_source(
         group.id,
         new_owner=user.id if takes_over else None,
         answers_outsiders=request.answers_outsiders,
+        settings=request.model_dump(include={"confirm_answers"}, exclude_unset=True),
     )
     if (
         current.owner_in_pod
         and group.owner_user_id not in (None, user.id)
-        and (takes_over or request.answers_outsiders is not None)
+        and (takes_over or named)
     ):
         await tell_previous_owner(
             uow,
@@ -435,6 +441,8 @@ async def update_source(
 def _what_changed(request: SourceUpdateRequest, *, takes_over: bool) -> str:
     if takes_over:
         return "now answers for the people outside the space"
+    if request.answers_outsiders is None:
+        return "changed whether agents' answers wait for an OK"
     if request.answers_outsiders:
         return "switched answering people outside the space on"
     return "switched answering people outside the space off"

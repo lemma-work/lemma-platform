@@ -100,13 +100,7 @@ async def post_unplaced_reply(
     )
     channel_id = await agent_conversations.channel_of_conversation(uow, conversation_id)
     conversation = await agent_conversations.surface_conversation(uow, conversation_id)
-    text = answer_text(material, platform=WEB)
-    said = [
-        (earlier_answer_client_id(run_id, number), one)
-        for number, one in enumerate(
-            filter(None, map(sanitize_user_visible_text, material.earlier)), start=1
-        )
-    ] + ([(answer_line_client_id(run_id), text)] if text is not None else [])
+    said = _said_by_the_run(run_id, material, platform=WEB)
     if channel_id is None or conversation is None or not said:
         return None
     agent_id = effective_agent_id(conversation.agent_id, pod_id=conversation.pod_id)
@@ -117,7 +111,7 @@ async def post_unplaced_reply(
     )
     line: ChannelMessage | None = None
     try:
-        for client_message_id, one in said:
+        for client_message_id, one, _ in said:
             line = await post(
                 uow,
                 channel_id=channel_id,
@@ -158,12 +152,9 @@ async def post_run_reply(
     if web and material.status == "FAILED":
         # The web chat says a run failed on its own page.
         return None
-    text = answer_text(material, platform=source.platform)
+    said = _said_by_the_run(run_id, material, platform=source.platform)
     conversation = await agent_conversations.surface_conversation(uow, conversation_id)
-    earlier = [
-        said for said in map(sanitize_user_visible_text, material.earlier) if said
-    ]
-    if conversation is None or (text is None and not earlier):
+    if conversation is None or not said:
         return None
     event = _answered_event(address)
     sender = await agent_sender(uow, conversation)
@@ -172,14 +163,8 @@ async def post_run_reply(
         if answering is not None and answering.source_id == source.id
         else await placement_at(uow, address)
     )
-    said = [
-        (earlier_answer_client_id(run_id, number), one)
-        for number, one in enumerate(earlier, start=1)
-    ]
-    if text is not None:
-        said.append((answer_line_client_id(run_id), text))
     line: ChannelMessage | None = None
-    for client_message_id, one in said:
+    for client_message_id, one, is_notice in said:
         line = await post(
             uow,
             channel_id=source.channel_id,
@@ -198,10 +183,28 @@ async def post_run_reply(
                 reply_to_id=placement.reply_to_id,
             ),
             deliver_to=[source.id],
+            is_notice=is_notice,
         )
         if line is not None and web:
             await shown_on_web(uow, line, source)
     return line
+
+
+def _said_by_the_run(
+    run_id: UUID, material: RunReplyMaterial, *, platform: str
+) -> list[tuple[str, str, bool]]:
+    """``(line id, text, whether it only says the run failed)``, in order."""
+    earlier = [
+        said for said in map(sanitize_user_visible_text, material.earlier) if said
+    ]
+    lines = [
+        (earlier_answer_client_id(run_id, number), one, False)
+        for number, one in enumerate(earlier, start=1)
+    ]
+    text = answer_text(material, platform=platform)
+    if text is not None:
+        lines.append((answer_line_client_id(run_id), text, material.status == "FAILED"))
+    return lines
 
 
 def _answered_event(address: ReplyAddress) -> ParsedInboundSurfaceEvent | None:

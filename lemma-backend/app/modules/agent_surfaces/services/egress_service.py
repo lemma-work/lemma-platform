@@ -45,7 +45,7 @@ from app.modules.agent_surfaces.platforms.delivery import note_tried
 from app.modules.agent_surfaces.platforms.rendering import sanitize_user_visible_text
 from app.modules.agent_surfaces.services.channel_exposure import (
     deliver_withheld,
-    outsiders_would_see,
+    withheld_here,
 )
 from app.modules.agent_surfaces.services.cold_email_thread import (
     build_cold_email_thread,
@@ -289,7 +289,7 @@ class SurfaceEgress:
             tool_output=tool_output,
         )
         message_metadata = await self.delivery.egress_metadata(target, metadata)
-        if outsiders_would_see(target, display_request):
+        if await withheld_here(self.uow, target, display_request):
             return await deliver_withheld(
                 self.delivery,
                 target,

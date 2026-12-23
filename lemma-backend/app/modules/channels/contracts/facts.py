@@ -59,6 +59,19 @@ class ChannelDeliveryDue(Fact):
         return pod_namespace(self.pod_id)
 
 
+class ChannelDeliveryRetracted(Fact):
+    """A line sent outside Lemma was deleted here: whatever owns the platforms
+    deletes that copy too, where the platform allows it."""
+
+    pod_id: UUID
+    delivery_id: UUID
+    #: ``Delivery.target_key``: in turn with the sends to the same target.
+    target: str = ""
+
+    def work_namespace(self) -> str:
+        return pod_namespace(self.pod_id)
+
+
 class ChannelQuestionClosed(Fact):
     """A question stopped waiting: answered, cancelled or expired."""
 
@@ -80,4 +93,9 @@ class ChannelQuestionClosed(Fact):
         return pod_namespace(self.pod_id)
 
 
-__all__ = ["ChannelDeliveryDue", "ChannelMessagePosted", "ChannelQuestionClosed"]
+__all__ = [
+    "ChannelDeliveryDue",
+    "ChannelDeliveryRetracted",
+    "ChannelMessagePosted",
+    "ChannelQuestionClosed",
+]

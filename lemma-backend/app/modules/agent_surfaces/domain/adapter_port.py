@@ -415,6 +415,25 @@ class PlacePrivacyReader(Protocol):
         ...
 
 
+class MessageRetractor(Protocol):
+    """Deleting a message the bot sent. Optional; Slack, Teams and Telegram,
+    which let a bot delete its own.
+
+    Checked with `message_retractor`, like `InChatSetup`.
+    """
+
+    async def delete_sent_message(
+        self,
+        *,
+        credentials: SurfaceCredentials,
+        event: ParsedInboundSurfaceEvent,
+        message_id: str,
+    ) -> None:
+        """Delete it from the chat ``event`` is in. One that is gone already
+        is deleted; raises when the platform refuses or cannot be reached."""
+        ...
+
+
 class SurfacePlatformAdapterPort(
     InboundParser, InboundReader, OutboundDelivery, Protocol
 ):
@@ -460,8 +479,18 @@ def place_privacy_reader(adapter: object) -> PlacePrivacyReader | None:
     return adapter if _reads_place_privacy(adapter) else None
 
 
+def _deletes_messages(adapter: object) -> TypeIs[MessageRetractor]:
+    return callable(getattr(adapter, "delete_sent_message", None))
+
+
+def message_retractor(adapter: object) -> MessageRetractor | None:
+    """The adapter's way to delete what it sent, or None where it has none."""
+    return adapter if _deletes_messages(adapter) else None
+
+
 __all__ = [
     "InChatSetup",
+    "MessageRetractor",
     "PlacePrivacyReader",
     "InboundParser",
     "InboundReader",
@@ -469,6 +498,7 @@ __all__ = [
     "ReplyWindowReopener",
     "SurfacePlatformAdapterPort",
     "in_chat_setup",
+    "message_retractor",
     "place_privacy_reader",
     "reply_window_reopener",
 ]

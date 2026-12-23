@@ -34,6 +34,10 @@ class DeliveryReasonCode(StrEnum):
     # -- SKIPPED: not sent, on purpose ------------------------------------------
     #: The line was deleted, or is gone, before it went.
     LINE_GONE = "LINE_GONE"
+    #: An answer kept until the member it was made for says it can go, and
+    #: one they said should not (``services/drafts``).
+    AWAITING_OK = "AWAITING_OK"
+    NOT_POSTED = "NOT_POSTED"
     #: A note for the pod's members goes nowhere outside.
     MEMBERS_ONLY = "MEMBERS_ONLY"
     #: The place is no longer the channel's, or its bot was removed.
@@ -101,12 +105,20 @@ class Delivery(BaseModel):
     lines: int = 1
     urgent: bool = False
     external_message_id: str | None = None
+    #: Every message the platform made of it, when one went as several.
+    part_message_ids: tuple[str, ...] = ()
     attempts: int = 0
     next_attempt_at: datetime | None = None
     #: While a sender holds it (``claim``); cleared with the outcome.
     claimed_at: datetime | None = None
     sent_at: datetime | None = None
     created_at: datetime | None = None
+
+    @property
+    def platform_message_ids(self) -> tuple[str, ...]:
+        """What the platform calls it there: every part, the first included."""
+        first = (self.external_message_id,) if self.external_message_id else ()
+        return tuple(dict.fromkeys((*first, *self.part_message_ids)))
 
     @property
     def target_key(self) -> str:
