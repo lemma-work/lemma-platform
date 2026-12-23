@@ -31,13 +31,20 @@ _APPLY_SQL = text(
         f"set_config('{name}', :p{index}, true)" for index, name in enumerate(_SETTINGS)
     )
 )
+#: The same, and the role to run as (``row_role``): the last target, so the
+#: settings are written before the role changes. ``set_config('role', ...,
+#: true)`` is ``SET LOCAL ROLE`` without a second round trip.
+_APPLY_AS_ROLE_SQL = text(f"{_APPLY_SQL.text}, set_config('role', :as_role, true)")
 _READ_SQL = text(
     "SELECT " + ", ".join(f"current_setting('{name}', TRUE)" for name in _SETTINGS)
 )
 
 
 async def apply_row_principal(
-    session: AsyncSession | AsyncConnection, principal: RowPrincipal
+    session: AsyncSession | AsyncConnection,
+    principal: RowPrincipal,
+    *,
+    as_role: str | None = None,
 ) -> None:
     """Name the principal for this transaction, every setting, in one trip.
 
@@ -46,12 +53,15 @@ async def apply_row_principal(
     transaction-local (``set_config(..., true)`` is the function form of
     ``SET LOCAL``), so nothing leaks to the next borrower of the connection and
     a transaction-mode pooler stays usable.
+
+    ``as_role`` is the role policies bind when the connection's own skips them.
     """
     values = principal.settings()
-    await session.execute(
-        _APPLY_SQL,
-        {f"p{index}": values[name] for index, name in enumerate(_SETTINGS)},
-    )
+    bound = {f"p{index}": values[name] for index, name in enumerate(_SETTINGS)}
+    if as_role is None:
+        await session.execute(_APPLY_SQL, bound)
+    else:
+        await session.execute(_APPLY_AS_ROLE_SQL, {**bound, "as_role": as_role})
 
 
 async def verify_rls_context(session: AsyncSession, principal: RowPrincipal) -> None:

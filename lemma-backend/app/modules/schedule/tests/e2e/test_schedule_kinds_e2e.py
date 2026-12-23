@@ -204,6 +204,12 @@ async def test_a_per_member_schedule_runs_once_for_each_member_who_turned_it_on(
     assert await _run_people(schedule["id"]) == sorted(
         [fixed_test_user["id"], joiner["id"]]
     )
+    # The author, who may change it, sees everyone's runs; a member their own.
+    runs_path = f"/pods/{pod_id}/schedules/{schedule['id']}/runs"
+    everyones = await admin.get(runs_path)
+    assert len(everyones.json()["items"]) == 2
+    theirs = await async_client.get(runs_path, headers=auth_headers(joiner))
+    assert [run["user_id"] for run in theirs.json()["items"]] == [joiner["id"]]
 
     # Off for the joiner: the next fire runs for the author alone.
     left = await async_client.delete(
@@ -231,3 +237,102 @@ async def test_a_per_member_table_trigger_is_refused(
         },
     )
     assert response.status_code in {400, 422}, response.text
+
+
+async def test_a_member_keeps_their_own_schedules_and_not_the_teams(
+    authenticated_client: AsyncClient, async_client: AsyncClient, fixed_test_org
+):
+    """A per-member instruction runs as whoever turned it on, so writing one
+    takes more than being able to make your own schedule."""
+    admin = authenticated_client
+    pod_id = await create_pod(admin, fixed_test_org["id"])
+    member = await _member(
+        admin,
+        async_client,
+        org_id=fixed_test_org["id"],
+        pod_id=pod_id,
+        prefix="kinds-plain",
+        role="POD_USER",
+    )
+    headers = auth_headers(member)
+
+    for kind in ("TEAM", "PER_MEMBER"):
+        await _time_schedule(
+            async_client,
+            pod_id,
+            headers=headers,
+            visibility="POD",
+            kind=kind,
+            status=403,
+        )
+    own = await _time_schedule(async_client, pod_id, headers=headers, visibility="POD")
+    assert own["kind"] == "PERSONAL"
+
+    shared = await async_client.patch(
+        f"/pods/{pod_id}/schedules/{own['id']}", json={"kind": "TEAM"}, headers=headers
+    )
+    assert shared.status_code == 403, shared.text
+
+
+async def test_only_whom_it_runs_as_changes_whose_a_schedule_is(
+    authenticated_client: AsyncClient, async_client: AsyncClient, fixed_test_org
+):
+    admin = authenticated_client
+    pod_id = await create_pod(admin, fixed_test_org["id"])
+    editor = await _member(
+        admin,
+        async_client,
+        org_id=fixed_test_org["id"],
+        pod_id=pod_id,
+        prefix="kinds-taker",
+    )
+    mine = await _time_schedule(admin, pod_id, visibility="POD", kind="PERSONAL")
+    team = await _time_schedule(admin, pod_id, visibility="POD", kind="TEAM")
+
+    for schedule, kind in ((mine, "TEAM"), (team, "PERSONAL")):
+        path = f"/pods/{pod_id}/schedules/{schedule['id']}"
+        taken = await async_client.patch(
+            path, json={"kind": kind}, headers=auth_headers(editor)
+        )
+        assert taken.status_code == 403, taken.text
+        assert taken.json()["code"] == "SCHEDULE_PERSONAL_EDIT_REFUSED"
+        given = await admin.patch(path, json={"kind": kind})
+        assert given.status_code == 200, given.text
+        assert given.json()["kind"] == kind
+
+
+async def test_a_personal_schedule_of_somebody_gone_is_not_turned_back_on(
+    authenticated_client: AsyncClient, async_client: AsyncClient, fixed_test_org
+):
+    """It would run as nobody, and stop again on its next fire."""
+    admin = authenticated_client
+    pod_id = await create_pod(admin, fixed_test_org["id"])
+    leaver = await _member(
+        admin,
+        async_client,
+        org_id=fixed_test_org["id"],
+        pod_id=pod_id,
+        prefix="kinds-leaver",
+    )
+    theirs = await _time_schedule(
+        async_client,
+        pod_id,
+        headers=auth_headers(leaver),
+        visibility="POD",
+        kind="PERSONAL",
+    )
+    async with async_session_maker() as session:
+        await session.execute(
+            text(
+                "UPDATE schedules SET is_active = false, "
+                "paused_reason = 'SCHEDULE_OWNER_LEFT_POD' WHERE id = :id"
+            ),
+            {"id": theirs["id"]},
+        )
+        await session.commit()
+
+    on = await admin.patch(
+        f"/pods/{pod_id}/schedules/{theirs['id']}", json={"is_active": True}
+    )
+    assert on.status_code == 422, on.text
+    assert "has left" in on.text

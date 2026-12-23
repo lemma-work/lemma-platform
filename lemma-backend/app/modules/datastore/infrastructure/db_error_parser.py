@@ -21,6 +21,7 @@ from app.modules.datastore.domain.datastore_entities import (
     DatastoreDataType,
 )
 from app.modules.datastore.domain.errors import (
+    DatastoreAccessDeniedError,
     DatastoreConflictError,
     DatastoreInfrastructureError,
     DatastoreValidationError,
@@ -257,6 +258,14 @@ def parse_db_error(
         if name is None:
             return None
         return column_map.get(name)
+
+    # --- A write the table's row rules refuse ---------------------------------
+    if "violates row-level security policy" in lower:
+        return (
+            "This table's rules don't let you add this row, or leave it this way",
+            None,
+            DatastoreAccessDeniedError,
+        )
 
     # --- Check constraint violation (ENUM options, custom CHECK) --------------
     if "check constraint" in lower and "violates" in lower:

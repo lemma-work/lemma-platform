@@ -324,6 +324,29 @@ async def _close_datastore_engine(context):
         await close_datastore_engine()
 
 
+@asynccontextmanager
+async def _row_role(context):
+    """The role row rules hold under, where the app's login skips policies.
+
+    Setting a table's rules makes it; this is for a database restored without
+    its roles, whose rules would otherwise hide nothing. One lookup, whatever
+    the number of pods. Best effort: the database being away at boot is
+    readiness's to report.
+    """
+    from sqlalchemy.exc import SQLAlchemyError
+
+    from app.modules.datastore.infrastructure.row_role import ensure_row_role
+    from app.modules.datastore.infrastructure.session import get_datastore_engine
+
+    del context
+    try:
+        async with get_datastore_engine().begin() as conn:
+            await ensure_row_role(conn)
+    except SQLAlchemyError, OSError:
+        logger.warning("datastore.module.row_role_unchecked.degraded", exc_info=True)
+    yield
+
+
 def _resource_names():
     """How this module's resources are addressed by name in a grant.
 
@@ -370,11 +393,12 @@ module = LemmaModule(
     register_periodic_work=_register_periodic_work,
     # Nothing here may scale with data: see `test_boot_hooks.py`. The query
     # role and its grants are ensured lazily; the change handoff starts a loop
-    # and reads nothing at boot.
-    api_lifespans=(_preload_local_embeddings,),
+    # and reads nothing at boot; the row role is one lookup.
+    api_lifespans=(_preload_local_embeddings, _row_role),
     worker_lifespans=(
         _close_datastore_engine,
         _preload_local_embeddings,
+        _row_role,
         _change_handoff,
     ),
 )
