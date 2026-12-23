@@ -104,7 +104,33 @@ async def owned_work(
                     can_hand_over=may_hand_over(ctx, resource_type),
                 )
             )
+    automations = await _automations_that_move(uow, pod_id=pod_id, user_id=user_id)
+    if automations:
+        kinds.append(
+            OwnedKind(
+                resource_type=ResourceType.SCHEDULE,
+                count=automations,
+                personal=0,
+                can_hand_over=True,
+            )
+        )
     return kinds
+
+
+async def _automations_that_move(
+    uow: SqlAlchemyUnitOfWork, *, pod_id: UUID, user_id: UUID
+) -> int:
+    """Theirs that the pod relies on. A personal one stays with its person,
+    so it is no part of what there is to hand over."""
+    table = RESOURCE_TABLES[ResourceType.SCHEDULE]
+    count = await uow.session.scalar(
+        select(func.count()).where(
+            table.pod_column == pod_id,
+            table.owner_column == user_id,
+            table.owner_column.class_.kind != "PERSONAL",
+        )
+    )
+    return int(count or 0)
 
 
 async def hand_over(

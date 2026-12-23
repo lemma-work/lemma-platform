@@ -189,6 +189,12 @@ async def _schedule(pod: _Pod, kind: str) -> dict:
 async def test_a_team_automation_waits_for_its_new_person_to_say_yes(pod: _Pod):
     team = await _schedule(pod, "TEAM")
     personal = await _schedule(pod, "PERSONAL")
+    before = await pod.call("GET", f"/handover/{pod.leaver['id']}")
+    [automations] = [
+        kind for kind in before["resources"] if kind["resource_type"] == "schedule"
+    ]
+    # The one that would move; the personal one is not part of the job.
+    assert (automations["count"], automations["personal_count"]) == (1, 0)
 
     await pod.hand_over()
 
