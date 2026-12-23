@@ -57,7 +57,7 @@ async def _member(
     pod_id: UUID,
     prefix: str,
     role: str = "POD_EDITOR",
-) -> dict:
+) -> dict[str, str]:
     user = await signup_user(client, prefix)
     org_member = await invite_org_member(admin, client, org_id=org_id, user=user)
     await add_pod_member(
@@ -355,7 +355,7 @@ async def test_a_personal_schedule_of_somebody_gone_is_not_turned_back_on(
 
 async def _per_member_on_for_two(
     admin: AsyncClient, client: AsyncClient, org_id: str, prefix: str
-) -> tuple[UUID, str, dict]:
+) -> tuple[UUID, str, dict[str, str]]:
     """A per-member schedule its author and one more member have on."""
     pod_id = await create_pod(admin, org_id)
     joiner = await _member(
@@ -549,3 +549,44 @@ async def test_making_a_team_schedule_private_makes_it_its_owners(
     assert private.status_code == 200, private.text
     assert private.json()["kind"] == "PERSONAL"
     assert private.json()["user_id"] == team["user_id"]
+
+
+async def test_turning_it_off_stops_the_automatic_retry_of_a_run_by_hand(
+    authenticated_client: AsyncClient, async_client: AsyncClient, fixed_test_org
+):
+    """The retry copies the run's metadata, and is still nobody's request."""
+    pod_id, schedule_id, joiner = await _per_member_on_for_two(
+        authenticated_client, async_client, fixed_test_org["id"], "kinds-by-hand"
+    )
+    left = await async_client.delete(
+        f"/pods/{pod_id}/schedules/{schedule_id}/enrolments/me",
+        headers=auth_headers(joiner),
+    )
+    assert left.status_code == 204, left.text
+    async with async_session_maker() as session:
+        uow = SqlAlchemyUnitOfWork(session)
+        runs = ScheduleRunRepository(uow)
+        by_hand = await runs.claim(
+            schedule_id=UUID(schedule_id),
+            user_id=UUID(joiner["id"]),
+            source_event_id=f"manual:{schedule_id}",
+            target_kind="AGENT",
+            payload={},
+            metadata={"manual": True},
+            llm_output=None,
+        )
+        await runs.dead_letter(by_hand.id, error_type="NoCapacity")
+        retry, created = await runs.create_redrive(
+            schedule_id=UUID(schedule_id),
+            run_id=by_hand.id,
+            redriven_by_user_id=None,
+            fallback_user_id=UUID(joiner["id"]),
+        )
+        assert created
+        await start_reserved_run(uow, retry.id)
+        await uow.commit()
+
+    async with async_session_maker() as session:
+        run = await session.get(ScheduleRun, retry.id)
+    assert run.status == "FILTERED"
+    assert run.fire_metadata["skipped_because"] == ENROLMENT_OFF

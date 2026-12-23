@@ -33,7 +33,7 @@ def is_explicit_reactivation(existing, updated, update_data: dict) -> bool:
 
 
 async def _settle_kind(
-    existing: ScheduleEntity, update_data: dict, *, ctx: Context | None
+    existing: ScheduleEntity, update_data: dict[str, object], *, ctx: Context | None
 ) -> None:
     """The kind this update leaves the schedule with, refused if not allowed."""
     if implied := kind_implied_by_visibility(existing, update_data, ctx):

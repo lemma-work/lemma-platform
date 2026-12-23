@@ -174,8 +174,22 @@ def _downgrade_schedule_kinds() -> None:
     """Back to one kind; who had turned a per-member schedule on is lost.
 
     The older code would run a ``PER_MEMBER`` definition as whoever last edited
-    it, who may have theirs off, so each is turned off first.
+    it, who may have theirs off, so each is turned off first. A run reserved
+    for a member and not started yet is skipped as well: the older code starts
+    a one-shot's even when its schedule is off, without asking whether that
+    member still has it on.
     """
+    op.execute(
+        """
+        UPDATE schedule_runs AS run
+        SET status = 'FILTERED', completed_at = now(), payload = '{}',
+            metadata = run.metadata || '{"skipped_because": "inactive"}'
+        FROM schedules
+        WHERE schedules.id = run.schedule_id AND schedules.kind = 'PER_MEMBER'
+          AND run.status IN ('FILTERING', 'PROCESSING') AND run.attempts = 0
+          AND run.target_outcome IS NULL
+        """
+    )
     op.execute(
         "UPDATE schedules SET is_active = false, next_fire_at = NULL "
         "WHERE kind = 'PER_MEMBER'"
