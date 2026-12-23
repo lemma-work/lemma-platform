@@ -25,6 +25,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    _hold_the_schedules()
     _downgrade_schedule_kinds()
 
 
@@ -170,6 +171,36 @@ def _upgrade_schedule_kinds() -> None:
     )
 
 
+def _hold_the_schedules() -> None:
+    """Take every table the schedule sections change, never waiting with one held.
+
+    A fire locks its schedule and then writes runs; a start that gives up locks
+    its run and then its schedule. Waiting for either while holding the other
+    deadlocks with one of them, and a start cancelled that way loses the record
+    of its failure. So all of them are taken at once or none, tried again for a
+    minute, and then the downgrade fails with nothing changed: run it again.
+    """
+    op.execute(
+        """
+        DO $$
+        BEGIN
+            FOR attempt IN 1..1200 LOOP
+                BEGIN
+                    LOCK TABLE schedules, schedule_runs, schedule_enrolments
+                        IN ACCESS EXCLUSIVE MODE NOWAIT;
+                    RETURN;
+                EXCEPTION WHEN lock_not_available THEN
+                    PERFORM pg_sleep(0.05);
+                END;
+            END LOOP;
+            RAISE EXCEPTION 'the schedule tables stayed busy; run it again'
+                USING ERRCODE = 'lock_not_available';
+        END
+        $$
+        """
+    )
+
+
 def _downgrade_schedule_kinds() -> None:
     """Back to one kind; who had turned a per-member schedule on is lost.
 
@@ -177,22 +208,9 @@ def _downgrade_schedule_kinds() -> None:
     it, who may have theirs off, so each is turned off first. A run reserved
     for a member and not started yet is skipped as well: the older code starts
     a one-shot's even when its schedule is off, without asking whether that
-    member still has it on. Off comes first, so that a fire under way either
-    commits its runs in time to be skipped or finds the schedule off. The runs
-    already waiting are locked before that, because a start that gives up locks
-    its run and then its schedule: the other order could deadlock with it.
+    member still has it on. ``_hold_the_schedules`` has run, so no fire or
+    start is under way.
     """
-    op.execute(
-        """
-        SELECT run.id FROM schedule_runs AS run
-        JOIN schedules ON schedules.id = run.schedule_id
-        WHERE schedules.kind = 'PER_MEMBER'
-          AND run.status IN ('FILTERING', 'PROCESSING') AND run.attempts = 0
-          AND run.target_outcome IS NULL
-        ORDER BY run.id
-        FOR UPDATE OF run
-        """
-    )
     op.execute(
         "UPDATE schedules SET is_active = false, next_fire_at = NULL "
         "WHERE kind = 'PER_MEMBER'"
