@@ -80,6 +80,7 @@ def _service(
 ) -> tuple[ScheduleService, AsyncMock]:
     repository = AsyncMock()
     repository.get.return_value = existing
+    repository.get_for_update.return_value = existing
     repository.get_by_name.return_value = None
     repository.update.side_effect = lambda _id, **data: existing.model_copy(update=data)
     service = ScheduleService(

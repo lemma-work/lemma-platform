@@ -112,6 +112,26 @@ async def require_shared_kind(
     await ctx.require(Permissions.SCHEDULE_UPDATE, ResourceRef.pod(pod_id))
 
 
+def kind_implied_by_visibility(
+    existing: ScheduleEntity, update_data: Mapping[str, object], ctx: Context | None
+) -> str | None:
+    """The kind an update that names none asks for by its visibility.
+
+    Whom a team schedule runs as makes it private: only they will see it, so it
+    is theirs -- what creating it private would have made it. Clients from
+    before kinds send only the visibility. Anybody else's is refused as it is.
+    """
+    if (
+        update_data.get("kind") is None
+        and update_data.get("visibility") == ResourceVisibility.PERSONAL.value
+        and existing.kind == ScheduleKind.TEAM.value
+        and ctx is not None
+        and ctx.user_id == existing.user_id
+    ):
+        return ScheduleKind.PERSONAL.value
+    return None
+
+
 async def resolve_update_kind(
     existing: ScheduleEntity,
     update_data: Mapping[str, object],
@@ -200,6 +220,7 @@ def moves_authority(existing: ScheduleEntity) -> bool:
 
 __all__ = [
     "PersonalScheduleEditRefused",
+    "kind_implied_by_visibility",
     "moves_authority",
     "parse_kind",
     "refuse_personal_edit_by_others",

@@ -906,6 +906,12 @@ export function freshName(base: string): string {
     return slug.slice(0, 200) + "_" + tail;
 }
 
+/** Whether its visibility may be flipped. One that runs for each member is for
+ *  the pod for good, so it is never made private. */
+export function canFlipSharing(job: StandingJob): boolean {
+    return job.whose !== "PER_MEMBER" || job.visibility !== "POD";
+}
+
 /** The create request for your own copy — personal, so it is yours alone. */
 export function copyRequest(job: StandingJob): Record<string, unknown> | null {
     if (copyNeedOf(job) !== "none") return null;
