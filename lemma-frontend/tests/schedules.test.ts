@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
     CADENCES, MINIMUM_MINUTES, RETRYABLE, SCHEDULE_EDIT,
-    agoOf, blankDraft, canRetry, copyRequest, createRequest, describeCron, draftProblems, healthOf, judgementOf, may,
+    agoOf, blankDraft, canFlipSharing, canRetry, copyRequest, createRequest, describeCron, draftProblems, healthOf, judgementOf, may,
     readRun, readRuns, readSchedule, readSchedules, triggerOf,
 } from "../src/schedule/schedules.ts";
 
@@ -542,6 +542,13 @@ test("a per-member schedule reads whose it is and the viewer's own enrolment", (
     assert.equal(job.enrolledCount, 3);
     assert.equal(job.myEnrolment?.active, false);
     assert.match(healthOf(job).line, /^Paused for you\./);
+});
+
+test("a schedule that runs for each member is never offered as private", () => {
+    const each = { ...wire, kind: "PER_MEMBER" };
+    assert.equal(canFlipSharing(readSchedule({ ...each, visibility: "POD" })), false);
+    assert.equal(canFlipSharing(readSchedule({ ...each, visibility: "RESTRICTED" })), true);
+    assert.equal(canFlipSharing(readSchedule({ ...wire, kind: "TEAM", visibility: "POD" })), true);
 });
 
 test("a row from a server without kinds reads as PERSONAL", () => {

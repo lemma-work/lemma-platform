@@ -103,6 +103,11 @@ def _upgrade_schedule_kinds() -> None:
                 THEN 'MCP_SUBSCRIPTION_LAPSED'
             WHEN last_error LIKE 'Turned off: the connector it listens%'
                 THEN 'MCP_CONNECTOR_UNRESOLVED'
+            WHEN config ->> 'deactivated_reason' IN (
+                'github_installation_released',
+                'github_installation_lapsed',
+                'github_installation_revoked'
+            ) THEN 'ORG_STOOD_DOWN'
             WHEN config ? 'deactivated_reason' THEN 'SOURCE_GONE'
         END
         WHERE is_active = false AND paused_reason IS NULL
@@ -168,6 +173,15 @@ def _upgrade_schedule_kinds() -> None:
 
 
 def _downgrade_schedule_kinds() -> None:
+    """Back to one kind; who had turned a per-member schedule on is lost.
+
+    The older code would run a ``PER_MEMBER`` definition as whoever last edited
+    it, who may have theirs off, so each is turned off first.
+    """
+    op.execute(
+        "UPDATE schedules SET is_active = false, next_fire_at = NULL "
+        "WHERE kind = 'PER_MEMBER'"
+    )
     op.drop_index("ix_schedule_enrolments_active", table_name="schedule_enrolments")
     op.drop_index("ix_schedule_enrolments_user_pod", table_name="schedule_enrolments")
     op.drop_table("schedule_enrolments")

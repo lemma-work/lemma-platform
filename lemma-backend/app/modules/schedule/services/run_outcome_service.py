@@ -221,13 +221,19 @@ class ScheduleRunOutcomeService:
         await self.recompute_breaker(schedule.id)
         return True
 
-    async def record_dispatch_dead_letter(self, schedule: ScheduleEntity) -> None:
-        """Count a delivery failure in the transaction that first dead-lettered it."""
+    async def record_dispatch_dead_letter(
+        self, schedule: ScheduleEntity, *, run_user_id: UUID | None = None
+    ) -> None:
+        """Count a delivery failure in the transaction that first dead-lettered it.
+
+        ``run_user_id`` is whom the run was for: a member's run of a per-member
+        schedule counts on that member's streak, not on everybody's.
+        """
         locked = await self.schedule_repository.get_for_update(schedule.id)
         if locked is None:
             raise LookupError(f"Schedule {schedule.id} disappeared during dispatch")
         record_schedule_run(schedule.schedule_type, "failed")
-        await self._apply_breaker(locked)
+        await self._apply_breaker(locked, run_user_id)
 
     async def recompute_breaker(self, schedule_id: UUID) -> None:
         schedule = await self.schedule_repository.get_for_update(schedule_id)
