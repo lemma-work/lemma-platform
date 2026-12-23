@@ -11,6 +11,12 @@ So the person who last changed *what* a schedule does owns it: the edit moves
 ``user_id`` to them, and is held to what creating that schedule would have
 required of them. Changes that leave the behaviour alone -- a rename, pausing,
 resuming -- leave the owner alone too: they decide nothing about what runs.
+
+One resume is different. A team schedule paused because the person it ran as
+left, or because it was handed to somebody who has not agreed yet, waits for a
+person to say "as me". Whoever resumes it becomes its steward, held to the same
+checks as an edit: resuming it for somebody else would run it as a person who
+is gone, or who never said yes.
 """
 
 from __future__ import annotations
@@ -23,6 +29,7 @@ from app.core.authorization.permissions import Permissions
 from app.modules.schedule.domain.errors import (
     ScheduleValidationError,
 )
+from app.modules.schedule.domain.kinds import PauseReason, ScheduleKind
 from app.modules.schedule.services.schedule_kinds import (
     moves_authority,
     refuse_personal_edit_by_others,
@@ -53,6 +60,11 @@ BEHAVIOUR_FIELDS: tuple[str, ...] = (
     "config",
 )
 
+#: Paused until somebody agrees to it running as them.
+_WAITS_FOR_A_STEWARD = frozenset(
+    {PauseReason.STEWARD_LEFT.value, PauseReason.NEEDS_YOUR_SETUP.value}
+)
+
 
 def changes_behaviour(
     existing: ScheduleEntity, update_data: Mapping[str, object]
@@ -69,6 +81,18 @@ def changes_behaviour(
         and _comparable(field, update_data[field])
         != _comparable(field, getattr(existing, field))
         for field in BEHAVIOUR_FIELDS
+    )
+
+
+def takes_over_on_resume(
+    existing: ScheduleEntity, update_data: Mapping[str, object]
+) -> bool:
+    """Whether turning this schedule on makes whoever does it its steward."""
+    return (
+        update_data.get("is_active") is True
+        and not existing.is_active
+        and existing.kind == ScheduleKind.TEAM.value
+        and existing.paused_reason in _WAITS_FOR_A_STEWARD
     )
 
 
@@ -103,7 +127,9 @@ async def take_ownership_if_behaviour_changes(
     the account is the connector's decision now, and never the author's to
     keep or the editor's to borrow.
     """
-    if not changes_behaviour(existing, update_data):
+    if not changes_behaviour(existing, update_data) and not takes_over_on_resume(
+        existing, update_data
+    ):
         return
     if ctx is None:
         raise RuntimeError("Context is required to change what a schedule does")
@@ -176,4 +202,5 @@ __all__ = [
     "changes_behaviour",
     "require_target_edit_for_row_owner_runs",
     "take_ownership_if_behaviour_changes",
+    "takes_over_on_resume",
 ]

@@ -328,6 +328,36 @@ class PodMemberService:
                 f"Cannot {verb} the last admin of the pod; appoint another admin first"
             )
 
+    async def is_member(self, pod_id: UUID, user_id: UUID) -> bool:
+        found = await self.pod_member_repository.get_by_pod_and_user_id(pod_id, user_id)
+        return found is not None
+
+    async def require_may_manage(
+        self, pod_id: UUID, user_id: UUID, requester_user_id: UUID
+    ) -> None:
+        """Refuse a requester who could not remove ``user_id`` from the pod:
+        somebody who holds more than they do. One who left holds nothing."""
+        pod = await self.pod_repository.get(pod_id)
+        if not pod:
+            raise PodNotFoundError()
+        requester = await self.organization_repository.get_member(
+            requester_user_id, pod.organization_id
+        )
+        if not requester:
+            raise PodAccessDeniedError("Requester is not a member of the organization")
+        if self.pod_role_service is None:
+            raise PodAccessDeniedError("Roles cannot be checked")
+        member = await self.pod_member_repository.get_by_pod_and_user_id(
+            pod_id, user_id
+        )
+        await self.pod_role_service.require_role_manager_bounds(
+            pod_id=pod_id,
+            requester_user_id=requester_user_id,
+            target_roles=[],
+            target_current_roles=normalize_role_list(member.roles) if member else [],
+            requester_is_org_owner=requester.role == OrganizationRole.ORG_OWNER,
+        )
+
     async def remove_member_from_pod(
         self,
         pod_id: UUID,
