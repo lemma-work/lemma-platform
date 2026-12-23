@@ -8,6 +8,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.modules.schedule.domain.errors import (
+    ScheduleChangedMeanwhileError,
     ScheduleInfrastructureError,
     ScheduleValidationError,
 )
@@ -45,6 +46,11 @@ class _Rows:
         self.existing = existing
         self.found = found
         self.written: dict[str, object] | None = None
+        #: The row as another request left it, when one did.
+        self.meanwhile: ScheduleEntity | None = None
+
+    async def get_for_update(self, schedule_id: UUID) -> ScheduleEntity | None:
+        return self.meanwhile or self.existing
 
     async def update(
         self, schedule_id: UUID, **kwargs: object
@@ -316,3 +322,30 @@ async def test_an_edit_cannot_type_in_a_routing_key_only_provisioning_writes(
     )
 
     assert rows.written == {"config": {"source": "github", "event": "push"}}
+
+
+@pytest.mark.asyncio
+async def test_an_edit_is_refused_when_the_schedule_became_somebodys_own_meanwhile() -> (
+    None
+):
+    """It was allowed while the schedule was the team's; now it would take one
+    member's own schedule from them."""
+    existing = _schedule({"repo": "a"})
+    writer = _Writer(ProvisionedTrigger(provider_trigger_id="ti_new"))
+    rows = _Rows(existing)
+    rows.meanwhile = existing.model_copy(
+        update={"kind": "TEAM" if existing.kind == "PERSONAL" else "PERSONAL"}
+    )
+
+    with pytest.raises(ScheduleChangedMeanwhileError):
+        await write_update_resubscribing(
+            existing,
+            {"config": {"repo": "b"}},
+            repository=rows,
+            writer=writer,
+            uow=_Uow(),
+        )
+
+    assert rows.written is None
+    # The subscription made for the refused edit is not left behind.
+    assert writer.deleted == ["ti_new"]

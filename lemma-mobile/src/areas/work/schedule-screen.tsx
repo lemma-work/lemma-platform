@@ -19,7 +19,7 @@ import { Heading, Line, Note, Tags, Trouble } from "./parts";
 import { NEW_SCHEDULE, workRoutes } from "./routes";
 import { Screen, Title } from "./screen";
 import {
-    blankDraft, canRetry, CADENCES, copyNeedOf, copyRequest, createRequest, draftProblems, healthOf, humanizeName, may, SCHEDULE_EDIT, SCOPE_LABEL, serverGroups, WHENS,
+    blankDraft, canFlipSharing, canRetry, CADENCES, copyNeedOf, copyRequest, createRequest, draftProblems, healthOf, humanizeName, may, SCHEDULE_EDIT, SCOPE_LABEL, serverGroups, WHENS,
     type ScheduleDraft, type ScheduleRun, type StandingJob,
 } from "@web/schedule/schedules";
 
@@ -106,7 +106,7 @@ function OneSchedule({ podId, id, name, back }: { podId: string; id: string; nam
                             disabled={!editable}
                             onPress={() => writes.active.mutate({ id: job.id, active: !job.active }, done)}
                         />
-                        {job.kind !== "DATASTORE" ? (
+                        {job.kind !== "DATASTORE" && canFlipSharing(job) ? (
                             <Button
                                 title={job.visibility === "POD" ? "Make private" : "Share with everyone"}
                                 kind="outline"
