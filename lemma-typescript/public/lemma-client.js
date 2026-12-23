@@ -22926,6 +22926,11 @@ var LemmaClient = (() => {
     setWork(payload) {
       return this.changed(this.client.request(() => UsersService.usersWorkSet(payload)));
     }
+    /** Whether agents answering you in a chat other people read may use what
+     *  they remember about you. */
+    setSharedChatMemory(payload) {
+      return this.changed(this.client.request(() => UsersService.usersSharedChatMemorySet(payload)));
+    }
     /** Whether this local installation can send email. 404 on a server. */
     emailDelivery() {
       return this.client.request(() => UsersService.userEmailDeliveryGet());

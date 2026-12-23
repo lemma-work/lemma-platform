@@ -2,6 +2,7 @@ import type { GeneratedClientAdapter } from "../generated.js";
 import type { UserProfileRequest } from "../openapi_client/models/UserProfileRequest.js";
 import type { AccountDeletionRequest } from "../openapi_client/models/AccountDeletionRequest.js";
 import type { FirstWorkspaceRequest } from "../openapi_client/models/FirstWorkspaceRequest.js";
+import type { SharedChatMemoryRequest } from "../openapi_client/models/SharedChatMemoryRequest.js";
 import type { WorkAnswerRequest } from "../openapi_client/models/WorkAnswerRequest.js";
 import type { UserResponse } from "../openapi_client/models/UserResponse.js";
 import { UsersService } from "../openapi_client/services/UsersService.js";
@@ -34,6 +35,12 @@ export class UsersNamespace {
    *  question, so it is not asked again. */
   setWork(payload: WorkAnswerRequest) {
     return this.changed(this.client.request(() => UsersService.usersWorkSet(payload)));
+  }
+
+  /** Whether agents answering you in a chat other people read may use what
+   *  they remember about you. */
+  setSharedChatMemory(payload: SharedChatMemoryRequest) {
+    return this.changed(this.client.request(() => UsersService.usersSharedChatMemorySet(payload)));
   }
 
   /** Whether this local installation can send email. 404 on a server. */
