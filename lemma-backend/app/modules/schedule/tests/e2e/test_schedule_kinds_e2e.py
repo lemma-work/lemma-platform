@@ -15,13 +15,14 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import text
+from sqlalchemy import text, update
 
 from app.core.infrastructure.db.session import async_session_maker
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.work import WorkClass
 from app.core.infrastructure.work.testing import dispatcher_for, make_due
 from app.modules.schedule.infrastructure.models.run import ScheduleRun
+from app.modules.schedule.infrastructure.models.schedule import Schedule
 from app.modules.schedule.repositories.enrolment_repository import (
     EnrolmentRepository,
 )
@@ -32,6 +33,7 @@ from app.modules.schedule.repositories.schedule_run_repository import (
 from app.modules.schedule.services.fire_cap import fires_left_today
 from app.modules.schedule.services.target_start import (
     ENROLMENT_OFF,
+    RUN_PERSON_NOT_A_MEMBER,
     dead_letter_run,
     start_reserved_run,
 )
@@ -582,9 +584,15 @@ async def test_turning_it_off_stops_the_automatic_retry_of_a_run_by_hand(
             schedule_id=UUID(schedule_id),
             run_id=by_hand.id,
             redriven_by_user_id=None,
-            fallback_user_id=UUID(joiner["id"]),
         )
         assert created
+        # As when the run it retried has been deleted since.
+        await session.execute(
+            update(ScheduleRun)
+            .where(ScheduleRun.id == retry.id)
+            .values(redrive_of_run_id=None)
+            .execution_options(synchronize_session="fetch")
+        )
         await start_reserved_run(uow, retry.id)
         await uow.commit()
 
@@ -592,3 +600,51 @@ async def test_turning_it_off_stops_the_automatic_retry_of_a_run_by_hand(
         run = await session.get(ScheduleRun, retry.id)
     assert run.status == "FILTERED"
     assert run.fire_metadata["skipped_because"] == ENROLMENT_OFF
+
+
+async def test_the_run_of_a_deleted_account_ends_and_is_nobody_elses(
+    authenticated_client: AsyncClient, async_client: AsyncClient, fixed_test_org
+):
+    """Deleting an account empties its runs' person. One still waiting ends,
+    and one that failed is not retried as the schedule's owner."""
+    pod_id, schedule_id, joiner = await _per_member_on_for_two(
+        authenticated_client, async_client, fixed_test_org["id"], "kinds-deleted"
+    )
+    await _fire_due(pod_id)
+    waiting = await _run_of(schedule_id, joiner["id"])
+    async with async_session_maker() as session:
+        uow = SqlAlchemyUnitOfWork(session)
+        runs = ScheduleRunRepository(uow)
+        failed = await runs.claim(
+            schedule_id=UUID(schedule_id),
+            user_id=UUID(joiner["id"]),
+            source_event_id=f"cron:{schedule_id}:earlier",
+            target_kind="AGENT",
+            payload={},
+            metadata={},
+            llm_output=None,
+        )
+        await runs.dead_letter(failed.id, error_type="NoCapacity")
+        # What the foreign key does when the account is deleted.
+        await session.execute(
+            update(ScheduleRun)
+            .where(ScheduleRun.id.in_([waiting, failed.id]))
+            .values(user_id=None)
+        )
+        await uow.commit()
+
+    async with async_session_maker() as session:
+        uow = SqlAlchemyUnitOfWork(session)
+        retry = await ScheduleRunRepository(uow).create_redrive(
+            schedule_id=UUID(schedule_id), run_id=failed.id, redriven_by_user_id=None
+        )
+        await start_reserved_run(uow, waiting)
+        await uow.commit()
+
+    assert retry is None
+    async with async_session_maker() as session:
+        run = await session.get(ScheduleRun, waiting)
+        schedule = await session.get(Schedule, UUID(schedule_id))
+    assert (run.status, run.attempts) == ("FILTERED", 0)
+    assert run.fire_metadata["skipped_because"] == RUN_PERSON_NOT_A_MEMBER
+    assert schedule.is_active
