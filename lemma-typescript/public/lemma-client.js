@@ -16343,6 +16343,58 @@ var LemmaClient = (() => {
   // src/openapi_client/services/PodMembersService.ts
   var PodMembersService = class {
     /**
+     * Hand A Person's Work To Another Member
+     * Put another member's name on what one person has been responsible for.
+     *
+     * Their agents, apps, functions and workflows move at once. Their tables, the
+     * rows that are theirs on tables whose every row you may change, their team
+     * automations and the customers they look after follow in the background.
+     * Team automations arrive paused: they run as a person, so the new one turns
+     * each on. Private files, conversations, connected accounts and personal
+     * automations stay where they are.
+     * @param podId
+     * @param requestBody
+     * @returns HandoverResponse Successful Response
+     * @throws ApiError
+     */
+    static podMemberHandOver(podId, requestBody) {
+      return request(OpenAPI, {
+        method: "POST",
+        url: "/pods/{pod_id}/handover",
+        path: {
+          "pod_id": podId
+        },
+        body: requestBody,
+        mediaType: "application/json",
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
+     * See What A Person Owns In A Pod
+     * What this person owns here, by kind, before handing it to somebody.
+     *
+     * Works for somebody who has left the pod.
+     * @param podId
+     * @param userId
+     * @returns MemberWorkResponse Successful Response
+     * @throws ApiError
+     */
+    static podMemberWork(podId, userId) {
+      return request(OpenAPI, {
+        method: "GET",
+        url: "/pods/{pod_id}/handover/{user_id}",
+        path: {
+          "pod_id": podId,
+          "user_id": userId
+        },
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
      * List Pod Members
      * List all members of a pod
      * @param podId

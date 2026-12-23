@@ -14,11 +14,13 @@ from ..openapi_client.api.pod_join_requests import (
 from ..openapi_client.api.pod_members import (
     pod_member_add,
     pod_member_get,
+    pod_member_hand_over,
     pod_member_list,
     pod_member_lookup_by_email,
     pod_member_lookup_by_user_id,
     pod_member_remove,
     pod_member_update_roles,
+    pod_member_work,
 )
 from ..openapi_client.api.pod_roles import (
     pod_role_permissions_get,
@@ -29,6 +31,9 @@ from ..openapi_client.api.pod_roles import (
     pod_roles_update,
 )
 from ..openapi_client.api.pods import pod_join
+from ..openapi_client.models.handover_request import HandoverRequest
+from ..openapi_client.models.handover_response import HandoverResponse
+from ..openapi_client.models.member_work_response import MemberWorkResponse
 from ..openapi_client.models.pod_join_request_approve_request import (
     PodJoinRequestApproveRequest,
 )
@@ -129,6 +134,34 @@ class PodMembers(BoundResource):
     def remove(self, pod_member_id: str | UUID) -> None:
         """Remove a member from the pod. The last admin cannot be removed."""
         self._call(pod_member_remove, self._pod_uuid(), as_uuid(pod_member_id))
+
+    def work(self, user_id: str | UUID) -> MemberWorkResponse:
+        """What user ``user_id`` owns in the pod, by kind, and which of it you
+        may hand over. Works for someone who has left."""
+        return self._call(pod_member_work, self._pod_uuid(), as_uuid(user_id))
+
+    def hand_over(
+        self,
+        from_user_id: str | UUID,
+        to_user_id: str | UUID,
+        *,
+        include_personal: bool = False,
+    ) -> HandoverResponse:
+        """Make ``to_user_id`` responsible for what ``from_user_id`` owned.
+
+        ``include_personal`` also moves what only that person could see, and is
+        refused while they are still in the pod.
+        """
+        return self._call(
+            pod_member_hand_over,
+            self._pod_uuid(),
+            body={
+                "from_user_id": str(as_uuid(from_user_id)),
+                "to_user_id": str(as_uuid(to_user_id)),
+                "include_personal": include_personal,
+            },
+            body_model=HandoverRequest,
+        )
 
     def join(self) -> PodMemberResponse:
         """Join the pod yourself, where its join policy lets organization

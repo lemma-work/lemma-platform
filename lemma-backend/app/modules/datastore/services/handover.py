@@ -70,9 +70,7 @@ def may_move_rows(table: DatastoreTableEntity, ctx: Context) -> tuple[str, ...] 
     rewrite on every row; ``None`` if it may not move this table's rows."""
     rules = table_rules(table)
     rule = rules.rule_for(viewer_of(ctx, table))
-    if not (
-        rule.see is RowScope.ALL and rule.change is RowScope.ALL and rule.reassign
-    ):
+    if not (rule.see is RowScope.ALL and rule.change is RowScope.ALL and rule.reassign):
         return None
     people = [c for c in rules.people_columns if c not in rule.unwritable_columns]
     return ("user_id", *people)

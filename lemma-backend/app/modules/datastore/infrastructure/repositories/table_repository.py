@@ -75,7 +75,9 @@ class DatastoreTableRepository(DatastoreRepositoryBase, DatastoreTableRepository
         """Give a table to somebody else, while ``from_user_id`` still owns it."""
         changed = await self.session.scalar(
             update(DatastoreTable)
-            .where(DatastoreTable.id == table_id, DatastoreTable.user_id == from_user_id)
+            .where(
+                DatastoreTable.id == table_id, DatastoreTable.user_id == from_user_id
+            )
             .values(user_id=to_user_id)
             .returning(DatastoreTable.id)
         )

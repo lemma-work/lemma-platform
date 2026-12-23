@@ -48,6 +48,7 @@
     "app/modules/schedule/repositories/schedule_repository.py::ScheduleRepository.list::unbounded-read": 1,
     "app/modules/schedule/repositories/schedule_repository.py::ScheduleRepository.list_all_by_pod::unbounded-read": 1,
     "app/modules/schedule/repositories/schedule_repository.py::ScheduleRepository.lock_breaker_candidates::unbounded-read": 1,
+    "app/modules/schedule/services/handover.py::hand_over_schedules::unbounded-read": 1,
     "app/modules/schedule/services/schedule_retirement.py::_in_organization::unbounded-read": 1,
     "app/modules/usage/infrastructure/models.py::_uncount_windows_of::unbounded-read": 1,
     "app/modules/workspace/infrastructure/machine_repository.py::MachineRepository._select::unbounded-read": 1,
