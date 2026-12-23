@@ -15,6 +15,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from app.modules.datastore.domain.errors import DatastoreRowRulesUnavailableError
 from app.modules.datastore.domain.row_rules import RowRuleSet
 from app.modules.datastore.infrastructure.row_policies import (
     LEGACY_SUFFIX,
@@ -22,6 +23,7 @@ from app.modules.datastore.infrastructure.row_policies import (
     quote_ident,
     policy_statements,
 )
+from app.modules.datastore.infrastructure.row_role import ensure_row_role
 
 _EXISTING = text(
     "SELECT policyname FROM pg_policies "
@@ -40,6 +42,8 @@ async def apply_row_rules(
 ) -> None:
     relation = f"{quote_ident(schema)}.{quote_ident(table)}"
     async with engine.begin() as conn:
+        if not await ensure_row_role(conn):
+            raise DatastoreRowRulesUnavailableError()
         await conn.execute(
             text(f'ALTER TABLE {relation} ADD COLUMN IF NOT EXISTS "user_id" UUID')
         )

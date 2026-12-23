@@ -41,6 +41,7 @@ from app.modules.datastore.domain.live import (
     UnsubscribedReason,
     merge_change,
 )
+from app.modules.datastore.domain.row_rules import ReadMode
 from app.modules.datastore.domain.ports import LiveAccessPort, LiveChangeFeedPort
 from app.modules.datastore.services.live.subscription import (
     LiveSubscription,
@@ -192,6 +193,7 @@ class PodHub:
                     for table in tables
                     if table.rules is not None and table.viewer is not None
                 },
+                read_mode=(ReadMode.VISIBLE if request.all_visible else ReadMode.OWN),
                 all_tables=request.table is None,
                 ops=frozenset(request.ops) if request.ops else None,
                 position=self._position,

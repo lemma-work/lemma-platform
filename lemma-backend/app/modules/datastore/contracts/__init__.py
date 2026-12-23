@@ -21,6 +21,7 @@ from app.modules.datastore.domain.events import (
     DatastoreFileUpdatedEvent,
 )
 from app.modules.datastore.domain.file_entities import DatastoreFileUpdateEntity
+from app.modules.datastore.domain.row_rules import RowAccess
 from app.modules.datastore.services.table_context import TableContext
 from app.modules.datastore.services.files.paths import (
     normalize_datastore_name,
@@ -52,6 +53,7 @@ __all__ = [
     "DatastoreTableNotFoundError",
     "DatastoreFileUpdateEntity",
     "RecordFilter",
+    "RowAccess",
     "ColumnSchema",
     # One rendering of a column for every reader that writes to it -- the
     # agent's brief and its `pod_tables` tool -- so the two cannot disagree on

@@ -17,6 +17,7 @@ from app.modules.schedule.domain.errors import (
     ScheduleNotFoundError,
     ScheduleRunNotRetryableError,
 )
+from app.modules.schedule.domain.kinds import ScheduleKind
 from app.modules.schedule.domain.interfaces import (
     DatastoreSchedulePolicy,
     ScheduleRepository,
@@ -112,6 +113,11 @@ class ScheduleRunService:
     async def _visible_run_user_id(
         self, *, schedule, pod_id: UUID, ctx: Context
     ) -> UUID | None:
+        """Whose runs the caller may see: everybody's (``None``), or their own."""
+        if schedule.kind == ScheduleKind.PER_MEMBER.value and not await ctx.can(
+            Permissions.SCHEDULE_UPDATE, ResourceRef.pod(pod_id)
+        ):
+            return ctx.user_id
         if schedule.schedule_type == ScheduleType.DATASTORE:
             try:
                 config = DatastoreScheduleConfig(**schedule.config)

@@ -236,6 +236,13 @@ async def test_a_form_for_a_role_is_answered_once_for_everybody_asked(scenario):
     assert answered.answered_by == Principal.member(UUID(second["id"]))
 
 
+async def test_a_form_for_a_role_the_pod_lacks_is_refused_when_saved(scenario):
+    """It would ask nobody, and the run would wait on them."""
+    await scenario.create_org_with_pod(name_prefix="Typo forms")
+    with pytest.raises(AssertionError, match="this pod does not have.*POD_EDITOR"):
+        await _form_run(scenario, assignee_role="POD_EDITORS")
+
+
 async def test_a_form_names_a_member_or_a_role_not_both(scenario):
     await scenario.create_org_with_pod(name_prefix="Both forms")
     member_id = await scenario.current_pod_member_id()

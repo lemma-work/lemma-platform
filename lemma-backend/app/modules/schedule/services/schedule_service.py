@@ -156,7 +156,7 @@ class ScheduleService:
                 "config": authored_config(schedule_create.config),
             }
         )
-        schedule_create.kind = resolve_create_kind(schedule_create)
+        schedule_create.kind = await resolve_create_kind(schedule_create, ctx)
         await self._validate_name_available(schedule_create)
         await self._validate_target(schedule_create)
         await self._require_target_execute(schedule_create, ctx=ctx)

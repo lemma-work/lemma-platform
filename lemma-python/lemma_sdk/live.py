@@ -328,17 +328,27 @@ async def watch_changes(
     ops: Sequence[LiveOp] | None = None,
     since: str | None = None,
     when: Mapping[str, object] | None = None,
+    mode: Literal["USER", "VISIBLE"] | None = None,
     verify_ssl: bool = True,
     max_reconnects: int | None = None,
 ) -> AsyncIterator[LiveEvent]:
     """Yield the subscription's events until it ends or the caller stops.
+
+    ``mode="VISIBLE"`` asks for every row the table's rules let you see, as
+    listing with it does; otherwise only your own rows arrive.
 
     ``token`` is asked for the access token on every connect; on a 4401 close
     ``refresh`` (when given) gets one chance to replace it. Raises
     ``LiveAuthError`` / ``LiveAccessError`` for closes no reconnect can fix.
     """
     session = LiveSession(max_retries=max_reconnects)
-    session.add(table=table, ops=ops, since=since, when=when)
+    session.add(
+        table=table,
+        ops=ops,
+        since=since,
+        when=when,
+        params={"mode": mode} if mode else None,
+    )
     async for event in _watch(
         session,
         base_url=base_url,
