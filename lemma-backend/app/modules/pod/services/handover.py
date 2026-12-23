@@ -165,7 +165,6 @@ async def hand_over(
         pod_id=str(pod_id),
         from_user_id=str(from_user_id),
         to_user_id=str(to_user_id),
-        by_user_id=str(ctx.user_id),
         count=moved,
     )
     return moved

@@ -16591,6 +16591,16 @@ var LemmaClient = (() => {
     remove(podId, podMemberId) {
       return this.client.request(() => PodMembersService.podMemberRemove(podId, podMemberId));
     }
+    /** What a person owns in the pod, by kind, and which of it you may hand
+     *  over. Works for someone who has left. */
+    work(podId, userId) {
+      return this.client.request(() => PodMembersService.podMemberWork(podId, userId));
+    }
+    /** Make another member responsible for what one person owned.
+     *  `include_personal` is refused while that person is still in the pod. */
+    handOver(podId, payload) {
+      return this.client.request(() => PodMembersService.podMemberHandOver(podId, payload));
+    }
   };
 
   // src/openapi_client/services/PodPermissionsService.ts

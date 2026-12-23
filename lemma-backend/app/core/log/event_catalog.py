@@ -1129,7 +1129,7 @@ EVENT_CATALOG: dict[str, EventSpec] = {
     'pod.access_email.skipped': EventSpec('info', frozenset({'pod_id', 'reason'})),
     'pod.config.outcome_unreadable.degraded': EventSpec('warning', frozenset()),
     'pod.join_request.email_skipped': EventSpec('info', frozenset({'pod_id', 'reason'})),
-    'pod.member.work_handed_over': EventSpec('info', frozenset({'by_user_id', 'count', 'from_user_id', 'pod_id', 'to_user_id'})),
+    'pod.member.work_handed_over': EventSpec('info', frozenset({'count', 'from_user_id', 'pod_id', 'to_user_id'})),
     'pod.member_event.creation_failed': EventSpec('debug', frozenset()),
     'pod.pod_member_service.could_not_find_user_details.diagnostic': EventSpec('debug', frozenset({'organization_member_id'})),
     'pod.work.dropped_with_pod': EventSpec('info', frozenset({'count', 'pod_id'})),
