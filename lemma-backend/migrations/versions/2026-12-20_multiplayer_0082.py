@@ -199,8 +199,21 @@ def _downgrade_schedule_kinds() -> None:
     for a member and not started yet is skipped as well: the older code starts
     a one-shot's even when its schedule is off, without asking whether that
     member still has it on. Off comes first, so that a fire under way either
-    commits its runs in time to be skipped or finds the schedule off.
+    commits its runs in time to be skipped or finds the schedule off. The runs
+    already waiting are locked before that, because a start that gives up locks
+    its run and then its schedule: the other order could deadlock with it.
     """
+    op.execute(
+        """
+        SELECT run.id FROM schedule_runs AS run
+        JOIN schedules ON schedules.id = run.schedule_id
+        WHERE schedules.kind = 'PER_MEMBER'
+          AND run.status IN ('FILTERING', 'PROCESSING') AND run.attempts = 0
+          AND run.target_outcome IS NULL
+        ORDER BY run.id
+        FOR UPDATE OF run
+        """
+    )
     op.execute(
         "UPDATE schedules SET is_active = false, next_fire_at = NULL "
         "WHERE kind = 'PER_MEMBER'"

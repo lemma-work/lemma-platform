@@ -229,15 +229,19 @@ class FireLedger:
         The runs of one occurrence, and retries of them, share its
         ``source_occurred_at``. A run by hand has none and is an occurrence of
         its own, and so is each retry of it, as every retry is for the other
-        kinds.
+        kinds. A retry made since of an occurrence before ``since`` is not one
+        of these; no run is written before its occurrence, so ``created_at``
+        only narrows what is read.
         """
+        occurred_at = func.coalesce(
+            ScheduleRun.source_occurred_at, ScheduleRun.created_at
+        )
         occurrences = (
-            select(
-                func.coalesce(ScheduleRun.source_occurred_at, ScheduleRun.created_at)
-            )
+            select(occurred_at)
             .where(
                 ScheduleRun.schedule_id == schedule_id,
                 ScheduleRun.created_at >= since,
+                occurred_at >= since,
                 ScheduleRun.status.not_in(_NOT_FIRES),
             )
             .distinct()
