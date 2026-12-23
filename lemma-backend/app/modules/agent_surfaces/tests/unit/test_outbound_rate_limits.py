@@ -144,6 +144,17 @@ def test_teams_retry_after_reads_the_header():
 # --- the send itself -------------------------------------------------------
 
 
+def _teams_adapter(monkeypatch):
+    from app.modules.agent_surfaces.platforms.teams.adapter import TeamsSurfaceAdapter
+
+    adapter = TeamsSurfaceAdapter()
+    adapter._retry_policy = _IMMEDIATE
+    monkeypatch.setattr(
+        adapter, "_get_bot_token", lambda tenant_id: _resolved("bot-token")
+    )
+    return adapter
+
+
 def _slack_service(**credentials: Any):
     from app.modules.agent_surfaces.platforms.slack.service import SlackPlatformService
 
@@ -189,18 +200,12 @@ async def test_slack_does_not_retry_a_permanent_failure(monkeypatch):
 
 
 async def test_teams_retries_a_rate_limited_reply(monkeypatch):
-    from app.modules.agent_surfaces.platforms.teams.adapter import TeamsSurfaceAdapter
-
     def bot_framework(request: httpx.Request) -> httpx.Response:
         if len(http.requests) == 1:
             return httpx.Response(429, headers={"Retry-After": "0"})
         return httpx.Response(200, json={"id": "activity-1"})
 
-    adapter = TeamsSurfaceAdapter()
-    adapter._retry_policy = _IMMEDIATE
-    monkeypatch.setattr(
-        adapter, "_get_bot_token", lambda tenant_id: _resolved("bot-token")
-    )
+    adapter = _teams_adapter(monkeypatch)
 
     with platform_http(bot_framework) as http:
         await adapter.send_message(
@@ -212,3 +217,54 @@ async def test_teams_retries_a_rate_limited_reply(monkeypatch):
 
 async def _resolved(value: str) -> str:
     return value
+
+
+@pytest.mark.parametrize("answers", [[200], [429, 200], [404]])
+async def test_a_teams_message_is_deleted_by_its_own_id(answers, monkeypatch):
+    """One already gone is deleted; a rate limit is waited out."""
+    left = list(answers)
+
+    def bot_framework(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(left.pop(0), headers={"Retry-After": "0"})
+
+    adapter = _teams_adapter(monkeypatch)
+    with platform_http(bot_framework) as http:
+        await adapter.delete_sent_message(
+            credentials={}, event=_teams_event(), message_id="activity/1"
+        )
+
+    assert left == []
+    assert {request.method for request in http.requests} == {"DELETE"}
+    assert all(
+        request.url.raw_path.endswith(b"/activities/activity%2F1")
+        for request in http.requests
+    )
+
+
+async def test_a_teams_message_it_may_not_delete_is_reported(monkeypatch):
+    adapter = _teams_adapter(monkeypatch)
+    with platform_http(lambda request: httpx.Response(403)):
+        with pytest.raises(httpx.HTTPStatusError):
+            await adapter.delete_sent_message(
+                credentials={}, event=_teams_event(), message_id="a1"
+            )
+
+
+@pytest.mark.parametrize("error", [None, "message_not_found", "cant_delete_message"])
+async def test_a_slack_message_is_deleted_where_it_was_sent(error, monkeypatch):
+    asked: list[tuple[str, str]] = []
+
+    async def chat_delete(self, *, channel: str, ts: str, **_: Any):
+        asked.append((channel, ts))
+        if error:
+            raise SlackApiError(error, response={"ok": False, "error": error})
+        return {"ok": True}
+
+    monkeypatch.setattr(AsyncWebClient, "chat_delete", chat_delete)
+    sending = _slack_service().delete_message(event=_slack_event(), message_id="1700.1")
+    if error == "cant_delete_message":
+        with pytest.raises(SlackApiError):
+            await sending
+    else:
+        await sending
+    assert asked == [("C1", "1700.1")]

@@ -200,7 +200,8 @@ class TeamsSurfaceEgress(BaseSurfaceAdapter):
         async def delete() -> None:
             async with outbound_http(_BOT_FRAMEWORK_TIMEOUT) as http:
                 response = await http.delete(
-                    f"{url}/{quote(message_id)}", headers=client.auth_headers(token)
+                    f"{url}/{quote(message_id, safe='')}",
+                    headers=client.auth_headers(token),
                 )
             if response.status_code != httpx.codes.NOT_FOUND:
                 response.raise_for_status()
