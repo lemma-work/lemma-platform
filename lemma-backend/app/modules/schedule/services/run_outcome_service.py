@@ -276,8 +276,11 @@ class ScheduleRunOutcomeService:
         own instance, with their own accounts, and one member's broken account
         pauses their enrolment only (``_apply_member_breaker``).
         """
-        if schedule.kind == ScheduleKind.PER_MEMBER.value and run_user_id is not None:
-            await self._apply_member_breaker(schedule, run_user_id)
+        if schedule.kind == ScheduleKind.PER_MEMBER.value:
+            # A run whose person's account is deleted counts for nobody: its
+            # enrolment went with them, and the others' are not to pay for it.
+            if run_user_id is not None:
+                await self._apply_member_breaker(schedule, run_user_id)
             return
         count = await self.run_repository.consecutive_terminal_failures(
             schedule.id, since=schedule.failures_reset_at

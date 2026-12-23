@@ -140,8 +140,8 @@ class CreateScheduleRequest(BaseModel):
             "TEAM: the pod's; it runs as whoever last changed what it does. "
             "PER_MEMBER: a definition each member turns on for themselves; "
             "every fire runs once for each, as them (TIME schedules only). "
-            "Default: TEAM when others can see it and you may change the "
-            "pod's schedules, otherwise PERSONAL."
+            "Default: TEAM when its visibility is not PERSONAL and you may "
+            "change the pod's schedules, otherwise PERSONAL."
         ),
     )
 

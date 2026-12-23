@@ -91,6 +91,20 @@ def _schedule(
     return schedule_id
 
 
+def _run(
+    connection: psycopg.Connection, schedule_id: UUID, user_id: UUID, *, attempts: int
+) -> UUID:
+    run_id = uuid4()
+    connection.execute(
+        "INSERT INTO schedule_runs (id, schedule_id, user_id, source_event_id, "
+        "status, attempts, target_kind, payload, metadata, llm_output, created_at, "
+        "updated_at) VALUES (%s, %s, %s, %s, 'PROCESSING', %s, 'AGENT', '{}', '{}', "
+        "'{}', now(), now())",
+        (run_id, schedule_id, user_id, f"cron:{run_id}", attempts),
+    )
+    return run_id
+
+
 def test_schedules_get_a_kind_and_the_reason_they_are_off() -> None:
     with get_postgres_container() as container:
         database_url = get_postgres_url(container)
@@ -144,6 +158,9 @@ def test_schedules_get_a_kind_and_the_reason_they_are_off() -> None:
                 "VALUES (%s, %s, %s, %s)"
             )
             connection.execute(enrol, (uuid4(), seen, *people))
+            waiting = _run(connection, seen, people[0], attempts=0)
+            started = _run(connection, seen, people[0], attempts=1)
+            others = _run(connection, private, people[0], attempts=0)
             connection.commit()
             with pytest.raises(psycopg.errors.UniqueViolation):
                 connection.execute(enrol, (uuid4(), seen, *people))
@@ -159,6 +176,14 @@ def test_schedules_get_a_kind_and_the_reason_they_are_off() -> None:
             )
             assert active[seen] is False
             assert active[private] is True
+            runs = dict(
+                connection.execute("SELECT id, status FROM schedule_runs").fetchall()
+            )
+            assert runs == {
+                waiting: "FILTERED",
+                started: "PROCESSING",
+                others: "PROCESSING",
+            }
 
         _migrate(database_url, "upgrade", REVISION)
         with psycopg.connect(plain_url) as connection:
