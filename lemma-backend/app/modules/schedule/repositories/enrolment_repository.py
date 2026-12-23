@@ -153,6 +153,21 @@ class EnrolmentRepository:
         )
         return bool(result.rowcount)
 
+    async def end_all_in_pod(
+        self, pod_id: UUID, user_id: UUID, *, turned_on_before: datetime
+    ) -> None:
+        """Gone from every schedule of the pod they had turned on by then."""
+        await self.session.execute(
+            delete(ScheduleEnrolment).where(
+                ScheduleEnrolment.pod_id == pod_id,
+                ScheduleEnrolment.user_id == user_id,
+                func.coalesce(
+                    ScheduleEnrolment.failures_reset_at, ScheduleEnrolment.created_at
+                )
+                <= turned_on_before,
+            )
+        )
+
     async def active_members(self, schedule_id: UUID) -> list[UUID]:
         """Whom a fire of the definition runs for, oldest enrolment first."""
         rows = await self.session.scalars(

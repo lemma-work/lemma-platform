@@ -321,7 +321,8 @@ chain; `work/fire.fire_time_occurrence` fires each occurrence once per active
 enrolment, keyed `<occurrence>:<member>`, so a redelivered fire runs nobody
 twice. Each enrolment has its own failure streak and pause: five failures in a
 row pause that member's enrolment and tell them, not the definition. A member
-who leaves the pod loses their enrolment at their next fire. A member who turns
+who leaves the pod loses their enrolments (`events/member_left_work.py`), and is
+asked again if they come back. A member who turns
 theirs off is not run again even where a fire had already reserved their run:
 the start job asks, and skips it as `enrolment_off`. The daily ceiling counts
 occurrences for this kind, not runs. Under `max_concurrent_runs` each occurrence
