@@ -177,11 +177,16 @@ async def _turned_off_since(
     The fire reserves a run per enrolled member and starts them later, and an
     automatic retry reserves another: turning it off in between means none of
     them starts. A run somebody asked for -- by hand, or by retrying one -- is
-    theirs whether or not they have it on.
+    theirs whether or not they have it on. An automatic retry of a run by hand
+    copies its metadata, and is still nobody's request.
     """
     if schedule.kind != ScheduleKind.PER_MEMBER.value or run.user_id is None:
         return False
-    if run.redriven_by_user_id is not None or (run.fire_metadata or {}).get(MANUAL):
+    automatic_retry = (
+        run.redrive_of_run_id is not None and run.redriven_by_user_id is None
+    )
+    by_hand = bool((run.fire_metadata or {}).get(MANUAL))
+    if run.redriven_by_user_id is not None or (by_hand and not automatic_retry):
         return False
     enrolment = await EnrolmentRepository(uow).get(schedule.id, run.user_id)
     return enrolment is None or not enrolment.is_active
