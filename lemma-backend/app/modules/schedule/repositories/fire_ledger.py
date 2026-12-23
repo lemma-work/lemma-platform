@@ -222,8 +222,10 @@ class FireLedger:
     ) -> int:
         """Occurrences since ``since``, however many members each ran for.
 
-        The runs of one occurrence share its ``source_occurred_at``; a run by
-        hand has none and is an occurrence of its own.
+        The runs of one occurrence, and retries of them, share its
+        ``source_occurred_at``. A run by hand has none and is an occurrence of
+        its own, and so is each retry of it, as every retry is for the other
+        kinds.
         """
         occurrences = (
             select(
