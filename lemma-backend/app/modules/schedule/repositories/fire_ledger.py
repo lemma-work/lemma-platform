@@ -217,6 +217,32 @@ class FireLedger:
             await self._session.scalar(select(func.count()).select_from(fires)) or 0
         )
 
+    async def occurrences_since(
+        self, schedule_id: UUID, *, since: datetime, limit: int
+    ) -> int:
+        """Occurrences since ``since``, however many members each ran for.
+
+        The runs of one occurrence share its ``source_occurred_at``; a run by
+        hand has none and is an occurrence of its own.
+        """
+        occurrences = (
+            select(
+                func.coalesce(ScheduleRun.source_occurred_at, ScheduleRun.created_at)
+            )
+            .where(
+                ScheduleRun.schedule_id == schedule_id,
+                ScheduleRun.created_at >= since,
+                ScheduleRun.status.not_in(_NOT_FIRES),
+            )
+            .distinct()
+            .limit(limit)
+            .subquery()
+        )
+        return int(
+            await self._session.scalar(select(func.count()).select_from(occurrences))
+            or 0
+        )
+
 
 def is_unstarted(model: ScheduleRun | None) -> bool:
     """Reserved and not yet handed to its target by anyone."""
