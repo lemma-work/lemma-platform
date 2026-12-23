@@ -38,6 +38,7 @@ from app.modules.schedule.repositories.fire_ledger import FireLedger, is_unstart
 from app.modules.schedule.repositories.schedule_run_repository import (
     ScheduleRunRepository,
 )
+from app.modules.schedule.services.manual_run import MANUAL
 from app.modules.schedule.services.run_outcome_service import ScheduleRunOutcomeService
 from app.modules.workflow.contracts.run_work import (
     WorkflowStartRequest,
@@ -57,6 +58,9 @@ OWNER_NOT_A_MEMBER = "owner_not_a_member"
 #: row's text with the owner's access.
 RUN_PERSON_NOT_A_MEMBER = "run_person_not_a_member"
 RUN_PERSON_CANNOT_RUN = "run_person_cannot_run_target"
+#: Why a member's run of a per-member schedule started nothing: theirs was
+#: turned off, by them or by their own failures, after the fire reserved it.
+ENROLMENT_OFF = "enrolment_off"
 
 
 async def start_reserved_run(uow: SqlAlchemyUnitOfWork, run_id: UUID) -> None:
@@ -76,6 +80,8 @@ async def start_reserved_run(uow: SqlAlchemyUnitOfWork, run_id: UUID) -> None:
         return
     owner_ctx = await _run_owner_context(uow, run, schedule)
     skipped_because = await _why_not_startable(owner_ctx, run, schedule)
+    if skipped_because is None and await _turned_off_since(uow, run, schedule):
+        skipped_because = ENROLMENT_OFF
     if skipped_because is not None:
         # The authorizer would refuse the target's execute anyway, but as a
         # dead letter saying only "DomainError", counted against the breaker
@@ -84,18 +90,7 @@ async def start_reserved_run(uow: SqlAlchemyUnitOfWork, run_id: UUID) -> None:
         await ledger.settle_skipped(
             run.id, metadata={"skipped_because": skipped_because}
         )
-        if skipped_because == OWNER_NOT_A_MEMBER:
-            # Every later fire would skip the same way, unseen: the skip is no
-            # failure, so the breaker never trips. Off once, and the pod's
-            # administrators are told.
-            await ScheduleRunOutcomeService(uow).turn_off_for_owner_who_left(schedule)
-        elif (
-            skipped_because == RUN_PERSON_NOT_A_MEMBER
-            and schedule.kind == ScheduleKind.PER_MEMBER.value
-            and run.user_id is not None
-        ):
-            # Their instance was theirs; it ends with their membership.
-            await EnrolmentRepository(uow).end(schedule.id, run.user_id)
+        await _after_skipping(uow, run, schedule, skipped_because)
         return
     if schedule.workflow_id is not None:
         await _hand_to_workflow(uow, run, schedule)
@@ -106,6 +101,27 @@ async def start_reserved_run(uow: SqlAlchemyUnitOfWork, run_id: UUID) -> None:
         if exc.status_code >= 500:
             raise
         raise PermanentFailure(f"{type(exc).__name__}: {exc.code}") from exc
+
+
+async def _after_skipping(
+    uow: SqlAlchemyUnitOfWork,
+    run: ScheduleRun,
+    schedule: ScheduleEntity,
+    skipped_because: str,
+) -> None:
+    """What a run whose person has left the pod ends, besides itself."""
+    if skipped_because == OWNER_NOT_A_MEMBER:
+        # Every later fire would skip the same way, unseen: the skip is no
+        # failure, so the breaker never trips. Off once, and the pod's
+        # administrators are told.
+        await ScheduleRunOutcomeService(uow).turn_off_for_owner_who_left(schedule)
+    elif (
+        skipped_because == RUN_PERSON_NOT_A_MEMBER
+        and schedule.kind == ScheduleKind.PER_MEMBER.value
+        and run.user_id is not None
+    ):
+        # Their instance was theirs; it ends with their membership.
+        await EnrolmentRepository(uow).end(schedule.id, run.user_id)
 
 
 async def _run_owner_context(
@@ -153,6 +169,24 @@ async def _why_not_startable(
     return None if await ctx.can(permission, target) else RUN_PERSON_CANNOT_RUN
 
 
+async def _turned_off_since(
+    uow: SqlAlchemyUnitOfWork, run: ScheduleRun, schedule: ScheduleEntity
+) -> bool:
+    """Whether the member this run is for no longer has the schedule on.
+
+    The fire reserves a run per enrolled member and starts them later, and an
+    automatic retry reserves another: turning it off in between means none of
+    them starts. A run somebody asked for -- by hand, or by retrying one -- is
+    theirs whether or not they have it on.
+    """
+    if schedule.kind != ScheduleKind.PER_MEMBER.value or run.user_id is None:
+        return False
+    if run.redriven_by_user_id is not None or (run.fire_metadata or {}).get(MANUAL):
+        return False
+    enrolment = await EnrolmentRepository(uow).get(schedule.id, run.user_id)
+    return enrolment is None or not enrolment.is_active
+
+
 async def dead_letter_run(
     uow: SqlAlchemyUnitOfWork, run_id: UUID, *, error_type: str
 ) -> None:
@@ -173,7 +207,9 @@ async def _dead_letter(
     error_type: str,
 ) -> None:
     if await ScheduleRunRepository(uow).dead_letter(run.id, error_type=error_type):
-        await ScheduleRunOutcomeService(uow).record_dispatch_dead_letter(schedule)
+        await ScheduleRunOutcomeService(uow).record_dispatch_dead_letter(
+            schedule, run_user_id=run.user_id
+        )
 
 
 def _is_its_one_shot(schedule: ScheduleEntity, run: ScheduleRun) -> bool:

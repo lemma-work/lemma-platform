@@ -13,7 +13,7 @@ import {
     useCreateSchedule, useMyEnrolment, useRetryRun, useRunNow, useScheduleActive, useScheduleRuns, useScheduleTargets, useSchedules, useServerEvents,
 } from "./queries";
 import {
-    CADENCES, SCHEDULE_EDIT, SCOPE_LABEL, SCOPE_NOTE, WHENS, WHOSE_LABEL, WHOSE_NOTE, agoOf, copyNeedOf, copyRequest, blankDraft, canRetry, draftProblems, healthOf, may, serverGroups,
+    CADENCES, SCHEDULE_EDIT, SCOPE_LABEL, SCOPE_NOTE, WHENS, WHOSE_LABEL, WHOSE_NOTE, agoOf, copyNeedOf, copyRequest, blankDraft, canFlipSharing, canRetry, draftProblems, healthOf, may, serverGroups,
     type DraftWhen, type ScheduleDraft, type StandingJob,
 } from "./schedules";
 
@@ -232,10 +232,12 @@ function Row({ podId, job, mine, owner, open, onOpen, onOpenRun, onOpenConversat
             </button>
 
             <div className="sched-row__acts">
-                {job.whose === "PER_MEMBER" && job.active && <ForMe podId={podId} job={job} />}
+                {/* Off for you stays possible while the whole schedule is
+                    paused: it would otherwise run for you again on resume. */}
+                {job.whose === "PER_MEMBER" && (job.active || job.myEnrolment?.active) && <ForMe podId={podId} job={job} />}
                 {mine ? (
                     <>
-                        {job.kind !== "DATASTORE" && <ShareToggle podId={podId} job={job} />}
+                        {job.kind !== "DATASTORE" && canFlipSharing(job) && <ShareToggle podId={podId} job={job} />}
                         {runnable && (
                             <button
                                 className="btn"

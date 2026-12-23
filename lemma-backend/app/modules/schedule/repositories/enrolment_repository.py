@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from uuid import UUID, uuid7
 
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -51,8 +51,9 @@ class EnrolmentRepository:
     ) -> EnrolmentEntity:
         """On for this member, creating it if they never had it.
 
-        Turning it back on forgives the failure streak that paused it, as
-        resuming a schedule does.
+        Turning it on forgives the failures before it, as resuming a schedule
+        does -- also for a member who left and came back, whose enrolment is
+        new but whose old runs are still in the ledger.
         """
         now = datetime.now(timezone.utc)
         stmt = (
@@ -63,6 +64,7 @@ class EnrolmentRepository:
                 user_id=user_id,
                 pod_id=pod_id,
                 is_active=True,
+                failures_reset_at=now,
                 created_at=now,
                 updated_at=now,
             )
@@ -82,16 +84,32 @@ class EnrolmentRepository:
         return row.to_entity()
 
     async def turn_off(self, schedule_id: UUID, user_id: UUID) -> bool:
-        """Off by the member's own choice: no reason, nothing to tell."""
-        return await self._set_off(schedule_id, user_id, reason=None)
+        """Off by the member's own choice: no reason, nothing to tell.
+
+        One the platform had already paused becomes theirs too, so it stops
+        saying the platform's reason.
+        """
+        changed = await self.session.execute(
+            update(ScheduleEnrolment)
+            .where(
+                ScheduleEnrolment.schedule_id == schedule_id,
+                ScheduleEnrolment.user_id == user_id,
+                or_(
+                    ScheduleEnrolment.is_active.is_(True),
+                    ScheduleEnrolment.paused_reason.is_not(None),
+                ),
+            )
+            .values(
+                is_active=False,
+                paused_reason=None,
+                updated_at=datetime.now(timezone.utc),
+            )
+            .returning(ScheduleEnrolment.id)
+        )
+        return changed.first() is not None
 
     async def pause(self, schedule_id: UUID, user_id: UUID, *, reason: str) -> bool:
         """The platform turns one member's enrolment off. False if it already was."""
-        return await self._set_off(schedule_id, user_id, reason=reason)
-
-    async def _set_off(
-        self, schedule_id: UUID, user_id: UUID, *, reason: str | None
-    ) -> bool:
         changed = await self.session.execute(
             update(ScheduleEnrolment)
             .where(
