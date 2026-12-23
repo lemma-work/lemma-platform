@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.core.infrastructure.db.transaction_locks import mark_transaction_scoped_lock
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.function.contracts.failure_types import CAPACITY_FAILURE
+from app.modules.schedule.repositories.fire_ledger import REDRIVE_EVENT_PREFIX
 from app.modules.schedule.config import BREAKER_STREAK_SCAN_LIMIT
 from app.modules.schedule.domain.schedule import (
     ScheduleRunEntity,
@@ -477,7 +478,6 @@ class ScheduleRunRepository:
         schedule_id: UUID,
         run_id: UUID,
         redriven_by_user_id: UUID | None,
-        fallback_user_id: UUID,
         required_user_id: UUID | None = None,
     ) -> tuple[ScheduleRunEntity, bool] | None:
         source_query = select(ScheduleRun).where(
@@ -489,13 +489,11 @@ class ScheduleRunRepository:
         source = await self.session.scalar(source_query.with_for_update())
         if source is None:
             return None
-
         existing = await self.session.scalar(
             select(ScheduleRun).where(ScheduleRun.redrive_of_run_id == source.id)
         )
         if existing is not None:
             return existing.to_entity(), False
-
         effective_status = source.target_outcome or source.status
         if effective_status not in {
             ScheduleRunStatus.FAILED.value,
@@ -503,14 +501,16 @@ class ScheduleRunRepository:
             ScheduleRunStatus.TARGET_FAILED.value,
         }:
             return None
-
+        # As whoever asked for it again, never borrowing the first person's
+        # access; an automatic retry, as that person. Once their account is
+        # gone nobody is left to run it as, the schedule's owner least of all.
+        user_id = redriven_by_user_id or source.user_id
+        if user_id is None:
+            return None
         redrive = ScheduleRun(
             schedule_id=schedule_id,
-            # Runs as the person who asked for it again, with their access --
-            # not as whoever the first attempt ran as. Somebody retrying a
-            # run cannot borrow its owner's authority to finish it.
-            user_id=redriven_by_user_id or source.user_id or fallback_user_id,
-            source_event_id=f"redrive:{source.id}",
+            user_id=user_id,
+            source_event_id=f"{REDRIVE_EVENT_PREFIX}{source.id}",
             status=ScheduleRunStatus.PROCESSING.value,
             attempts=0,
             target_kind=source.target_kind,

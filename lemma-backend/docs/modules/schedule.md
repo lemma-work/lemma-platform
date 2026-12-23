@@ -311,7 +311,8 @@ A schedule created without a kind is `TEAM` when its visibility is not
 `PERSONAL` and its author holds `schedule.update` in the pod, and `PERSONAL`
 otherwise. Migration 0082 did not ask about the author: it made every existing
 schedule whose visibility is not `PERSONAL` a `TEAM` one, whose editing rule is
-the one they all had.
+the one they all had. Internal schedules stayed `PERSONAL` whatever their
+visibility.
 `PER_MEMBER` is never implied, is TIME only, and stays `PER_MEMBER` for life.
 
 `schedule_enrolments` holds one row per member who turned a `PER_MEMBER`
