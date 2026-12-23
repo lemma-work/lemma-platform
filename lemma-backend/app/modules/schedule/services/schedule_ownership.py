@@ -20,6 +20,7 @@ from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from app.core.authorization.context import Context, ResourceRef, ResourceType
 from app.core.authorization.delegation import is_pod_default_agent
 from app.core.authorization.permissions import Permissions
+from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.schedule.domain.errors import (
     ScheduleValidationError,
 )
@@ -94,10 +95,40 @@ def _refuse_running_as_somebody_gone(
         and existing.paused_reason == PauseReason.OWNER_LEFT_POD.value
         and (ctx is None or ctx.user_id != existing.user_id)
     ):
-        raise ScheduleValidationError(
-            "This ran as somebody who has left, so it cannot run any more. Make "
-            "your own to carry on what it did"
-        )
+        raise _ran_as_somebody_gone()
+
+
+def _ran_as_somebody_gone() -> ScheduleValidationError:
+    return ScheduleValidationError(
+        "This ran as somebody who has left, so it cannot run any more. Make "
+        "your own to carry on what it did"
+    )
+
+
+async def refuse_resuming_for_a_leaver(
+    existing: ScheduleEntity,
+    update_data: Mapping[str, object],
+    *,
+    ctx: Context | None,
+    uow: SqlAlchemyUnitOfWork,
+) -> None:
+    """The same, for one its owner had paused themselves before leaving.
+
+    Nothing marks such a schedule when they go, so whether they are still in
+    the pod is asked when somebody else turns it on.
+    """
+    if (
+        update_data.get("is_active") is not True
+        or existing.is_active
+        or existing.kind != ScheduleKind.PERSONAL.value
+        or existing.pod_id is None
+        or (ctx is not None and ctx.user_id == existing.user_id)
+    ):
+        return
+    from app.modules.pod.contracts.members import pod_members_among
+
+    if not await pod_members_among(uow, existing.pod_id, [existing.user_id]):
+        raise _ran_as_somebody_gone()
 
 
 async def take_ownership_if_behaviour_changes(
@@ -201,6 +232,7 @@ async def require_target_edit_for_row_owner_runs(
 __all__ = [
     "BEHAVIOUR_FIELDS",
     "changes_behaviour",
+    "refuse_resuming_for_a_leaver",
     "require_target_edit_for_row_owner_runs",
     "take_ownership_if_behaviour_changes",
 ]

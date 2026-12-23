@@ -18,8 +18,23 @@ from httpx import AsyncClient
 from sqlalchemy import text
 
 from app.core.infrastructure.db.session import async_session_maker
+from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.work import WorkClass
 from app.core.infrastructure.work.testing import dispatcher_for, make_due
+from app.modules.schedule.infrastructure.models.run import ScheduleRun
+from app.modules.schedule.repositories.enrolment_repository import (
+    EnrolmentRepository,
+)
+from app.modules.schedule.repositories.schedule_repository import ScheduleRepository
+from app.modules.schedule.repositories.schedule_run_repository import (
+    ScheduleRunRepository,
+)
+from app.modules.schedule.services.fire_cap import fires_left_today
+from app.modules.schedule.services.target_start import (
+    ENROLMENT_OFF,
+    dead_letter_run,
+    start_reserved_run,
+)
 from app.modules.schedule.tests.e2e.trigger_work_support import (
     EVERY_QUARTER_HOUR,
     create_pod,
@@ -336,3 +351,201 @@ async def test_a_personal_schedule_of_somebody_gone_is_not_turned_back_on(
     )
     assert on.status_code == 422, on.text
     assert "has left" in on.text
+
+
+async def _per_member_on_for_two(
+    admin: AsyncClient, client: AsyncClient, org_id: str, prefix: str
+) -> tuple[UUID, str, dict]:
+    """A per-member schedule its author and one more member have on."""
+    pod_id = await create_pod(admin, org_id)
+    joiner = await _member(
+        admin, client, org_id=org_id, pod_id=pod_id, prefix=prefix, role="POD_USER"
+    )
+    schedule = await _time_schedule(admin, pod_id, visibility="POD", kind="PER_MEMBER")
+    joined = await client.put(
+        f"/pods/{pod_id}/schedules/{schedule['id']}/enrolments/me",
+        headers=auth_headers(joiner),
+    )
+    assert joined.status_code == 200, joined.text
+    return pod_id, schedule["id"], joiner
+
+
+async def _run_of(schedule_id: str, user_id: str) -> UUID:
+    async with async_session_maker() as session:
+        return await session.scalar(
+            text(
+                "SELECT id FROM schedule_runs WHERE schedule_id = :id "
+                "AND user_id = :person"
+            ),
+            {"id": schedule_id, "person": user_id},
+        )
+
+
+async def test_turning_it_off_stops_a_run_already_reserved_for_the_member(
+    authenticated_client: AsyncClient, async_client: AsyncClient, fixed_test_org
+):
+    pod_id, schedule_id, joiner = await _per_member_on_for_two(
+        authenticated_client, async_client, fixed_test_org["id"], "kinds-optout"
+    )
+    await _fire_due(pod_id)
+    run_id = await _run_of(schedule_id, joiner["id"])
+    left = await async_client.delete(
+        f"/pods/{pod_id}/schedules/{schedule_id}/enrolments/me",
+        headers=auth_headers(joiner),
+    )
+    assert left.status_code == 204, left.text
+
+    async with async_session_maker() as session:
+        await start_reserved_run(SqlAlchemyUnitOfWork(session), run_id)
+        await session.commit()
+
+    async with async_session_maker() as session:
+        run = await session.get(ScheduleRun, run_id)
+    assert run.status == "FILTERED"
+    assert run.fire_metadata["skipped_because"] == ENROLMENT_OFF
+
+
+async def test_starts_that_fail_for_one_member_pause_only_theirs(
+    authenticated_client: AsyncClient, async_client: AsyncClient, fixed_test_org
+):
+    pod_id, schedule_id, joiner = await _per_member_on_for_two(
+        authenticated_client, async_client, fixed_test_org["id"], "kinds-dead"
+    )
+    async with async_session_maker() as session:
+        uow = SqlAlchemyUnitOfWork(session)
+        runs = ScheduleRunRepository(uow)
+        for occurrence in range(5):
+            run = await runs.claim(
+                schedule_id=UUID(schedule_id),
+                user_id=UUID(joiner["id"]),
+                source_event_id=f"cron:{schedule_id}:{occurrence}:{joiner['id']}",
+                target_kind="AGENT",
+                payload={},
+                metadata=None,
+                llm_output=None,
+            )
+            await dead_letter_run(uow, run.id, error_type="ScheduleTargetMissing")
+        await uow.commit()
+
+    schedule = await async_client.get(
+        f"/pods/{pod_id}/schedules/{schedule_id}", headers=auth_headers(joiner)
+    )
+    assert schedule.json()["is_active"] is True
+    assert schedule.json()["enrolled_count"] == 1
+    assert schedule.json()["my_enrolment"]["paused_reason"] == "consecutive_failures"
+
+    # Turned off by them now, so it no longer says the platform did it.
+    path = f"/pods/{pod_id}/schedules/{schedule_id}/enrolments/me"
+    off = await async_client.delete(path, headers=auth_headers(joiner))
+    assert off.status_code == 204, off.text
+    schedule = await async_client.get(
+        f"/pods/{pod_id}/schedules/{schedule_id}", headers=auth_headers(joiner)
+    )
+    assert schedule.json()["my_enrolment"]["paused_reason"] is None
+
+    # Gone and back: a new enrolment owes nothing for the runs before it.
+    async with async_session_maker() as session:
+        await EnrolmentRepository(SqlAlchemyUnitOfWork(session)).end(
+            UUID(schedule_id), UUID(joiner["id"])
+        )
+        await session.commit()
+    back = await async_client.put(path, headers=auth_headers(joiner))
+    assert back.status_code == 200, back.text
+    async with async_session_maker() as session:
+        uow = SqlAlchemyUnitOfWork(session)
+        run = await ScheduleRunRepository(uow).claim(
+            schedule_id=UUID(schedule_id),
+            user_id=UUID(joiner["id"]),
+            source_event_id=f"cron:{schedule_id}:back:{joiner['id']}",
+            target_kind="AGENT",
+            payload={},
+            metadata=None,
+            llm_output=None,
+        )
+        await dead_letter_run(uow, run.id, error_type="ScheduleTargetMissing")
+        await uow.commit()
+    schedule = await async_client.get(
+        f"/pods/{pod_id}/schedules/{schedule_id}", headers=auth_headers(joiner)
+    )
+    assert schedule.json()["my_enrolment"]["is_active"] is True
+
+
+async def test_the_daily_ceiling_counts_an_occurrence_once_however_many_have_it_on(
+    authenticated_client: AsyncClient, async_client: AsyncClient, fixed_test_org
+):
+    pod_id, schedule_id, _ = await _per_member_on_for_two(
+        authenticated_client, async_client, fixed_test_org["id"], "kinds-ceiling"
+    )
+    async with async_session_maker() as session:
+        uow = SqlAlchemyUnitOfWork(session)
+        schedule = await ScheduleRepository(uow=uow).get(UUID(schedule_id))
+        before = await fires_left_today(uow, schedule)
+    await _fire_due(pod_id)
+    async with async_session_maker() as session:
+        uow = SqlAlchemyUnitOfWork(session)
+        after = await fires_left_today(uow, schedule)
+    assert len(await _run_people(schedule_id)) == 2
+    assert before is not None
+    assert after == before - 1
+
+
+async def test_a_leavers_schedule_they_had_paused_themselves_stays_paused(
+    authenticated_client: AsyncClient, async_client: AsyncClient, fixed_test_org
+):
+    admin = authenticated_client
+    pod_id = await create_pod(admin, fixed_test_org["id"])
+    owner = await _member(
+        admin,
+        async_client,
+        org_id=fixed_test_org["id"],
+        pod_id=pod_id,
+        prefix="kinds-paused-leaver",
+    )
+    theirs = await _time_schedule(
+        async_client,
+        pod_id,
+        headers=auth_headers(owner),
+        visibility="POD",
+        kind="PERSONAL",
+    )
+    path = f"/pods/{pod_id}/schedules/{theirs['id']}"
+    for active in (False, True, False):
+        # While they are here, somebody else may pause it and turn it back on.
+        flipped = await admin.patch(path, json={"is_active": active})
+        assert flipped.status_code == 200, flipped.text
+    found = await admin.get(f"/pods/{pod_id}/members/lookup/by-user-id/{owner['id']}")
+    removed = await admin.delete(
+        f"/pods/{pod_id}/members/{found.json()['pod_member_id']}"
+    )
+    assert removed.status_code == 204, removed.text
+
+    on = await admin.patch(path, json={"is_active": True})
+
+    assert on.status_code == 422, on.text
+    assert "has left" in on.text
+
+
+async def test_making_a_team_schedule_private_makes_it_its_owners(
+    authenticated_client: AsyncClient, async_client: AsyncClient, fixed_test_org
+):
+    """What "Make private" sends: a visibility, and no kind."""
+    admin = authenticated_client
+    pod_id = await create_pod(admin, fixed_test_org["id"])
+    editor = await _member(
+        admin,
+        async_client,
+        org_id=fixed_test_org["id"],
+        pod_id=pod_id,
+        prefix="kinds-private",
+    )
+    team = await _time_schedule(admin, pod_id, visibility="POD", kind="TEAM")
+    path = f"/pods/{pod_id}/schedules/{team['id']}"
+
+    taken = await async_client.patch(
+        path, json={"visibility": "PERSONAL"}, headers=auth_headers(editor)
+    )
+    assert taken.status_code == 422, taken.text
+    private = await admin.patch(path, json={"visibility": "PERSONAL"})
+    assert private.status_code == 200, private.text
+    assert private.json()["kind"] == "PERSONAL"
+    assert private.json()["user_id"] == team["user_id"]
