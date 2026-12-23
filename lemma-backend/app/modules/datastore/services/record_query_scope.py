@@ -30,6 +30,23 @@ class QueryScope:
     tables: dict[str, DatastoreTableEntity] = field(default_factory=dict)
 
 
+async def _reads_every_row(
+    table: DatastoreTableEntity,
+    *,
+    pod_id: UUID,
+    authz: DatastoreAuthorization | None,
+    ctx: Context,
+) -> bool:
+    if authz is None or not table_rules(table).sees_all(viewer_of(ctx, table)):
+        return False
+    return await authz.may_read_widely(
+        pod_id=pod_id,
+        table_id=table.id,
+        ctx=ctx,
+        hydration=TableHydration.of(table),
+    )
+
+
 async def resolve_query_row_scope(
     *,
     pod_id: UUID,
@@ -94,7 +111,7 @@ async def resolve_query_row_scope(
         saw_rls = True
         if not admin_mode:
             continue
-        if authz is None or not table_rules(table).sees_all(viewer_of(ctx, table)):
+        if not await _reads_every_row(table, pod_id=pod_id, authz=authz, ctx=ctx):
             admin_on_all_rls = False
 
     if not (admin_mode and saw_rls):

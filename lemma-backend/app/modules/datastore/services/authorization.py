@@ -268,9 +268,8 @@ class DatastoreAuthorization:
     ) -> bool:
         """Whether the caller administers a table (can delete it).
 
-        Used to decide RLS row visibility for ad-hoc queries: table admins see all
-        rows, everyone else is scoped to their own. Mirrors the check in
-        ``should_enforce_record_user_scope``.
+        Asked of an agent or function that wants every row of a table without
+        rules (``may_read_widely``).
         """
         resource = (
             ResourceRef.hydrated_table(
@@ -284,6 +283,27 @@ class DatastoreAuthorization:
         )
         return await self._context(ctx).can(
             Permissions.DATASTORE_TABLE_DELETE, resource
+        )
+
+    async def may_read_widely(
+        self,
+        *,
+        pod_id: UUID,
+        table_id: UUID,
+        ctx: Context | None = None,
+        hydration: TableHydration | None = None,
+    ) -> bool:
+        """Whether a caller whose person sees every row of a table without
+        rules may read them all.
+
+        A person may. An agent or function working for them needs to be granted
+        the table's administration itself: being let read a table never meant
+        reading every member's rows because an admin happened to ask.
+        """
+        if not self._context(ctx).is_delegated:
+            return True
+        return await self.can_admin_table(
+            pod_id=pod_id, table_id=table_id, ctx=ctx, hydration=hydration
         )
 
     async def should_enforce_record_user_scope(
@@ -318,7 +338,9 @@ class DatastoreAuthorization:
             role_keys=frozenset(row_role_keys(auth_ctx)),
             owns_table=person is not None and person == ctx.owner_user_id,
         )
-        if ctx.row_rules.sees_all(viewer):
+        if ctx.row_rules.sees_all(viewer) and await self.may_read_widely(
+            pod_id=ctx.pod_id, table_id=ctx.table_id
+        ):
             return False
         if admin_mode == RowAccess.VISIBLE:
             return True  # their own rows, which is all they may see

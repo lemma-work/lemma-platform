@@ -361,7 +361,8 @@ means the same as VISIBLE, but on a table without stored rules it is refused
 who reads every row of it. A shared table gives everyone `ALL`. A per-user
 table gives `POD_ADMIN` and the table's owner `ALL`, and everyone else `OWN`.
 This used to be a `datastore.table.delete` grant, which let an editor read
-every member's rows.
+every member's rows. An agent or function still needs that grant itself,
+besides working for somebody who sees every row (`may_read_widely`).
 
 **Who may set rules:** anyone with `table.update` who sees every row of the
 table under its current rules. Nobody can grant sight of rows they can't see
