@@ -166,6 +166,10 @@ class Schedule(UUIDAuditBase):
         CheckConstraint(
             "kind IN ('PERSONAL', 'TEAM', 'PER_MEMBER')", name="ck_schedules_kind"
         ),
+        CheckConstraint(
+            "name IS NOT NULL OR pod_id IS NULL OR is_internal",
+            name="ck_schedules_pod_name",
+        ),
         Index("ix_schedules_user_pod", "user_id", "pod_id"),
         Index("ix_schedules_pod_connector", "pod_id", "pod_connector_slug"),
         Index("ix_schedules_pod_account", "pod_account_id"),

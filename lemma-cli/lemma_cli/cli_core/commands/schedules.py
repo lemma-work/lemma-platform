@@ -213,7 +213,7 @@ def _deprecated_account(payload: dict[str, object], account: str | None) -> str 
 def create_schedule(
     ctx: typer.Context,
     name: str | None = typer.Option(
-        None, "--name", help="Stable pod-scoped schedule name for import/export."
+        None, "--name", help="What it is called, unique in the pod. Required."
     ),
     agent: str | None = typer.Option(
         None,
@@ -340,6 +340,8 @@ def create_schedule(
     if webhook_source:
         schedule_type = "WEBHOOK"
         config = {"source": webhook_source, **extra.get("config", {})}
+    if not (name or extra.get("name")):
+        fail("Name the schedule: pass --name, e.g. --name daily-digest.")
     config = {**config, **extra.get("config", {})}
     schedule_type = str(extra.get("schedule_type") or schedule_type).upper()
 

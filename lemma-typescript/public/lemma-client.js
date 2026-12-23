@@ -21976,17 +21976,17 @@ var LemmaClient = (() => {
      * Delete Schedule
      * Delete a schedule.
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @returns void
      * @throws ApiError
      */
-    static scheduleDelete(podId, scheduleId) {
+    static scheduleDelete(podId, scheduleName) {
       return request(OpenAPI, {
         method: "DELETE",
-        url: "/pods/{pod_id}/schedules/{schedule_id}",
+        url: "/pods/{pod_id}/schedules/{schedule_name}",
         path: {
           "pod_id": podId,
-          "schedule_id": scheduleId
+          "schedule_name": scheduleName
         },
         errors: {
           422: `Validation Error`
@@ -21995,19 +21995,19 @@ var LemmaClient = (() => {
     }
     /**
      * Get Schedule
-     * Get a schedule by ID.
+     * Get a schedule.
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @returns ScheduleDetailResponse Successful Response
      * @throws ApiError
      */
-    static scheduleGet(podId, scheduleId) {
+    static scheduleGet(podId, scheduleName) {
       return request(OpenAPI, {
         method: "GET",
-        url: "/pods/{pod_id}/schedules/{schedule_id}",
+        url: "/pods/{pod_id}/schedules/{schedule_name}",
         path: {
           "pod_id": podId,
-          "schedule_id": scheduleId
+          "schedule_name": scheduleName
         },
         errors: {
           422: `Validation Error`
@@ -22018,18 +22018,18 @@ var LemmaClient = (() => {
      * Update Schedule
      * Update a schedule.
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @param requestBody
      * @returns ScheduleDetailResponse Successful Response
      * @throws ApiError
      */
-    static scheduleUpdate(podId, scheduleId, requestBody) {
+    static scheduleUpdate(podId, scheduleName, requestBody) {
       return request(OpenAPI, {
         method: "PATCH",
-        url: "/pods/{pod_id}/schedules/{schedule_id}",
+        url: "/pods/{pod_id}/schedules/{schedule_name}",
         path: {
           "pod_id": podId,
-          "schedule_id": scheduleId
+          "schedule_name": scheduleName
         },
         body: requestBody,
         mediaType: "application/json",
@@ -22043,17 +22043,17 @@ var LemmaClient = (() => {
      * Who has a per-member schedule on: everyone, for those who may change
      * it; only yourself, for everyone else.
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @returns EnrolmentListResponse Successful Response
      * @throws ApiError
      */
-    static scheduleEnrolmentList(podId, scheduleId) {
+    static scheduleEnrolmentList(podId, scheduleName) {
       return request(OpenAPI, {
         method: "GET",
-        url: "/pods/{pod_id}/schedules/{schedule_id}/enrolments",
+        url: "/pods/{pod_id}/schedules/{schedule_name}/enrolments",
         path: {
           "pod_id": podId,
-          "schedule_id": scheduleId
+          "schedule_name": scheduleName
         },
         errors: {
           422: `Validation Error`
@@ -22064,17 +22064,17 @@ var LemmaClient = (() => {
      * Turn Off For Me
      * Turn a per-member schedule off for yourself. Others' stay on.
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @returns void
      * @throws ApiError
      */
-    static scheduleEnrolmentTurnOff(podId, scheduleId) {
+    static scheduleEnrolmentTurnOff(podId, scheduleName) {
       return request(OpenAPI, {
         method: "DELETE",
-        url: "/pods/{pod_id}/schedules/{schedule_id}/enrolments/me",
+        url: "/pods/{pod_id}/schedules/{schedule_name}/enrolments/me",
         path: {
           "pod_id": podId,
-          "schedule_id": scheduleId
+          "schedule_name": scheduleName
         },
         errors: {
           422: `Validation Error`
@@ -22086,17 +22086,17 @@ var LemmaClient = (() => {
      * Turn a per-member schedule on for yourself: it runs as you, with your
      * accounts, at every fire from now on.
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @returns EnrolmentResponse Successful Response
      * @throws ApiError
      */
-    static scheduleEnrolmentTurnOn(podId, scheduleId) {
+    static scheduleEnrolmentTurnOn(podId, scheduleName) {
       return request(OpenAPI, {
         method: "PUT",
-        url: "/pods/{pod_id}/schedules/{schedule_id}/enrolments/me",
+        url: "/pods/{pod_id}/schedules/{schedule_name}/enrolments/me",
         path: {
           "pod_id": podId,
-          "schedule_id": scheduleId
+          "schedule_name": scheduleName
         },
         errors: {
           422: `Validation Error`
@@ -22106,20 +22106,20 @@ var LemmaClient = (() => {
     /**
      * List Schedule Runs
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @param limit
      * @param status Only runs that report this status -- the target's outcome once there is one.
      * @param skipped true: only events the schedule's filter skipped. false: leave them out, which is what a busy webhook schedule's history usually needs. Omitted: both.
      * @returns ScheduleRunListResponse Successful Response
      * @throws ApiError
      */
-    static scheduleRunList(podId, scheduleId, limit = 100, status, skipped) {
+    static scheduleRunList(podId, scheduleName, limit = 100, status, skipped) {
       return request(OpenAPI, {
         method: "GET",
-        url: "/pods/{pod_id}/schedules/{schedule_id}/runs",
+        url: "/pods/{pod_id}/schedules/{schedule_name}/runs",
         path: {
           "pod_id": podId,
-          "schedule_id": scheduleId
+          "schedule_name": scheduleName
         },
         query: {
           "limit": limit,
@@ -22144,17 +22144,17 @@ var LemmaClient = (() => {
      * has no event to carry, and with 409 while the schedule is paused, has no
      * target, is full, or has reached its daily ceiling.
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @returns ScheduleRunResponse Successful Response
      * @throws ApiError
      */
-    static scheduleRunCreate(podId, scheduleId) {
+    static scheduleRunCreate(podId, scheduleName) {
       return request(OpenAPI, {
         method: "POST",
-        url: "/pods/{pod_id}/schedules/{schedule_id}/runs",
+        url: "/pods/{pod_id}/schedules/{schedule_name}/runs",
         path: {
           "pod_id": podId,
-          "schedule_id": scheduleId
+          "schedule_name": scheduleName
         },
         errors: {
           404: `No such schedule in this pod.`,
@@ -22166,19 +22166,19 @@ var LemmaClient = (() => {
     /**
      * Retry Schedule Run
      * @param podId
-     * @param scheduleId
      * @param runId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @returns ScheduleRunResponse Successful Response
      * @throws ApiError
      */
-    static scheduleRunRetry(podId, scheduleId, runId) {
+    static scheduleRunRetry(podId, runId, scheduleName) {
       return request(OpenAPI, {
         method: "POST",
-        url: "/pods/{pod_id}/schedules/{schedule_id}/runs/{run_id}/retry",
+        url: "/pods/{pod_id}/schedules/{schedule_name}/runs/{run_id}/retry",
         path: {
           "pod_id": podId,
-          "schedule_id": scheduleId,
-          "run_id": runId
+          "run_id": runId,
+          "schedule_name": scheduleName
         },
         errors: {
           422: `Validation Error`
@@ -22190,19 +22190,19 @@ var LemmaClient = (() => {
      * What the trigger let pass without firing -- e.g. the changes of a bulk
      * write or an import it is set to skip -- newest first.
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @param limit
      * @param pageToken
      * @returns TriggerSkipListResponse Successful Response
      * @throws ApiError
      */
-    static scheduleSkipList(podId, scheduleId, limit = 50, pageToken) {
+    static scheduleSkipList(podId, scheduleName, limit = 50, pageToken) {
       return request(OpenAPI, {
         method: "GET",
-        url: "/pods/{pod_id}/schedules/{schedule_id}/skips",
+        url: "/pods/{pod_id}/schedules/{schedule_name}/skips",
         path: {
           "pod_id": podId,
-          "schedule_id": scheduleId
+          "schedule_name": scheduleName
         },
         query: {
           "limit": limit,

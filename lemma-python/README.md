@@ -391,7 +391,7 @@ function, `ctx.machines` is the same facade acting as the run.
 result = lemma.machines.run("me", "python --version")
 print(result.exit_code, result.output)
 
-stream = lemma.machines.exec("pod:builder", "npm test")   # live output
+stream = lemma.machines.exec("pod:builder", "npm test")  # live output
 for chunk in stream:
     print(chunk.data, end="")
 print("exit", stream.exit_code)

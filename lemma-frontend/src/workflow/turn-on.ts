@@ -16,7 +16,7 @@
  */
 
 import { isRecord, str } from "./runs";
-import type { StandingJob } from "@/schedule/schedules";
+import { freshName, type StandingJob } from "@/schedule/schedules";
 
 export type Automation =
     | { kind: "manual" }
@@ -77,6 +77,7 @@ export function turnOnOf(automation: Automation, perPerson: boolean, jobs: Stand
  *  it listens through; whose account that is, the connector decides. */
 export function turnOnRequest(workflow: string, automation: Automation, perPerson: boolean, choice: { cron?: string; timezone?: string; podConnector?: string }): Record<string, unknown> | null {
     const body: Record<string, unknown> = {
+        name: freshName(workflow + "_" + automation.kind),
         workflow_name: workflow,
         visibility: perPerson && automation.kind !== "rows" ? "PERSONAL" : "POD",
     };

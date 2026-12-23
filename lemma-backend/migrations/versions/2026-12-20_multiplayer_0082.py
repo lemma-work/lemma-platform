@@ -22,11 +22,13 @@ depends_on = None
 
 def upgrade() -> None:
     _upgrade_schedule_kinds()
+    _upgrade_schedule_names()
     _upgrade_row_rules()
 
 
 def downgrade() -> None:
     _downgrade_row_rules()
+    op.drop_constraint("ck_schedules_pod_name", "schedules", type_="check")
     _downgrade_schedule_kinds()
 
 
@@ -202,3 +204,24 @@ def _downgrade_schedule_kinds() -> None:
     op.drop_column("schedules", "paused_by_user_id")
     op.drop_constraint("ck_schedules_kind", "schedules", type_="check")
     op.drop_column("schedules", "kind")
+
+
+def _upgrade_schedule_names() -> None:
+    """Every schedule of a pod has a name, which is how the API addresses it.
+
+    Naming one has been the default for a while, so only old rows lack it. They
+    get their type and their id. The
+    names stay on a downgrade; the old code reads them the same way.
+    """
+    op.execute(
+        """
+        UPDATE schedules
+        SET name = lower(schedule_type) || '_schedule_' || replace(id::text, '-', '')
+        WHERE name IS NULL AND pod_id IS NOT NULL AND is_internal = false
+        """
+    )
+    op.create_check_constraint(
+        "ck_schedules_pod_name",
+        "schedules",
+        "name IS NOT NULL OR pod_id IS NULL OR is_internal",
+    )

@@ -14,14 +14,14 @@ from ...types import Response
 
 def _get_kwargs(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
 ) -> dict[str, Any]:
 
     _kwargs: dict[str, Any] = {
         "method": "post",
-        "url": "/pods/{pod_id}/schedules/{schedule_id}/runs".format(
+        "url": "/pods/{pod_id}/schedules/{schedule_name}/runs".format(
             pod_id=quote(str(pod_id), safe=""),
-            schedule_id=quote(str(schedule_id), safe=""),
+            schedule_name=quote(str(schedule_name), safe=""),
         ),
     }
 
@@ -70,7 +70,7 @@ def _build_response(
 
 def sync_detailed(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ErrorResponse | ScheduleRunResponse]:
@@ -89,7 +89,8 @@ def sync_detailed(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -101,7 +102,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
     )
 
     response = client.get_httpx_client().request(
@@ -113,7 +114,7 @@ def sync_detailed(
 
 def sync(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
 ) -> ErrorResponse | ScheduleRunResponse | None:
@@ -132,7 +133,8 @@ def sync(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -144,14 +146,14 @@ def sync(
 
     return sync_detailed(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
         client=client,
     ).parsed
 
 
 async def asyncio_detailed(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
 ) -> Response[ErrorResponse | ScheduleRunResponse]:
@@ -170,7 +172,8 @@ async def asyncio_detailed(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -182,7 +185,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -192,7 +195,7 @@ async def asyncio_detailed(
 
 async def asyncio(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
 ) -> ErrorResponse | ScheduleRunResponse | None:
@@ -211,7 +214,8 @@ async def asyncio(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -224,7 +228,7 @@ async def asyncio(
     return (
         await asyncio_detailed(
             pod_id=pod_id,
-            schedule_id=schedule_id,
+            schedule_name=schedule_name,
             client=client,
         )
     ).parsed

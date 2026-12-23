@@ -7,6 +7,7 @@ from fastapi import APIRouter, HTTPException, status
 from app.core.api.dependencies import UoWDep
 from app.core.authorization.dependencies import PodContextDep
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.modules.schedule.api.dependencies import ScheduleIdDep
 from app.modules.schedule.api.schemas.schedule_schemas import (
     EnrolmentListResponse,
     EnrolmentResponse,
@@ -19,7 +20,7 @@ from app.modules.schedule.repositories.enrolment_repository import (
 from app.modules.schedule.services.enrolments import EnrolmentService
 
 router = APIRouter(
-    prefix="/pods/{pod_id}/schedules/{schedule_id}/enrolments", tags=["Schedules"]
+    prefix="/pods/{pod_id}/schedules/{schedule_name}/enrolments", tags=["Schedules"]
 )
 
 
@@ -71,7 +72,7 @@ async def _service(pod_id: UUID, schedule_id: UUID, uow: SqlAlchemyUnitOfWork):
     operation_id="schedule.enrolment.list",
 )
 async def list_enrolments(
-    pod_id: UUID, schedule_id: UUID, ctx: PodContextDep, uow: UoWDep
+    pod_id: UUID, schedule_id: ScheduleIdDep, ctx: PodContextDep, uow: UoWDep
 ) -> EnrolmentListResponse:
     """Who has a per-member schedule on: everyone, for those who may change
     it; only yourself, for everyone else."""
@@ -88,7 +89,7 @@ async def list_enrolments(
     operation_id="schedule.enrolment.turn_on",
 )
 async def turn_on_for_me(
-    pod_id: UUID, schedule_id: UUID, ctx: PodContextDep, uow: UoWDep
+    pod_id: UUID, schedule_id: ScheduleIdDep, ctx: PodContextDep, uow: UoWDep
 ) -> EnrolmentResponse:
     """Turn a per-member schedule on for yourself: it runs as you, with your
     accounts, at every fire from now on."""
@@ -104,7 +105,7 @@ async def turn_on_for_me(
     operation_id="schedule.enrolment.turn_off",
 )
 async def turn_off_for_me(
-    pod_id: UUID, schedule_id: UUID, ctx: PodContextDep, uow: UoWDep
+    pod_id: UUID, schedule_id: ScheduleIdDep, ctx: PodContextDep, uow: UoWDep
 ) -> None:
     """Turn a per-member schedule off for yourself. Others' stay on."""
     service = await _service(pod_id, schedule_id, uow)

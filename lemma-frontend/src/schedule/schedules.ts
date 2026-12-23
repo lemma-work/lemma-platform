@@ -897,11 +897,21 @@ export function copyNeedOf(job: StandingJob): CopyNeed {
     return "impossible";
 }
 
+/** A name for a schedule nobody was asked to name. A schedule's name is its
+ *  address and unique in the space, private ones included, so two people
+ *  turning the same thing on each get their own. */
+export function freshName(base: string): string {
+    const slug = base.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "schedule";
+    const tail = Array.from({ length: 6 }, () => Math.floor(Math.random() * 36).toString(36)).join("");
+    return slug.slice(0, 200) + "_" + tail;
+}
+
 /** The create request for your own copy — personal, so it is yours alone. */
 export function copyRequest(job: StandingJob): Record<string, unknown> | null {
     if (copyNeedOf(job) !== "none") return null;
     const row = job.raw;
     const body: Record<string, unknown> = {
+        name: freshName((text(row["name"]) || job.target.name) + "_copy"),
         schedule_type: job.kind,
         config: record(row["config"]),
         visibility: "PERSONAL",

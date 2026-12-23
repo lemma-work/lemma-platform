@@ -454,7 +454,7 @@ lemma workflows run intake --data '{"id":"1"}'        # --data submits to the en
 lemma workflows runs submit-form <run-id> --data '{...}'   # submit the form the run waits on
 lemma schedules list|get|create|update|pause|resume|run|delete|init
 lemma schedules run nightly                            # fire a TIME schedule once now (test it)
-lemma schedules create --datastore tickets --on all --workflow intake   # --on all = insert+update+delete
+lemma schedules create --name ticket-intake --datastore tickets --on all --workflow intake   # --on all = insert+update+delete
 
 # connectors / surfaces / tools
 lemma connectors run gmail "list recent emails" --dry-run    # resolve connector -> op -> input schema

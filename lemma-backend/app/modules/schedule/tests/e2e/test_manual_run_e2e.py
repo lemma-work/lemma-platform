@@ -67,6 +67,7 @@ async def _pod_wide_schedule(
     response = await client.post(
         f"/pods/{pod_id}/schedules",
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": "TIME",
             "agent_name": agent_name,
             "instruction": "Say hello.",

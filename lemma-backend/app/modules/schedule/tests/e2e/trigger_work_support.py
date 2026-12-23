@@ -61,6 +61,7 @@ async def create_time_schedule(
     response = await client.post(
         f"/pods/{pod_id}/schedules",
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": "TIME",
             "agent_name": "POD_DEFAULT",
             "instruction": "Say hello.",

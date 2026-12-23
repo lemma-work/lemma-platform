@@ -55,6 +55,7 @@ async def datastore_schedule(
         uow = SqlAlchemyUnitOfWork(session)
         entity = await ScheduleRepository(uow=uow).create(
             ScheduleEntity(
+                name=f"seeded-{uuid4().hex[:8]}",
                 id=uuid4(),
                 user_id=owner,
                 pod_id=pod_id,
