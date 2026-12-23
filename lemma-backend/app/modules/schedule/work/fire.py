@@ -18,6 +18,7 @@ reaches the network.
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from hashlib import sha256
 from typing import TYPE_CHECKING
 from uuid import UUID
 
@@ -89,6 +90,17 @@ async def run_time_fire(ctx: FastContext, payload: TimeFire) -> None:
     await fire_time_occurrence(ctx, schedule, payload.fire_at)
 
 
+def _in_turn(members: list[UUID], occurrence: str) -> list[UUID | None]:
+    """The members in an order of this occurrence's own, the same if redelivered.
+
+    Under ``max_concurrent_runs`` the first ones take the places and the rest
+    are skipped. In one fixed order that would be the same people every time.
+    """
+    return sorted(
+        members, key=lambda member: sha256(f"{occurrence}:{member}".encode()).digest()
+    )
+
+
 async def fire_time_occurrence(
     ctx: FastContext, schedule: ScheduleEntity, fire_at: datetime
 ) -> None:
@@ -119,7 +131,9 @@ async def fire_time_occurrence(
     occurrence = time_source_event_id(schedule.id, fire_at)
     members: list[UUID | None] = [None]
     if schedule.kind == ScheduleKind.PER_MEMBER.value:
-        members = list(await EnrolmentRepository(ctx.uow).active_members(schedule.id))
+        members = _in_turn(
+            await EnrolmentRepository(ctx.uow).active_members(schedule.id), occurrence
+        )
         if members and await at_daily_ceiling(ctx.uow, schedule):
             await pause_at_fire_cap(
                 ctx.uow, schedule, source_event_id=occurrence, work=ctx.work

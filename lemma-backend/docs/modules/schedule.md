@@ -307,10 +307,11 @@ reaches it -- while one saved before stays editable and can be cleared.
 | `TEAM` | whoever last changed what it does (its steward) | any editor, who becomes the steward |
 | `PER_MEMBER` | each enrolled member, once per fire | editors; the edit moves no authority |
 
-A schedule created without a kind is `TEAM` when others can see it and its
-author holds `schedule.update` in the pod, and `PERSONAL` otherwise. Migration
-0082 did not ask about the author: it made every existing schedule others can
-see `TEAM`, whose editing rule is the one they all had.
+A schedule created without a kind is `TEAM` when its visibility is not
+`PERSONAL` and its author holds `schedule.update` in the pod, and `PERSONAL`
+otherwise. Migration 0082 did not ask about the author: it made every existing
+schedule whose visibility is not `PERSONAL` a `TEAM` one, whose editing rule is
+the one they all had.
 `PER_MEMBER` is never implied, is TIME only, and stays `PER_MEMBER` for life.
 
 `schedule_enrolments` holds one row per member who turned a `PER_MEMBER`
@@ -322,7 +323,9 @@ row pause that member's enrolment and tell them, not the definition. A member
 who leaves the pod loses their enrolment at their next fire. A member who turns
 theirs off is not run again even where a fire had already reserved their run:
 the start job asks, and skips it as `enrolment_off`. The daily ceiling counts
-occurrences for this kind, not runs.
+occurrences for this kind, not runs. Under `max_concurrent_runs` each occurrence
+takes the members in an order of its own, so it is not always the same ones who
+are skipped.
 
 Every platform pause writes `paused_reason` (`PauseReason`), whatever turned it
 off -- the breaker, the fire cap, the MCP reconciler, a removed GitHub
