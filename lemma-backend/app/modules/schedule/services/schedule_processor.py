@@ -7,6 +7,11 @@ from collections.abc import Mapping
 from pydantic import JsonValue
 
 
+def has_filter(instruction: str | None) -> bool:
+    """Whether there is anything to ask. Blank is no filter, as it is on saving."""
+    return bool((instruction or "").strip())
+
+
 def filter_instruction_for(
     instruction: str, metadata: Mapping[str, JsonValue] | None
 ) -> str:

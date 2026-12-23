@@ -349,8 +349,10 @@ def _downgrade_schedule_kinds() -> None:
     it, who may have theirs off, so each is turned off first. A run reserved
     for a member and not started yet is skipped as well: the older code starts
     a one-shot's even when its schedule is off, without asking whether that
-    member still has it on. ``_hold_the_schedules`` has run, so no fire or
-    start is under way.
+    member still has it on. So is one handed to the workflow queue whose
+    workflow has not begun, along with its queued start; one locked is beginning
+    now and is left to. ``_hold_the_schedules`` has run, so no fire or start is
+    under way.
     """
     op.execute(
         "UPDATE schedules SET is_active = false, next_fire_at = NULL "
@@ -358,13 +360,27 @@ def _downgrade_schedule_kinds() -> None:
     )
     op.execute(
         """
+        WITH handed_over AS (
+            DELETE FROM work_items WHERE id IN (
+                SELECT item.id FROM work_items AS item
+                JOIN schedule_runs AS run ON run.id =
+                    CAST(item.payload ->> 'dispatches_schedule_run_id' AS uuid)
+                JOIN schedules ON schedules.id = run.schedule_id
+                WHERE item.kind = 'workflow.start'
+                  AND item.state IN ('queued', 'running')
+                  AND schedules.kind = 'PER_MEMBER' AND run.status = 'PROCESSING'
+                FOR UPDATE OF item SKIP LOCKED
+            )
+            RETURNING CAST(payload ->> 'dispatches_schedule_run_id' AS uuid) AS run_id
+        )
         UPDATE schedule_runs AS run
         SET status = 'FILTERED', completed_at = now(), payload = '{}',
             metadata = run.metadata || '{"skipped_because": "inactive"}'
         FROM schedules
         WHERE schedules.id = run.schedule_id AND schedules.kind = 'PER_MEMBER'
-          AND run.status IN ('FILTERING', 'PROCESSING') AND run.attempts = 0
+          AND run.status IN ('FILTERING', 'PROCESSING')
           AND run.target_outcome IS NULL
+          AND (run.attempts = 0 OR run.id IN (SELECT run_id FROM handed_over))
         """
     )
     op.drop_index("ix_schedule_enrolments_active", table_name="schedule_enrolments")
