@@ -27,6 +27,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.modules.schedule.domain.schedule import ScheduleRunEntity, ScheduleRunStatus
 from app.modules.schedule.infrastructure.models.run import ScheduleRun
 
+#: Starts a retry's ``source_event_id``. Outlives ``redrive_of_run_id``, which
+#: is emptied when the run it retried is deleted.
+REDRIVE_EVENT_PREFIX = "redrive:"
+
 #: Statuses that are not a fire: the filter said no (or is still asking), or
 #: the fire was turned away before it claimed a run.
 _NOT_FIRES = (ScheduleRunStatus.FILTERED.value, ScheduleRunStatus.FILTERING.value)
