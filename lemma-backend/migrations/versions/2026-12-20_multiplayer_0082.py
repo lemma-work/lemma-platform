@@ -232,8 +232,13 @@ def _downgrade_schedule_kinds() -> None:
     it, who may have theirs off, so each is turned off first. A run reserved
     for a member and not started yet is skipped as well: the older code starts
     a one-shot's even when its schedule is off, without asking whether that
-    member still has it on.
+    member still has it on. Off comes first, so that a fire under way either
+    commits its runs in time to be skipped or finds the schedule off.
     """
+    op.execute(
+        "UPDATE schedules SET is_active = false, next_fire_at = NULL "
+        "WHERE kind = 'PER_MEMBER'"
+    )
     op.execute(
         """
         UPDATE schedule_runs AS run
@@ -244,10 +249,6 @@ def _downgrade_schedule_kinds() -> None:
           AND run.status IN ('FILTERING', 'PROCESSING') AND run.attempts = 0
           AND run.target_outcome IS NULL
         """
-    )
-    op.execute(
-        "UPDATE schedules SET is_active = false, next_fire_at = NULL "
-        "WHERE kind = 'PER_MEMBER'"
     )
     op.drop_index("ix_schedule_enrolments_active", table_name="schedule_enrolments")
     op.drop_index("ix_schedule_enrolments_user_pod", table_name="schedule_enrolments")
