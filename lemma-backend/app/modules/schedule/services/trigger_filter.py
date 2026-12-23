@@ -47,7 +47,10 @@ from app.modules.schedule.repositories.schedule_run_repository import (
     FILTER_UNAVAILABLE,
 )
 from app.modules.schedule.services.run_outcome_service import ScheduleRunOutcomeService
-from app.modules.schedule.services.schedule_processor import filter_instruction_for
+from app.modules.schedule.services.schedule_processor import (
+    filter_instruction_for,
+    has_filter,
+)
 from app.modules.schedule.services.trigger_fire import (
     TriggerEvent,
     fire_trigger,
@@ -168,7 +171,7 @@ async def _claim(
         schedule = await ScheduleRepository(uow=uow).get(payload.schedule_id)
         if schedule is None:
             return None
-        if not schedule.filter_instruction:
+        if not has_filter(schedule.filter_instruction):
             # The filter was removed after the event was queued: it fires as an
             # unfiltered schedule would.
             await fire_trigger(uow, schedule, _event(payload), work=ctx.writer(uow))

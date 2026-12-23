@@ -230,6 +230,14 @@ def test_schedules_get_a_kind_and_the_reason_they_are_off() -> None:
             waiting = _run(connection, seen, people[0], attempts=0)
             started = _run(connection, seen, people[0], attempts=1)
             others = _run(connection, private, people[0], attempts=0)
+            handed_over = _run(connection, seen, people[0], attempts=1)
+            others_handed_over = _run(connection, private, people[0], attempts=1)
+            for run_id in (handed_over, others_handed_over):
+                connection.execute(
+                    "INSERT INTO work_items (id, ns, class, kind, payload) "
+                    "VALUES (%s, 'pod', 'events', 'workflow.start', %s)",
+                    (uuid4(), json.dumps({"dispatches_schedule_run_id": str(run_id)})),
+                )
             giving_up = _run(connection, seen, people[0], attempts=0)
             connection.commit()
             with pytest.raises(psycopg.errors.UniqueViolation):
@@ -255,9 +263,16 @@ def test_schedules_get_a_kind_and_the_reason_they_are_off() -> None:
                 waiting: "FILTERED",
                 started: "PROCESSING",
                 others: "PROCESSING",
+                handed_over: "FILTERED",
+                others_handed_over: "PROCESSING",
                 giving_up: "DEAD_LETTERED",
                 fired: "FILTERED",
             }
+            left = connection.execute(
+                "SELECT payload ->> 'dispatches_schedule_run_id' FROM work_items "
+                "WHERE kind = 'workflow.start'"
+            ).fetchall()
+            assert left == [(str(others_handed_over),)]
 
         _migrate(database_url, "upgrade", REVISION)
         with psycopg.connect(plain_url) as connection:
