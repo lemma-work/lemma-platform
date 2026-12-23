@@ -115,20 +115,20 @@ export class SchedulesService {
      * Delete Schedule
      * Delete a schedule.
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @returns void
      * @throws ApiError
      */
     public static scheduleDelete(
         podId: string,
-        scheduleId: string,
+        scheduleName: string,
     ): CancelablePromise<void> {
         return __request(OpenAPI, {
             method: 'DELETE',
-            url: '/pods/{pod_id}/schedules/{schedule_id}',
+            url: '/pods/{pod_id}/schedules/{schedule_name}',
             path: {
                 'pod_id': podId,
-                'schedule_id': scheduleId,
+                'schedule_name': scheduleName,
             },
             errors: {
                 422: `Validation Error`,
@@ -137,22 +137,22 @@ export class SchedulesService {
     }
     /**
      * Get Schedule
-     * Get a schedule by ID.
+     * Get a schedule.
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @returns ScheduleDetailResponse Successful Response
      * @throws ApiError
      */
     public static scheduleGet(
         podId: string,
-        scheduleId: string,
+        scheduleName: string,
     ): CancelablePromise<ScheduleDetailResponse> {
         return __request(OpenAPI, {
             method: 'GET',
-            url: '/pods/{pod_id}/schedules/{schedule_id}',
+            url: '/pods/{pod_id}/schedules/{schedule_name}',
             path: {
                 'pod_id': podId,
-                'schedule_id': scheduleId,
+                'schedule_name': scheduleName,
             },
             errors: {
                 422: `Validation Error`,
@@ -163,22 +163,22 @@ export class SchedulesService {
      * Update Schedule
      * Update a schedule.
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @param requestBody
      * @returns ScheduleDetailResponse Successful Response
      * @throws ApiError
      */
     public static scheduleUpdate(
         podId: string,
-        scheduleId: string,
+        scheduleName: string,
         requestBody: UpdateScheduleRequest,
     ): CancelablePromise<ScheduleDetailResponse> {
         return __request(OpenAPI, {
             method: 'PATCH',
-            url: '/pods/{pod_id}/schedules/{schedule_id}',
+            url: '/pods/{pod_id}/schedules/{schedule_name}',
             path: {
                 'pod_id': podId,
-                'schedule_id': scheduleId,
+                'schedule_name': scheduleName,
             },
             body: requestBody,
             mediaType: 'application/json',
@@ -192,20 +192,20 @@ export class SchedulesService {
      * Who has a per-member schedule on: everyone, for those who may change
      * it; only yourself, for everyone else.
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @returns EnrolmentListResponse Successful Response
      * @throws ApiError
      */
     public static scheduleEnrolmentList(
         podId: string,
-        scheduleId: string,
+        scheduleName: string,
     ): CancelablePromise<EnrolmentListResponse> {
         return __request(OpenAPI, {
             method: 'GET',
-            url: '/pods/{pod_id}/schedules/{schedule_id}/enrolments',
+            url: '/pods/{pod_id}/schedules/{schedule_name}/enrolments',
             path: {
                 'pod_id': podId,
-                'schedule_id': scheduleId,
+                'schedule_name': scheduleName,
             },
             errors: {
                 422: `Validation Error`,
@@ -216,20 +216,20 @@ export class SchedulesService {
      * Turn Off For Me
      * Turn a per-member schedule off for yourself. Others' stay on.
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @returns void
      * @throws ApiError
      */
     public static scheduleEnrolmentTurnOff(
         podId: string,
-        scheduleId: string,
+        scheduleName: string,
     ): CancelablePromise<void> {
         return __request(OpenAPI, {
             method: 'DELETE',
-            url: '/pods/{pod_id}/schedules/{schedule_id}/enrolments/me',
+            url: '/pods/{pod_id}/schedules/{schedule_name}/enrolments/me',
             path: {
                 'pod_id': podId,
-                'schedule_id': scheduleId,
+                'schedule_name': scheduleName,
             },
             errors: {
                 422: `Validation Error`,
@@ -241,20 +241,20 @@ export class SchedulesService {
      * Turn a per-member schedule on for yourself: it runs as you, with your
      * accounts, at every fire from now on.
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @returns EnrolmentResponse Successful Response
      * @throws ApiError
      */
     public static scheduleEnrolmentTurnOn(
         podId: string,
-        scheduleId: string,
+        scheduleName: string,
     ): CancelablePromise<EnrolmentResponse> {
         return __request(OpenAPI, {
             method: 'PUT',
-            url: '/pods/{pod_id}/schedules/{schedule_id}/enrolments/me',
+            url: '/pods/{pod_id}/schedules/{schedule_name}/enrolments/me',
             path: {
                 'pod_id': podId,
-                'schedule_id': scheduleId,
+                'schedule_name': scheduleName,
             },
             errors: {
                 422: `Validation Error`,
@@ -264,7 +264,7 @@ export class SchedulesService {
     /**
      * List Schedule Runs
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @param limit
      * @param status Only runs that report this status -- the target's outcome once there is one.
      * @param skipped true: only events the schedule's filter skipped. false: leave them out, which is what a busy webhook schedule's history usually needs. Omitted: both.
@@ -273,17 +273,17 @@ export class SchedulesService {
      */
     public static scheduleRunList(
         podId: string,
-        scheduleId: string,
+        scheduleName: string,
         limit: number = 100,
         status?: (ScheduleRunStatus | null),
         skipped?: (boolean | null),
     ): CancelablePromise<ScheduleRunListResponse> {
         return __request(OpenAPI, {
             method: 'GET',
-            url: '/pods/{pod_id}/schedules/{schedule_id}/runs',
+            url: '/pods/{pod_id}/schedules/{schedule_name}/runs',
             path: {
                 'pod_id': podId,
-                'schedule_id': scheduleId,
+                'schedule_name': scheduleName,
             },
             query: {
                 'limit': limit,
@@ -308,20 +308,20 @@ export class SchedulesService {
      * has no event to carry, and with 409 while the schedule is paused, has no
      * target, is full, or has reached its daily ceiling.
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @returns ScheduleRunResponse Successful Response
      * @throws ApiError
      */
     public static scheduleRunCreate(
         podId: string,
-        scheduleId: string,
+        scheduleName: string,
     ): CancelablePromise<ScheduleRunResponse> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/pods/{pod_id}/schedules/{schedule_id}/runs',
+            url: '/pods/{pod_id}/schedules/{schedule_name}/runs',
             path: {
                 'pod_id': podId,
-                'schedule_id': scheduleId,
+                'schedule_name': scheduleName,
             },
             errors: {
                 404: `No such schedule in this pod.`,
@@ -333,23 +333,23 @@ export class SchedulesService {
     /**
      * Retry Schedule Run
      * @param podId
-     * @param scheduleId
      * @param runId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @returns ScheduleRunResponse Successful Response
      * @throws ApiError
      */
     public static scheduleRunRetry(
         podId: string,
-        scheduleId: string,
         runId: string,
+        scheduleName: string,
     ): CancelablePromise<ScheduleRunResponse> {
         return __request(OpenAPI, {
             method: 'POST',
-            url: '/pods/{pod_id}/schedules/{schedule_id}/runs/{run_id}/retry',
+            url: '/pods/{pod_id}/schedules/{schedule_name}/runs/{run_id}/retry',
             path: {
                 'pod_id': podId,
-                'schedule_id': scheduleId,
                 'run_id': runId,
+                'schedule_name': scheduleName,
             },
             errors: {
                 422: `Validation Error`,
@@ -361,7 +361,7 @@ export class SchedulesService {
      * What the trigger let pass without firing -- e.g. the changes of a bulk
      * write or an import it is set to skip -- newest first.
      * @param podId
-     * @param scheduleId
+     * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
      * @param limit
      * @param pageToken
      * @returns TriggerSkipListResponse Successful Response
@@ -369,16 +369,16 @@ export class SchedulesService {
      */
     public static scheduleSkipList(
         podId: string,
-        scheduleId: string,
+        scheduleName: string,
         limit: number = 50,
         pageToken?: (string | null),
     ): CancelablePromise<TriggerSkipListResponse> {
         return __request(OpenAPI, {
             method: 'GET',
-            url: '/pods/{pod_id}/schedules/{schedule_id}/skips',
+            url: '/pods/{pod_id}/schedules/{schedule_name}/skips',
             path: {
                 'pod_id': podId,
-                'schedule_id': scheduleId,
+                'schedule_name': scheduleName,
             },
             query: {
                 'limit': limit,

@@ -176,6 +176,7 @@ async def _schedule(pod: _Pod, kind: str) -> dict:
         by=pod.leaver,
         ok=201,
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": "TIME",
             "agent_name": "POD_DEFAULT",
             "instruction": "Say hello.",

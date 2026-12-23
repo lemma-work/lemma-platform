@@ -57,6 +57,7 @@ async def _datastore_schedule(
         uow = SqlAlchemyUnitOfWork(session)
         entity = await ScheduleRepository(uow=uow).create(
             ScheduleEntity(
+                name=f"seeded-{uuid4().hex[:8]}",
                 id=uuid4(),
                 user_id=owner,
                 pod_id=pod_id,
@@ -288,10 +289,10 @@ async def test_cutover_seeds_every_active_time_schedule_and_in_flight_run_once(
     async def time_row(*, active: bool, cursor: datetime | None, config: str) -> str:
         schedule_id = str(uuid4())
         await execute(
-            "INSERT INTO schedules (id, user_id, pod_id, schedule_type, agent_id, config, "
+            "INSERT INTO schedules (id, user_id, pod_id, name, schedule_type, agent_id, config, "
             "instruction, visibility, is_active, is_internal, next_fire_at, "
             "include_outside_rows, consecutive_failures, created_at, updated_at) "
-            "VALUES (:id, :uid, :pod, 'TIME', :pod, CAST(:config AS jsonb), 'hi', 'POD', "
+            "VALUES (:id, :uid, :pod, 'seeded-' || gen_random_uuid(), 'TIME', :pod, CAST(:config AS jsonb), 'hi', 'POD', "
             ":active, false, :cursor, false, 0, now(), now())",
             id=schedule_id,
             uid=owner,
