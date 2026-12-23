@@ -146,7 +146,6 @@ class ScheduleRunService:
             schedule_id=schedule_id,
             run_id=run_id,
             redriven_by_user_id=ctx.user_id,
-            fallback_user_id=schedule.user_id,
             required_user_id=required_user_id,
         )
         if result is None:

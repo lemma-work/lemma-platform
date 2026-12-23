@@ -34,7 +34,11 @@ from app.modules.schedule.infrastructure.models.schedule import Schedule
 from app.modules.schedule.repositories.enrolment_repository import (
     EnrolmentRepository,
 )
-from app.modules.schedule.repositories.fire_ledger import FireLedger, is_unstarted
+from app.modules.schedule.repositories.fire_ledger import (
+    REDRIVE_EVENT_PREFIX,
+    FireLedger,
+    is_unstarted,
+)
 from app.modules.schedule.repositories.schedule_run_repository import (
     ScheduleRunRepository,
 )
@@ -141,6 +145,10 @@ async def _why_not_startable(
     ctx: Context | None, run: ScheduleRun, schedule: ScheduleEntity
 ) -> str | None:
     """Why this run starts nothing, or ``None`` when it may start."""
+    if run.user_id is None:
+        # Their account was deleted after the run was reserved. Taking the
+        # reservation would start nothing and leave it in flight for good.
+        return RUN_PERSON_NOT_A_MEMBER
     if ctx is None:
         return None
     # A per-member definition's author lends it nothing: each run is its
@@ -183,7 +191,8 @@ async def _turned_off_since(
     if schedule.kind != ScheduleKind.PER_MEMBER.value or run.user_id is None:
         return False
     automatic_retry = (
-        run.redrive_of_run_id is not None and run.redriven_by_user_id is None
+        run.source_event_id.startswith(REDRIVE_EVENT_PREFIX)
+        and run.redriven_by_user_id is None
     )
     by_hand = bool((run.fire_metadata or {}).get(MANUAL))
     if run.redriven_by_user_id is not None or (by_hand and not automatic_retry):
