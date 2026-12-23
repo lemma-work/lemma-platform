@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 import pytest
@@ -489,6 +490,21 @@ async def test_the_daily_ceiling_counts_an_occurrence_once_however_many_have_it_
     assert len(await _run_people(schedule_id)) == 2
     assert before is not None
     assert after == before - 1
+
+    # Written today for an occurrence of the day before, as a late retry is.
+    async with async_session_maker() as session:
+        uow = SqlAlchemyUnitOfWork(session)
+        await ScheduleRunRepository(uow).claim(
+            schedule_id=UUID(schedule_id),
+            user_id=schedule.user_id,
+            source_event_id=f"cron:{schedule_id}:day-before",
+            target_kind="AGENT",
+            payload={},
+            metadata={},
+            llm_output=None,
+            source_occurred_at=datetime.now(timezone.utc) - timedelta(hours=25),
+        )
+        assert await fires_left_today(uow, schedule) == after
 
 
 async def test_a_leavers_schedule_they_had_paused_themselves_stays_paused(
