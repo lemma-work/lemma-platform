@@ -186,6 +186,7 @@ def test_clearing_the_instruction_while_retargeting_to_a_workflow_is_fine():
 async def test_two_targets_at_once_is_refused():
     service = _service(_target(instruction="x"))
     schedule = ScheduleCreateEntity(
+        name="nightly",
         user_id=uuid4(),
         pod_id=uuid4(),
         schedule_type=ScheduleType.TIME,
@@ -203,6 +204,7 @@ async def test_a_schedule_that_wakes_nothing_is_allowed():
     """Internal wait/timeout schedules legitimately have no target."""
     service = _service(_target(instruction="x"))
     schedule = ScheduleCreateEntity(
+        name="nightly",
         user_id=uuid4(),
         pod_id=uuid4(),
         schedule_type=ScheduleType.TIME,

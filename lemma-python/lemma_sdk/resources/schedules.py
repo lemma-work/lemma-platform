@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-from uuid import UUID
-
-from ..errors import LemmaNotFoundError
 from ..openapi_client.api.schedules import (
     schedule_create,
     schedule_delete,
@@ -37,30 +34,7 @@ from .base import BoundResource, as_uuid
 
 
 class PodSchedules(BoundResource):
-    def _schedule_id(self, schedule: str) -> UUID:
-        """Resolve a schedule id or name to an id.
-
-        The name goes to the server's exact-match filter rather than being
-        matched client-side over a listing: a listing is capped, so a pod with
-        more schedules than the cap reported "not found" for a schedule that
-        exists -- and every name-addressed call paid for a full page first.
-        """
-        try:
-            return as_uuid(schedule)
-        except ValueError:
-            pass
-
-        page = self.list(name=schedule, limit=2)
-        for item in getattr(page, "items", []) or []:
-            if getattr(item, "name", None) == schedule:
-                return item.id
-        raise LemmaNotFoundError(
-            status_code=404,
-            message=(
-                f"No schedule named {schedule!r} in this pod. "
-                "Pass a schedule id, or list schedules to see the names."
-            ),
-        )
+    """A pod's schedules, each addressed by its name. An id works too."""
 
     def list(
         self,
@@ -95,27 +69,25 @@ class PodSchedules(BoundResource):
     def create(self, request: CreateScheduleRequest) -> ScheduleDetailResponse:
         return self._call(schedule_create, self._pod_uuid(), body=request)
 
-    def get(self, schedule_id: str) -> ScheduleDetailResponse:
-        return self._call(
-            schedule_get, self._pod_uuid(), self._schedule_id(schedule_id)
-        )
+    def get(self, schedule: str) -> ScheduleDetailResponse:
+        return self._call(schedule_get, self._pod_uuid(), schedule)
 
     def update(
-        self, schedule_id: str, request: UpdateScheduleRequest
+        self, schedule: str, request: UpdateScheduleRequest
     ) -> ScheduleDetailResponse:
         return self._call(
             schedule_update,
             self._pod_uuid(),
-            self._schedule_id(schedule_id),
+            schedule,
             body=request,
         )
 
-    def delete(self, schedule_id: str) -> None:
-        self._call(schedule_delete, self._pod_uuid(), self._schedule_id(schedule_id))
+    def delete(self, schedule: str) -> None:
+        self._call(schedule_delete, self._pod_uuid(), schedule)
 
     def runs(
         self,
-        schedule_id: str,
+        schedule: str,
         *,
         limit: int = 100,
         status: ScheduleRunStatus | str | None = None,
@@ -133,7 +105,7 @@ class PodSchedules(BoundResource):
         return self._call(
             schedule_run_list,
             self._pod_uuid(),
-            self._schedule_id(schedule_id),
+            schedule,
             limit=limit,
             status=status if status is not None else UNSET,
             skipped=skipped if skipped is not None else UNSET,
@@ -141,7 +113,7 @@ class PodSchedules(BoundResource):
 
     def skips(
         self,
-        schedule_id: str,
+        schedule: str,
         *,
         limit: int = 50,
         page_token: str | None = None,
@@ -156,12 +128,12 @@ class PodSchedules(BoundResource):
         return self._call(
             schedule_skip_list,
             self._pod_uuid(),
-            self._schedule_id(schedule_id),
+            schedule,
             limit=limit,
             page_token=page_token if page_token is not None else UNSET,
         )
 
-    def run_now(self, schedule_id: str) -> ScheduleRunResponse:
+    def run_now(self, schedule: str) -> ScheduleRunResponse:
         """Start one run of a TIME schedule now, outside its timing, as you.
 
         Answers the run, ``PROCESSING`` until its target is handed over. Held
@@ -169,38 +141,34 @@ class PodSchedules(BoundResource):
         firing. A WEBHOOK or DATASTORE schedule is refused (422), as is a
         paused one (409).
         """
-        return self._call(
-            schedule_run_create, self._pod_uuid(), self._schedule_id(schedule_id)
-        )
+        return self._call(schedule_run_create, self._pod_uuid(), schedule)
 
-    def retry_run(self, schedule_id: str, run_id: str) -> ScheduleRunResponse:
+    def retry_run(self, schedule: str, run_id: str) -> ScheduleRunResponse:
         return self._call(
             schedule_run_retry,
             self._pod_uuid(),
-            self._schedule_id(schedule_id),
+            schedule,
             as_uuid(run_id),
         )
 
-    def enrolments(self, schedule_id: str) -> EnrolmentListResponse:
+    def enrolments(self, schedule: str) -> EnrolmentListResponse:
         """Who has a PER_MEMBER schedule on: everyone, if you may change it;
         otherwise only you."""
-        return self._call(
-            schedule_enrolment_list, self._pod_uuid(), self._schedule_id(schedule_id)
-        )
+        return self._call(schedule_enrolment_list, self._pod_uuid(), schedule)
 
-    def turn_on_for_me(self, schedule_id: str) -> EnrolmentResponse:
+    def turn_on_for_me(self, schedule: str) -> EnrolmentResponse:
         """Turn a PER_MEMBER schedule on for yourself: every fire from now on
         runs once as you, with your accounts."""
         return self._call(
             schedule_enrolment_turn_on,
             self._pod_uuid(),
-            self._schedule_id(schedule_id),
+            schedule,
         )
 
-    def turn_off_for_me(self, schedule_id: str) -> None:
+    def turn_off_for_me(self, schedule: str) -> None:
         """Turn a PER_MEMBER schedule off for yourself. Others' stay on."""
         self._call(
             schedule_enrolment_turn_off,
             self._pod_uuid(),
-            self._schedule_id(schedule_id),
+            schedule,
         )
