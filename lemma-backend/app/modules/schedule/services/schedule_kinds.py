@@ -5,12 +5,16 @@ kind to the rest of the schedule:
 
 - **Default.** A caller who names no kind gets what the schedule already was
   before kinds existed: ``PERSONAL`` when nobody else can see it, ``TEAM``
-  otherwise. Nothing is ever made ``PER_MEMBER`` without being asked.
+  otherwise -- or still ``PERSONAL`` when its author may not keep the team's
+  schedules. Nothing is ever made ``PER_MEMBER`` without being asked.
+- **Who.** Writing a ``TEAM`` or ``PER_MEMBER`` schedule takes
+  ``schedule.update`` in the pod, not only ``schedule.create``.
 - **Shape.** ``TEAM`` and ``PER_MEMBER`` are for the pod, so they cannot be
   PERSONAL-visible. ``PER_MEMBER`` is TIME only (``PER_MEMBER_TYPES``), and
   never listens through a connector: its fires are per member, its
   subscription would not be.
-- **Changes.** ``PERSONAL`` and ``TEAM`` may become each other. ``PER_MEMBER``
+- **Changes.** ``PERSONAL`` and ``TEAM`` may become each other, when the person
+  it runs as says so. ``PER_MEMBER``
   is fixed for life: its enrolments are people's own state, and turning it
   into one schedule would pick one of them to run as.
 - **Editing.** Only its owner changes what a ``PERSONAL`` schedule does. A
@@ -22,8 +26,14 @@ kind to the rest of the schedule:
 from __future__ import annotations
 
 from collections.abc import Mapping
+from uuid import UUID
 
-from app.core.authorization.context import Context, ResourceVisibility
+from app.core.authorization.context import (
+    Context,
+    ResourceRef,
+    ResourceVisibility,
+)
+from app.core.authorization.permissions import Permissions
 from app.modules.schedule.domain.errors import (
     ScheduleDomainError,
     ScheduleValidationError,
@@ -55,16 +65,24 @@ def parse_kind(value: str | None) -> ScheduleKind | None:
         ) from exc
 
 
-def resolve_create_kind(schedule: ScheduleCreateEntity) -> str:
-    """The kind a new schedule is stored with; visibility is already resolved."""
+async def resolve_create_kind(
+    schedule: ScheduleCreateEntity, ctx: Context | None
+) -> str:
+    """The kind a new schedule is stored with; visibility is already resolved.
+
+    One the pod can see is the team's when its author may keep the team's
+    schedules, and their own otherwise.
+    """
     kind = parse_kind(schedule.kind)
     if kind is None:
-        kind = (
-            ScheduleKind.PERSONAL
-            if schedule.is_internal
+        private = (
+            schedule.is_internal
             or schedule.visibility == ResourceVisibility.PERSONAL.value
-            else ScheduleKind.TEAM
         )
+        shared = not private and await _keeps_shared(schedule.pod_id, ctx)
+        kind = ScheduleKind.TEAM if shared else ScheduleKind.PERSONAL
+    else:
+        await require_shared_kind(kind, pod_id=schedule.pod_id, ctx=ctx)
     validate_kind_shape(
         kind,
         schedule_type=str(schedule.schedule_type),
@@ -74,10 +92,38 @@ def resolve_create_kind(schedule: ScheduleCreateEntity) -> str:
     return kind.value
 
 
-def resolve_update_kind(
-    existing: ScheduleEntity, update_data: Mapping[str, object]
+async def _keeps_shared(pod_id: UUID | None, ctx: Context | None) -> bool:
+    if pod_id is None or ctx is None:
+        return True
+    return await ctx.can(Permissions.SCHEDULE_UPDATE, ResourceRef.pod(pod_id))
+
+
+async def require_shared_kind(
+    kind: ScheduleKind, *, pod_id: UUID | None, ctx: Context | None
 ) -> None:
-    """Refuse a kind change, or a visibility change, the kind does not allow."""
+    """Writing a schedule for other people takes ``schedule.update``.
+
+    A PER_MEMBER instruction runs with the access of everyone who turned it
+    on, so owning the definition is not enough: a member who could only make
+    their own would otherwise rewrite what runs as an admin.
+    """
+    if kind == ScheduleKind.PERSONAL or pod_id is None or ctx is None:
+        return
+    await ctx.require(Permissions.SCHEDULE_UPDATE, ResourceRef.pod(pod_id))
+
+
+async def resolve_update_kind(
+    existing: ScheduleEntity,
+    update_data: Mapping[str, object],
+    *,
+    ctx: Context | None,
+) -> None:
+    """Refuse a kind change, or a visibility change, the kind does not allow.
+
+    Whom it runs as decides whose it is: anybody else making a personal
+    schedule the team's could then rewrite it, and making the team's schedule
+    personal would lock the team out of it.
+    """
     if "kind" not in update_data and "visibility" not in update_data:
         return
     current = ScheduleKind(existing.kind)
@@ -86,6 +132,12 @@ def resolve_update_kind(
         raise ScheduleValidationError(
             "A schedule that runs for each member stays one; make a new schedule instead"
         )
+    if kind != current:
+        if ctx is not None and ctx.user_id != existing.user_id:
+            raise PersonalScheduleEditRefused(
+                "Only the person a schedule runs as can change whose it is"
+            )
+        await require_shared_kind(kind, pod_id=existing.pod_id, ctx=ctx)
     visibility = update_data.get("visibility", existing.visibility)
     validate_kind_shape(
         kind,
@@ -151,6 +203,7 @@ __all__ = [
     "moves_authority",
     "parse_kind",
     "refuse_personal_edit_by_others",
+    "require_shared_kind",
     "resolve_create_kind",
     "resolve_update_kind",
     "validate_kind_shape",

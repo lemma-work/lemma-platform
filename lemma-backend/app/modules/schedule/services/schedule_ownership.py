@@ -23,9 +23,11 @@ from app.core.authorization.permissions import Permissions
 from app.modules.schedule.domain.errors import (
     ScheduleValidationError,
 )
+from app.modules.schedule.domain.kinds import PauseReason, ScheduleKind
 from app.modules.schedule.services.schedule_kinds import (
     moves_authority,
     refuse_personal_edit_by_others,
+    require_shared_kind,
 )
 from app.modules.schedule.domain.schedule import (
     ScheduleCreateEntity,
@@ -78,6 +80,26 @@ def _comparable(field: str, value: object) -> object:
     return value
 
 
+def _refuse_running_as_somebody_gone(
+    existing: ScheduleEntity, update_data: Mapping[str, object], ctx: Context | None
+) -> None:
+    """A personal schedule stopped because its owner left stays stopped.
+
+    It is theirs alone, so nobody can take it over, and turned on by somebody
+    else it would only stop again on its next fire.
+    """
+    if (
+        update_data.get("is_active") is True
+        and existing.kind == ScheduleKind.PERSONAL.value
+        and existing.paused_reason == PauseReason.OWNER_LEFT_POD.value
+        and (ctx is None or ctx.user_id != existing.user_id)
+    ):
+        raise ScheduleValidationError(
+            "This ran as somebody who has left, so it cannot run any more. Make "
+            "your own to carry on what it did"
+        )
+
+
 async def take_ownership_if_behaviour_changes(
     existing: ScheduleEntity,
     update_data: MutableMapping[str, object],
@@ -103,11 +125,16 @@ async def take_ownership_if_behaviour_changes(
     the account is the connector's decision now, and never the author's to
     keep or the editor's to borrow.
     """
+    _refuse_running_as_somebody_gone(existing, update_data, ctx)
     if not changes_behaviour(existing, update_data):
         return
     if ctx is None:
         raise RuntimeError("Context is required to change what a schedule does")
     refuse_personal_edit_by_others(existing, ctx)
+    if not moves_authority(existing):
+        await require_shared_kind(
+            ScheduleKind.PER_MEMBER, pod_id=existing.pod_id, ctx=ctx
+        )
     if ctx.user_id is None:
         # Nobody to hand the schedule to: a run with no person behind it
         # cannot take on a schedule's authority.
