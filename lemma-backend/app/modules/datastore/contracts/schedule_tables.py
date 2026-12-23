@@ -95,8 +95,9 @@ async def trigger_row_view(
 async def trigger_hidden_columns(
     uow, *, pod_id: UUID, table_name: str, user_id: UUID
 ) -> frozenset[str]:
-    """The columns of a table a trigger owned by ``user_id`` may not be
-    handed: those its owner's roles may not read. Empty for most tables."""
+    """The columns of a table that ``user_id``'s roles may not read, so that
+    neither their triggers nor the runs made as them are handed one. Empty for
+    most tables."""
     from app.core.authorization.service import AuthorizationDataService
     from app.modules.datastore.domain.row_rules import table_rules
     from app.modules.datastore.services.column_rules import (

@@ -48,6 +48,8 @@ class LiveSubscription:
     legacy: bool = False
     #: Per table with stored row rules: the rules and who is watching.
     rules: dict[UUID, tuple[RowRuleSet, Viewer]] = field(default_factory=dict)
+    #: Own rows, or every row the rules allow, on those tables.
+    read_mode: ReadMode = ReadMode.OWN
     #: Lets the hub stop feeding it; set by the hub that indexed it.
     on_release: Callable[["LiveSubscription"], None] | None = field(
         default=None, repr=False
@@ -68,13 +70,13 @@ class LiveSubscription:
             return False
         ruled = self.rules.get(table_id) if table_id is not None else None
         if ruled is not None:
-            # A table with row rules: every row the viewer's rules let them
-            # read. An unowned row is not everyone's there -- it is for the
+            # A table with row rules: the rows the viewer asked for, of those
+            # their rules let them read. An unowned row is not everyone's there -- it is for the
             # roles its rules name. Rows a people column names the viewer in
             # are not decided here (the change carries no row): they reach a
             # viewer whose rules see the row anyway, and no one else.
             rules, viewer = ruled
-            return rules.sees(viewer, owner_id=owner_user_id, mode=ReadMode.VISIBLE)
+            return rules.sees(viewer, owner_id=owner_user_id, mode=self.read_mode)
         # RLS: a row with an owner reaches only that owner; a shared row
         # (no owner) reaches every reader of the table.
         return owner_user_id is None or owner_user_id == self.connection.user_id

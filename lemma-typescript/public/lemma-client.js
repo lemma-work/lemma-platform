@@ -24280,6 +24280,7 @@ var LemmaClient = (() => {
       if (this.options.table) frame.table = this.options.table;
       if ((_a2 = this.options.ops) == null ? void 0 : _a2.length) frame.ops = this.options.ops;
       if (this.options.when) frame.when = this.options.when;
+      if (this.options.mode) frame.mode = this.options.mode;
       if (this.cursor) frame.since = this.cursor;
       return JSON.stringify(frame);
     }

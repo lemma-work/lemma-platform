@@ -111,13 +111,15 @@ async def resolve_query_row_scope(
         saw_rls = True
         if not admin_mode:
             continue
-        if not await _reads_every_row(table, pod_id=pod_id, authz=authz, ctx=ctx):
+        if admin_mode == RowAccess.RULES or not await _reads_every_row(
+            table, pod_id=pod_id, authz=authz, ctx=ctx
+        ):
             admin_on_all_rls = False
 
     if not (admin_mode and saw_rls):
         return QueryScope(tables=tables)
     if not admin_on_all_rls:
-        if admin_mode == RowAccess.VISIBLE:
+        if admin_mode in (RowAccess.VISIBLE, RowAccess.RULES):
             return QueryScope(tables=tables)  # each shows the caller their own
         raise DatastoreAccessDeniedError(
             "Admin mode requires seeing every row of every RLS-enabled "

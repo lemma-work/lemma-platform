@@ -44,7 +44,7 @@ async def validate_schedule_update_policies(
     It also refuses a kind or visibility the kind does not allow, and records
     who paused it when a person turns it off.
     """
-    resolve_update_kind(existing, update_data)
+    await resolve_update_kind(existing, update_data, ctx=ctx)
     if "kind" in update_data and update_data["kind"] is not None:
         update_data["kind"] = str(update_data["kind"]).upper()
     if update_data.get("is_active") is False and existing.is_active:
