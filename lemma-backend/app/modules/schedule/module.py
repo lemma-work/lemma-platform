@@ -58,6 +58,8 @@ def _routers():
 
 def _register_work() -> None:
     # Every process: a pod deletion (API) writes this through `PodDeleted`.
+    # and a member's removal, `PodMemberRemoved`.
+    import app.modules.schedule.events.member_left_work  # noqa: F401
     import app.modules.schedule.events.pod_deleted_work  # noqa: F401
     import app.modules.schedule.events.trigger_defaults_work  # noqa: F401
 

@@ -662,3 +662,71 @@ async def test_the_run_of_a_deleted_account_ends_and_is_nobody_elses(
     assert (run.status, run.attempts) == ("FILTERED", 0)
     assert run.fire_metadata["skipped_because"] == RUN_PERSON_NOT_A_MEMBER
     assert schedule.is_active
+
+
+async def _run_member_left() -> None:
+    dispatcher = dispatcher_for(async_session_maker, WorkClass.EVENTS, owner="kinds")
+    batch = await dispatcher.claim_once()
+    await asyncio.gather(
+        *(
+            dispatcher.execute(item)
+            for item in batch
+            if item.kind == "schedule.member_left"
+        )
+    )
+
+
+async def test_somebody_who_leaves_and_comes_back_is_asked_again(
+    authenticated_client: AsyncClient, async_client: AsyncClient, fixed_test_org
+):
+    admin = authenticated_client
+    pod_id, schedule_id, joiner = await _per_member_on_for_two(
+        admin, async_client, fixed_test_org["id"], "kinds-return"
+    )
+    found = await admin.get(f"/pods/{pod_id}/members/lookup/by-user-id/{joiner['id']}")
+    removed = await admin.delete(
+        f"/pods/{pod_id}/members/{found.json()['pod_member_id']}"
+    )
+    assert removed.status_code == 204, removed.text
+    async with async_session_maker() as session:
+        left_at = await session.scalar(
+            text(
+                "SELECT created_at FROM work_items WHERE kind = 'schedule.member_left'"
+            )
+        )
+    assert left_at is not None
+    await _run_member_left()
+
+    async with async_session_maker() as session:
+        enrolments = EnrolmentRepository(SqlAlchemyUnitOfWork(session))
+        assert await enrolments.get(UUID(schedule_id), UUID(joiner["id"])) is None
+        assert len(await enrolments.active_members(UUID(schedule_id))) == 1
+        # Turned on again since: the removal, handled late, leaves it alone.
+        await enrolments.turn_on(
+            schedule_id=UUID(schedule_id), user_id=UUID(joiner["id"]), pod_id=pod_id
+        )
+        await enrolments.end_all_in_pod(
+            pod_id, UUID(joiner["id"]), turned_on_before=left_at
+        )
+        assert await enrolments.get(UUID(schedule_id), UUID(joiner["id"])) is not None
+
+
+async def test_a_blank_filter_still_runs_as_each_member(
+    authenticated_client: AsyncClient, async_client: AsyncClient, fixed_test_org
+):
+    pod_id, schedule_id, joiner = await _per_member_on_for_two(
+        authenticated_client, async_client, fixed_test_org["id"], "kinds-blank"
+    )
+    async with async_session_maker() as session:
+        await session.execute(
+            update(Schedule)
+            .where(Schedule.id == UUID(schedule_id))
+            .values(filter_instruction="  ")
+        )
+        await session.commit()
+
+    await _fire_due(pod_id)
+
+    people = await _run_people(schedule_id)
+    assert len(people) == 2
+    assert joiner["id"] in people
