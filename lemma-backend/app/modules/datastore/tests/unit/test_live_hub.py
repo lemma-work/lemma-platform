@@ -38,6 +38,7 @@ from app.modules.datastore.domain.live import (
     UnsubscribedReason,
     records_request,
 )
+from app.modules.datastore.domain.row_rules import RowRuleSet, Viewer
 from app.modules.datastore.services.live import hub_start
 from app.modules.datastore.services.live.hub import PodHub
 from app.modules.datastore.services.live.registry import LiveHubRegistry
@@ -123,6 +124,8 @@ class MemoryAccess:
         self.tables = tables
         #: user -> readable table names; absent user reads everything.
         self.readable: dict[UUID, set[str]] = {}
+        #: table name -> its row rules, for the tables that have any.
+        self.rules: dict[str, RowRuleSet] = {}
 
     def _can(self, user_id: UUID, name: str) -> bool:
         allowed = self.readable.get(user_id)
@@ -133,7 +136,9 @@ class MemoryAccess:
             raise LiveAccessDenied(LiveErrorCode.NOT_FOUND, "no such table")
         if not self._can(user_id, table_name):
             raise LiveAccessDenied(LiveErrorCode.FORBIDDEN, "no access")
-        return LiveTable(self.tables[table_name], table_name)
+        rules = self.rules.get(table_name)
+        viewer = Viewer(user_id=user_id, role_keys=frozenset()) if rules else None
+        return LiveTable(self.tables[table_name], table_name, rules, viewer)
 
     async def readable_tables(self, user_id: UUID, pod_id: UUID) -> list[LiveTable]:
         return [
@@ -350,6 +355,33 @@ async def test_rls_rows_reach_only_their_owner(rig: Rig) -> None:
 
     assert ids(alice_socket) == {"mine", "shared"}
     assert ids(bob_socket) == {"shared"}
+
+
+async def test_a_table_with_rules_sends_own_rows_unless_asked_for_all(
+    rig: Rig,
+) -> None:
+    """Someone allowed every row lists their own by default, and a page showing
+    that list must not be sent everybody else's."""
+    alice, bob = uuid4(), uuid4()
+    rig.access.rules["tickets"] = RowRuleSet.from_json(
+        {"everyone": {"see": "ALL", "change": "ALL"}}
+    )
+    connection, socket = await rig.connect(alice)
+    await rig.subscribe(connection, id="own", table="tickets")
+    await rig.subscribe(connection, id="all", table="tickets", mode="VISIBLE")
+
+    tickets = rig.access.tables["tickets"]
+    rig.log.write(tickets, "insert", "alices", owner=alice)
+    rig.log.write(tickets, "insert", "bobs", owner=bob)
+    await rig.publish()
+    await rig.settle()
+
+    def ids(sub: str) -> set[str]:
+        frames = socket.of("changes", sub)
+        return {c["record_id"] for f in frames for c in f["changes"]}
+
+    assert ids("own") == {"alices"}
+    assert ids("all") == {"alices", "bobs"}
 
 
 async def test_resume_from_since_is_gap_free_and_not_duplicated(rig: Rig) -> None:

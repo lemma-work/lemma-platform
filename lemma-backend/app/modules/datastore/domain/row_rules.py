@@ -85,6 +85,11 @@ class RowAccess(StrEnum):
     #: Deprecated: VISIBLE, refused on a table without rules to anyone whose
     #: rules stop short of every row, as it always was.
     ADMIN = "ADMIN"
+    #: How an agent reads for a person: everything the rules allow on a table
+    #: that has rules, and own rows on one that has none. Not offered by the
+    #: API: an admin's assistant asked for "my tasks" must not answer with
+    #: everybody's because nobody ever said who sees what.
+    RULES = "RULES"
 
 
 @dataclass(frozen=True, slots=True)

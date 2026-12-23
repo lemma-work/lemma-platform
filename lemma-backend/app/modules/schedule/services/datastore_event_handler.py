@@ -129,18 +129,22 @@ class ScheduleChangeSubscriber:
         page = [
             trigger_change(change, table_name=config.table_name) for change in changes
         ]
-        if schedule.user_id is not None:
-            # A run is handed only the columns its owner may read; a change
-            # to nothing else is not theirs to hear about.
-            page = without_columns(
-                page,
-                await trigger_hidden_columns(
+        hidden_by_person: dict[UUID, frozenset[str]] = {}
+
+        async def hidden_from(person: UUID) -> frozenset[str]:
+            if person not in hidden_by_person:
+                hidden_by_person[person] = await trigger_hidden_columns(
                     uow,
                     pod_id=pod_id,
                     table_name=config.table_name,
-                    user_id=schedule.user_id,
-                ),
-            )
+                    user_id=person,
+                )
+            return hidden_by_person[person]
+
+        if schedule.user_id is not None:
+            # The trigger hears only of the columns its owner may read; a
+            # change to nothing else is not theirs to hear about.
+            page = without_columns(page, await hidden_from(schedule.user_id))
         row_view = None
         if config.rows == "OWNER_READABLE" and schedule.user_id is not None:
             row_view = await trigger_row_view(
@@ -158,6 +162,7 @@ class ScheduleChangeSubscriber:
                 page,
                 pod_bulk_default=TriggerWriteMode(pod_default) if pod_default else None,
                 row_view=row_view,
+                hidden_from=hidden_from,
             )
         if result.paused:
             logger.info(

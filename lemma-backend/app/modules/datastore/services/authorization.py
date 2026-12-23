@@ -331,6 +331,8 @@ class DatastoreAuthorization:
         if ctx.has_rules:
             # Its policies decide, per role, what a VISIBLE read returns.
             return False
+        if admin_mode == RowAccess.RULES:
+            return True
         auth_ctx = self._context()
         person = auth_ctx.delegating_user_id if auth_ctx.is_delegated else user_id
         viewer = Viewer(

@@ -101,6 +101,12 @@ export interface WatchChangesOptions {
      * delivered; a row updated out of the filter is not.
      */
     when?: Record<string, unknown>;
+    /**
+     * Whose rows, as a list's `mode`: the signed-in person's own (`USER`, the
+     * default), or every row the table's rules let them see (`VISIBLE`). Pass
+     * what you listed with.
+     */
+    mode?: "USER" | "VISIBLE";
     /** Resume after a previously seen `cursor` (or legacy `stream_id`). */
     since?: string;
     /** Invoked for every record change. */
@@ -240,6 +246,7 @@ class Subscription {
         if (this.options.table) frame.table = this.options.table;
         if (this.options.ops?.length) frame.ops = this.options.ops;
         if (this.options.when) frame.when = this.options.when;
+        if (this.options.mode) frame.mode = this.options.mode;
         if (this.cursor) frame.since = this.cursor;
         return JSON.stringify(frame);
     }
