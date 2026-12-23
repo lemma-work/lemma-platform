@@ -28,8 +28,8 @@ When someone asks you to bring their stuff in from where it lives today, load
 
 Establish the trigger, the action, where the output goes and the decisions
 people keep. Most recurring work is a schedule that wakes you with the
-instruction -- `lemma schedules create --agent POD_DEFAULT --instruction "…"
---cron "…" --timezone <the person's IANA zone>` (without `--timezone` the cron
+instruction -- `lemma schedules create --name <what it does> --agent POD_DEFAULT
+--instruction "…" --cron "…" --timezone <the person's IANA zone>` (without `--timezone` the cron
 is UTC) -- and needs nothing built; write a function or workflow only when the
 work is fixed code with no judgment in it. Work that starts when something
 happens in a connected service is a webhook schedule on that connector's

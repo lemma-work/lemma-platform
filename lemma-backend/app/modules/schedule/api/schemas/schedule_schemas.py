@@ -58,11 +58,13 @@ _INCLUDE_OUTSIDE_ROWS = (
 class CreateScheduleRequest(BaseModel):
     """Request to create a pod schedule."""
 
-    name: str | None = Field(
-        default=None,
+    name: str = Field(
         min_length=1,
         max_length=255,
-        description="Stable pod-scoped schedule name used for import/export upserts.",
+        description=(
+            "What it is addressed by, unique in the pod. Stored lowercase with "
+            "underscores for spaces; it cannot contain `/` or look like an id."
+        ),
     )
     schedule_type: ScheduleType
     agent_name: str | None = Field(

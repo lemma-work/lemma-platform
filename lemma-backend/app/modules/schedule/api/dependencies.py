@@ -3,11 +3,15 @@
 from functools import lru_cache
 from typing import Annotated
 from uuid import UUID
-from fastapi import Depends, Request
+
+from fastapi import Depends, HTTPException, Path, Request, status
 
 from app.core.api.dependencies import UoWDep, get_uow_factory
+from app.core.authorization.dependencies import PodContextDep
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
+from app.modules.schedule.repositories.schedule_filters import own_schedule_named
 from app.modules.schedule.repositories.schedule_repository import ScheduleRepository
+from app.modules.schedule.services.schedule_naming import schedule_id_in
 from app.modules.schedule.services.schedule_service import ScheduleService
 from app.modules.schedule.services.webhook_schedule_matcher import (
     WebhookScheduleMatcher,
@@ -70,3 +74,39 @@ WebhookHandlerDep = Annotated[WebhookHandler, Depends(get_webhook_handler)]
 WebhookSourceRegistryDep = Annotated[
     WebhookSourceRegistry, Depends(get_webhook_source_registry)
 ]
+
+
+async def schedule_id_in_path(
+    pod_id: UUID,
+    ctx: PodContextDep,
+    uow: UoWDep,
+    schedule_name: Annotated[
+        str,
+        Path(
+            description=(
+                "The schedule's name. Its id is accepted too, and is the only "
+                "way to address one the platform made for itself."
+            )
+        ),
+    ],
+) -> UUID:
+    """The id of the schedule a path names.
+
+    Only finds it. What the caller may do with it is each route's own check,
+    the same whichever way it was addressed; ``ctx`` is here so that only a
+    member gets this far.
+    """
+    del ctx
+    schedule_id = schedule_id_in(schedule_name)
+    if schedule_id is None:
+        schedule_id = await uow.session.scalar(
+            own_schedule_named(pod_id, schedule_name)
+        )
+    if schedule_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Schedule not found"
+        )
+    return schedule_id
+
+
+ScheduleIdDep = Annotated[UUID, Depends(schedule_id_in_path)]

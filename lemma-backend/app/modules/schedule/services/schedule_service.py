@@ -53,7 +53,7 @@ from app.modules.schedule.services.schedule_target_policy import (
     validate_single_target,
     workflow_target_fields,
 )
-from app.modules.schedule.services.schedule_naming import schedule_name_for
+from app.modules.schedule.services import schedule_naming as naming
 from app.modules.schedule.services.schedule_ownership import (
     require_target_edit_for_row_owner_runs,
     take_ownership_if_behaviour_changes,
@@ -144,7 +144,7 @@ class ScheduleService:
     ) -> ScheduleEntity:
         """Create a new schedule and schedule/provider-create side effects."""
         schedule_create = schedule_create.model_copy(
-            update={"name": schedule_name_for(schedule_create)}
+            update={"name": naming.schedule_name_for(schedule_create)}
         )
         schedule_create = await self._resolve_create_target(schedule_create)
         # After the target: a workflow's start merges its own trigger config
@@ -248,7 +248,7 @@ class ScheduleService:
             except ValueError as exc:
                 raise ScheduleValidationError(str(exc)) from exc
         if "name" in update_data:
-            update_data["name"] = normalize_resource_name(str(update_data["name"]))
+            update_data["name"] = naming.addressable_name(str(update_data["name"]))
         if "visibility" in update_data:
             update_data["visibility"] = self._normalize_schedule_visibility(
                 update_data["visibility"]

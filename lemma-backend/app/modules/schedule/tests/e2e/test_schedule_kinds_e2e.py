@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import asyncio
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
@@ -58,6 +58,7 @@ async def _time_schedule(
     client: AsyncClient, pod_id: UUID, *, headers=None, status: int = 201, **fields
 ) -> dict:
     payload: dict[str, object] = {
+        "name": f"schedule-{uuid4().hex[:8]}",
         "schedule_type": "TIME",
         "agent_name": "POD_DEFAULT",
         "instruction": "Say hello.",
@@ -228,6 +229,7 @@ async def test_a_per_member_table_trigger_is_refused(
     response = await authenticated_client.post(
         f"/pods/{pod_id}/schedules",
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": "DATASTORE",
             "agent_name": "POD_DEFAULT",
             "instruction": "Say hello.",
