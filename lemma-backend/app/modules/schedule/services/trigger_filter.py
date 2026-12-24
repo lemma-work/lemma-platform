@@ -37,8 +37,12 @@ from app.modules.decisions.contracts import (
     DecisionLimitedError,
     DecisionUnavailableError,
 )
+from app.modules.schedule.domain.enrolment import as_member
 from app.modules.schedule.domain.interfaces import FilterVerdict
 from app.modules.schedule.domain.schedule import ScheduleEntity, ScheduleRunStatus
+from app.modules.schedule.repositories.enrolment_repository import (
+    EnrolmentRepository,
+)
 from app.modules.schedule.repositories.fire_ledger import FireLedger
 from app.modules.schedule.repositories.schedule_repository import ScheduleRepository
 from app.modules.schedule.repositories.schedule_run_repository import (
@@ -47,7 +51,10 @@ from app.modules.schedule.repositories.schedule_run_repository import (
     FILTER_UNAVAILABLE,
 )
 from app.modules.schedule.services.run_outcome_service import ScheduleRunOutcomeService
-from app.modules.schedule.services.schedule_processor import filter_instruction_for
+from app.modules.schedule.services.schedule_processor import (
+    filter_instruction_for,
+    has_filter,
+)
 from app.modules.schedule.services.trigger_fire import (
     TriggerEvent,
     fire_trigger,
@@ -142,7 +149,7 @@ async def run_schedule_filter(ctx: JobContext, payload: FilterEvent) -> None:
         )
         return
     async with ctx.complete_work() as uow:
-        current = await ScheduleRepository(uow=uow).get(payload.schedule_id)
+        current = await _schedule_of(uow, payload)
         if current is None:
             return
         ledger = FireLedger(uow.session)
@@ -160,15 +167,30 @@ async def run_schedule_filter(ctx: JobContext, payload: FilterEvent) -> None:
         )
 
 
+async def _schedule_of(
+    uow: SqlAlchemyUnitOfWork, payload: FilterEvent
+) -> ScheduleEntity | None:
+    """The schedule the event is for -- the member's own instance of it, when
+    the event is theirs -- or ``None`` once it, or theirs, is gone."""
+    schedule = await ScheduleRepository(uow=uow).get(payload.schedule_id)
+    if schedule is None or payload.member_id is None:
+        return schedule
+    enrolment = await EnrolmentRepository(uow).get(schedule.id, payload.member_id)
+    return as_member(schedule, enrolment) if enrolment is not None else None
+
+
 async def _claim(
     ctx: JobContext, payload: FilterEvent
 ) -> tuple[ScheduleEntity, UUID] | None:
     """Claim the event FILTERING for this item, committed. ``None``: nothing to ask."""
     async with ctx.checkpoint() as uow:
-        schedule = await ScheduleRepository(uow=uow).get(payload.schedule_id)
+        schedule = await _schedule_of(uow, payload)
         if schedule is None:
             return None
-        if not schedule.filter_instruction:
+        if payload.member_id is not None and not schedule.is_active:
+            # They turned it off before anybody read their event: nobody does.
+            return None
+        if not has_filter(schedule.filter_instruction):
             # The filter was removed after the event was queued: it fires as an
             # unfiltered schedule would.
             await fire_trigger(uow, schedule, _event(payload), work=ctx.writer(uow))
@@ -238,7 +260,7 @@ async def _dead_letter(ctx: JobContext, payload: FilterEvent, error_type: str) -
 async def record_filter_dead_letter(
     uow: SqlAlchemyUnitOfWork, payload: FilterEvent, error_type: str
 ) -> None:
-    schedule = await ScheduleRepository(uow=uow).get(payload.schedule_id)
+    schedule = await _schedule_of(uow, payload)
     if schedule is None:
         return
     recorded = await ScheduleRunOutcomeService(uow).record_pre_dispatch_failure(

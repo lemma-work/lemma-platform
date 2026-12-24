@@ -1211,6 +1211,7 @@ EVENT_CATALOG: dict[str, EventSpec] = {
     'schedule.datastore_trigger.fire_cap_paused': EventSpec('info', frozenset({'schedule_id'})),
     'schedule.datastore_trigger.unparsable_config.degraded': EventSpec('warning', frozenset({'schedule_id'})),
     'schedule.decision_filter.fields_not_asked.observed': EventSpec('info', frozenset({'fields', 'schedule_id'})),
+    'schedule.enrolment_breaker.tripped': EventSpec('warning', frozenset({'consecutive_failures', 'schedule_id'})),
     'schedule.filter.dead_lettered.degraded': EventSpec('warning', frozenset({'counted', 'error_type', 'pod_id', 'schedule_id'})),
     'schedule.filter.interrupted': EventSpec('warning', frozenset({'asks', 'pod_id', 'schedule_id'})),
     'schedule.fire_cap.paused': EventSpec('warning', frozenset({'pod_id', 'schedule_id'})),

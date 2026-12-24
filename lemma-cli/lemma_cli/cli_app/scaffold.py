@@ -229,6 +229,12 @@ SCHEDULE_JSON = """{
   "schedule_type": "TIME",          // TIME (cron) | DATASTORE (row events) | WEBHOOK (app events)
   "config": { "cron": "0 9 * * *" },// TIME: cron | scheduled_at, read in UTC unless...
   // "config": { "cron": "0 9 * * 1-5", "timezone": "Europe/Berlin" },  // ...timezone (IANA) says otherwise
+  // Whose it is. TEAM: the pod's, runs as whoever last changed what it does.
+  // PERSONAL: yours alone. PER_MEMBER: each member turns it on for themselves
+  // and it runs as them: at the time, or on events of their own account (WEBHOOK
+  // through a per-member connector). TEAM and PERSONAL can become each other
+  // later; PER_MEMBER cannot be changed to or from.
+  // "kind": "TEAM",
   // DATASTORE: { "table_name": "<table>", "operations": ["INSERT"] }   <- table_name, NOT "datastore"
   // WEBHOOK:   { "source": "<composio|github>" }  // refused at create if the
   //            deployment does not register it; not read at all when the

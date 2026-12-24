@@ -34,8 +34,11 @@ from uuid import UUID
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.core.log.log import get_logger
 from app.modules.connectors.contracts.mcp_events import McpListening
-from app.modules.schedule.domain.events.schedule import ScheduleDeactivated
+from app.modules.schedule.services.paused_notice import stage_paused_notice
 from app.modules.schedule.domain.schedule import ScheduleEntity
+from app.modules.schedule.repositories.enrolment_repository import (
+    EnrolmentRepository,
+)
 from app.modules.schedule.repositories.listening_queries import (
     schedules_listening_through,
 )
@@ -191,25 +194,31 @@ class McpListeningReconciler:
             if key != "provider_trigger_id"
         }
         async with self._uow_factory() as uow:
-            await ScheduleRepository(uow=uow).update(
-                schedule.id,
-                is_active=False,
-                config=config,
-                last_error=WHY[reason]
-                + (f" ({state.last_error})" if state.last_error else ""),
-            )
+            if schedule.member_id is not None:
+                # One member's own instance: theirs alone stops.
+                enrolments = EnrolmentRepository(uow)
+                await enrolments.pause(schedule.id, schedule.member_id, reason=reason)
+                await enrolments.set_trigger(schedule.id, schedule.member_id, None)
+            else:
+                await ScheduleRepository(uow=uow).update(
+                    schedule.id,
+                    is_active=False,
+                    config=config,
+                    paused_reason=reason,
+                    last_error=WHY[reason]
+                    + (f" ({state.last_error})" if state.last_error else ""),
+                )
             if schedule.is_active:
-                uow.collect_events(
-                    [
-                        ScheduleDeactivated(
-                            schedule_id=schedule.id,
-                            user_id=schedule.user_id,
-                            pod_id=schedule.pod_id,
-                            schedule_type=schedule.schedule_type,
-                            consecutive_failures=state.renew_failures,
-                            reason=reason,
-                        )
-                    ]
+                # Said where the owner will look, as every platform pause is;
+                # the notice also collects ``ScheduleDeactivated``.
+                await stage_paused_notice(
+                    uow,
+                    schedule_id=schedule.id,
+                    user_id=schedule.user_id,
+                    pod_id=schedule.pod_id,
+                    schedule_type=schedule.schedule_type,
+                    reason=reason,
+                    consecutive_failures=state.renew_failures,
                 )
             await uow.commit()
         logger.info(

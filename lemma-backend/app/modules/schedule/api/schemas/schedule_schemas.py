@@ -131,6 +131,18 @@ class CreateScheduleRequest(BaseModel):
     )
     include_outside_rows: bool = Field(default=False, description=_INCLUDE_OUTSIDE_ROWS)
     visibility: str | None = None
+    kind: Literal["PERSONAL", "TEAM", "PER_MEMBER"] | None = Field(
+        default=None,
+        description=(
+            "PERSONAL: yours; it runs as you and only you change what it does. "
+            "TEAM: the pod's; it runs as whoever last changed what it does. "
+            "PER_MEMBER: a definition each member turns on for themselves, and "
+            "it runs as them: a TIME one once for each at every fire, a WEBHOOK "
+            "one for the events on each member's own account. "
+            "Default: TEAM when its visibility is not PERSONAL and you may "
+            "change the pod's schedules, otherwise PERSONAL."
+        ),
+    )
 
     @model_validator(mode="after")
     def require_one_target_name(self) -> "CreateScheduleRequest":
@@ -180,6 +192,13 @@ class UpdateScheduleRequest(BaseModel):
     )
     is_active: bool | None = None
     visibility: str | None = None
+    kind: Literal["PERSONAL", "TEAM"] | None = Field(
+        default=None,
+        description=(
+            "Make a schedule yours (PERSONAL) or the pod's (TEAM). A "
+            "PER_MEMBER schedule stays one."
+        ),
+    )
 
     @model_validator(mode="after")
     def allow_at_most_one_target_name(self) -> "UpdateScheduleRequest":
@@ -211,6 +230,38 @@ class ListeningResponse(BaseModel):
     server: str | None = Field(
         default=None, description="The connected server it listens to, by name."
     )
+
+
+class EnrolmentResponse(BaseModel):
+    """One member's own instance of a PER_MEMBER schedule."""
+
+    schedule_id: UUID
+    user_id: UUID
+    is_active: bool
+    paused_reason: str | None = Field(
+        default=None,
+        description=(
+            "Why the platform paused it for this member, e.g. "
+            "`consecutive_failures` or `NEEDS_YOUR_SETUP`. Absent when they "
+            "turned it off themselves."
+        ),
+    )
+    consecutive_failures: int = 0
+    pod_account_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Your own account it listens through, when it listens for an event. "
+            "Shown only to you."
+        ),
+    )
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class EnrolmentListResponse(BaseModel):
+    items: list[EnrolmentResponse]
 
 
 class ScheduleResponse(BaseModel):
@@ -276,10 +327,25 @@ class ScheduleResponse(BaseModel):
         description=(
             "Why the platform paused this schedule: `fire_cap` (it fired more "
             "than its daily ceiling), `consecutive_failures`, `fire_failed` "
-            "(a scheduled run could not be started), or another system "
-            "reason. Absent while it runs, or when a person paused it. "
-            "Reactivating clears it."
+            "(a scheduled run could not be started), `SCHEDULE_OWNER_LEFT_POD`, "
+            "`STEWARD_LEFT` (a team schedule's runner left), "
+            "`MCP_AUTHOR_LEFT_POD`, `MCP_SUBSCRIPTION_LAPSED`, "
+            "`MCP_CONNECTOR_UNRESOLVED`, `SOURCE_GONE`, `ORG_STOOD_DOWN`, or "
+            "another system reason. Absent while it runs, or when a person "
+            "paused it (see `paused_by_user_id`). Reactivating clears it."
         ),
+    )
+    kind: Literal["PERSONAL", "TEAM", "PER_MEMBER"] = "PERSONAL"
+    paused_by_user_id: UUID | None = Field(
+        default=None,
+        description="Who paused it, when a person did. Absent for a platform pause.",
+    )
+    my_enrolment: EnrolmentResponse | None = Field(
+        default=None,
+        description="PER_MEMBER: whether it runs for you, and why not if paused.",
+    )
+    enrolled_count: int | None = Field(
+        default=None, description="PER_MEMBER: how many members have it on."
     )
     created_at: datetime
     updated_at: datetime

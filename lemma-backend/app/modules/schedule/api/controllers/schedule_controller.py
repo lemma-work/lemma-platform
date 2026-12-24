@@ -34,6 +34,9 @@ from app.modules.schedule.api.schemas.schedule_schemas import (
     TriggerSkipReason,
     TriggerSkipResponse,
 )
+from app.modules.schedule.api.controllers.enrolment_controller import (
+    with_enrolments,
+)
 from app.modules.schedule.domain.schedule import (
     MCP_EVENT_SOURCE,
     ScheduleCreateEntity,
@@ -46,14 +49,20 @@ from app.modules.schedule.domain.schedule import (
 router = APIRouter(prefix="/pods/{pod_id}/schedules", tags=["Schedules"])
 
 
-async def _schedule_detail_response(schedule) -> ScheduleDetailResponse:
-    [response] = await _with_listening(
-        [
-            ScheduleDetailResponse(
-                **ScheduleResponse.model_validate(schedule).model_dump(),
-                allowed_actions=schedule.allowed_actions,
-            )
-        ]
+async def _schedule_detail_response(
+    schedule, service, ctx: Context
+) -> ScheduleDetailResponse:
+    [response] = await with_enrolments(
+        await _with_listening(
+            [
+                ScheduleDetailResponse(
+                    **ScheduleResponse.model_validate(schedule).model_dump(),
+                    allowed_actions=schedule.allowed_actions,
+                )
+            ]
+        ),
+        service.uow,
+        ctx.user_id,
     )
     return response
 
@@ -159,10 +168,12 @@ async def create_schedule(
     }
     if request.visibility is not None:
         schedule_create_data["visibility"] = request.visibility
+    if request.kind is not None:
+        schedule_create_data["kind"] = request.kind
     schedule_create = ScheduleCreateEntity(**schedule_create_data)
     schedule = await service.create_schedule(schedule_create, ctx=ctx)
     schedule = await service.get_schedule(schedule.id, ctx=ctx) or schedule
-    return await _schedule_detail_response(schedule)
+    return await _schedule_detail_response(schedule, service, ctx)
 
 
 @router.get(
@@ -206,11 +217,12 @@ async def list_schedules(
     # `response_model` serialization below, exactly the shape
     # `_release_after_authorization` (app/core/authorization/dependencies.py)
     # fixes for the context-building step that runs before this handler.
+    items = await with_enrolments(
+        [ScheduleDetailResponse.model_validate(t) for t in schedules], uow, ctx.user_id
+    )
     await uow.commit()
     return ScheduleListResponse(
-        items=await _with_listening(
-            [ScheduleDetailResponse.model_validate(t) for t in schedules]
-        ),
+        items=await _with_listening(items),
         limit=limit,
         next_page_token=str(next_cursor) if next_cursor else None,
     )
@@ -378,7 +390,7 @@ async def get_schedule(
         Permissions.SCHEDULE_READ, ResourceRef.schedule(pod_id, schedule_id)
     )
 
-    return await _schedule_detail_response(schedule)
+    return await _schedule_detail_response(schedule, service, ctx)
 
 
 @router.patch(
@@ -414,6 +426,7 @@ async def update_schedule(
         include_outside_rows=request.include_outside_rows,
         is_active=request.is_active,
         visibility=request.visibility,
+        kind=request.kind,
     )
 
     updated_schedule = await service.update_schedule(
@@ -422,7 +435,7 @@ async def update_schedule(
     updated_schedule = (
         await service.get_schedule(schedule_id, ctx=ctx) or updated_schedule
     )
-    return await _schedule_detail_response(updated_schedule)
+    return await _schedule_detail_response(updated_schedule, service, ctx)
 
 
 @router.delete(

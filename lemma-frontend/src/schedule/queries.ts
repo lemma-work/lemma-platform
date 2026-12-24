@@ -44,6 +44,15 @@ export function useScheduleRuns(podId: string, scheduleId: string | null, skippe
  *  cached row by hand would leave "failed 5 times in a row" under a schedule
  *  that is now running with a clean count.
  */
+/** Turn a per-member schedule on or off for yourself. */
+export function useMyEnrolment(podId: string) {
+    const cache = useQueryClient();
+    return useMutation({
+        mutationFn: ({ id, on }: { id: string; on: boolean }) => source.setMyEnrolment(podId, id, on),
+        onSuccess: () => void cache.invalidateQueries({ queryKey: [SCHEDULES, podId] }),
+    });
+}
+
 export function useScheduleActive(podId: string) {
     const cache = useQueryClient();
     return useMutation({

@@ -45,6 +45,18 @@ class ScheduleNotFoundError(ScheduleDomainError):
         super().__init__(message=message, code="SCHEDULE_NOT_FOUND", status_code=404)
 
 
+class ScheduleChangedMeanwhileError(ScheduleDomainError):
+    """Whose the schedule is changed between checking an edit and writing it."""
+
+    def __init__(self):
+        super().__init__(
+            message="Somebody else just changed whose this schedule is. "
+            "Look at it again, then make your change",
+            code="SCHEDULE_CHANGED_MEANWHILE",
+            status_code=409,
+        )
+
+
 class ScheduleRunNotRetryableError(ScheduleDomainError):
     def __init__(self):
         super().__init__(

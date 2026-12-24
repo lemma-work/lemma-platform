@@ -452,15 +452,18 @@ run `uv run python scripts/generate_route_inventory.py`.
 | Method | Path | Operation ID | Summary |
 | --- | --- | --- | --- |
 | DELETE | `/pods/{pod_id}/schedules/{schedule_id}` | `schedule.delete` | Delete Schedule |
+| DELETE | `/pods/{pod_id}/schedules/{schedule_id}/enrolments/me` | `schedule.enrolment.turn_off` | Turn Off For Me |
 | GET | `/pods/{pod_id}/events` | `schedule.event.list` | List Events |
 | GET | `/pods/{pod_id}/schedules` | `schedule.list` | List Schedules |
 | GET | `/pods/{pod_id}/schedules/{schedule_id}` | `schedule.get` | Get Schedule |
+| GET | `/pods/{pod_id}/schedules/{schedule_id}/enrolments` | `schedule.enrolment.list` | List Enrolments |
 | GET | `/pods/{pod_id}/schedules/{schedule_id}/runs` | `schedule.run.list` | List Schedule Runs |
 | GET | `/pods/{pod_id}/schedules/{schedule_id}/skips` | `schedule.skip.list` | List Schedule Skips |
 | PATCH | `/pods/{pod_id}/schedules/{schedule_id}` | `schedule.update` | Update Schedule |
 | POST | `/pods/{pod_id}/schedules` | `schedule.create` | Create Schedule |
 | POST | `/pods/{pod_id}/schedules/{schedule_id}/runs` | `schedule.run.create` | Create Schedule Run |
 | POST | `/pods/{pod_id}/schedules/{schedule_id}/runs/{run_id}/retry` | `schedule.run.retry` | Retry Schedule Run |
+| PUT | `/pods/{pod_id}/schedules/{schedule_id}/enrolments/me` | `schedule.enrolment.turn_on` | Turn On For Me |
 
 ## usage
 

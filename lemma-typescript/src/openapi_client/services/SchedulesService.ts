@@ -3,6 +3,8 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { CreateScheduleRequest } from '../models/CreateScheduleRequest.js';
+import type { EnrolmentListResponse } from '../models/EnrolmentListResponse.js';
+import type { EnrolmentResponse } from '../models/EnrolmentResponse.js';
 import type { EventCatalogResponse } from '../models/EventCatalogResponse.js';
 import type { ScheduleDetailResponse } from '../models/ScheduleDetailResponse.js';
 import type { ScheduleListResponse } from '../models/ScheduleListResponse.js';
@@ -180,6 +182,86 @@ export class SchedulesService {
             },
             body: requestBody,
             mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * List Enrolments
+     * Who has a per-member schedule on: everyone, for those who may change
+     * it; only yourself, for everyone else.
+     * @param podId
+     * @param scheduleId
+     * @returns EnrolmentListResponse Successful Response
+     * @throws ApiError
+     */
+    public static scheduleEnrolmentList(
+        podId: string,
+        scheduleId: string,
+    ): CancelablePromise<EnrolmentListResponse> {
+        return __request(OpenAPI, {
+            method: 'GET',
+            url: '/pods/{pod_id}/schedules/{schedule_id}/enrolments',
+            path: {
+                'pod_id': podId,
+                'schedule_id': scheduleId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Turn Off For Me
+     * Turn a per-member schedule off for yourself. Others' stay on.
+     * @param podId
+     * @param scheduleId
+     * @returns void
+     * @throws ApiError
+     */
+    public static scheduleEnrolmentTurnOff(
+        podId: string,
+        scheduleId: string,
+    ): CancelablePromise<void> {
+        return __request(OpenAPI, {
+            method: 'DELETE',
+            url: '/pods/{pod_id}/schedules/{schedule_id}/enrolments/me',
+            path: {
+                'pod_id': podId,
+                'schedule_id': scheduleId,
+            },
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Turn On For Me
+     * Turn a per-member schedule on for yourself: it runs as you, with your
+     * accounts, at every fire from now on. One that listens for an event listens
+     * on your own account, and is refused until you have connected one.
+     * @param podId
+     * @param scheduleId
+     * @param podAccountId For one that listens for an event: which of your own accounts in the pod it listens through. Omitted: the one it used before, else your default for its connector. Never somebody else's, nor one shared with the pod.
+     * @returns EnrolmentResponse Successful Response
+     * @throws ApiError
+     */
+    public static scheduleEnrolmentTurnOn(
+        podId: string,
+        scheduleId: string,
+        podAccountId?: (string | null),
+    ): CancelablePromise<EnrolmentResponse> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/pods/{pod_id}/schedules/{schedule_id}/enrolments/me',
+            path: {
+                'pod_id': podId,
+                'schedule_id': scheduleId,
+            },
+            query: {
+                'pod_account_id': podAccountId,
+            },
             errors: {
                 422: `Validation Error`,
             },

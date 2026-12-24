@@ -49,12 +49,18 @@ def _routers():
     from app.modules.schedule.api.controllers.webhook_controller import (
         router as webhook,
     )
+    from app.modules.schedule.api.controllers.enrolment_controller import (
+        router as enrolments,
+    )
 
-    return [schedule, events, webhook]
+    return [schedule, events, webhook, enrolments]
 
 
 def _register_work() -> None:
     # Every process: a pod deletion (API) writes this through `PodDeleted`.
+    # and a member's removal, `PodMemberRemoved`.
+    import app.modules.schedule.events.member_left_work  # noqa: F401
+    import app.modules.schedule.events.member_trigger_work  # noqa: F401
     import app.modules.schedule.events.pod_deleted_work  # noqa: F401
     import app.modules.schedule.events.trigger_defaults_work  # noqa: F401
 

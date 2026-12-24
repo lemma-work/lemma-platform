@@ -12,7 +12,7 @@ execute the fire.
 | Contribution | Behavior |
 | --- | --- |
 | API routers | Pod schedule CRUD and public webhook ingress/verification |
-| Work kinds | `schedule.fire` and `schedule.arm` (a TIME schedule's next occurrence, one item per schedule), `schedule.filter` (judge an event against the filter, off-request), `schedule.start_target`, `schedule.paused_notice`, `schedule.pod_deleted`, `schedule.trigger_defaults` |
+| Work kinds | `schedule.fire` and `schedule.arm` (a TIME schedule's next occurrence, one item per schedule), `schedule.filter` (judge an event against the filter, off-request), `schedule.start_target`, `schedule.paused_notice`, `schedule.drop_trigger` and `schedule.member_resubscribe` (members' own subscriptions), `schedule.pod_deleted`, `schedule.trigger_defaults` |
 | Fact subscriptions | `AgentRunFinished` -> `schedule.agent_finished`; `WorkflowRunFinished` and `WorkflowStartRefused` -> `schedule.workflow_finished` / `schedule.workflow_refused`; `schedule.outcome` records the run's result |
 | Change-log subscriber | DATASTORE triggers read their pod's record change log by cursor |
 | Periodic work | `schedule.runs_prune` (hourly), `schedule.mcp_listening_reconcile` (15 min) |
@@ -86,6 +86,8 @@ window rather than a differently cut one.
 | `GET /pods/{pod_id}/schedules/{id}/runs` | A schedule's runs, newest first, with `status` and `skipped` filters |
 | `POST /pods/{pod_id}/schedules/{id}/runs` | Start one run of a TIME schedule now, outside its timing (`schedule.run.create`; see [Runs started by hand](#runs-started-by-hand)) |
 | `POST /pods/{pod_id}/schedules/{id}/runs/{run_id}/retry` | Run a failed or dead-lettered run again, as the person asking |
+| `GET /pods/{pod_id}/schedules/{id}/enrolments` | A PER_MEMBER schedule's enrolments: all of them for whoever may change it, otherwise the caller's own |
+| `PUT`/`DELETE /pods/{pod_id}/schedules/{id}/enrolments/me` | Turn a PER_MEMBER schedule on or off for yourself; `pod_account_id` picks which of your accounts a WEBHOOK one listens through |
 | `POST /webhooks/{source}` | Verify a delivery against its source plugin, normalize it, match schedules, and publish or enqueue filtering |
 | `GET /webhooks/{source}/verify` | Provider challenge/verification path |
 
@@ -293,6 +295,79 @@ pod's or the schedule's, and are counted. The run list takes `status` and `skipp
 on `status <> 'FILTERED'` keep the breaker's streak and a history without skips
 from walking past them. A `TIME` schedule refuses a new filter -- no event ever
 reaches it -- while one saved before stays editable and can be cleared.
+
+## Whose an automation is
+
+`schedules.kind` says whose an automation is (`domain/kinds.py`;
+`services/schedule_kinds.py` holds the rules):
+
+| Kind | Runs as | Who changes what it does |
+| --- | --- | --- |
+| `PERSONAL` | its owner | its owner only; others who see it may pause it |
+| `TEAM` | whoever last changed what it does (its steward) | any editor, who becomes the steward |
+| `PER_MEMBER` | each enrolled member: once per fire, or once per event on their own account | editors; the edit moves no authority |
+
+A schedule created without a kind is `TEAM` when its visibility is not
+`PERSONAL` and its author holds `schedule.update` in the pod, and `PERSONAL`
+otherwise. Migration 0082 did not ask about the author: it made every existing
+schedule whose visibility is not `PERSONAL` a `TEAM` one, whose editing rule is
+the one they all had. Internal schedules stayed `PERSONAL` whatever their
+visibility.
+`PER_MEMBER` is never implied, is TIME or WEBHOOK, and stays `PER_MEMBER` for
+life. A table trigger already runs as the row's owner.
+
+`schedule_enrolments` holds one row per member who turned a `PER_MEMBER`
+schedule on (unique on schedule and member). The definition keeps one fire
+chain; `work/fire.fire_time_occurrence` fires each occurrence once per active
+enrolment, keyed `<occurrence>:<member>`, so a redelivered fire runs nobody
+twice. Each enrolment has its own failure streak and pause: five failures in a
+row pause that member's enrolment and tell them, not the definition. A member
+who leaves the pod loses their enrolments (`events/member_left_work.py`), and is
+asked again if they come back. A member who turns
+theirs off is not run again even where a fire had already reserved their run:
+the start job asks, and skips it as `enrolment_off`. The daily ceiling counts
+occurrences for this kind, not runs. Under `max_concurrent_runs` each occurrence
+takes the members in an order of its own, so it is not always the same ones who
+are skipped.
+
+### An event on each member's own account
+
+A `PER_MEMBER` WEBHOOK schedule is how a team shares "summarise my email": one
+definition, and a subscription per member (`services/member_triggers.py`). The
+definition names the connector, the event and the filter, and subscribes to
+nothing; turning it on subscribes on the caller's account, and their enrolment
+holds the account (`pod_account_id`) and the subscription
+(`provider_trigger_id`).
+
+- **Only the member's own account.** The connector must be one where each member
+  uses theirs, and the account theirs (`require_the_members_own`). A shared
+  account, the organization's App, and events that reach the whole space at once
+  (a Slack channel, a GitHub installation) are refused: one event would run once
+  for every member. Make those `TEAM`. A connector later switched to a shared
+  account stops feeding every member's instance.
+- **One event, one run**, as the member whose account it happened on, keyed
+  `<event>:<member>`. Its filter is judged, and billed, as them. The daily
+  ceiling, `max_concurrent_runs` and the failure streak count their events alone,
+  and pause their enrolment alone.
+- **Editing the filter** subscribes the editor first, so what the provider
+  refuses is refused to them; everybody else follows as
+  `schedule.member_resubscribe`, keeping the old one until then. Whoever cannot
+  be moved is paused as `NEEDS_YOUR_SETUP`. A different MCP event asks everybody
+  again.
+- **Letting go.** Turning it off, leaving the pod, an edit and a delete each
+  write `schedule.drop_trigger` in their own transaction. Composio answers one
+  account's identical requests with one subscription id, so a subscription is
+  dropped only when no schedule or enrolment holds it.
+
+A `PER_MEMBER` schedule's runs are each member's own, even from its editors: a
+run carries the event, which is somebody's email. Editors see who has it on, and
+its failures, on the enrolments.
+
+Every platform pause writes `paused_reason` (`PauseReason`), whatever turned it
+off -- the breaker, the fire cap, the MCP reconciler, a removed GitHub
+installation (`SOURCE_GONE`), an organization standing down its connection
+(`ORG_STOOD_DOWN`), or a steward leaving (`STEWARD_LEFT`) -- and a person's
+pause writes `paused_by_user_id` instead. Resuming clears both.
 
 ## Authorization and security
 

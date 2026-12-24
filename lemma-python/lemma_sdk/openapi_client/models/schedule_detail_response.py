@@ -9,11 +9,13 @@ from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 from dateutil.parser import isoparse
 
+from ..models.schedule_detail_response_kind import ScheduleDetailResponseKind
 from ..models.schedule_fire_status import ScheduleFireStatus
 from ..models.schedule_type import ScheduleType
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.enrolment_response import EnrolmentResponse
     from ..models.listening_response import ListeningResponse
     from ..models.schedule_detail_response_config import ScheduleDetailResponseConfig
     from ..models.schedule_detail_response_filter_output_schema_type_0 import (
@@ -51,21 +53,27 @@ class ScheduleDetailResponse:
         agent_name (None | str | Unset):
         allowed_actions (list[str] | Unset):
         consecutive_failures (int | Unset):  Default: 0.
+        enrolled_count (int | None | Unset): PER_MEMBER: how many members have it on.
         include_outside_rows (bool | Unset):  Default: False.
         instruction (None | str | Unset):
+        kind (ScheduleDetailResponseKind | Unset):  Default: ScheduleDetailResponseKind.PERSONAL.
         last_error (None | str | Unset):
         last_fire_status (None | ScheduleFireStatus | Unset):
         last_fired_at (datetime.datetime | None | Unset):
         last_run_id (None | str | Unset):
         listening (ListeningResponse | None | Unset): For a schedule on an MCP server's event: whether it is still
             hearing from the server. Absent for every other schedule.
+        my_enrolment (EnrolmentResponse | None | Unset): PER_MEMBER: whether it runs for you, and why not if paused.
         next_fire_at (datetime.datetime | None | Unset): TIME schedules: the next instant it fires, in UTC. Absent while
             paused, after a one-time schedule has fired, and for other types.
         next_fire_at_local (None | str | Unset): `next_fire_at` read in the schedule's `config.timezone` (UTC when it
             sets none), as an ISO 8601 time with its offset.
+        paused_by_user_id (None | Unset | UUID): Who paused it, when a person did. Absent for a platform pause.
         paused_reason (None | str | Unset): Why the platform paused this schedule: `fire_cap` (it fired more than its
-            daily ceiling), `consecutive_failures`, `fire_failed` (a scheduled run could not be started), or another system
-            reason. Absent while it runs, or when a person paused it. Reactivating clears it.
+            daily ceiling), `consecutive_failures`, `fire_failed` (a scheduled run could not be started),
+            `SCHEDULE_OWNER_LEFT_POD`, `STEWARD_LEFT` (a team schedule's runner left), `MCP_AUTHOR_LEFT_POD`,
+            `MCP_SUBSCRIPTION_LAPSED`, `MCP_CONNECTOR_UNRESOLVED`, `SOURCE_GONE`, `ORG_STOOD_DOWN`, or another system
+            reason. Absent while it runs, or when a person paused it (see `paused_by_user_id`). Reactivating clears it.
         pod_connector (None | str | Unset): The pod connector it listens through, by slug.
         workflow_name (None | str | Unset):
     """
@@ -91,21 +99,26 @@ class ScheduleDetailResponse:
     agent_name: None | str | Unset = UNSET
     allowed_actions: list[str] | Unset = UNSET
     consecutive_failures: int | Unset = 0
+    enrolled_count: int | None | Unset = UNSET
     include_outside_rows: bool | Unset = False
     instruction: None | str | Unset = UNSET
+    kind: ScheduleDetailResponseKind | Unset = ScheduleDetailResponseKind.PERSONAL
     last_error: None | str | Unset = UNSET
     last_fire_status: None | ScheduleFireStatus | Unset = UNSET
     last_fired_at: datetime.datetime | None | Unset = UNSET
     last_run_id: None | str | Unset = UNSET
     listening: ListeningResponse | None | Unset = UNSET
+    my_enrolment: EnrolmentResponse | None | Unset = UNSET
     next_fire_at: datetime.datetime | None | Unset = UNSET
     next_fire_at_local: None | str | Unset = UNSET
+    paused_by_user_id: None | Unset | UUID = UNSET
     paused_reason: None | str | Unset = UNSET
     pod_connector: None | str | Unset = UNSET
     workflow_name: None | str | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.enrolment_response import EnrolmentResponse
         from ..models.listening_response import ListeningResponse
         from ..models.schedule_detail_response_filter_output_schema_type_0 import (
             ScheduleDetailResponseFilterOutputSchemaType0,
@@ -186,6 +199,12 @@ class ScheduleDetailResponse:
 
         consecutive_failures = self.consecutive_failures
 
+        enrolled_count: int | None | Unset
+        if isinstance(self.enrolled_count, Unset):
+            enrolled_count = UNSET
+        else:
+            enrolled_count = self.enrolled_count
+
         include_outside_rows = self.include_outside_rows
 
         instruction: None | str | Unset
@@ -193,6 +212,10 @@ class ScheduleDetailResponse:
             instruction = UNSET
         else:
             instruction = self.instruction
+
+        kind: str | Unset = UNSET
+        if not isinstance(self.kind, Unset):
+            kind = self.kind.value
 
         last_error: None | str | Unset
         if isinstance(self.last_error, Unset):
@@ -230,6 +253,14 @@ class ScheduleDetailResponse:
         else:
             listening = self.listening
 
+        my_enrolment: dict[str, Any] | None | Unset
+        if isinstance(self.my_enrolment, Unset):
+            my_enrolment = UNSET
+        elif isinstance(self.my_enrolment, EnrolmentResponse):
+            my_enrolment = self.my_enrolment.to_dict()
+        else:
+            my_enrolment = self.my_enrolment
+
         next_fire_at: None | str | Unset
         if isinstance(self.next_fire_at, Unset):
             next_fire_at = UNSET
@@ -243,6 +274,14 @@ class ScheduleDetailResponse:
             next_fire_at_local = UNSET
         else:
             next_fire_at_local = self.next_fire_at_local
+
+        paused_by_user_id: None | str | Unset
+        if isinstance(self.paused_by_user_id, Unset):
+            paused_by_user_id = UNSET
+        elif isinstance(self.paused_by_user_id, UUID):
+            paused_by_user_id = str(self.paused_by_user_id)
+        else:
+            paused_by_user_id = self.paused_by_user_id
 
         paused_reason: None | str | Unset
         if isinstance(self.paused_reason, Unset):
@@ -293,10 +332,14 @@ class ScheduleDetailResponse:
             field_dict["allowed_actions"] = allowed_actions
         if consecutive_failures is not UNSET:
             field_dict["consecutive_failures"] = consecutive_failures
+        if enrolled_count is not UNSET:
+            field_dict["enrolled_count"] = enrolled_count
         if include_outside_rows is not UNSET:
             field_dict["include_outside_rows"] = include_outside_rows
         if instruction is not UNSET:
             field_dict["instruction"] = instruction
+        if kind is not UNSET:
+            field_dict["kind"] = kind
         if last_error is not UNSET:
             field_dict["last_error"] = last_error
         if last_fire_status is not UNSET:
@@ -307,10 +350,14 @@ class ScheduleDetailResponse:
             field_dict["last_run_id"] = last_run_id
         if listening is not UNSET:
             field_dict["listening"] = listening
+        if my_enrolment is not UNSET:
+            field_dict["my_enrolment"] = my_enrolment
         if next_fire_at is not UNSET:
             field_dict["next_fire_at"] = next_fire_at
         if next_fire_at_local is not UNSET:
             field_dict["next_fire_at_local"] = next_fire_at_local
+        if paused_by_user_id is not UNSET:
+            field_dict["paused_by_user_id"] = paused_by_user_id
         if paused_reason is not UNSET:
             field_dict["paused_reason"] = paused_reason
         if pod_connector is not UNSET:
@@ -322,6 +369,7 @@ class ScheduleDetailResponse:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.enrolment_response import EnrolmentResponse
         from ..models.listening_response import ListeningResponse
         from ..models.schedule_detail_response_config import (
             ScheduleDetailResponseConfig,
@@ -471,6 +519,15 @@ class ScheduleDetailResponse:
 
         consecutive_failures = d.pop("consecutive_failures", UNSET)
 
+        def _parse_enrolled_count(data: object) -> int | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(int | None | Unset, data)
+
+        enrolled_count = _parse_enrolled_count(d.pop("enrolled_count", UNSET))
+
         include_outside_rows = d.pop("include_outside_rows", UNSET)
 
         def _parse_instruction(data: object) -> None | str | Unset:
@@ -481,6 +538,13 @@ class ScheduleDetailResponse:
             return cast(None | str | Unset, data)
 
         instruction = _parse_instruction(d.pop("instruction", UNSET))
+
+        _kind = d.pop("kind", UNSET)
+        kind: ScheduleDetailResponseKind | Unset
+        if isinstance(_kind, Unset):
+            kind = UNSET
+        else:
+            kind = ScheduleDetailResponseKind(_kind)
 
         def _parse_last_error(data: object) -> None | str | Unset:
             if data is None:
@@ -551,6 +615,23 @@ class ScheduleDetailResponse:
 
         listening = _parse_listening(d.pop("listening", UNSET))
 
+        def _parse_my_enrolment(data: object) -> EnrolmentResponse | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                my_enrolment_type_0 = EnrolmentResponse.from_dict(data)
+
+                return my_enrolment_type_0
+            except TypeError, ValueError, AttributeError, KeyError:
+                pass
+            return cast(EnrolmentResponse | None | Unset, data)
+
+        my_enrolment = _parse_my_enrolment(d.pop("my_enrolment", UNSET))
+
         def _parse_next_fire_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -578,6 +659,23 @@ class ScheduleDetailResponse:
         next_fire_at_local = _parse_next_fire_at_local(
             d.pop("next_fire_at_local", UNSET)
         )
+
+        def _parse_paused_by_user_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                paused_by_user_id_type_0 = UUID(data)
+
+                return paused_by_user_id_type_0
+            except TypeError, ValueError, AttributeError, KeyError:
+                pass
+            return cast(None | Unset | UUID, data)
+
+        paused_by_user_id = _parse_paused_by_user_id(d.pop("paused_by_user_id", UNSET))
 
         def _parse_paused_reason(data: object) -> None | str | Unset:
             if data is None:
@@ -628,15 +726,19 @@ class ScheduleDetailResponse:
             agent_name=agent_name,
             allowed_actions=allowed_actions,
             consecutive_failures=consecutive_failures,
+            enrolled_count=enrolled_count,
             include_outside_rows=include_outside_rows,
             instruction=instruction,
+            kind=kind,
             last_error=last_error,
             last_fire_status=last_fire_status,
             last_fired_at=last_fired_at,
             last_run_id=last_run_id,
             listening=listening,
+            my_enrolment=my_enrolment,
             next_fire_at=next_fire_at,
             next_fire_at_local=next_fire_at_local,
+            paused_by_user_id=paused_by_user_id,
             paused_reason=paused_reason,
             pod_connector=pod_connector,
             workflow_name=workflow_name,

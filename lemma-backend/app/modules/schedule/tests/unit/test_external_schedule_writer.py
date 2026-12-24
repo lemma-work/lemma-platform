@@ -57,6 +57,7 @@ def _adapter(
     resolve_connector=None,
     bound: list[dict] | None = None,
     channels_heard: frozenset[tuple[str, str]] | None = None,
+    held_elsewhere: frozenset[str] = frozenset(),
 ):
     """An adapter whose connector operations are stood up, not patched.
 
@@ -79,8 +80,12 @@ def _adapter(
     async def _unsubscribe(subscription_id: str) -> None:
         subscribed.append({"deleted": subscription_id})
 
+    async def _is_held(subscription_id: str, _besides) -> bool:
+        return subscription_id in held_elsewhere
+
     return ExternalScheduleWriterAdapter(
         None,
+        is_held=_is_held,
         resolve_binding=_resolve,
         subscribe=_subscribe,
         unsubscribe=_unsubscribe,
@@ -321,3 +326,20 @@ async def test_deleting_drops_the_subscription_without_resolving_the_connector()
     await adapter.delete_provider_trigger(schedule)
 
     assert subscribed == [{"deleted": "ti_9"}]
+
+
+@pytest.mark.asyncio
+async def test_a_subscription_something_else_listens_with_is_not_dropped():
+    """One account asked twice for one filter gets one subscription back."""
+    subscribed: list[dict] = []
+    adapter = _adapter(
+        TriggerBinding(connector_id="gmail", event_type="x", subscribable=True),
+        subscribed,
+        held_elsewhere=frozenset({"ti_9"}),
+    )
+
+    await adapter.delete_provider_trigger(
+        _schedule(config={"provider_trigger_id": "ti_9"})
+    )
+
+    assert subscribed == []
