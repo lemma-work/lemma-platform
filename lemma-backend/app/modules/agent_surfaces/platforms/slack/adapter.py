@@ -129,6 +129,17 @@ class SlackSurfaceAdapter(BaseSurfaceAdapter):
             metadata=metadata,
         )
 
+    async def delete_sent_message(
+        self,
+        *,
+        credentials: SurfaceCredentials,
+        event: ParsedInboundSurfaceEvent,
+        message_id: str,
+    ) -> None:
+        await self._service(credentials).delete_message(
+            event=event, message_id=message_id
+        )
+
     async def end_progress(
         self,
         *,

@@ -25878,6 +25878,24 @@
             "title": "Channel Id",
             "type": "string"
           },
+          "confirm_answers": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An agent's answer for a member waits for that member's OK before it is posted here: `true` always, `false` never, `null` when people outside the pod are known to be in the group.",
+            "title": "Confirm Answers"
+          },
+          "confirms_answers_now": {
+            "default": false,
+            "description": "Answers here wait for an OK today, whichever way that is set.",
+            "title": "Confirms Answers Now",
+            "type": "boolean"
+          },
           "id": {
             "description": "The source's id, as the channel lists it.",
             "format": "uuid",
@@ -25995,6 +26013,24 @@
             "title": "Channel Id",
             "type": "string"
           },
+          "confirm_answers": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "An agent's answer for a member waits for that member's OK before it is posted here: `true` always, `false` never, `null` when people outside the pod are known to be in the group.",
+            "title": "Confirm Answers"
+          },
+          "confirms_answers_now": {
+            "default": false,
+            "description": "Answers here wait for an OK today, whichever way that is set.",
+            "title": "Confirms Answers Now",
+            "type": "boolean"
+          },
           "id": {
             "description": "The source's id, as the channel lists it.",
             "format": "uuid",
@@ -26102,7 +26138,7 @@
         "type": "object"
       },
       "SourceUpdateRequest": {
-        "description": "Absent is unchanged; neither field can be cleared.",
+        "description": "Absent is unchanged. Only `confirm_answers` can be cleared.",
         "properties": {
           "answers_outsiders": {
             "anyOf": [
@@ -26115,6 +26151,18 @@
             ],
             "description": "Answer people outside the pod here, or stop.",
             "title": "Answers Outsiders"
+          },
+          "confirm_answers": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Hold an agent's answer until the member it was made for says it can be posted here: `true` always, `false` never, `null` when people outside the pod are known to be in the group.",
+            "title": "Confirm Answers"
           },
           "owner": {
             "anyOf": [
@@ -46259,7 +46307,7 @@
     },
     "/pods/{pod_id}/channels/{channel_id}/messages/{message_id}": {
       "delete": {
-        "description": "Delete a line: it keeps its place, saying nothing. One's own -- or,\nfor who may change the channel, anybody's, shown as removed by them. A\ncopy already sent outside Lemma stays as sent.",
+        "description": "Delete a line: it keeps its place, saying nothing. One's own, an\nagent's answer made for you -- or, for who may change the channel,\nanybody's, shown as removed by them. A copy sent outside Lemma is deleted\nthere too on Slack, Teams and Telegram; elsewhere it stays, and the line's\nsends say so.",
         "operationId": "channel.message.delete",
         "parameters": [
           {
@@ -47093,7 +47141,7 @@
     },
     "/pods/{pod_id}/channels/{channel_id}/messages/{message_id}/share": {
       "post": {
-        "description": "Share an agent's answer made with your own access with everybody in the\nchannel. Until then only you read it; the others are shown that it was\ngiven. Yours alone to share; sharing it again changes nothing.",
+        "description": "Share an agent's answer made with your own access with everybody in the\nchannel. Until then only you read it; the others are shown that it was\ngiven. Yours alone to share; sharing it again changes nothing. One that\nwaited for your OK, because people outside the pod read the group, is\nposted there now -- which an agent acting for you may not do.",
         "operationId": "channel.message.share",
         "parameters": [
           {
@@ -47561,7 +47609,7 @@
         }
       },
       "patch": {
-        "description": "Switch outsiders on or off in one group, or take it over (`owner: \"me\"`).\nAbsent is unchanged; neither can be cleared.\n\nThe member who answers for the group may; so may anybody who configures the\nbot when nobody in the pod answers for it, and an admin of the pod, whose\nchange the member is told about.",
+        "description": "Switch outsiders on or off in one group, take it over (`owner: \"me\"`),\nor say whether agents' answers wait for an OK there (`confirm_answers`,\nwhich `null` leaves to who is in the group). Absent is unchanged.\n\nThe member who answers for the group may; so may anybody who configures the\nbot when nobody in the pod answers for it, and an admin of the pod, whose\nchange the member is told about.",
         "operationId": "channel.source.update",
         "parameters": [
           {

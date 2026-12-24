@@ -142,6 +142,10 @@ class QuestionAsker(StrEnum):
     WORKFLOW = "WORKFLOW"
     #: A question one member's agent put to another, from its conversation.
     MESSAGE = "MESSAGE"
+    #: An answer that waits for the OK of the member it was made for before it
+    #: leaves Lemma (``services/drafts``). Asked by a line, so it names no
+    #: conversation or run; its key is that line.
+    DRAFT = "DRAFT"
 
 
 class QuestionState(StrEnum):
@@ -285,6 +289,9 @@ class Source(BaseModel):
     owner_user_id: UUID | None = None
     answers_outsiders: bool = True
     shared_externally: bool = False
+    #: Whether an agent's answer for a member waits for their OK before it is
+    #: posted here; ``None``: when people outside the pod are known to be here.
+    confirm_answers: bool | None = None
     invite_link: str | None = None
     request_id: str | None = None
     created_at: datetime | None = None
@@ -433,6 +440,10 @@ class Asker(BaseModel):
     @classmethod
     def message(cls, conversation_id: UUID, key: str) -> Asker:
         return cls(kind=QuestionAsker.MESSAGE, conversation_id=conversation_id, key=key)
+
+    @classmethod
+    def draft(cls, message_id: UUID) -> Asker:
+        return cls(kind=QuestionAsker.DRAFT, key=str(message_id))
 
 
 class Question(BaseModel):

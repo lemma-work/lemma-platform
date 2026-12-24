@@ -55,6 +55,18 @@ class SourceSettingsResponse(BaseModel):
     answers_outsiders: bool = Field(
         description="This group's own switch for people outside the pod."
     )
+    confirm_answers: bool | None = Field(
+        default=None,
+        description=(
+            "An agent's answer for a member waits for that member's OK before it "
+            "is posted here: `true` always, `false` never, `null` when people "
+            "outside the pod are known to be in the group."
+        ),
+    )
+    confirms_answers_now: bool = Field(
+        default=False,
+        description="Answers here wait for an OK today, whichever way that is set.",
+    )
     welcomes_outsiders: bool = Field(
         description=(
             "People outside the pod are answered here today: the group's switch "

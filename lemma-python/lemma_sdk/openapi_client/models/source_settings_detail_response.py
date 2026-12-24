@@ -35,6 +35,10 @@ class SourceSettingsDetailResponse:
             pod is answered in any of them. Default: True.
         can_manage (bool | Unset): The reader may switch outsiders here or take it over: they answer for it, nobody in
             the pod does, or they are an admin of the pod. Default: False.
+        confirm_answers (bool | None | Unset): An agent's answer for a member waits for that member's OK before it is
+            posted here: `true` always, `false` never, `null` when people outside the pod are known to be in the group.
+        confirms_answers_now (bool | Unset): Answers here wait for an OK today, whichever way that is set. Default:
+            False.
         invite_link (None | str | Unset):
         owner (None | PersonRef | Unset): The member who answers for its outsiders.
         pending (bool | Unset): Asked of the platform and not yet confirmed (WhatsApp). Default: False.
@@ -52,6 +56,8 @@ class SourceSettingsDetailResponse:
     welcomes_outsiders: bool
     bot_answers_outsiders: bool | Unset = True
     can_manage: bool | Unset = False
+    confirm_answers: bool | None | Unset = UNSET
+    confirms_answers_now: bool | Unset = False
     invite_link: None | str | Unset = UNSET
     owner: None | PersonRef | Unset = UNSET
     pending: bool | Unset = False
@@ -81,6 +87,14 @@ class SourceSettingsDetailResponse:
         bot_answers_outsiders = self.bot_answers_outsiders
 
         can_manage = self.can_manage
+
+        confirm_answers: bool | None | Unset
+        if isinstance(self.confirm_answers, Unset):
+            confirm_answers = UNSET
+        else:
+            confirm_answers = self.confirm_answers
+
+        confirms_answers_now = self.confirms_answers_now
 
         invite_link: None | str | Unset
         if isinstance(self.invite_link, Unset):
@@ -131,6 +145,10 @@ class SourceSettingsDetailResponse:
             field_dict["bot_answers_outsiders"] = bot_answers_outsiders
         if can_manage is not UNSET:
             field_dict["can_manage"] = can_manage
+        if confirm_answers is not UNSET:
+            field_dict["confirm_answers"] = confirm_answers
+        if confirms_answers_now is not UNSET:
+            field_dict["confirms_answers_now"] = confirms_answers_now
         if invite_link is not UNSET:
             field_dict["invite_link"] = invite_link
         if owner is not UNSET:
@@ -169,6 +187,17 @@ class SourceSettingsDetailResponse:
         bot_answers_outsiders = d.pop("bot_answers_outsiders", UNSET)
 
         can_manage = d.pop("can_manage", UNSET)
+
+        def _parse_confirm_answers(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        confirm_answers = _parse_confirm_answers(d.pop("confirm_answers", UNSET))
+
+        confirms_answers_now = d.pop("confirms_answers_now", UNSET)
 
         def _parse_invite_link(data: object) -> None | str | Unset:
             if data is None:
@@ -236,6 +265,8 @@ class SourceSettingsDetailResponse:
             welcomes_outsiders=welcomes_outsiders,
             bot_answers_outsiders=bot_answers_outsiders,
             can_manage=can_manage,
+            confirm_answers=confirm_answers,
+            confirms_answers_now=confirms_answers_now,
             invite_link=invite_link,
             owner=owner,
             pending=pending,

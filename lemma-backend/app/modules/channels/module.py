@@ -31,6 +31,7 @@ def _register_work() -> None:
     import app.modules.channels.events.member_left_work  # noqa: F401
     import app.modules.channels.events.push_work  # noqa: F401
     import app.modules.channels.events.sweeps  # noqa: F401
+    import app.modules.channels.services.draft_answers  # noqa: F401
 
 
 def _live():

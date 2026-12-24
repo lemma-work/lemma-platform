@@ -9,6 +9,7 @@ member answers for them.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from uuid import UUID
 
 from pydantic import BaseModel
@@ -25,6 +26,7 @@ from app.modules.agent_surfaces.infrastructure.repositories.surface_repository i
 from app.modules.channels.contracts import Source, source_by_id
 from app.modules.channels.contracts.places import (
     change_place,
+    confirms_answers_at,
     set_place_owner,
     shared_places_of_pod,
 )
@@ -40,6 +42,8 @@ class SourceState(BaseModel):
     owner_in_pod: bool = False
     #: The bot's own switch for people outside the pod, over all its groups.
     bot_answers_outsiders: bool = True
+    #: An agent's answer for a member waits for their OK here today.
+    confirms_answers_now: bool = False
 
     @property
     def answers_outsiders_now(self) -> bool:
@@ -76,6 +80,7 @@ class SourceSettings:
             owner_name=names.get(owner) if owner else None,
             owner_in_pod=owner in in_pod,
             bot_answers_outsiders=surface.config.groups.answers_outsiders,
+            confirms_answers_now=await confirms_answers_at(self.uow, group),
         )
 
     async def of_surface(
@@ -98,6 +103,7 @@ class SourceSettings:
                 else None,
                 owner_in_pod=group.owner_user_id in in_pod,
                 bot_answers_outsiders=surface.config.groups.answers_outsiders,
+                confirms_answers_now=await confirms_answers_at(self.uow, group),
             )
             for group in groups
         ]
@@ -114,8 +120,12 @@ class SourceSettings:
         *,
         new_owner: UUID | None,
         answers_outsiders: bool | None,
+        settings: Mapping[str, object] | None = None,
     ) -> None:
-        """Take a group over, switch its outsiders, or both; each only if given."""
+        """Take a group over, switch its outsiders, or both; each only if
+        given. ``settings``: its others, as they are to stand."""
+        if settings:
+            await change_place(self.uow, source_id, settings)
         if new_owner is not None:
             await set_place_owner(self.uow, source_id, new_owner)
         if answers_outsiders is not None:

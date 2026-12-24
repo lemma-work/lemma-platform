@@ -71,7 +71,10 @@ a contact's, an agent's -- but never edit it: the line records who did
 (`deleted_by_user_id`), every reader sees it as removed by them
 (`removed_by`), live readers get it as any delete, and the removal is logged
 (`channels.line.removed_by_manager.observed`). A copy already sent outside
-Lemma -- to a contact's platform, a Slack channel, a push -- is not recalled. Its thread, the line it replies to and the places it was
+Lemma is deleted there too, where the platform lets a bot delete its own
+message ([agent_surfaces](agent_surfaces.md#taking-an-answer-back)); a push is
+not recalled. Whoever an agent's line was made for may delete it as well. A
+line's thread, the line it replies to and the places it was
 heard at or carried to are of its own channel, and the database holds that:
 each is a foreign key to `(id, channel_id)` of the line or the source.
 
@@ -200,6 +203,26 @@ never shared as it is posted (it fails closed), and no contact reads any of
 them, shared or not (`may_read`). Migration `0061_answers_shared` added the
 column true, so every group already there shows the answers posted from then
 on.
+
+### Answers that wait for an OK
+
+Where people outside the pod read a group, an agent's answer for a member
+waits for that member before it leaves Lemma (`services/drafts`). The line is
+written `asker_only` whatever `answers_shared` says, its send is planned as
+`SKIPPED` / `AWAITING_OK`, and the member is asked in their own channel, with
+the answer's words and a link to the group:
+
+- **"Post it"** shares the line and releases the send. Sharing the line itself
+  is the same yes, and settles the question.
+- **"Don't post"** leaves it theirs (`NOT_POSTED`).
+
+Only the member says so: an agent may not answer the question, nor release the
+send by sharing. `channel_sources.confirm_answers` is the place's setting --
+true always, false never, null (the default) when the place is
+`shared_externally` or a contact is a member of its channel. It covers chat
+groups; an email thread and a member's own channel never wait, and neither
+does a notice that a run failed or a question the agent asks. Files sent with
+a waiting answer are kept for six hours.
 
 ### Somebody the reader blocked
 

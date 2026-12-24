@@ -79,8 +79,9 @@ def sync_detailed(
 ) -> Response[ErrorResponse | SourceSettingsResponse]:
     r"""Update Source
 
-     Switch outsiders on or off in one group, or take it over (`owner: \"me\"`).
-    Absent is unchanged; neither can be cleared.
+     Switch outsiders on or off in one group, take it over (`owner: \"me\"`),
+    or say whether agents' answers wait for an OK there (`confirm_answers`,
+    which `null` leaves to who is in the group). Absent is unchanged.
 
     The member who answers for the group may; so may anybody who configures the
     bot when nobody in the pod answers for it, and an admin of the pod, whose
@@ -90,7 +91,7 @@ def sync_detailed(
         pod_id (UUID):
         channel_id (UUID):
         source_id (UUID):
-        body (SourceUpdateRequest): Absent is unchanged; neither field can be cleared.
+        body (SourceUpdateRequest): Absent is unchanged. Only `confirm_answers` can be cleared.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -124,8 +125,9 @@ def sync(
 ) -> ErrorResponse | SourceSettingsResponse | None:
     r"""Update Source
 
-     Switch outsiders on or off in one group, or take it over (`owner: \"me\"`).
-    Absent is unchanged; neither can be cleared.
+     Switch outsiders on or off in one group, take it over (`owner: \"me\"`),
+    or say whether agents' answers wait for an OK there (`confirm_answers`,
+    which `null` leaves to who is in the group). Absent is unchanged.
 
     The member who answers for the group may; so may anybody who configures the
     bot when nobody in the pod answers for it, and an admin of the pod, whose
@@ -135,7 +137,7 @@ def sync(
         pod_id (UUID):
         channel_id (UUID):
         source_id (UUID):
-        body (SourceUpdateRequest): Absent is unchanged; neither field can be cleared.
+        body (SourceUpdateRequest): Absent is unchanged. Only `confirm_answers` can be cleared.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -164,8 +166,9 @@ async def asyncio_detailed(
 ) -> Response[ErrorResponse | SourceSettingsResponse]:
     r"""Update Source
 
-     Switch outsiders on or off in one group, or take it over (`owner: \"me\"`).
-    Absent is unchanged; neither can be cleared.
+     Switch outsiders on or off in one group, take it over (`owner: \"me\"`),
+    or say whether agents' answers wait for an OK there (`confirm_answers`,
+    which `null` leaves to who is in the group). Absent is unchanged.
 
     The member who answers for the group may; so may anybody who configures the
     bot when nobody in the pod answers for it, and an admin of the pod, whose
@@ -175,7 +178,7 @@ async def asyncio_detailed(
         pod_id (UUID):
         channel_id (UUID):
         source_id (UUID):
-        body (SourceUpdateRequest): Absent is unchanged; neither field can be cleared.
+        body (SourceUpdateRequest): Absent is unchanged. Only `confirm_answers` can be cleared.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -207,8 +210,9 @@ async def asyncio(
 ) -> ErrorResponse | SourceSettingsResponse | None:
     r"""Update Source
 
-     Switch outsiders on or off in one group, or take it over (`owner: \"me\"`).
-    Absent is unchanged; neither can be cleared.
+     Switch outsiders on or off in one group, take it over (`owner: \"me\"`),
+    or say whether agents' answers wait for an OK there (`confirm_answers`,
+    which `null` leaves to who is in the group). Absent is unchanged.
 
     The member who answers for the group may; so may anybody who configures the
     bot when nobody in the pod answers for it, and an admin of the pod, whose
@@ -218,7 +222,7 @@ async def asyncio(
         pod_id (UUID):
         channel_id (UUID):
         source_id (UUID):
-        body (SourceUpdateRequest): Absent is unchanged; neither field can be cleared.
+        body (SourceUpdateRequest): Absent is unchanged. Only `confirm_answers` can be cleared.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.

@@ -30,7 +30,14 @@ MAX_PLACES = 50
 
 #: The settings of a shared place a caller may change.
 GROUP_SETTINGS = frozenset(
-    {"owner_user_id", "answers_outsiders", "shared_externally", "invite_link", "title"}
+    {
+        "owner_user_id",
+        "answers_outsiders",
+        "confirm_answers",
+        "shared_externally",
+        "invite_link",
+        "title",
+    }
 )
 
 

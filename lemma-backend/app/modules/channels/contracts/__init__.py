@@ -237,6 +237,7 @@ async def post(
     mentioned_agents: Sequence[UUID] = (),
     deliver_to: Sequence[UUID] = (),
     door_agent_id: UUID | None = None,
+    is_notice: bool = False,
 ) -> ChannelMessage | None:
     """Add a line to the channel's timeline -- the same message once -- and
     whatever follows: who is told, where it goes, which agents answer.
@@ -245,7 +246,8 @@ async def post(
     Lemma); a line heard on a platform is already there. ``door_agent_id``:
     the agent of the bot a heard line came through, which answers it there;
     the other agents the one rule names (``domain/answering``) are started
-    for it here. ``None``
+    for it here. ``is_notice``: it says something went wrong, so it never
+    waits for the OK an agent's answer may need (``services/drafts``). ``None``
     for a line with nothing in it; ``ChannelNotFound`` when the channel is
     gone.
     """
@@ -264,6 +266,7 @@ async def post(
             deliver_to=deliver_to,
             pod_agent_id=effective_agent_id(None, pod_id=channel.pod_id),
             door_agent_id=door_agent_id,
+            is_notice=is_notice,
         ),
     )
 

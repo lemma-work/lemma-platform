@@ -19568,9 +19568,11 @@ var LemmaClient = (() => {
     }
     /**
      * Delete Message
-     * Delete a line: it keeps its place, saying nothing. One's own -- or,
-     * for who may change the channel, anybody's, shown as removed by them. A
-     * copy already sent outside Lemma stays as sent.
+     * Delete a line: it keeps its place, saying nothing. One's own, an
+     * agent's answer made for you -- or, for who may change the channel,
+     * anybody's, shown as removed by them. A copy sent outside Lemma is deleted
+     * there too on Slack, Teams and Telegram; elsewhere it stays, and the line's
+     * sends say so.
      * @param podId
      * @param channelId
      * @param messageId
@@ -19789,7 +19791,9 @@ var LemmaClient = (() => {
      * Share Message
      * Share an agent's answer made with your own access with everybody in the
      * channel. Until then only you read it; the others are shown that it was
-     * given. Yours alone to share; sharing it again changes nothing.
+     * given. Yours alone to share; sharing it again changes nothing. One that
+     * waited for your OK, because people outside the pod read the group, is
+     * posted there now -- which an agent acting for you may not do.
      * @param podId
      * @param channelId
      * @param messageId
@@ -20137,8 +20141,9 @@ var LemmaClient = (() => {
     }
     /**
      * Update Source
-     * Switch outsiders on or off in one group, or take it over (`owner: "me"`).
-     * Absent is unchanged; neither can be cleared.
+     * Switch outsiders on or off in one group, take it over (`owner: "me"`),
+     * or say whether agents' answers wait for an OK there (`confirm_answers`,
+     * which `null` leaves to who is in the group). Absent is unchanged.
      *
      * The member who answers for the group may; so may anybody who configures the
      * bot when nobody in the pod answers for it, and an admin of the pod, whose

@@ -114,6 +114,8 @@ class SendOutcome:
     #: The HTTP status of the last failure the platform answered with: a 401
     #: says the bot's own credentials were refused (``surface_problems``).
     provider_status: str | None = None
+    #: The platform's id for each message it took, in order (``note_message``).
+    message_ids: list[str] = field(default_factory=list)
     #: The block this one is inside: what is noted here is noted there too.
     parent: SendOutcome | None = field(default=None, repr=False, compare=False)
 
@@ -150,6 +152,15 @@ def note_partial_delivery() -> None:
     """Say that part of a multi-part message was delivered before a failure."""
     for outcome in _tracked():
         outcome.partial = True
+
+
+def note_message(message_id: str | None) -> None:
+    """Say what the platform calls a message it just took. A long text goes as
+    several, and taking it back later has to name each."""
+    if not message_id:
+        return
+    for outcome in _tracked():
+        outcome.message_ids.append(message_id)
 
 
 def note_tried(platform: str | None = None) -> None:

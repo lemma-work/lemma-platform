@@ -18,6 +18,7 @@ from app.modules.agent.contracts.tools import (
 )
 from app.modules.agent_surfaces.domain.envelope import EnvelopeVoice, SurfaceEnvelope
 from app.modules.agent_surfaces.platforms.rendering import sanitize_user_visible_text
+from app.modules.agent_surfaces.services.channel_exposure import answers_wait_here
 from app.modules.agent_surfaces.services.display_resource_content import (
     load_pod_file_bytes,
 )
@@ -45,6 +46,13 @@ async def send_voice_note(
     """
     target = await delivery.resolve_egress_target(conversation_id)
     if target is None:
+        return False
+    if await answers_wait_here(uow, target):
+        # What it says is the answer, and that waits for the asker's OK.
+        logger.info(
+            "agent_surfaces.egress.voice_note_waits_for_ok",
+            conversation_id=str(conversation_id),
+        )
         return False
     # The caption is model-authored — strip any reasoning before delivery.
     caption = sanitize_user_visible_text(caption) if caption else caption
