@@ -1,8 +1,9 @@
 """Members turning a per-member schedule on and off for themselves."""
 
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 
 from app.core.api.dependencies import UoWDep
 from app.core.authorization.dependencies import PodContextDep
@@ -77,9 +78,18 @@ async def list_enrolments(
     """Who has a per-member schedule on: everyone, for those who may change
     it; only yourself, for everyone else."""
     service = await _service(pod_id, schedule_id, uow)
-    items = await service.listed(schedule_id, ctx)
+    items = [
+        EnrolmentResponse.model_validate(item)
+        for item in await service.listed(schedule_id, ctx)
+    ]
     return EnrolmentListResponse(
-        items=[EnrolmentResponse.model_validate(item) for item in items]
+        items=[
+            item
+            if item.user_id == ctx.user_id
+            # Which of their accounts somebody else uses is their own business.
+            else item.model_copy(update={"pod_account_id": None})
+            for item in items
+        ]
     )
 
 
@@ -89,12 +99,27 @@ async def list_enrolments(
     operation_id="schedule.enrolment.turn_on",
 )
 async def turn_on_for_me(
-    pod_id: UUID, schedule_id: ScheduleIdDep, ctx: PodContextDep, uow: UoWDep
+    pod_id: UUID,
+    schedule_id: ScheduleIdDep,
+    ctx: PodContextDep,
+    uow: UoWDep,
+    pod_account_id: Annotated[
+        UUID | None,
+        Query(
+            description=(
+                "For one that listens for an event: which of your own accounts in "
+                "the pod it listens through. Omitted: the one it used before, else "
+                "your default for its connector. Never somebody else's, nor one "
+                "shared with the pod."
+            )
+        ),
+    ] = None,
 ) -> EnrolmentResponse:
     """Turn a per-member schedule on for yourself: it runs as you, with your
-    accounts, at every fire from now on."""
+    accounts, at every fire from now on. One that listens for an event listens
+    on your own account, and is refused until you have connected one."""
     service = await _service(pod_id, schedule_id, uow)
-    enrolment = await service.turn_on(schedule_id, ctx)
+    enrolment = await service.turn_on(schedule_id, ctx, pod_account_id=pod_account_id)
     await uow.commit()
     return EnrolmentResponse.model_validate(enrolment)
 

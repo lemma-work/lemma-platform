@@ -200,9 +200,15 @@ class FireLedger:
         )
 
     async def fires_since(
-        self, schedule_id: UUID, *, since: datetime, limit: int
+        self,
+        schedule_id: UUID,
+        *,
+        since: datetime,
+        limit: int,
+        user_id: UUID | None = None,
     ) -> int:
         """Fires (claimed runs, not skips) since ``since``, counted up to ``limit``.
+        With ``user_id``, only that member's.
 
         Bounded so the cost is the ceiling, not the schedule's history; served
         by ``ix_schedule_runs_schedule_fires``.
@@ -213,6 +219,7 @@ class FireLedger:
                 ScheduleRun.schedule_id == schedule_id,
                 ScheduleRun.created_at >= since,
                 ScheduleRun.status.not_in(_NOT_FIRES),
+                *([] if user_id is None else [ScheduleRun.user_id == user_id]),
             )
             .limit(limit)
             .subquery()

@@ -13,6 +13,7 @@ and why some are off -- not what their runs did.
 
 from __future__ import annotations
 
+from functools import cached_property
 from uuid import UUID
 
 from app.core.authorization.context import Context, ResourceRef, ResourceType
@@ -23,6 +24,7 @@ from app.modules.schedule.domain.errors import (
     ScheduleNotFoundError,
     ScheduleValidationError,
 )
+from app.modules.schedule.domain.interfaces import ExternalScheduleWriter
 from app.modules.schedule.domain.kinds import ScheduleKind
 from app.modules.schedule.domain.schedule import ScheduleEntity
 from app.modules.schedule.repositories.enrolment_repository import (
@@ -30,6 +32,11 @@ from app.modules.schedule.repositories.enrolment_repository import (
 )
 from app.modules.schedule.repositories.schedule_repository import (
     ScheduleRepository,
+)
+from app.modules.schedule.services.member_triggers import (
+    drop_ended,
+    listens_per_member,
+    turn_on_listening,
 )
 from app.modules.schedule.services.schedule_target_policy import agent_execute_ref
 
@@ -57,21 +64,46 @@ class EnrolmentService:
     def __init__(self, uow: SqlAlchemyUnitOfWork) -> None:
         self.uow = uow
         self.enrolments = EnrolmentRepository(uow)
-        self.schedules = ScheduleRepository(uow=uow)
+        self.schedules = self.schedule_repository = ScheduleRepository(uow=uow)
 
-    async def turn_on(self, schedule_id: UUID, ctx: Context) -> EnrolmentEntity:
+    @cached_property
+    def external_schedule_writer(self) -> ExternalScheduleWriter:
+        # Built only to subscribe: it reaches the connectors module.
+        from app.modules.schedule.infrastructure.adapters.external_schedule_writer import (
+            ExternalScheduleWriterAdapter,
+        )
+
+        return ExternalScheduleWriterAdapter(self.uow)
+
+    async def turn_on(
+        self, schedule_id: UUID, ctx: Context, *, pod_account_id: UUID | None = None
+    ) -> EnrolmentEntity:
         """On for the caller. They must be able to run its target themselves:
-        otherwise every fire for them would only be skipped."""
+        otherwise every fire for them would only be skipped. A webhook one
+        listens through their own account, ``pod_account_id`` if they have
+        several (``member_triggers``)."""
         schedule, person = await self._per_member(schedule_id, ctx)
         await require_runs_as(schedule, ctx)
         assert schedule.pod_id is not None
+        if listens_per_member(schedule):
+            return await turn_on_listening(
+                schedule, self, ctx, pod_account_id=pod_account_id
+            )
+        if pod_account_id is not None:
+            raise ScheduleValidationError(
+                "This schedule runs at a time and listens to no account"
+            )
         return await self.enrolments.turn_on(
             schedule_id=schedule.id, user_id=person, pod_id=schedule.pod_id
         )
 
     async def turn_off(self, schedule_id: UUID, ctx: Context) -> EnrolmentEntity | None:
         schedule, person = await self._per_member(schedule_id, ctx)
+        # Read under its lock: what it held then is what is dropped.
+        held = await self.enrolments.get_for_update(schedule.id, person)
         await self.enrolments.turn_off(schedule.id, person)
+        if held is not None and held.provider_trigger_id is not None:
+            await drop_ended(self.uow, [(schedule.id, held.provider_trigger_id)])
         return await self.enrolments.get(schedule.id, person)
 
     async def mine(self, schedule_id: UUID, ctx: Context) -> EnrolmentEntity | None:

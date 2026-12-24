@@ -13,6 +13,10 @@ export type EnrolmentResponse = {
      * Why the platform paused it for this member, e.g. `consecutive_failures` or `NEEDS_YOUR_SETUP`. Absent when they turned it off themselves.
      */
     paused_reason?: (string | null);
+    /**
+     * Your own account it listens through, when it listens for an event. Shown only to you.
+     */
+    pod_account_id?: (string | null);
     schedule_id: string;
     updated_at: string;
     user_id: string;

@@ -147,6 +147,13 @@ def _upgrade_schedule_kinds() -> None:
             server_default=sa.text("0"),
         ),
         sa.Column(
+            "pod_account_id",
+            sa.Uuid(),
+            sa.ForeignKey("pod_accounts.id", ondelete="SET NULL"),
+            nullable=True,
+        ),
+        sa.Column("provider_trigger_id", sa.String(255), nullable=True),
+        sa.Column(
             "created_at",
             sa.DateTime(timezone=True),
             nullable=False,
@@ -170,6 +177,14 @@ def _upgrade_schedule_kinds() -> None:
         "schedule_enrolments",
         ["schedule_id"],
         postgresql_where=sa.text("is_active"),
+    )
+    op.create_index(
+        "ix_schedule_enrolments_pod_account", "schedule_enrolments", ["pod_account_id"]
+    )
+    op.create_index(
+        "ix_schedule_enrolments_provider_trigger",
+        "schedule_enrolments",
+        ["provider_trigger_id"],
     )
 
 

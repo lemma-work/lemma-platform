@@ -218,7 +218,9 @@ class ScheduleRunOutcomeService:
 
         await self.run_repository.dead_letter(run.id, error_type=error_type)
         record_schedule_run(schedule.schedule_type, "failed")
-        await self.recompute_breaker(schedule.id)
+        await self.recompute_breaker(
+            schedule.id, run_user_id=user_id or schedule.user_id
+        )
         return True
 
     async def record_dispatch_dead_letter(
@@ -235,13 +237,15 @@ class ScheduleRunOutcomeService:
         record_schedule_run(schedule.schedule_type, "failed")
         await self._apply_breaker(locked, run_user_id)
 
-    async def recompute_breaker(self, schedule_id: UUID) -> None:
+    async def recompute_breaker(
+        self, schedule_id: UUID, *, run_user_id: UUID | None = None
+    ) -> None:
         schedule = await self.schedule_repository.get_for_update(schedule_id)
         if schedule is None:
             raise LookupError(
                 f"Schedule {schedule_id} disappeared during reconciliation"
             )
-        await self._apply_breaker(schedule)
+        await self._apply_breaker(schedule, run_user_id)
 
     async def reconcile_tripped_schedules(self) -> int:
         """Deactivate backfilled schedules already beyond the configured threshold."""

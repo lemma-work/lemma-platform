@@ -190,14 +190,15 @@ class ScheduleRunRepository:
         mark_transaction_scoped_lock(self.session)
 
     async def count_in_flight(
-        self, schedule_id: UUID, *, excluding_source_event_id: str, limit: int
+        self,
+        schedule_id: UUID,
+        *,
+        excluding_source_event_id: str,
+        limit: int,
+        user_id: UUID | None = None,
     ) -> int:
-        """Runs started and not yet finished, counted up to ``limit``.
-
-        In flight is claimed (PROCESSING) or handed to its target (DISPATCHED)
-        with no outcome back yet. The caller only compares against ``limit``,
-        so counting further would read more history for nothing.
-        """
+        """Runs (``user_id``'s alone, if given) claimed or handed to their target
+        with no outcome yet, up to ``limit``: the caller compares only to that."""
         in_flight = (
             select(ScheduleRun.id)
             .where(
@@ -210,6 +211,7 @@ class ScheduleRunRepository:
                     )
                 ),
                 ScheduleRun.source_event_id != excluding_source_event_id,
+                *([] if user_id is None else [ScheduleRun.user_id == user_id]),
             )
             .limit(limit)
             .subquery()
