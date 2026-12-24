@@ -22146,19 +22146,24 @@ var LemmaClient = (() => {
     /**
      * Turn On For Me
      * Turn a per-member schedule on for yourself: it runs as you, with your
-     * accounts, at every fire from now on.
+     * accounts, at every fire from now on. One that listens for an event listens
+     * on your own account, and is refused until you have connected one.
      * @param podId
      * @param scheduleName The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.
+     * @param podAccountId For one that listens for an event: which of your own accounts in the pod it listens through. Omitted: the one it used before, else your default for its connector. Never somebody else's, nor one shared with the pod.
      * @returns EnrolmentResponse Successful Response
      * @throws ApiError
      */
-    static scheduleEnrolmentTurnOn(podId, scheduleName) {
+    static scheduleEnrolmentTurnOn(podId, scheduleName, podAccountId) {
       return request(OpenAPI, {
         method: "PUT",
         url: "/pods/{pod_id}/schedules/{schedule_name}/enrolments/me",
         path: {
           "pod_id": podId,
           "schedule_name": scheduleName
+        },
+        query: {
+          "pod_account_id": podAccountId
         },
         errors: {
           422: `Validation Error`
@@ -22381,12 +22386,13 @@ var LemmaClient = (() => {
       );
     }
     /**
-     * Turn a PER_MEMBER schedule on for yourself: every fire from now on runs
-     * once as you, with your accounts.
+     * Turn a PER_MEMBER schedule on for yourself: it runs as you, with your
+     * accounts, from now on. One that listens for an event listens on your own
+     * account: `podAccountId` says which, when you have several.
      */
-    turnOnForMe(scheduleId) {
+    turnOnForMe(scheduleId, options = {}) {
       return this.client.request(
-        () => SchedulesService.scheduleEnrolmentTurnOn(this.podId(), scheduleId)
+        () => SchedulesService.scheduleEnrolmentTurnOn(this.podId(), scheduleId, options.podAccountId)
       );
     }
     /** Turn a PER_MEMBER schedule off for yourself. Others' stay on. */

@@ -64,6 +64,10 @@ async def _no_uow():
     yield None
 
 
+async def _nobodys_own(_uow, _subscription) -> list[ScheduleEntity]:
+    return []
+
+
 def _webhook(config: dict[str, Any], *, bound: bool) -> ScheduleEntity:
     """A webhook schedule; ``bound`` ones listen through a pod connector."""
     return ScheduleEntity(
@@ -148,6 +152,7 @@ async def test_a_delivery_verified_by_one_account_fires_only_that_accounts_sched
             schedule_repository=_Schedules(own, other)
         ),
         uow_factory=_no_uow,
+        members=_nobodys_own,
         fire=fired,
         bound_account=_Resolves({own.id: mine, other.id: theirs}),
     )
@@ -180,6 +185,7 @@ async def test_a_schedule_whose_connector_no_longer_resolves_does_not_fire() -> 
             schedule_repository=_Schedules(live, stopped)
         ),
         uow_factory=_no_uow,
+        members=_nobodys_own,
         fire=fired,
         bound_account=_Resolves({live.id: uuid4()}),
     )
@@ -210,6 +216,7 @@ async def test_a_delivery_verified_by_an_account_never_fires_an_unbound_schedule
             schedule_repository=_Schedules(plain)
         ),
         uow_factory=_no_uow,
+        members=_nobodys_own,
         fire=fired,
         bound_account=_Resolves({}),
     )

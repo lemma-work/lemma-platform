@@ -35,8 +35,10 @@ from app.modules.connectors.contracts.app_connectors import (
 from app.modules.connectors.contracts.pod_connectors import (
     ConnectorDomainError,
     PodConnectorAccount,
+    PodConnectorMode,
 )
 from app.modules.schedule.domain.errors import ScheduleValidationError
+from app.modules.schedule.domain.kinds import ScheduleKind
 from app.modules.schedule.domain.schedule import (
     ScheduleCreateEntity,
     ScheduleEntity,
@@ -54,6 +56,33 @@ _Bindable = TypeVar("_Bindable", ScheduleCreateEntity, ScheduleEntity)
 #: What a schedule on an APP connector stands on instead of an account.
 APP_IDENTITY: Final = "app"
 StandingIdentity = UUID | Literal["app"]
+
+
+class NotTheMembersOwnAccount(ScheduleValidationError):
+    """A PER_MEMBER schedule would listen through somebody else's account."""
+
+
+def require_the_members_own(
+    schedule: ScheduleCreateEntity | ScheduleEntity,
+    resolved: object,
+    member: UUID | None,
+) -> None:
+    """A PER_MEMBER schedule listens only on each member's own account.
+
+    One shared with the pod, or the organization's App, would bring everybody's
+    events to everybody, once per member. Asked on every use, so a connector
+    switched to a shared account stops each member's rather than feeding it.
+    """
+    if isinstance(resolved, PodConnectorAccount) and (
+        resolved.mode is PodConnectorMode.PER_MEMBER
+        and resolved.owner_user_id == member
+    ):
+        return
+    raise NotTheMembersOwnAccount(
+        f"'{schedule.pod_connector_slug}' does not use each member's own account, "
+        "so a schedule on it cannot run for each member. Make it a TEAM schedule, "
+        "or name a connector where members connect their own"
+    )
 
 
 async def require_connector_use(
@@ -93,6 +122,8 @@ async def require_connector_use(
         slug=slug,
         pod_account_id=schedule.pod_account_id,
     )
+    if schedule.kind == ScheduleKind.PER_MEMBER.value:
+        require_the_members_own(schedule, resolved, ctx.user_id)
     pinned = (
         resolved.pinned_pod_account_id
         if isinstance(resolved, PodConnectorAccount | PodConnectorApp)
@@ -114,7 +145,7 @@ async def resolve_as_owner(
         raise ScheduleValidationError(
             "A schedule listens through a pod connector of its own pod."
         )
-    return await resolve_standing_pod_connector_or_app(
+    resolved = await resolve_standing_pod_connector_or_app(
         uow,
         pod_id=schedule.pod_id,
         slug=schedule.pod_connector_slug,
@@ -122,6 +153,9 @@ async def resolve_as_owner(
         pod_account_id=schedule.pod_account_id,
         record_use=record_use,
     )
+    if schedule.kind == ScheduleKind.PER_MEMBER.value:
+        require_the_members_own(schedule, resolved, schedule.member_id)
+    return resolved
 
 
 async def standing_identity(
@@ -139,7 +173,7 @@ async def standing_identity(
     """
     try:
         resolved = await resolve_as_owner(uow, schedule, record_use=False)
-    except ConnectorDomainError as exc:
+    except (ConnectorDomainError, NotTheMembersOwnAccount) as exc:
         logger.info(
             "schedule.connector.unresolved",
             schedule_id=str(schedule.id),

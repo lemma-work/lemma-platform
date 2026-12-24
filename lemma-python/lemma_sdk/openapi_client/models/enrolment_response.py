@@ -27,6 +27,8 @@ class EnrolmentResponse:
         consecutive_failures (int | Unset):  Default: 0.
         paused_reason (None | str | Unset): Why the platform paused it for this member, e.g. `consecutive_failures` or
             `NEEDS_YOUR_SETUP`. Absent when they turned it off themselves.
+        pod_account_id (None | Unset | UUID): Your own account it listens through, when it listens for an event. Shown
+            only to you.
     """
 
     created_at: datetime.datetime
@@ -36,6 +38,7 @@ class EnrolmentResponse:
     user_id: UUID
     consecutive_failures: int | Unset = 0
     paused_reason: None | str | Unset = UNSET
+    pod_account_id: None | Unset | UUID = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -57,6 +60,14 @@ class EnrolmentResponse:
         else:
             paused_reason = self.paused_reason
 
+        pod_account_id: None | str | Unset
+        if isinstance(self.pod_account_id, Unset):
+            pod_account_id = UNSET
+        elif isinstance(self.pod_account_id, UUID):
+            pod_account_id = str(self.pod_account_id)
+        else:
+            pod_account_id = self.pod_account_id
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -72,6 +83,8 @@ class EnrolmentResponse:
             field_dict["consecutive_failures"] = consecutive_failures
         if paused_reason is not UNSET:
             field_dict["paused_reason"] = paused_reason
+        if pod_account_id is not UNSET:
+            field_dict["pod_account_id"] = pod_account_id
 
         return field_dict
 
@@ -99,6 +112,23 @@ class EnrolmentResponse:
 
         paused_reason = _parse_paused_reason(d.pop("paused_reason", UNSET))
 
+        def _parse_pod_account_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                pod_account_id_type_0 = UUID(data)
+
+                return pod_account_id_type_0
+            except TypeError, ValueError, AttributeError, KeyError:
+                pass
+            return cast(None | Unset | UUID, data)
+
+        pod_account_id = _parse_pod_account_id(d.pop("pod_account_id", UNSET))
+
         enrolment_response = cls(
             created_at=created_at,
             is_active=is_active,
@@ -107,6 +137,7 @@ class EnrolmentResponse:
             user_id=user_id,
             consecutive_failures=consecutive_failures,
             paused_reason=paused_reason,
+            pod_account_id=pod_account_id,
         )
 
         enrolment_response.additional_properties = d

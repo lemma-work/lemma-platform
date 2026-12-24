@@ -4,7 +4,8 @@ Subscribed to the pod's ``PodMemberRemoved``. Their enrolments in the pod's
 ``PER_MEMBER`` schedules are deleted, so somebody who comes back is asked
 again rather than having them resume. A start that finds its person gone still
 ends that one enrolment itself (``services/target_start.py``), for a run that
-comes up first. A FAST item: main-database statements only.
+comes up first. What a webhook one listened with is dropped by an item of its
+own (``events/member_trigger_work.py``). A FAST item: main-database statements only.
 """
 
 from __future__ import annotations
@@ -28,12 +29,14 @@ async def member_left(ctx: FastContext, payload: PodMemberRemoved) -> None:
     from app.modules.schedule.repositories.enrolment_repository import (
         EnrolmentRepository,
     )
+    from app.modules.schedule.services.member_triggers import drop_ended
 
     # The item was written with the removal, so its time is when they left:
     # back in the pod before this ran, what they turned on since is kept.
-    await EnrolmentRepository(ctx.uow).end_all_in_pod(
+    ended = await EnrolmentRepository(ctx.uow).end_all_in_pod(
         payload.pod_id, payload.user_id, turned_on_before=ctx.item.created_at
     )
+    await drop_ended(ctx.uow, ended, work=ctx.work)
 
 
 def register_member_left_work(registry: WorkRegistry) -> None:
