@@ -52,6 +52,13 @@ class ScheduleEnrolment(UUIDAuditBase):
         Integer, default=0, server_default="0", nullable=False
     )
 
+    # A webhook schedule's: the member's own account it listens through, and
+    # the subscription made on it -- the routing key its deliveries carry.
+    pod_account_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("pod_accounts.id", ondelete="SET NULL"), nullable=True
+    )
+    provider_trigger_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+
     __table_args__ = (
         UniqueConstraint(
             "schedule_id", "user_id", name="uq_schedule_enrolments_schedule_user"
@@ -62,6 +69,8 @@ class ScheduleEnrolment(UUIDAuditBase):
             "schedule_id",
             postgresql_where=text("is_active"),
         ),
+        Index("ix_schedule_enrolments_pod_account", "pod_account_id"),
+        Index("ix_schedule_enrolments_provider_trigger", "provider_trigger_id"),
     )
 
     def to_entity(self) -> EnrolmentEntity:

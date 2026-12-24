@@ -62,7 +62,10 @@ from app.modules.schedule.services.schedule_connector_policy import (
     ConnectorResolve,
     require_connector_use,
 )
-from app.modules.schedule.services import trigger_resubscription as resub
+from app.modules.schedule.services import (
+    member_triggers,
+    trigger_resubscription as resub,
+)
 from app.modules.schedule.services.schedule_update_policy import (
     is_explicit_reactivation,
     validate_schedule_update_policies,
@@ -177,7 +180,7 @@ class ScheduleService:
             return await enrol_author(
                 self.uow, await self.schedule_repository.create(schedule)
             )
-        return await resub.create_listening(schedule, self)
+        return await member_triggers.create_listening(schedule, self)
 
     async def _resolve_create_target(
         self, schedule_create: ScheduleCreateEntity
@@ -423,7 +426,7 @@ class ScheduleService:
         await validate_global_workflow_unclaimed_after_update(
             existing, update_data, self.target_resolver, self.schedule_repository
         )
-        updated = await resub.update_schedule_resubscribing(
+        updated = await member_triggers.update_listening(
             existing,
             update_data,
             self,
@@ -444,12 +447,10 @@ class ScheduleService:
         if not existing:
             return False
 
+        await member_triggers.drop_all_of(existing, self.uow)
         if existing.listens_to_mcp and existing.config.get("provider_trigger_id"):
-            # Unsubscribed once the row is gone for certain. Unsubscribing
-            # first and then failing to commit left a schedule pointing at a
-            # subscription whose secret was deleted, refusing every delivery
-            # without a word. If this after-commit step fails, the subscription
-            # is an orphan the reconciler finds and drops.
+            # Once the row is gone for certain: a failed commit must not leave
+            # a schedule on a subscription whose secret is deleted.
             deleted = await self.schedule_repository.delete(schedule_id)
             if deleted:
                 writer = self.external_schedule_writer

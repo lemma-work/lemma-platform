@@ -8,8 +8,9 @@ Three kinds (``ScheduleKind``):
   creating it would ask of them, and the previous steward is told. When the
   steward leaves the pod it stops, and the people who can take it over are told.
 - ``PER_MEMBER`` -- one definition that each member turns on for themselves
-  (an *enrolment*). Every fire runs once per enrolled member, as that member,
-  with their own accounts; the rows it writes are theirs. ``user_id`` is only
+  (an *enrolment*). A time runs it once per enrolled member; an event on one
+  member's account runs it once, for them. Each run is as that member, with
+  their own accounts; the rows it writes are theirs. ``user_id`` is only
   who last changed the definition, and lends it no authority.
 
 ``PauseReason`` is every value the platform writes to ``paused_reason`` --
@@ -57,9 +58,10 @@ class PauseReason(StrEnum):
     ORG_STOOD_DOWN = "ORG_STOOD_DOWN"
 
 
-#: The schedule types a PER_MEMBER definition may have. A table change already
-#: runs as the row's owner (``run_as: ROW_OWNER``); a per-member webhook would
-#: need one subscription per member's account, which nothing provides yet.
-PER_MEMBER_TYPES = frozenset({"TIME"})
+#: The schedule types a PER_MEMBER definition may have. A WEBHOOK one listens on
+#: each member's own account, with a subscription of its own per member
+#: (``services/member_triggers.py``). A table change already runs as the row's
+#: owner (``run_as: ROW_OWNER``).
+PER_MEMBER_TYPES = frozenset({"TIME", "WEBHOOK"})
 
 __all__ = ["PER_MEMBER_TYPES", "PauseReason", "ScheduleKind"]

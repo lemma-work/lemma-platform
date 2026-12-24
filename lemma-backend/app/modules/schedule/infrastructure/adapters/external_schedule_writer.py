@@ -62,6 +62,7 @@ from app.modules.schedule.domain.interfaces import (
     ScheduleConfig,
 )
 from app.modules.schedule.domain.schedule import ScheduleEntity, ScheduleType
+from app.modules.schedule.repositories.listening_queries import subscription_is_held
 from app.modules.schedule.services.schedule_connector_policy import resolve_as_owner
 
 #: The three connector operations this adapter drives, as injectable seams.
@@ -115,6 +116,13 @@ async def _pod_organization(pod_id: UUID) -> UUID | None:
 
     async with SessionUnitOfWorkFactory(async_session_maker)() as uow:
         return await pod_organization_id(uow, pod_id)
+
+
+async def _still_held(provider_trigger_id: str, besides: UUID) -> bool:
+    from app.core.infrastructure.db.session import async_session_maker
+
+    async with async_session_maker() as session:
+        return await subscription_is_held(session, provider_trigger_id, besides=besides)
 
 
 def _github_binding(
@@ -238,8 +246,10 @@ class ExternalScheduleWriterAdapter(ExternalScheduleWriter):
         resolve_connector: ConnectorResolver = resolve_as_owner,
         pod_hears_channel: PodHearsChannel = _pod_hears_slack_channel,
         resolve_app_binding: AppBindingResolver = resolve_app_trigger_binding,
+        is_held: Callable[..., Awaitable[bool]] = _still_held,
     ) -> None:
         self.uow = uow
+        self._is_held = is_held
         self._resolve_app_binding = resolve_app_binding
         self._pod_hears_channel = pod_hears_channel
         self._resolve_connector = resolve_connector
@@ -341,6 +351,10 @@ class ExternalScheduleWriterAdapter(ExternalScheduleWriter):
         # nothing but its id. Resolving the connector first would leave the
         # subscription running at the provider whenever the connector no
         # longer resolves, which is exactly when it most needs to stop.
+        # Composio gives one account's identical triggers one id, so another
+        # schedule, or a member's own, may still be listening with this one.
+        if await self._is_held(str(provider_id), schedule.id):
+            return
         try:
             await self._unsubscribe(str(provider_id))
         except ConnectorInfrastructureError as exc:

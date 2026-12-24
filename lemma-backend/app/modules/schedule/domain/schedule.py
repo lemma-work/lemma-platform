@@ -462,6 +462,9 @@ class ScheduleEntity(Entity):
     #: The agent that created it (the pod's id for its default assistant);
     #: ``None`` when a person did.
     created_by_workload_id: UUID | None = None
+    #: Not stored: the member whose own instance of a PER_MEMBER schedule this
+    #: is (``domain/enrolment.as_member``); ``None`` for the schedule itself.
+    member_id: UUID | None = None
 
     @property
     def time_config(self) -> TimeScheduleConfig | None:
