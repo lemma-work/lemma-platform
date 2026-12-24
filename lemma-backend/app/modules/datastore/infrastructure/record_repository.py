@@ -78,7 +78,7 @@ class DatastoreRecordRepository(DatastoreRecordRepositoryPort):
             # row of a per-user table: an empty page, not a cast of "None".
             where_clauses.append("FALSE")
             return
-        where_clauses.append('"user_id" = :current_user_id')
+        where_clauses.append(ctx.own_rows_sql())
         params["current_user_id"] = str(user_id)
 
     def _serialize_record_values(

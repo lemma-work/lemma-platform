@@ -83,7 +83,7 @@ def prepare_bulk_deletes(
         params: SqlParams = {"id": ctx.parse_primary_key(record_id)}
         where_clauses = [f'"{ctx.primary_key_column}" = :id']
         if ctx.enable_rls and enforce_user_scope:
-            where_clauses.append('"user_id" = :current_user_id')
+            where_clauses.append(ctx.own_rows_sql())
             params["current_user_id"] = str(user_id)
         prepared.append(
             (

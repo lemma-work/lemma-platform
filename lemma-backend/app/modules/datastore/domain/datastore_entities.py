@@ -384,6 +384,7 @@ class DatastoreTableEntity(AggregateRoot):
     visibility: str = "POD"
     contact_owned: bool = False
     contact_columns: List[str] = Field(default_factory=list)
+    access: Optional[Dict[str, object]] = None  # row rules; None: the defaults
     allowed_actions: List[str] = Field(default_factory=list)
 
     @property
@@ -541,10 +542,8 @@ class DatastoreTableEntity(AggregateRoot):
 
 
 class DatastoreTableSummaryEntity(BaseModel):
-    """Lightweight table view for list responses.
-
-    Carries a cheap ``column_count`` instead of the full ``columns`` schema, so
-    list endpoints avoid validating every column into ``ColumnSchema``.
+    """Lightweight table view for list responses: a cheap ``column_count``
+    instead of ``columns``, so lists skip validating every ``ColumnSchema``.
     """
 
     id: UUID
@@ -556,6 +555,8 @@ class DatastoreTableSummaryEntity(BaseModel):
     visibility: str = "POD"
     contact_owned: bool = False
     contact_columns: List[str] = Field(default_factory=list)
+    access: Optional[Dict[str, object]] = None  # row rules, for live delivery
+    user_id: UUID | None = None
     allowed_actions: List[str] = Field(default_factory=list)
     created_at: datetime | None = None
     updated_at: datetime | None = None

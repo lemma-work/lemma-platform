@@ -175,7 +175,8 @@ async def test_record_scope_is_enforced_for_everyone_by_default():
 async def test_admin_mode_bypasses_scope_for_table_admin():
     authorization_service = AsyncMock()
     ctx = AsyncMock()
-    ctx.can.return_value = True  # caller administers the table
+    ctx.is_delegated = False
+    ctx.role_names = ["POD_ADMIN"]  # the default rules: admins see every row
     authz = DatastoreAuthorization(authorization_service)
 
     token = set_current_context(ctx)
@@ -188,7 +189,9 @@ async def test_admin_mode_bypasses_scope_for_table_admin():
     finally:
         reset_current_context(token)
 
-    assert ctx.can.await_args.args[0] == Permissions.DATASTORE_TABLE_DELETE
+    # Seeing every row is the table's row rules' to say, not a delete grant:
+    # an editor holding ``table.delete`` sees only their own (F1).
+    ctx.can.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -197,7 +200,9 @@ async def test_admin_mode_rejected_for_non_admin():
 
     authorization_service = AsyncMock()
     ctx = AsyncMock()
-    ctx.can.return_value = False  # caller does not administer the table
+    ctx.is_delegated = False
+    ctx.role_names = ["POD_EDITOR"]
+    ctx.can.return_value = True  # even holding table.delete
     authz = DatastoreAuthorization(authorization_service)
 
     token = set_current_context(ctx)

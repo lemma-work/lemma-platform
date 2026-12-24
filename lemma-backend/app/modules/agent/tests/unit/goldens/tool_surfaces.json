@@ -12,7 +12,7 @@
    "tool:lemma_pod_tables@bda61143b43f",
    "tool:lemma_pod_get_records@db1c8817ce5b",
    "tool:lemma_pod_write_record@4ccca50397e0",
-   "tool:lemma_pod_query@22b68626d365",
+   "tool:lemma_pod_query@73e491d6f58b",
    "tool:lemma_pod_list_files@1e94d6409de3",
    "tool:lemma_pod_read_file@68960ef1ad36",
    "tool:lemma_pod_write_file@7d6fb6ad4211",
@@ -50,7 +50,7 @@
   "contact_on_a_web_page": [
    "tool:lemma_pod_tables@bda61143b43f",
    "tool:lemma_pod_get_records@db1c8817ce5b",
-   "tool:lemma_pod_query@22b68626d365",
+   "tool:lemma_pod_query@73e491d6f58b",
    "tool:lemma_pod_list_files@1e94d6409de3",
    "tool:lemma_pod_read_file@68960ef1ad36",
    "tool:lemma_pod_view_document_pages@e97decaf468d",
@@ -101,7 +101,7 @@
    "tool:lemma_pod_tables@bda61143b43f",
    "tool:lemma_pod_get_records@db1c8817ce5b",
    "tool:lemma_pod_write_record@4ccca50397e0",
-   "tool:lemma_pod_query@22b68626d365",
+   "tool:lemma_pod_query@73e491d6f58b",
    "tool:lemma_pod_list_files@1e94d6409de3",
    "tool:lemma_pod_read_file@68960ef1ad36",
    "tool:lemma_pod_write_file@7d6fb6ad4211",
@@ -146,7 +146,7 @@
    "tool:lemma_pod_tables@bda61143b43f",
    "tool:lemma_pod_get_records@db1c8817ce5b",
    "tool:lemma_pod_write_record@4ccca50397e0",
-   "tool:lemma_pod_query@22b68626d365",
+   "tool:lemma_pod_query@73e491d6f58b",
    "tool:lemma_pod_list_files@1e94d6409de3",
    "tool:lemma_pod_read_file@68960ef1ad36",
    "tool:lemma_pod_write_file@7d6fb6ad4211",
@@ -175,7 +175,7 @@
    "tool:lemma_pod_tables@bda61143b43f",
    "tool:lemma_pod_get_records@db1c8817ce5b",
    "tool:lemma_pod_write_record@4ccca50397e0",
-   "tool:lemma_pod_query@22b68626d365",
+   "tool:lemma_pod_query@73e491d6f58b",
    "tool:lemma_pod_list_files@1e94d6409de3",
    "tool:lemma_pod_read_file@68960ef1ad36",
    "tool:lemma_pod_write_file@7d6fb6ad4211",
@@ -222,7 +222,7 @@
    "tool:lemma_pod_tables@bda61143b43f",
    "tool:lemma_pod_get_records@db1c8817ce5b",
    "tool:lemma_pod_write_record@4ccca50397e0",
-   "tool:lemma_pod_query@22b68626d365",
+   "tool:lemma_pod_query@73e491d6f58b",
    "tool:lemma_pod_list_files@1e94d6409de3",
    "tool:lemma_pod_read_file@68960ef1ad36",
    "tool:lemma_pod_write_file@7d6fb6ad4211",
@@ -285,7 +285,7 @@
    "tool:lemma_pod_tables@bda61143b43f",
    "tool:lemma_pod_get_records@db1c8817ce5b",
    "tool:lemma_pod_write_record@4ccca50397e0",
-   "tool:lemma_pod_query@22b68626d365",
+   "tool:lemma_pod_query@73e491d6f58b",
    "tool:lemma_pod_list_files@1e94d6409de3",
    "tool:lemma_pod_read_file@68960ef1ad36",
    "tool:lemma_pod_write_file@7d6fb6ad4211",
@@ -308,7 +308,7 @@
     "tool:pod_tables@7a32f8bd156d",
     "tool:pod_get_records@7b85220a35dc",
     "tool:pod_write_record@a05ecf8fad89",
-    "tool:pod_query@9653d4202120",
+    "tool:pod_query@7581696b0c6b",
     "tool:pod_list_files@084aee840b62",
     "tool:pod_read_file@768caf6d3aa0",
     "tool:pod_write_file@2f7e5daed73a",
@@ -402,7 +402,7 @@
    "function_tools": [
     "tool:pod_tables@7a32f8bd156d",
     "tool:pod_get_records@7b85220a35dc",
-    "tool:pod_query@9653d4202120",
+    "tool:pod_query@7581696b0c6b",
     "tool:pod_list_files@084aee840b62",
     "tool:pod_read_file@768caf6d3aa0",
     "tool:pod_view_document_pages@1b31305cb8b9",
@@ -472,7 +472,7 @@
     "tool:pod_tables@7a32f8bd156d",
     "tool:pod_get_records@7b85220a35dc",
     "tool:pod_write_record@a05ecf8fad89",
-    "tool:pod_query@9653d4202120",
+    "tool:pod_query@7581696b0c6b",
     "tool:pod_list_files@084aee840b62",
     "tool:pod_read_file@768caf6d3aa0",
     "tool:pod_write_file@2f7e5daed73a",
@@ -577,7 +577,7 @@
     "tool:pod_tables@7a32f8bd156d",
     "tool:pod_get_records@7b85220a35dc",
     "tool:pod_write_record@a05ecf8fad89",
-    "tool:pod_query@9653d4202120",
+    "tool:pod_query@7581696b0c6b",
     "tool:pod_list_files@084aee840b62",
     "tool:pod_read_file@768caf6d3aa0",
     "tool:pod_write_file@2f7e5daed73a",
@@ -656,7 +656,7 @@
     "tool:pod_tables@7a32f8bd156d",
     "tool:pod_get_records@7b85220a35dc",
     "tool:pod_write_record@a05ecf8fad89",
-    "tool:pod_query@9653d4202120",
+    "tool:pod_query@7581696b0c6b",
     "tool:pod_list_files@084aee840b62",
     "tool:pod_read_file@768caf6d3aa0",
     "tool:pod_write_file@2f7e5daed73a",
@@ -754,7 +754,7 @@
     "tool:pod_tables@7a32f8bd156d",
     "tool:pod_get_records@7b85220a35dc",
     "tool:pod_write_record@a05ecf8fad89",
-    "tool:pod_query@9653d4202120",
+    "tool:pod_query@7581696b0c6b",
     "tool:pod_list_files@084aee840b62",
     "tool:pod_read_file@768caf6d3aa0",
     "tool:pod_write_file@2f7e5daed73a",
@@ -884,7 +884,7 @@
     "tool:pod_tables@7a32f8bd156d",
     "tool:pod_get_records@7b85220a35dc",
     "tool:pod_write_record@a05ecf8fad89",
-    "tool:pod_query@9653d4202120",
+    "tool:pod_query@7581696b0c6b",
     "tool:pod_list_files@084aee840b62",
     "tool:pod_read_file@768caf6d3aa0",
     "tool:pod_write_file@2f7e5daed73a",
@@ -958,7 +958,7 @@
    "tool:lemma_pod_tables@137f8202e2f3",
    "tool:lemma_pod_get_records@8b67fb8c32a2",
    "tool:lemma_pod_write_record@581ac8b66daa",
-   "tool:lemma_pod_query@3c7bc3d5474f",
+   "tool:lemma_pod_query@ac1c9d5efa7c",
    "tool:lemma_pod_list_files@d70a30b6b1df",
    "tool:lemma_pod_read_file@9df9678582a1",
    "tool:lemma_pod_write_file@b2e1334b1935",
@@ -970,7 +970,7 @@
   "read_only_client": [
    "tool:lemma_pod_tables@137f8202e2f3",
    "tool:lemma_pod_get_records@8b67fb8c32a2",
-   "tool:lemma_pod_query@3c7bc3d5474f",
+   "tool:lemma_pod_query@ac1c9d5efa7c",
    "tool:lemma_pod_list_files@d70a30b6b1df",
    "tool:lemma_pod_read_file@9df9678582a1",
    "tool:lemma_pod_view_document_pages@87770afbfb66",
@@ -5195,8 +5195,8 @@
    "name": "lemma_pod_list_files",
    "title": "List files"
   },
-  "tool:lemma_pod_query@22b68626d365": {
-   "description": "Run a read-only SQL query against the pod.\n\nReads across tables (joins, aggregates, subqueries) including RLS-enabled\ntables; rows of an RLS table are always scoped to the agent's user (the same\nper-user view its other record reads get). Only a single read-only SELECT is\nallowed. A column shown in double quotes, or with `quote_required`, must be\nwritten in double quotes here too: `SELECT \"check\" FROM audits`.",
+  "tool:lemma_pod_query@73e491d6f58b": {
+   "description": "Run a read-only SQL query against the pod.\n\nReads across tables (joins, aggregates, subqueries) including RLS-enabled\ntables. From an RLS table you get what the person you work for may see: their\nown rows, or more where the table's rules give their role more (the same view\nthe other record tools get). Only a single read-only SELECT is\nallowed. A column shown in double quotes, or with `quote_required`, must be\nwritten in double quotes here too: `SELECT \"check\" FROM audits`.",
    "input_schema": {
     "properties": {
      "sql": {
@@ -5216,7 +5216,7 @@
    },
    "name": "lemma_pod_query"
   },
-  "tool:lemma_pod_query@3c7bc3d5474f": {
+  "tool:lemma_pod_query@ac1c9d5efa7c": {
    "annotations": {
     "destructive_hint": false,
     "idempotent_hint": true,
@@ -5224,7 +5224,7 @@
     "read_only_hint": true,
     "title": "Query tables with SQL"
    },
-   "description": "Run a read-only SQL query against the pod.\n\nReads across tables (joins, aggregates, subqueries) including RLS-enabled\ntables; rows of an RLS table are always scoped to the agent's user (the same\nper-user view its other record reads get). Only a single read-only SELECT is\nallowed. A column shown in double quotes, or with `quote_required`, must be\nwritten in double quotes here too: `SELECT \"check\" FROM audits`.",
+   "description": "Run a read-only SQL query against the pod.\n\nReads across tables (joins, aggregates, subqueries) including RLS-enabled\ntables. From an RLS table you get what the person you work for may see: their\nown rows, or more where the table's rules give their role more (the same view\nthe other record tools get). Only a single read-only SELECT is\nallowed. A column shown in double quotes, or with `quote_required`, must be\nwritten in double quotes here too: `SELECT \"check\" FROM audits`.",
    "input_schema": {
     "properties": {
      "sql": {
@@ -7626,9 +7626,9 @@
    "unless_tool_kind": null,
    "with_native": null
   },
-  "tool:pod_query@9653d4202120": {
+  "tool:pod_query@7581696b0c6b": {
    "defer_loading": false,
-   "description": "Run a read-only SQL query against the pod.\n\nReads across tables (joins, aggregates, subqueries) including RLS-enabled\ntables; rows of an RLS table are always scoped to the agent's user (the same\nper-user view its other record reads get). Only a single read-only SELECT is\nallowed. A column shown in double quotes, or with `quote_required`, must be\nwritten in double quotes here too: `SELECT \"check\" FROM audits`.",
+   "description": "Run a read-only SQL query against the pod.\n\nReads across tables (joins, aggregates, subqueries) including RLS-enabled\ntables. From an RLS table you get what the person you work for may see: their\nown rows, or more where the table's rules give their role more (the same view\nthe other record tools get). Only a single read-only SELECT is\nallowed. A column shown in double quotes, or with `quote_required`, must be\nwritten in double quotes here too: `SELECT \"check\" FROM audits`.",
    "include_return_schema": null,
    "kind": "function",
    "metadata": null,

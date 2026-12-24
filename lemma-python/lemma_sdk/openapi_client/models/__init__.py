@@ -672,6 +672,8 @@ _NAME_TO_MODULE = {
     'RecordInstallPartsRequest': 'record_install_parts_request',
     'RecordListResponse': 'record_list_response',
     'RecordListResponseItemsItem': 'record_list_response_items_item',
+    'RecordOwnerRequest': 'record_owner_request',
+    'RecordOwnerSetResponseRecordOwnerSet': 'record_owner_set_response_record_owner_set',
     'RecordUpdateResponseRecordUpdate': 'record_update_response_record_update',
     'ReportFeedbackRequest': 'report_feedback_request',
     'ReportFeedbackResponse': 'report_feedback_response',
@@ -689,6 +691,9 @@ _NAME_TO_MODULE = {
     'ResourcePreviewResponse': 'resource_preview_response',
     'ResourceType': 'resource_type',
     'ResourceVisibility': 'resource_visibility',
+    'RoleRuleSchema': 'role_rule_schema',
+    'RoleRuleSchemaChange': 'role_rule_schema_change',
+    'RoleRuleSchemaSee': 'role_rule_schema_see',
     'RowRequest': 'row_request',
     'RowRequestValues': 'row_request_values',
     'RunTokenUsage': 'run_token_usage',
@@ -817,6 +822,8 @@ _NAME_TO_MODULE = {
     'SyncResponse': 'sync_response',
     'TabCommand': 'tab_command',
     'TabCommandCommand': 'tab_command_command',
+    'TableAccessSchema': 'table_access_schema',
+    'TableAccessSchemaRoles': 'table_access_schema_roles',
     'TableColumn': 'table_column',
     'TableDetailResponse': 'table_detail_response',
     'TableDetailResponseConfigType0': 'table_detail_response_config_type_0',
@@ -1617,6 +1624,8 @@ if TYPE_CHECKING:
     from .record_install_parts_request import RecordInstallPartsRequest
     from .record_list_response import RecordListResponse
     from .record_list_response_items_item import RecordListResponseItemsItem
+    from .record_owner_request import RecordOwnerRequest
+    from .record_owner_set_response_record_owner_set import RecordOwnerSetResponseRecordOwnerSet
     from .record_update_response_record_update import RecordUpdateResponseRecordUpdate
     from .report_feedback_request import ReportFeedbackRequest
     from .report_feedback_response import ReportFeedbackResponse
@@ -1634,6 +1643,9 @@ if TYPE_CHECKING:
     from .resource_preview_response import ResourcePreviewResponse
     from .resource_type import ResourceType
     from .resource_visibility import ResourceVisibility
+    from .role_rule_schema import RoleRuleSchema
+    from .role_rule_schema_change import RoleRuleSchemaChange
+    from .role_rule_schema_see import RoleRuleSchemaSee
     from .row_request import RowRequest
     from .row_request_values import RowRequestValues
     from .run_token_usage import RunTokenUsage
@@ -1762,6 +1774,8 @@ if TYPE_CHECKING:
     from .sync_response import SyncResponse
     from .tab_command import TabCommand
     from .tab_command_command import TabCommandCommand
+    from .table_access_schema import TableAccessSchema
+    from .table_access_schema_roles import TableAccessSchemaRoles
     from .table_column import TableColumn
     from .table_detail_response import TableDetailResponse
     from .table_detail_response_config_type_0 import TableDetailResponseConfigType0
@@ -2575,6 +2589,8 @@ __all__ = [
     'RecordInstallPartsRequest',
     'RecordListResponse',
     'RecordListResponseItemsItem',
+    'RecordOwnerRequest',
+    'RecordOwnerSetResponseRecordOwnerSet',
     'RecordUpdateResponseRecordUpdate',
     'ReportFeedbackRequest',
     'ReportFeedbackResponse',
@@ -2592,6 +2608,9 @@ __all__ = [
     'ResourcePreviewResponse',
     'ResourceType',
     'ResourceVisibility',
+    'RoleRuleSchema',
+    'RoleRuleSchemaChange',
+    'RoleRuleSchemaSee',
     'RowRequest',
     'RowRequestValues',
     'RunTokenUsage',
@@ -2720,6 +2739,8 @@ __all__ = [
     'SyncResponse',
     'TabCommand',
     'TabCommandCommand',
+    'TableAccessSchema',
+    'TableAccessSchemaRoles',
     'TableColumn',
     'TableDetailResponse',
     'TableDetailResponseConfigType0',

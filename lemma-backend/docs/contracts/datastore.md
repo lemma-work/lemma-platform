@@ -45,7 +45,9 @@ The table below is generated from the committed OpenAPI specification by `script
 | `record.delete` | DELETE | `/pods/{pod_id}/datastore/tables/{table_name}/records/{record_id}` | Delete Record |
 | `record.get` | GET | `/pods/{pod_id}/datastore/tables/{table_name}/records/{record_id}` | Get Record |
 | `record.list` | GET | `/pods/{pod_id}/datastore/tables/{table_name}/records` | List Records |
+| `record.owner.set` | POST | `/pods/{pod_id}/datastore/tables/{table_name}/records/{record_id}/owner` | Hand On or Claim a Record |
 | `record.update` | PATCH | `/pods/{pod_id}/datastore/tables/{table_name}/records/{record_id}` | Update Record |
+| `table.access.set` | PUT | `/pods/{pod_id}/datastore/tables/{table_name}/access` | Set Row Rules |
 | `table.column.add` | POST | `/pods/{pod_id}/datastore/tables/{table_name}/columns` | Add Column |
 | `table.column.remove` | DELETE | `/pods/{pod_id}/datastore/tables/{table_name}/columns/{column_name}` | Remove Column |
 | `table.column.update` | PATCH | `/pods/{pod_id}/datastore/tables/{table_name}/columns/{column_name}` | Update Column |

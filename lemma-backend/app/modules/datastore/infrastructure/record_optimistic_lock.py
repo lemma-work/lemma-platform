@@ -111,6 +111,6 @@ def primary_key_scope(
     where_clauses = [f'"{ctx.primary_key_column}" = :id']
     params: dict[str, object] = {"id": record_id}
     if ctx.enable_rls and enforce_user_scope:
-        where_clauses.append('"user_id" = :current_user_id')
+        where_clauses.append(ctx.own_rows_sql())
         params["current_user_id"] = str(user_id)
     return where_clauses, params

@@ -42,6 +42,7 @@ from app.modules.datastore.infrastructure.sql_identifiers import (
 from app.core.log.log import get_logger
 from app.modules.datastore.domain.row_security import RowPrincipal
 from app.modules.datastore.infrastructure.rls_context import apply_row_principal
+from app.modules.datastore.infrastructure.row_role import row_role
 
 logger = get_logger(__name__)
 
@@ -575,11 +576,20 @@ class SchemaManager:
             memo=self._ensured_record_indexes,
         )
 
+    async def apply_row_rules(self, pod_id: UUID, table_name: str, rules, owner):
+        """Put ``rules`` in force on a table; see ``row_rules_apply``."""
+        from app.modules.datastore.infrastructure.row_rules_apply import apply_row_rules
+
+        self._sanitize_identifier(table_name)
+        schema = self._get_schema_name(pod_id)
+        await apply_row_rules(self._engine, schema, table_name, rules, owner=owner)
+
     async def set_rls_context(
         self, session: AsyncSession, principal: RowPrincipal
     ) -> None:
-        """Name who this session reads as; see ``rls_context.apply_row_principal``."""
-        await apply_row_principal(session, principal)
+        """Name who this session reads as, under a role the policies bind."""
+        role = await row_role(session)
+        await apply_row_principal(session, principal, as_role=role.name)
 
     async def close(self) -> None:
         if self._owns_engine:

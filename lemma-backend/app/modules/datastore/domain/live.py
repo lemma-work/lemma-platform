@@ -8,6 +8,9 @@ are core's, ``app/core/live``)::
     <- {"type":"subscribed","id":"s1","cursor":"…"}
     <- {"type":"changes","id":"s1","cursor":"…","changes":[{"op":"update",…}]}
 
+``"mode":"VISIBLE"`` asks for every row a table's rules let the caller see, as
+listing with that mode does; without it they are sent their own.
+
 ``when`` takes the trigger grammar (``app/core/domain/record_conditions.py``)
 restricted to its value operators -- equals, not_equals, in, not_in -- because a
 live subscription is sent the row as it is now, with no prior image to ask
@@ -41,6 +44,7 @@ from app.core.live.protocol import (
     dumps as _dumps,
     parse_params,
 )
+from app.modules.datastore.domain.row_rules import RowRuleSet, Viewer
 
 #: The value of a row as the client sees it: column name to JSON value.
 RowPayload = dict[str, JsonValue]
@@ -71,6 +75,10 @@ class RecordsParams(BaseModel):
     ops: tuple[LiveOp, ...] | None = None
     #: Conditions over the current row; see the module docstring.
     when: dict[str, JsonValue] | None = None
+    #: Whose rows, as a list spells it: the caller's own, or every row the
+    #: table's rules let them see. The same default, so a page that lists its
+    #: person's rows is not sent anybody else's.
+    mode: Literal["USER", "VISIBLE"] = "USER"
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,6 +90,8 @@ class SubscribeRequest:
     ops: tuple[LiveOp, ...] | None = None
     since: str | None = None
     when: dict[str, JsonValue] | None = None
+    #: Every row the rules allow, rather than the caller's own.
+    all_visible: bool = False
 
     def conditions(self) -> LiveConditions | None:
         """The parsed ``when``, or ``None``; raises ``ValueError`` saying why not."""
@@ -124,6 +134,7 @@ def records_request(request: CoreSubscribeRequest) -> SubscribeRequest:
         ops=params.ops,
         since=request.since,
         when=params.when,
+        all_visible=params.mode == "VISIBLE",
     )
     try:
         parsed.conditions()
@@ -164,6 +175,11 @@ class LivePage:
 class LiveTable:
     id: UUID
     name: str
+    #: A table with stored row rules, and who is watching as they ask; ``None``
+    #: keeps the rule every table had: a row reaches its owner, an unowned
+    #: row reaches every reader.
+    rules: "RowRuleSet | None" = None
+    viewer: "Viewer | None" = None
 
 
 class LiveCursorExpired(Exception):

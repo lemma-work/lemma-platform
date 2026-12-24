@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from uuid import UUID
 
+from app.modules.datastore.domain.row_rules import ReadMode, RowRuleSet, Viewer
 from app.core.live.connection import LiveConnection
 from app.core.live.protocol import LiveErrorCode, ResyncReason
 from app.core.live.connection import chunk
@@ -45,6 +46,10 @@ class LiveSubscription:
     when: LiveConditions | None = None
     #: Framed for the previous ``/datastore/changes`` socket.
     legacy: bool = False
+    #: Per table with stored row rules: the rules and who is watching.
+    rules: dict[UUID, tuple[RowRuleSet, Viewer]] = field(default_factory=dict)
+    #: Own rows, or every row the rules allow, on those tables.
+    read_mode: ReadMode = ReadMode.OWN
     #: Lets the hub stop feeding it; set by the hub that indexed it.
     on_release: Callable[["LiveSubscription"], None] | None = field(
         default=None, repr=False
@@ -58,12 +63,33 @@ class LiveSubscription:
     def user_id(self) -> UUID:
         return self.connection.user_id
 
-    def wants(self, op: LiveOp, owner_user_id: UUID | None) -> bool:
+    def wants(
+        self, op: LiveOp, owner_user_id: UUID | None, table_id: UUID | None = None
+    ) -> bool:
         if self.ops is not None and op not in self.ops:
             return False
+        ruled = self.rules.get(table_id) if table_id is not None else None
+        if ruled is not None:
+            # A table with row rules: the rows the viewer asked for, of those
+            # their rules let them read. An unowned row is not everyone's there -- it is for the
+            # roles its rules name. Rows a people column names the viewer in
+            # are not decided here (the change carries no row): they reach a
+            # viewer whose rules see the row anyway, and no one else.
+            rules, viewer = ruled
+            return rules.sees(viewer, owner_id=owner_user_id, mode=self.read_mode)
         # RLS: a row with an owner reaches only that owner; a shared row
         # (no owner) reaches every reader of the table.
         return owner_user_id is None or owner_user_id == self.connection.user_id
+
+    def hidden_columns(self, table_id: UUID) -> frozenset[str]:
+        """The columns of ``table_id`` this viewer may not read."""
+        ruled = self.rules.get(table_id)
+        if ruled is None:
+            return frozenset()
+        rules, viewer = ruled
+        if not rules.named_columns():
+            return frozenset()
+        return rules.column_rule(viewer).hidden_columns
 
     def release(self) -> None:
         if not self.active:

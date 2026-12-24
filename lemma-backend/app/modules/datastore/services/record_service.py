@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 from app.core.authorization.context import Context
+from app.modules.datastore.domain.row_rules import ReadMode, RowAccess
 from app.modules.datastore.domain.errors import DatastoreValidationError
 from app.modules.datastore.domain.ports import DatastoreRecordRepositoryPort
 from app.modules.datastore.domain.row_security import CONTACT_COLUMN, RowPrincipal
@@ -23,6 +24,11 @@ from app.modules.datastore.services.record_validator import (
 )
 from app.modules.datastore.services.sql_introspection import analyze_query
 from app.modules.datastore.services.record_idempotency import keyed_primary_key
+from app.modules.datastore.services.column_rules import column_view
+from app.modules.datastore.services.query_columns import (
+    guard_query_columns,
+    hidden_columns_by_table,
+)
 from app.modules.datastore.services.table_context import TableContext
 from app.modules.datastore.services.record_query_scope import resolve_query_row_scope
 
@@ -103,7 +109,7 @@ class RecordService:
         *,
         user_id: UUID,
         ctx: TableContext,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
     ) -> bool:
         if self.authz is None:
             # No authorization gateway wired (trusted in-process caller, e.g. the
@@ -140,6 +146,8 @@ class RecordService:
         (``services/record_idempotency``)."""
         await self._require_record_write(user_id=user_id, ctx=ctx, creates=True)
         ctx = self._for_contact(ctx)
+        columns = column_view(ctx, user_id)
+        columns.refuse_write(data)
 
         validator = RecordValidator(ctx)
         sanitized_data = self._stamp_contact(
@@ -169,7 +177,7 @@ class RecordService:
             existing_on_conflict=idempotency_key is not None,
         )
         await self.change_log.after_commit(changes)
-        return record
+        return columns.project_record(record)
 
     async def get_record(
         self,
@@ -177,10 +185,10 @@ class RecordService:
         record_id,
         user_id: UUID,
         *,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
     ):
         await self._require_record_read(user_id=user_id, ctx=ctx)
-        return await self.record_repository.get_record(
+        record = await self.record_repository.get_record(
             ctx,
             record_id,
             user_id,
@@ -190,6 +198,7 @@ class RecordService:
                 admin_mode=admin_mode,
             ),
         )
+        return column_view(ctx, user_id).project_record(record)
 
     async def _ensure_listing_index(self, table) -> None:
         await self.record_repository.ensure_listing_index(
@@ -207,7 +216,7 @@ class RecordService:
         user_id: UUID,
         table_service: "TableService",
         ctx: Context,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
     ) -> tuple[list[dict], int, bool]:
         """Validate, authorize, and run an ad-hoc read-only SQL query.
 
@@ -238,7 +247,7 @@ class RecordService:
             # per-table grant to authorize against.
             await self._require_datastore_read(user_id=user_id, pod_id=pod_id, ctx=ctx)
 
-        is_pod_admin = await resolve_query_row_scope(
+        scope = await resolve_query_row_scope(
             pod_id=pod_id,
             table_names=analysis.tables,
             table_service=table_service,
@@ -250,8 +259,14 @@ class RecordService:
 
         return await self.record_repository.execute_readonly_query(
             pod_id=pod_id,
-            query=query,
-            principal=RowPrincipal.of(ctx, is_pod_admin=is_pod_admin),
+            query=guard_query_columns(
+                query, scope.tables, hidden_columns_by_table(scope.tables, ctx)
+            ),
+            principal=RowPrincipal.of(
+                ctx,
+                is_pod_admin=scope.is_pod_admin,
+                read_mode=ReadMode.VISIBLE if admin_mode else ReadMode.OWN,
+            ),
         )
 
     async def list_records(
@@ -263,10 +278,14 @@ class RecordService:
         sorts: list[tuple[str, str]] | None = None,
         filters: list[tuple[str, str, Any]] | None = None,
         *,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
     ):
         await self._require_record_read(user_id=user_id, ctx=ctx)
-        return await self.record_repository.list_records(
+        columns = column_view(ctx, user_id)
+        columns.refuse_reference(
+            [name for name, *_ in [*(sorts or []), *(filters or [])]]
+        )
+        items, total = await self.record_repository.list_records(
             ctx,
             user_id,
             limit,
@@ -279,6 +298,7 @@ class RecordService:
                 admin_mode=admin_mode,
             ),
         )
+        return [columns.project_record(item) for item in items], total
 
     async def update_record(
         self,
@@ -287,11 +307,13 @@ class RecordService:
         data: dict[str, Any],
         user_id: UUID,
         *,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
         expected_updated_at: datetime | None = None,
         intent: WriteIntent = WriteIntent.NORMAL,
     ):
         await self._require_record_write(user_id=user_id, ctx=ctx)
+        columns = column_view(ctx, user_id)
+        columns.refuse_write(data)
         enforce_user_scope = await self._should_enforce_user_scope(
             user_id=user_id,
             ctx=ctx,
@@ -308,7 +330,7 @@ class RecordService:
             changes=changes,
         )
         await self.change_log.after_commit(changes)
-        return record
+        return columns.project_record(record)
 
     async def _write_update(
         self,
@@ -349,7 +371,7 @@ class RecordService:
         record_id: Any,
         user_id: UUID,
         *,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
         intent: WriteIntent = WriteIntent.NORMAL,
     ) -> bool:
         await self._require_record_delete(user_id=user_id, ctx=ctx)
@@ -383,6 +405,9 @@ class RecordService:
             return 0
         ctx = self._for_contact(ctx)
 
+        columns = column_view(ctx, user_id)
+        for record in records:
+            columns.refuse_write(record)
         validator = RecordValidator(ctx)
         sanitized_records = [
             self._stamp_contact(ctx, validator.strip_system_write_overrides(record))
@@ -431,7 +456,7 @@ class RecordService:
         updates: list[dict[str, Any]],
         user_id: UUID,
         *,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
         intent: WriteIntent = WriteIntent.BULK,
     ) -> int:
         await self._require_record_write(user_id=user_id, ctx=ctx)
@@ -450,6 +475,7 @@ class RecordService:
             admin_mode=admin_mode,
         )
         pk = ctx.primary_key_column
+        columns = column_view(ctx, user_id)
         prepared: list[tuple[Any, dict[str, Any]]] = []
         user_references: list[tuple[str, UUID]] = []
 
@@ -463,6 +489,7 @@ class RecordService:
             payload = update.copy()
             payload.pop(pk, None)
             payload.pop("id", None)
+            columns.refuse_write(payload)
 
             sanitized = RecordValidator(ctx).strip_system_write_overrides(payload)
             RecordValidator(ctx).validate_update(sanitized)
@@ -490,7 +517,7 @@ class RecordService:
         record_ids: list[Any],
         user_id: UUID,
         *,
-        admin_mode: bool = False,
+        admin_mode: bool | RowAccess = False,
         intent: WriteIntent = WriteIntent.BULK,
     ) -> int:
         """Delete every named row, or none of them (`PS-DATA-013`).

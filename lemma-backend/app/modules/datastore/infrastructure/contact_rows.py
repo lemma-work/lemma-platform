@@ -220,9 +220,7 @@ async def reassign_rows_of_contact(
     rows = _contact_table(schema.get_schema_name(pod_id), table_name)
     async with schema.session_factory() as session:
         async with session.begin():
-            await schema.set_rls_context(
-                session, RowPrincipal(audience=RowAudience.MEMBER, is_pod_admin=True)
-            )
+            await schema.set_rls_context(session, RowPrincipal.every_row())
             result = await session.execute(
                 update(rows)
                 .where(rows.c[CONTACT_COLUMN] == merged_id)
