@@ -7,9 +7,11 @@ from uuid import uuid4
 
 import pytest
 
+from app.modules.schedule.domain.errors import ScheduleValidationError
 from app.modules.schedule.domain.kinds import ScheduleKind
 from app.modules.schedule.domain.schedule import ScheduleEntity, ScheduleType
 from app.modules.schedule.services.run_outcome_service import ScheduleRunOutcomeService
+from app.modules.schedule.services.schedule_kinds import validate_kind_shape
 from app.modules.schedule.work.fire import _in_turn
 
 
@@ -43,3 +45,19 @@ async def test_a_failure_whose_person_is_deleted_pauses_nobody_else() -> None:
 
     service.schedule_repository.set_consecutive_failures.assert_not_awaited()
     service.schedule_repository.deactivate_if_active.assert_not_awaited()
+
+
+def test_a_webhook_for_each_member_names_the_connector_they_connect() -> None:
+    validate_kind_shape(
+        ScheduleKind.PER_MEMBER,
+        schedule_type="WEBHOOK",
+        visibility="POD",
+        listens_through_connector=True,
+    )
+    with pytest.raises(ScheduleValidationError, match="pod_connector"):
+        validate_kind_shape(
+            ScheduleKind.PER_MEMBER,
+            schedule_type="WEBHOOK",
+            visibility="POD",
+            listens_through_connector=False,
+        )

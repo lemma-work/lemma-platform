@@ -10,9 +10,9 @@ kind to the rest of the schedule:
 - **Who.** Writing a ``TEAM`` or ``PER_MEMBER`` schedule takes
   ``schedule.update`` in the pod, not only ``schedule.create``.
 - **Shape.** ``TEAM`` and ``PER_MEMBER`` are for the pod, so they cannot be
-  PERSONAL-visible. ``PER_MEMBER`` is TIME only (``PER_MEMBER_TYPES``), and
-  never listens through a connector: its fires are per member, its
-  subscription would not be.
+  PERSONAL-visible. ``PER_MEMBER`` is TIME, or a WEBHOOK that listens through
+  a connector where each member uses their own account
+  (``schedule_connector_policy.require_the_members_own``).
 - **Changes.** ``PERSONAL`` and ``TEAM`` may become each other, when the person
   it runs as says so. ``PER_MEMBER``
   is fixed for life: its enrolments are people's own state, and turning it
@@ -185,12 +185,13 @@ def validate_kind_shape(
     type_name = schedule_type.rsplit(".", 1)[-1].upper()
     if type_name not in PER_MEMBER_TYPES:
         raise ScheduleValidationError(
-            "Only a TIME schedule can run for each member. A table trigger already "
-            "runs as the row's owner (run_as: ROW_OWNER)"
+            "A table trigger cannot run for each member: it already runs as the "
+            "row's owner (run_as: ROW_OWNER)"
         )
-    if listens_through_connector:
+    if type_name == "WEBHOOK" and not listens_through_connector:
         raise ScheduleValidationError(
-            "A schedule that runs for each member cannot listen through a connector"
+            "A webhook schedule that runs for each member listens on their own "
+            "account, so it names the connector they connect (pod_connector)"
         )
 
 

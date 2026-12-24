@@ -105,7 +105,12 @@ async def resubscribe_for_new_config(
     config = dict(authored)
     provisioned.apply_to(config)
     update_data["config"] = config
-    if not provisioned.provider_trigger_id:
+    if provisioned.provider_trigger_id in (
+        None,
+        # The provider answered with the one it already has -- the same account
+        # and filter, under a new owner -- so there is no old one to drop.
+        existing.config.get("provider_trigger_id"),
+    ):
         return None
     return SubscriptionSwap(
         old=existing, new=candidate.model_copy(update={"config": config})
