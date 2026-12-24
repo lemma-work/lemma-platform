@@ -225,8 +225,6 @@ async def _listening_members(uow: Any, subscription: str) -> list[ScheduleEntity
 def _for_its_member(schedule: ScheduleEntity, event: TriggerEvent) -> TriggerEvent:
     """One member's own event, keyed to them: two members' accounts can report
     one happening under one id, and each of theirs runs."""
-    if schedule.member_id is None:
-        return event
     return replace(
         event, source_event_id=f"{event.source_event_id}:{schedule.member_id}"
     )
@@ -314,12 +312,31 @@ class WebhookHandler:
                 subscription = (
                     metadata.get("provider_id") if source == "composio" else None
                 )
-            if subscription:
-                schedules = [*schedules, *await self._members(uow, str(subscription))]
             schedules = await _eligible(uow, schedules, normalized, self._bound_account)
             for schedule in schedules:
-                # A webhook fire has no row owner; the schedule owner runs it,
-                # or the member whose account it happened on.
-                await self._fire(uow, schedule, _for_its_member(schedule, event))
+                # A webhook fire has no row owner; the schedule owner runs it.
+                await self._fire(uow, schedule, event)
                 schedule_ids.append(schedule.id)
+            if subscription:
+                schedule_ids += await self._fire_members(
+                    uow, str(subscription), normalized, event
+                )
         return schedule_ids
+
+    async def _fire_members(
+        self,
+        uow: Any,
+        subscription: str,
+        normalized: NormalizedWebhook | None,
+        event: TriggerEvent,
+    ) -> list[UUID]:
+        """Run each PER_MEMBER schedule for the member whose account this is."""
+        own = await _eligible(
+            uow,
+            await self._members(uow, subscription),
+            normalized,
+            self._bound_account,
+        )
+        for schedule in own:
+            await self._fire(uow, schedule, _for_its_member(schedule, event))
+        return [schedule.id for schedule in own]
