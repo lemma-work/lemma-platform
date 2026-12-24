@@ -34,6 +34,7 @@ class WorkflowRunWaitResponse:
         wait_type (WorkflowRunWaitType):
         workflow_id (UUID):
         assigned_pod_member_id (None | Unset | UUID):
+        assigned_role (None | str | Unset):
         completed_at (datetime.datetime | None | Unset):
         created_at (datetime.datetime | None | Unset):
         external_ref (None | str | Unset):
@@ -48,6 +49,7 @@ class WorkflowRunWaitResponse:
     wait_type: WorkflowRunWaitType
     workflow_id: UUID
     assigned_pod_member_id: None | Unset | UUID = UNSET
+    assigned_role: None | str | Unset = UNSET
     completed_at: datetime.datetime | None | Unset = UNSET
     created_at: datetime.datetime | None | Unset = UNSET
     external_ref: None | str | Unset = UNSET
@@ -76,6 +78,12 @@ class WorkflowRunWaitResponse:
             assigned_pod_member_id = str(self.assigned_pod_member_id)
         else:
             assigned_pod_member_id = self.assigned_pod_member_id
+
+        assigned_role: None | str | Unset
+        if isinstance(self.assigned_role, Unset):
+            assigned_role = UNSET
+        else:
+            assigned_role = self.assigned_role
 
         completed_at: None | str | Unset
         if isinstance(self.completed_at, Unset):
@@ -118,6 +126,8 @@ class WorkflowRunWaitResponse:
         )
         if assigned_pod_member_id is not UNSET:
             field_dict["assigned_pod_member_id"] = assigned_pod_member_id
+        if assigned_role is not UNSET:
+            field_dict["assigned_role"] = assigned_role
         if completed_at is not UNSET:
             field_dict["completed_at"] = completed_at
         if created_at is not UNSET:
@@ -168,6 +178,15 @@ class WorkflowRunWaitResponse:
         assigned_pod_member_id = _parse_assigned_pod_member_id(
             d.pop("assigned_pod_member_id", UNSET)
         )
+
+        def _parse_assigned_role(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        assigned_role = _parse_assigned_role(d.pop("assigned_role", UNSET))
 
         def _parse_completed_at(data: object) -> datetime.datetime | None | Unset:
             if data is None:
@@ -228,6 +247,7 @@ class WorkflowRunWaitResponse:
             wait_type=wait_type,
             workflow_id=workflow_id,
             assigned_pod_member_id=assigned_pod_member_id,
+            assigned_role=assigned_role,
             completed_at=completed_at,
             created_at=created_at,
             external_ref=external_ref,

@@ -218,6 +218,7 @@ def question_entity(row: ChannelQuestionModel) -> Question:
         channel_id=row.channel_id,
         pod_id=row.pod_id,
         ref=row.ref,
+        group_ref=row.group_ref,
         batch_id=row.batch_id,
         kind=QuestionKind(row.kind),
         state=QuestionState(row.state),

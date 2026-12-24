@@ -22874,6 +22874,24 @@ var LemmaClient = (() => {
       });
     }
     /**
+     * Set Whether Shared Chats Use Your Memory
+     * Whether agents answering the current user in a group or channel other people read may use what they remember about them. Off until turned on. Their own chats always use it. Returns the user.
+     * @param requestBody
+     * @returns UserResponse Successful Response
+     * @throws ApiError
+     */
+    static usersSharedChatMemorySet(requestBody) {
+      return request(OpenAPI, {
+        method: "PUT",
+        url: "/users/me/shared-chat-memory",
+        body: requestBody,
+        mediaType: "application/json",
+        errors: {
+          422: `Validation Error`
+        }
+      });
+    }
+    /**
      * Say What The Current User Does
      * Keep what the current user said they do, replacing any earlier answer, and return the user with it. Asked once, at their first start: an answer with no jobs and no `other` records that they skipped, so they are not asked again. Leaves every other preference as it was.
      * @param requestBody
@@ -22913,6 +22931,11 @@ var LemmaClient = (() => {
      *  question, so it is not asked again. */
     setWork(payload) {
       return this.changed(this.client.request(() => UsersService.usersWorkSet(payload)));
+    }
+    /** Whether agents answering you in a chat other people read may use what
+     *  they remember about you. */
+    setSharedChatMemory(payload) {
+      return this.changed(this.client.request(() => UsersService.usersSharedChatMemorySet(payload)));
     }
     /** Whether this local installation can send email. 404 on a server. */
     emailDelivery() {

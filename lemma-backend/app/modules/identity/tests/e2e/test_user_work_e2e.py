@@ -129,3 +129,22 @@ async def test_colleagues_are_not_shown_it(async_client, signup_user):
     listed = [row["user"] for row in members.json()["items"] if row.get("user")]
     assert listed, "the member list describes its people"
     assert all(user.get("work") is None for user in listed)
+
+
+async def test_shared_chats_use_a_persons_memory_only_once_they_say_so(
+    async_client, signup_user
+):
+    person = await signup_user()
+    headers = auth_headers(person)
+    before = await async_client.get("/users/me", headers=headers)
+    assert before.json()["memory_in_shared_chats"] is False
+    await async_client.put("/users/me/work", headers=headers, json={"jobs": ["SALES"]})
+
+    allowed = await async_client.put(
+        "/users/me/shared-chat-memory", headers=headers, json={"allowed": True}
+    )
+    assert allowed.status_code == 200, allowed.text
+    now = (await async_client.get("/users/me", headers=headers)).json()
+    assert now["memory_in_shared_chats"] is True
+    # One key is written; what else they said stays.
+    assert now["work"]["jobs"] == ["SALES"]

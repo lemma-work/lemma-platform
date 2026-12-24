@@ -584,6 +584,7 @@ export type { SessionResponse } from './models/SessionResponse.js';
 export type { SetDefaultSurfaceRequest } from './models/SetDefaultSurfaceRequest.js';
 export type { SetOrganizationDefaultRuntimeRequest } from './models/SetOrganizationDefaultRuntimeRequest.js';
 export type { SharedAccountSummary } from './models/SharedAccountSummary.js';
+export type { SharedChatMemoryRequest } from './models/SharedChatMemoryRequest.js';
 export type { SharedResourceBody } from './models/SharedResourceBody.js';
 export type { SignedUrlListResponse } from './models/SignedUrlListResponse.js';
 export type { SignedUrlRevokeResponse } from './models/SignedUrlRevokeResponse.js';

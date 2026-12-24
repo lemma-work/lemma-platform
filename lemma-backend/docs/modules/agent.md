@@ -364,6 +364,12 @@ is [agent-memory.md](../../../docs/architecture/agent-memory.md). The brief,
 the memory prompts and the file tools' descriptions call the shared scope
 "this Lemma", never "pod", because the model repeats them to people.
 
+In a chat other people read, a run leaves out what is kept under the asker's
+`/me` unless they allow it (`memory_in_shared_chats`, `PUT
+/users/me/shared-chat-memory`): the brief carries only the shared indexes and
+the file and memory tools refuse `/me`. The setting is the person's, for every
+pod. The shell can still read those files with `lemma files`.
+
 A plugin keeps a block between `<!-- plugin:<slug> -->` and
 `<!-- /plugin:<slug> -->` in `/memory/AGENTS.md` and `/me/AGENTS.md`, written
 by its own function through the file API. The agent's writes to those two

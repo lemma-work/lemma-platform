@@ -25,12 +25,15 @@ class WorkflowRunWaitingOn:
             node_id (str):
             wait_type (WorkflowRunWaitType):
             assigned_pod_member_id (None | Unset | UUID): The pod member a FORM wait is assigned to, when it is.
+            assigned_role (None | str | Unset): Instead of a member, the pod role a FORM wait is put to: any one of its
+                holders may submit it.
             since (datetime.datetime | None | Unset): When the run started waiting here.
     """
 
     node_id: str
     wait_type: WorkflowRunWaitType
     assigned_pod_member_id: None | Unset | UUID = UNSET
+    assigned_role: None | str | Unset = UNSET
     since: datetime.datetime | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -46,6 +49,12 @@ class WorkflowRunWaitingOn:
             assigned_pod_member_id = str(self.assigned_pod_member_id)
         else:
             assigned_pod_member_id = self.assigned_pod_member_id
+
+        assigned_role: None | str | Unset
+        if isinstance(self.assigned_role, Unset):
+            assigned_role = UNSET
+        else:
+            assigned_role = self.assigned_role
 
         since: None | str | Unset
         if isinstance(self.since, Unset):
@@ -65,6 +74,8 @@ class WorkflowRunWaitingOn:
         )
         if assigned_pod_member_id is not UNSET:
             field_dict["assigned_pod_member_id"] = assigned_pod_member_id
+        if assigned_role is not UNSET:
+            field_dict["assigned_role"] = assigned_role
         if since is not UNSET:
             field_dict["since"] = since
 
@@ -96,6 +107,15 @@ class WorkflowRunWaitingOn:
             d.pop("assigned_pod_member_id", UNSET)
         )
 
+        def _parse_assigned_role(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        assigned_role = _parse_assigned_role(d.pop("assigned_role", UNSET))
+
         def _parse_since(data: object) -> datetime.datetime | None | Unset:
             if data is None:
                 return data
@@ -117,6 +137,7 @@ class WorkflowRunWaitingOn:
             node_id=node_id,
             wait_type=wait_type,
             assigned_pod_member_id=assigned_pod_member_id,
+            assigned_role=assigned_role,
             since=since,
         )
 

@@ -111,6 +111,12 @@ class ChannelQuestionModel(Base):
             "batch_id",
             postgresql_where=text("batch_id IS NOT NULL"),
         ),
+        Index(
+            "ix_channel_questions_group",
+            "pod_id",
+            "group_ref",
+            postgresql_where=text("group_ref IS NOT NULL"),
+        ),
         # What a conversation or run asked, newest first; and the SET NULL
         # each one's delete makes.
         Index(
@@ -173,6 +179,9 @@ class ChannelQuestionModel(Base):
     awaits_policy: Mapped[str] = mapped_column(
         String(10), nullable=False, default="ONE", server_default=text("'ONE'")
     )
+    #: One question put to several people, a line each: whoever answers first
+    #: answers it, and the others' lines close. Unset for a question of one.
+    group_ref: Mapped[str | None] = mapped_column(Text, nullable=True)
     #: Questions sent together; the asker is woken when the last one closes.
     batch_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     kind: Mapped[str] = mapped_column(String(10), nullable=False)

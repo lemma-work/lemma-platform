@@ -15,6 +15,7 @@ from app.modules.workflow.domain.wait import (
     WorkflowRunWaitStatus,
     WorkflowRunWaitType,
 )
+from app.modules.workflow.infrastructure.assignment import assigned_to
 from app.modules.workflow.infrastructure.models import WorkflowRunWaitModel
 
 
@@ -35,6 +36,7 @@ class SqlAlchemyWorkflowRunWaitRepository(WorkflowRunWaitRepository):
             wait_type=wait.wait_type.value,
             status=wait.status.value,
             assigned_pod_member_id=wait.assigned_pod_member_id,
+            assigned_role=wait.assigned_role,
             external_ref=wait.external_ref,
             # Persisted rather than dropped. `WaitRequest.scheduled_at` has
             # existed and been populated by the WAIT_UNTIL executor all along;
@@ -140,7 +142,7 @@ class SqlAlchemyWorkflowRunWaitRepository(WorkflowRunWaitRepository):
             select(WorkflowRunWaitModel)
             .where(
                 WorkflowRunWaitModel.pod_id == pod_id,
-                WorkflowRunWaitModel.assigned_pod_member_id == assigned_pod_member_id,
+                assigned_to([assigned_pod_member_id]),
                 WorkflowRunWaitModel.status == WorkflowRunWaitStatus.ACTIVE.value,
             )
             .order_by(WorkflowRunWaitModel.id)

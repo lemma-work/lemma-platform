@@ -13,6 +13,7 @@ from uuid import UUID, uuid4
 import pytest
 
 from app.core.authorization.delegation import DEFAULT_POD_AGENT_NAME
+from app.modules.agent.domain.personal_memory import PersonalMemory
 from app.modules.agent.services.context_brief import memory as memory_mod
 from app.modules.agent.services.context_brief.memory import (
     AgentMemoryBriefBuilder,
@@ -85,6 +86,7 @@ async def _build(agent=None, **ids):
         agent=agent or _agent(),
         pod_id=ids.get("pod_id", uuid4()),
         user_id=ids.get("user_id", uuid4()),
+        personal=ids.get("personal", PersonalMemory.FULL),
     )
 
 
@@ -478,3 +480,17 @@ class TestAllFourIndexesActuallyArrive:
         budget = memory_mod.agent_settings.agent_memory_section_max_chars
         indexes_start = section.index("### ")
         assert len(section[indexes_start:]) <= budget
+
+
+async def test_a_shared_chat_leaves_out_what_is_kept_about_one_person(agents_md):
+    agents_md["/memory/AGENTS.md"] = "- pricing is in memory/pricing.md"
+    agents_md["/me/AGENTS.md"] = "- is interviewing elsewhere"
+
+    kept_out = await _build(personal=PersonalMemory.NONE)
+    assert "pricing" in kept_out
+    assert "interviewing" not in kept_out and "/me/AGENTS.md" not in kept_out
+    assert "This is a shared chat" in kept_out
+
+    # Allowed there by the person: read, and still never written.
+    allowed = await _build(personal=PersonalMemory.READ)
+    assert "interviewing" in allowed and "nothing is written" in allowed

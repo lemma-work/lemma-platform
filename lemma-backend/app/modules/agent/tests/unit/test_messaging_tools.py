@@ -240,16 +240,6 @@ async def test_reach_is_asked_only_about_the_people_being_returned(monkeypatch):
 # ---------------------------------------------- channel tools: refused up front
 
 
-def _resolving(monkeypatch, recipient):
-    async def _resolve(*, pod_id, reference):
-        return recipient
-
-    monkeypatch.setattr(
-        "app.modules.agent_surfaces.contracts.direct_messages.resolve_recipient",
-        _resolve,
-    )
-
-
 def _no_database(monkeypatch):
     def _uow():  # pragma: no cover - must not be reached
         raise AssertionError("the tool reached the database")
@@ -261,7 +251,21 @@ def _no_database(monkeypatch):
 
 async def test_a_name_that_resolves_to_nobody_points_at_the_lookup(monkeypatch):
     """Refused before anything is posted, with the tool that fixes it named."""
-    _resolving(monkeypatch, None)
+
+    async def _no_member(*, pod_id, reference):
+        return None
+
+    async def _roles(_session, *, pod_id):
+        return ["POD_ADMIN"]
+
+    monkeypatch.setattr(
+        "app.modules.agent_surfaces.contracts.direct_messages.resolve_recipient",
+        _no_member,
+    )
+    monkeypatch.setattr(
+        "app.modules.agent.infrastructure.tools.messaging.recipients.pod_role_names",
+        _roles,
+    )
     _no_database(monkeypatch)
 
     result = await channel_post(_ctx(), ChannelPostRequest(text="hi", to="Priya"))

@@ -24,6 +24,7 @@ def wait_entity_for(
         node_id=run.current_node_id,
         wait_type=request.wait_type,
         assigned_pod_member_id=request.assigned_pod_member_id,
+        assigned_role=request.assigned_role,
         external_ref=request.external_ref,
         # Kept in `payload` too: the reconcile sweep still reads it from
         # there, and older rows have only that copy.

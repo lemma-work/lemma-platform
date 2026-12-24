@@ -37,6 +37,8 @@ class UserResponse:
         email_verified_at (datetime.datetime | None | Unset):
         first_name (None | str | Unset):
         last_name (None | str | Unset):
+        memory_in_shared_chats (bool | None | Unset): Whether agents use what they remember about this person when
+            answering them in a chat other people read. Only on the current user's own record.
         mobile_number (None | str | Unset):
         mobile_verified_at (datetime.datetime | None | Unset):
         timezone (None | str | Unset):
@@ -58,6 +60,7 @@ class UserResponse:
     email_verified_at: datetime.datetime | None | Unset = UNSET
     first_name: None | str | Unset = UNSET
     last_name: None | str | Unset = UNSET
+    memory_in_shared_chats: bool | None | Unset = UNSET
     mobile_number: None | str | Unset = UNSET
     mobile_verified_at: datetime.datetime | None | Unset = UNSET
     timezone: None | str | Unset = UNSET
@@ -129,6 +132,12 @@ class UserResponse:
         else:
             last_name = self.last_name
 
+        memory_in_shared_chats: bool | None | Unset
+        if isinstance(self.memory_in_shared_chats, Unset):
+            memory_in_shared_chats = UNSET
+        else:
+            memory_in_shared_chats = self.memory_in_shared_chats
+
         mobile_number: None | str | Unset
         if isinstance(self.mobile_number, Unset):
             mobile_number = UNSET
@@ -184,6 +193,8 @@ class UserResponse:
             field_dict["first_name"] = first_name
         if last_name is not UNSET:
             field_dict["last_name"] = last_name
+        if memory_in_shared_chats is not UNSET:
+            field_dict["memory_in_shared_chats"] = memory_in_shared_chats
         if mobile_number is not UNSET:
             field_dict["mobile_number"] = mobile_number
         if mobile_verified_at is not UNSET:
@@ -303,6 +314,17 @@ class UserResponse:
 
         last_name = _parse_last_name(d.pop("last_name", UNSET))
 
+        def _parse_memory_in_shared_chats(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        memory_in_shared_chats = _parse_memory_in_shared_chats(
+            d.pop("memory_in_shared_chats", UNSET)
+        )
+
         def _parse_mobile_number(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -372,6 +394,7 @@ class UserResponse:
             email_verified_at=email_verified_at,
             first_name=first_name,
             last_name=last_name,
+            memory_in_shared_chats=memory_in_shared_chats,
             mobile_number=mobile_number,
             mobile_verified_at=mobile_verified_at,
             timezone=timezone,

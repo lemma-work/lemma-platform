@@ -40,6 +40,18 @@ class WorkAnswerRequest(BaseSchema):
         return value
 
 
+class SharedChatMemoryRequest(BaseSchema):
+    """Whether agents may use what they keep about the person in shared chats."""
+
+    allowed: bool = Field(
+        description=(
+            "True lets agents answering this person in a group or channel other "
+            "people read use what they remember about them. Their own chats "
+            "always do, and nothing is ever added to it from a shared chat."
+        ),
+    )
+
+
 class WorkAnswerResponse(BaseSchema):
     """What the person said they do, and when."""
 
@@ -105,6 +117,14 @@ class UserResponse(BaseSchema):
             "What they said they do, or null until they have been asked. An "
             "answer with no jobs and no `other` means they skipped it. Only "
             "on the current user's own record."
+        ),
+    )
+    memory_in_shared_chats: bool | None = Field(
+        default=None,
+        description=(
+            "Whether agents use what they remember about this person when "
+            "answering them in a chat other people read. Only on the current "
+            "user's own record."
         ),
     )
 

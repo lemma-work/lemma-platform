@@ -20,7 +20,10 @@ from app.modules.identity.infrastructure.mobile_number_claims import (
 )
 from app.modules.identity.infrastructure.chat_account_policy import chat_account_clause
 from app.modules.identity.infrastructure.models import EmailChallenge, User
-from app.modules.identity.infrastructure.user_work import record_work
+from app.modules.identity.infrastructure.user_work import (
+    record_memory_in_shared_chats,
+    record_work,
+)
 from app.core.helpers.identifiers import normalize_mobile_digits
 
 
@@ -303,6 +306,18 @@ class UserRepository(UserRepositoryPort):
         """Keep the answer, then read the user back as it now stands."""
         if not await record_work(self.session, user_id=user_id, answer=answer):
             raise UserNotFoundError()
+        return await self._as_it_now_stands(user_id)
+
+    async def set_memory_in_shared_chats(
+        self, user_id: UUID, allowed: bool
+    ) -> UserEntity:
+        if not await record_memory_in_shared_chats(
+            self.session, user_id=user_id, allowed=allowed
+        ):
+            raise UserNotFoundError()
+        return await self._as_it_now_stands(user_id)
+
+    async def _as_it_now_stands(self, user_id: UUID) -> UserEntity:
         # The write went around the ORM, so a row this session already holds
         # would otherwise be handed back as it was before it.
         instance = (

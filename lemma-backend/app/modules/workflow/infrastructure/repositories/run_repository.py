@@ -307,6 +307,7 @@ class SqlAlchemyWorkflowRunRepository(WorkflowRunRepository):
                 and_(
                     WorkflowRunWaitModel.wait_type == WorkflowRunWaitType.HUMAN.value,
                     WorkflowRunWaitModel.assigned_pod_member_id.is_(None),
+                    WorkflowRunWaitModel.assigned_role.is_(None),
                     on_entry_form,
                 ),
             ),

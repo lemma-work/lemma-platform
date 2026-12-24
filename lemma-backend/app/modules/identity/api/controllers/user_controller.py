@@ -17,6 +17,7 @@ from app.modules.identity.api.schemas.user_schemas import (
     AccountDeletionResponse,
     UserProfileRequest,
     UserResponse,
+    SharedChatMemoryRequest,
     WorkAnswerRequest,
     WorkAnswerResponse,
 )
@@ -34,6 +35,7 @@ _HIDDEN_FROM_APPS = {
     "mobile_verified_at": None,
     "date_of_birth": None,
     "work": None,
+    "memory_in_shared_chats": None,
 }
 
 
@@ -44,7 +46,9 @@ def _own_record(user_data: UserEntity) -> UserResponse:
         update={
             "work": WorkAnswerResponse.model_validate(work.model_dump())
             if work is not None
-            else None
+            else None,
+            "memory_in_shared_chats": user_data.preferences is not None
+            and user_data.preferences.memory_in_shared_chats,
         }
     )
 
@@ -150,6 +154,27 @@ async def set_work(
             answered_at=datetime.now(timezone.utc),
         ),
     )
+    return _user_response(request, updated)
+
+
+@router.put(
+    "/me/shared-chat-memory",
+    operation_id="users.shared_chat_memory.set",
+    summary="Set Whether Shared Chats Use Your Memory",
+    description=(
+        "Whether agents answering the current user in a group or channel other "
+        "people read may use what they remember about them. Off until turned "
+        "on. Their own chats always use it. Returns the user."
+    ),
+    response_model=UserResponse,
+)
+async def set_shared_chat_memory(
+    request: Request,
+    data: SharedChatMemoryRequest,
+    user_service: UserServiceDep,
+) -> UserResponse:
+    user: UserEntity = request.state.user
+    updated = await user_service.set_memory_in_shared_chats(user.id, data.allowed)
     return _user_response(request, updated)
 
 
