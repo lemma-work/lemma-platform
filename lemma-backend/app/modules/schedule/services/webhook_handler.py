@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from typing import Any, Dict, Optional
 from uuid import UUID
 
@@ -20,6 +21,9 @@ from app.modules.connectors.contracts.pod_connectors import (
 from app.modules.schedule.services.schedule_connector_policy import (
     StandingIdentity,
     standing_identity,
+)
+from app.modules.schedule.repositories.listening_queries import (
+    members_listening_through,
 )
 from app.modules.schedule.repositories.schedule_repository import ScheduleRepository
 from app.modules.schedule.services.webhook_event_mapper import WebhookEventMapper
@@ -209,6 +213,25 @@ async def fire_heard_event(
     return [schedule.id for schedule in schedules]
 
 
+#: Members' own instances of PER_MEMBER schedules that hold a subscription.
+MemberInstances = Callable[[Any, str], Awaitable[list[ScheduleEntity]]]
+
+
+async def _listening_members(uow: Any, subscription: str) -> list[ScheduleEntity]:
+    found = await members_listening_through(uow.session, [subscription])
+    return [one for one in found if one.is_active]
+
+
+def _for_its_member(schedule: ScheduleEntity, event: TriggerEvent) -> TriggerEvent:
+    """One member's own event, keyed to them: two members' accounts can report
+    one happening under one id, and each of theirs runs."""
+    if schedule.member_id is None:
+        return event
+    return replace(
+        event, source_event_id=f"{event.source_event_id}:{schedule.member_id}"
+    )
+
+
 class WebhookHandler:
     """Service for handling webhooks and matching them to schedules."""
 
@@ -219,6 +242,7 @@ class WebhookHandler:
         event_mapper: WebhookEventMapper | None = None,
         fire: FireTrigger = fire_trigger,
         bound_account: BoundAccount = standing_identity,
+        members: MemberInstances = _listening_members,
     ):
         """Take a way to *open* a unit of work, not an open one.
 
@@ -233,6 +257,7 @@ class WebhookHandler:
         self.event_mapper = event_mapper or WebhookEventMapper()
         self._fire = fire
         self._bound_account = bound_account
+        self._members = members
 
     async def handle_webhook(
         self,
@@ -283,11 +308,18 @@ class WebhookHandler:
             matcher = self.matcher_factory(uow)
             if normalized is not None and normalized.match is not None:
                 schedules = await matcher.match_criteria(normalized.match)
+                subscription = normalized.match.get("provider_trigger_id")
             else:
                 schedules = await matcher.match(source, metadata)
+                subscription = (
+                    metadata.get("provider_id") if source == "composio" else None
+                )
+            if subscription:
+                schedules = [*schedules, *await self._members(uow, str(subscription))]
             schedules = await _eligible(uow, schedules, normalized, self._bound_account)
             for schedule in schedules:
-                # A webhook fire has no row owner; the schedule owner runs it.
-                await self._fire(uow, schedule, event)
+                # A webhook fire has no row owner; the schedule owner runs it,
+                # or the member whose account it happened on.
+                await self._fire(uow, schedule, _for_its_member(schedule, event))
                 schedule_ids.append(schedule.id)
         return schedule_ids

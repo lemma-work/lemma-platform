@@ -113,10 +113,15 @@ class ScheduleRunService:
     async def _visible_run_user_id(
         self, *, schedule, pod_id: UUID, ctx: Context
     ) -> UUID | None:
-        """Whose runs the caller may see: everybody's (``None``), or their own."""
-        if schedule.kind == ScheduleKind.PER_MEMBER.value and not await ctx.can(
-            Permissions.SCHEDULE_UPDATE, ResourceRef.pod(pod_id)
-        ):
+        """Whose runs the caller may see: everybody's (``None``), or their own.
+
+        A per-member schedule's are each member's own, whoever may edit it: a
+        run carries the event it was for, which is a message in their inbox.
+        Who has it on and whether it is failing is on the enrolments.
+        """
+        if schedule.kind == ScheduleKind.PER_MEMBER.value:
+            if ctx.user_id is None:
+                raise ScheduleNotFoundError()
             return ctx.user_id
         if schedule.schedule_type == ScheduleType.DATASTORE:
             try:
@@ -136,8 +141,12 @@ class ScheduleRunService:
         schedule = await self.schedule_repository.get(schedule_id, ctx=ctx)
         if schedule is None or schedule.pod_id != pod_id:
             raise ScheduleNotFoundError()
+        # Theirs to retry, whether or not they may edit the schedule.
         await ctx.require(
-            Permissions.SCHEDULE_UPDATE, ResourceRef.schedule(pod_id, schedule_id)
+            Permissions.SCHEDULE_READ
+            if schedule.kind == ScheduleKind.PER_MEMBER.value
+            else Permissions.SCHEDULE_UPDATE,
+            ResourceRef.schedule(pod_id, schedule_id),
         )
         required_user_id = await self._visible_run_user_id(
             schedule=schedule, pod_id=pod_id, ctx=ctx

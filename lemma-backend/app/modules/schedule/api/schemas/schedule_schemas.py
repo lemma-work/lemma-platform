@@ -136,8 +136,9 @@ class CreateScheduleRequest(BaseModel):
         description=(
             "PERSONAL: yours; it runs as you and only you change what it does. "
             "TEAM: the pod's; it runs as whoever last changed what it does. "
-            "PER_MEMBER: a definition each member turns on for themselves; "
-            "every fire runs once for each, as them (TIME schedules only). "
+            "PER_MEMBER: a definition each member turns on for themselves, and "
+            "it runs as them: a TIME one once for each at every fire, a WEBHOOK "
+            "one for the events on each member's own account. "
             "Default: TEAM when its visibility is not PERSONAL and you may "
             "change the pod's schedules, otherwise PERSONAL."
         ),
@@ -246,6 +247,13 @@ class EnrolmentResponse(BaseModel):
         ),
     )
     consecutive_failures: int = 0
+    pod_account_id: UUID | None = Field(
+        default=None,
+        description=(
+            "Your own account it listens through, when it listens for an event. "
+            "Shown only to you."
+        ),
+    )
     created_at: datetime
     updated_at: datetime
 

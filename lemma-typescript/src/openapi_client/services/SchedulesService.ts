@@ -239,15 +239,18 @@ export class SchedulesService {
     /**
      * Turn On For Me
      * Turn a per-member schedule on for yourself: it runs as you, with your
-     * accounts, at every fire from now on.
+     * accounts, at every fire from now on. One that listens for an event listens
+     * on your own account, and is refused until you have connected one.
      * @param podId
      * @param scheduleId
+     * @param podAccountId For one that listens for an event: which of your own accounts in the pod it listens through. Omitted: the one it used before, else your default for its connector. Never somebody else's, nor one shared with the pod.
      * @returns EnrolmentResponse Successful Response
      * @throws ApiError
      */
     public static scheduleEnrolmentTurnOn(
         podId: string,
         scheduleId: string,
+        podAccountId?: (string | null),
     ): CancelablePromise<EnrolmentResponse> {
         return __request(OpenAPI, {
             method: 'PUT',
@@ -255,6 +258,9 @@ export class SchedulesService {
             path: {
                 'pod_id': podId,
                 'schedule_id': scheduleId,
+            },
+            query: {
+                'pod_account_id': podAccountId,
             },
             errors: {
                 422: `Validation Error`,

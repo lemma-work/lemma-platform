@@ -63,8 +63,9 @@ class CreateScheduleRequest:
             whether to fire.
         kind (CreateScheduleRequestKindType0 | None | Unset): PERSONAL: yours; it runs as you and only you change what
             it does. TEAM: the pod's; it runs as whoever last changed what it does. PER_MEMBER: a definition each member
-            turns on for themselves; every fire runs once for each, as them (TIME schedules only). Default: TEAM when its
-            visibility is not PERSONAL and you may change the pod's schedules, otherwise PERSONAL.
+            turns on for themselves, and it runs as them: a TIME one once for each at every fire, a WEBHOOK one for the
+            events on each member's own account. Default: TEAM when its visibility is not PERSONAL and you may change the
+            pod's schedules, otherwise PERSONAL.
         name (None | str | Unset): Stable pod-scoped schedule name used for import/export upserts.
         pod_connector (None | str | Unset): The pod connector, by slug, a WEBHOOK schedule listens through -- for a
             connector trigger or an MCP server's event. The account it means is the connector's decision: your own for a

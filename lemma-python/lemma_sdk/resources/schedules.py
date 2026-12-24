@@ -188,13 +188,17 @@ class PodSchedules(BoundResource):
             schedule_enrolment_list, self._pod_uuid(), self._schedule_id(schedule_id)
         )
 
-    def turn_on_for_me(self, schedule_id: str) -> EnrolmentResponse:
-        """Turn a PER_MEMBER schedule on for yourself: every fire from now on
-        runs once as you, with your accounts."""
+    def turn_on_for_me(
+        self, schedule_id: str, *, pod_account_id: str | None = None
+    ) -> EnrolmentResponse:
+        """Turn a PER_MEMBER schedule on for yourself: it runs as you, with your
+        accounts, from now on. One that listens for an event listens on your own
+        account: ``pod_account_id`` says which, when you have several."""
         return self._call(
             schedule_enrolment_turn_on,
             self._pod_uuid(),
             self._schedule_id(schedule_id),
+            pod_account_id=as_uuid(pod_account_id) if pod_account_id else UNSET,
         )
 
     def turn_off_for_me(self, schedule_id: str) -> None:

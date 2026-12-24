@@ -222,10 +222,12 @@ async def test_a_per_member_schedule_runs_once_for_each_member_who_turned_it_on(
     assert await _run_people(schedule["id"]) == sorted(
         [fixed_test_user["id"], joiner["id"]]
     )
-    # The author, who may change it, sees everyone's runs; a member their own.
+    # A run is about its member's own work: each sees theirs, the author too.
     runs_path = f"/pods/{pod_id}/schedules/{schedule['id']}/runs"
-    everyones = await admin.get(runs_path)
-    assert len(everyones.json()["items"]) == 2
+    authors = await admin.get(runs_path)
+    assert [run["user_id"] for run in authors.json()["items"]] == [
+        fixed_test_user["id"]
+    ]
     theirs = await async_client.get(runs_path, headers=auth_headers(joiner))
     assert [run["user_id"] for run in theirs.json()["items"]] == [joiner["id"]]
 
