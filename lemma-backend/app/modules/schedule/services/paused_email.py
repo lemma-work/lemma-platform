@@ -67,9 +67,9 @@ def render_schedule_paused_email(
         "NEEDS_YOUR_SETUP": (
             "needs you to confirm it again",
             (
-                "This automation runs for you, and it changed in a way that "
-                "needs your say: a new input, a new account to connect, or a "
-                "different thing to run. Turn it back on once you have looked."
+                "This automation would run as you, and needs your say first: "
+                "it was handed to you, or it changed. Look at what it does, "
+                "then turn it back on."
             ),
         ),
         "SOURCE_GONE": (

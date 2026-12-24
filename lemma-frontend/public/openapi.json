@@ -13800,6 +13800,48 @@
         "title": "GroupPublicResponse",
         "type": "object"
       },
+      "HandoverRequest": {
+        "properties": {
+          "from_user_id": {
+            "description": "Whose work to hand over. They may have left the pod already.",
+            "format": "uuid",
+            "title": "From User Id",
+            "type": "string"
+          },
+          "include_personal": {
+            "default": false,
+            "description": "Also hand over what only that person could see. Refused while they are still in the pod.",
+            "title": "Include Personal",
+            "type": "boolean"
+          },
+          "to_user_id": {
+            "description": "The member of this pod who takes it on.",
+            "format": "uuid",
+            "title": "To User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "from_user_id",
+          "to_user_id"
+        ],
+        "title": "HandoverRequest",
+        "type": "object"
+      },
+      "HandoverResponse": {
+        "properties": {
+          "moved_count": {
+            "description": "Agents, apps, functions and workflows moved already. Tables, rows, team automations and customers' chats follow in the background.",
+            "title": "Moved Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "moved_count"
+        ],
+        "title": "HandoverResponse",
+        "type": "object"
+      },
       "HarnessKind": {
         "description": "Runtime framework used to execute an agent.\n\nTwo kinds, not one per coding tool: ``LEMMA`` runs in-process, ``HARNESS``\ndispatches through Agent Host. Which tool Agent Host runs is identified by\n``harness_id`` on the runtime profile, so the retired per-tool values\n(``CODEX``, ``CLAUDE_CODE``, ``OPENCODE``, ``CURSOR``, ``ANTIGRAVITY``) went\naway with the local daemon that needed them.\n\nNo stored row is read back through this enum — a persisted runtime profile\nnames a ``RuntimeProfileProtocol``, and the kind is derived from that — so\ndropping those values cannot fail a history read. Back-compat for retired\n*protocols* is handled where it belongs, in the profile repository.",
         "enum": [
@@ -16712,6 +16754,35 @@
         "title": "MemberUpdateRequest",
         "type": "object"
       },
+      "MemberWorkResponse": {
+        "description": "What a person owns in this pod.",
+        "properties": {
+          "is_member": {
+            "description": "Whether they are still in this pod.",
+            "title": "Is Member",
+            "type": "boolean"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/OwnedResourcesResponse"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "user_id": {
+            "format": "uuid",
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "is_member",
+          "resources"
+        ],
+        "title": "MemberWorkResponse",
+        "type": "object"
+      },
       "MembersAddRequest": {
         "additionalProperties": false,
         "properties": {
@@ -19520,6 +19591,37 @@
           "delivery"
         ],
         "title": "OutreachResponse",
+        "type": "object"
+      },
+      "OwnedResourcesResponse": {
+        "description": "How much of one kind of resource a person owns here.",
+        "properties": {
+          "can_hand_over": {
+            "description": "Whether you may hand this kind over: you could already change and delete any of them.",
+            "title": "Can Hand Over",
+            "type": "boolean"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "personal_count": {
+            "description": "Of `count`, the ones only that person can see.",
+            "title": "Personal Count",
+            "type": "integer"
+          },
+          "resource_type": {
+            "title": "Resource Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "resource_type",
+          "count",
+          "personal_count",
+          "can_hand_over"
+        ],
+        "title": "OwnedResourcesResponse",
         "type": "object"
       },
       "PartToForgetRequest": {
@@ -55552,6 +55654,131 @@
           "resource": "function.run",
           "result": "entity",
           "verb": "get"
+        }
+      }
+    },
+    "/pods/{pod_id}/handover": {
+      "post": {
+        "description": "Put another member's name on what one person has been responsible for.\n\nTheir agents, apps, functions and workflows move at once. Their tables, the\nrows that are theirs on tables whose every row you may change, their team\nautomations and the customers they look after follow in the background.\nTeam automations arrive paused: they run as a person, so the new one turns\neach on. Private files, conversations, connected accounts and personal\nautomations stay where they are.",
+        "operationId": "pod.member.hand_over",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/HandoverRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HandoverResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Hand A Person's Work To Another Member",
+        "tags": [
+          "Pod Members"
+        ],
+        "x-lemma": {
+          "invalidates": [
+            "pod.member"
+          ],
+          "kind": "mutation",
+          "paginates": false,
+          "resource": "pod.member",
+          "result": "entity",
+          "verb": "hand_over"
+        }
+      }
+    },
+    "/pods/{pod_id}/handover/{user_id}": {
+      "get": {
+        "description": "What this person owns here, by kind, before handing it to somebody.\n\nWorks for somebody who has left the pod.",
+        "operationId": "pod.member.work",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pod_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Pod Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "User Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemberWorkResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "See What A Person Owns In A Pod",
+        "tags": [
+          "Pod Members"
+        ],
+        "x-lemma": {
+          "kind": "query",
+          "paginates": false,
+          "resource": "pod.member",
+          "result": "entity",
+          "verb": "work"
         }
       }
     },

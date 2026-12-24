@@ -44,7 +44,8 @@ class PauseReason(StrEnum):
     OWNER_LEFT_POD = "SCHEDULE_OWNER_LEFT_POD"
     #: A TEAM schedule's steward left the pod; anyone who may edit it can take over.
     STEWARD_LEFT = "STEWARD_LEFT"
-    #: A PER_MEMBER definition changed in a way the member must confirm.
+    #: It would run as somebody who has not agreed yet: a TEAM schedule handed
+    #: to them, or a PER_MEMBER definition that changed under them.
     NEEDS_YOUR_SETUP = "NEEDS_YOUR_SETUP"
     #: Connected-server listening: the listening account's person left.
     MCP_AUTHOR_LEFT_POD = "MCP_AUTHOR_LEFT_POD"

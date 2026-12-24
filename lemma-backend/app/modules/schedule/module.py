@@ -62,6 +62,9 @@ def _register_work() -> None:
     import app.modules.schedule.events.member_left_work  # noqa: F401
     import app.modules.schedule.events.member_trigger_work  # noqa: F401
     import app.modules.schedule.events.pod_deleted_work  # noqa: F401
+
+    # Every process: a handover (API) writes this through `MemberWorkHandedOver`.
+    import app.modules.schedule.events.handover_work  # noqa: F401
     import app.modules.schedule.events.trigger_defaults_work  # noqa: F401
 
     # Every process: the API arms TIME fires and fires webhooks inline, the
