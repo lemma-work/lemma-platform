@@ -175,10 +175,11 @@ async def _fire_trigger(
                 metadata=dict(event.metadata),
                 row_owner_user_id=event.row_owner_user_id,
                 source_occurred_at=event.source_occurred_at,
+                member_id=schedule.member_id,
             ),
             dedup_key=f"filter:{schedule.id}:{event.source_event_id}",
-            concurrency_key=schedule_key(schedule.id),
-            rate_key=schedule_key(schedule.id),
+            concurrency_key=schedule_key(schedule.id, schedule.member_id),
+            rate_key=schedule_key(schedule.id, schedule.member_id),
         )
         return FireOutcome.FILTERING
     if not cap_checked and await at_daily_ceiling(uow, schedule):
@@ -297,7 +298,7 @@ async def add_start_work(
         StartTarget(schedule_run_id=run_id),
         dedup_key=f"start:{run_id}",
         delay=delay,
-        rate_key=schedule_key(schedule.id),
+        rate_key=schedule_key(schedule.id, schedule.member_id),
     )
 
 

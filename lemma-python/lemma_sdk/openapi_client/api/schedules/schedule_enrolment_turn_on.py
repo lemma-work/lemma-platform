@@ -9,13 +9,28 @@ from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.enrolment_response import EnrolmentResponse
 from ...models.error_response import ErrorResponse
-from ...types import Response
+from ...types import UNSET, Response, Unset
 
 
 def _get_kwargs(
     pod_id: UUID,
     schedule_name: str,
+    *,
+    pod_account_id: None | Unset | UUID = UNSET,
 ) -> dict[str, Any]:
+
+    params: dict[str, Any] = {}
+
+    json_pod_account_id: None | str | Unset
+    if isinstance(pod_account_id, Unset):
+        json_pod_account_id = UNSET
+    elif isinstance(pod_account_id, UUID):
+        json_pod_account_id = str(pod_account_id)
+    else:
+        json_pod_account_id = pod_account_id
+    params["pod_account_id"] = json_pod_account_id
+
+    params = {k: v for k, v in params.items() if v is not UNSET and v is not None}
 
     _kwargs: dict[str, Any] = {
         "method": "put",
@@ -23,6 +38,7 @@ def _get_kwargs(
             pod_id=quote(str(pod_id), safe=""),
             schedule_name=quote(str(schedule_name), safe=""),
         ),
+        "params": params,
     }
 
     return _kwargs
@@ -63,16 +79,21 @@ def sync_detailed(
     schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
+    pod_account_id: None | Unset | UUID = UNSET,
 ) -> Response[EnrolmentResponse | ErrorResponse]:
     """Turn On For Me
 
      Turn a per-member schedule on for yourself: it runs as you, with your
-    accounts, at every fire from now on.
+    accounts, at every fire from now on. One that listens for an event listens
+    on your own account, and is refused until you have connected one.
 
     Args:
         pod_id (UUID):
         schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
             address one the platform made for itself.
+        pod_account_id (None | Unset | UUID): For one that listens for an event: which of your own
+            accounts in the pod it listens through. Omitted: the one it used before, else your default
+            for its connector. Never somebody else's, nor one shared with the pod.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -85,6 +106,7 @@ def sync_detailed(
     kwargs = _get_kwargs(
         pod_id=pod_id,
         schedule_name=schedule_name,
+        pod_account_id=pod_account_id,
     )
 
     response = client.get_httpx_client().request(
@@ -99,16 +121,21 @@ def sync(
     schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
+    pod_account_id: None | Unset | UUID = UNSET,
 ) -> EnrolmentResponse | ErrorResponse | None:
     """Turn On For Me
 
      Turn a per-member schedule on for yourself: it runs as you, with your
-    accounts, at every fire from now on.
+    accounts, at every fire from now on. One that listens for an event listens
+    on your own account, and is refused until you have connected one.
 
     Args:
         pod_id (UUID):
         schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
             address one the platform made for itself.
+        pod_account_id (None | Unset | UUID): For one that listens for an event: which of your own
+            accounts in the pod it listens through. Omitted: the one it used before, else your default
+            for its connector. Never somebody else's, nor one shared with the pod.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -122,6 +149,7 @@ def sync(
         pod_id=pod_id,
         schedule_name=schedule_name,
         client=client,
+        pod_account_id=pod_account_id,
     ).parsed
 
 
@@ -130,16 +158,21 @@ async def asyncio_detailed(
     schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
+    pod_account_id: None | Unset | UUID = UNSET,
 ) -> Response[EnrolmentResponse | ErrorResponse]:
     """Turn On For Me
 
      Turn a per-member schedule on for yourself: it runs as you, with your
-    accounts, at every fire from now on.
+    accounts, at every fire from now on. One that listens for an event listens
+    on your own account, and is refused until you have connected one.
 
     Args:
         pod_id (UUID):
         schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
             address one the platform made for itself.
+        pod_account_id (None | Unset | UUID): For one that listens for an event: which of your own
+            accounts in the pod it listens through. Omitted: the one it used before, else your default
+            for its connector. Never somebody else's, nor one shared with the pod.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -152,6 +185,7 @@ async def asyncio_detailed(
     kwargs = _get_kwargs(
         pod_id=pod_id,
         schedule_name=schedule_name,
+        pod_account_id=pod_account_id,
     )
 
     response = await client.get_async_httpx_client().request(**kwargs)
@@ -164,16 +198,21 @@ async def asyncio(
     schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
+    pod_account_id: None | Unset | UUID = UNSET,
 ) -> EnrolmentResponse | ErrorResponse | None:
     """Turn On For Me
 
      Turn a per-member schedule on for yourself: it runs as you, with your
-    accounts, at every fire from now on.
+    accounts, at every fire from now on. One that listens for an event listens
+    on your own account, and is refused until you have connected one.
 
     Args:
         pod_id (UUID):
         schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
             address one the platform made for itself.
+        pod_account_id (None | Unset | UUID): For one that listens for an event: which of your own
+            accounts in the pod it listens through. Omitted: the one it used before, else your default
+            for its connector. Never somebody else's, nor one shared with the pod.
 
     Raises:
         errors.UnexpectedStatus: If the server returns an undocumented status code and Client.raise_on_unexpected_status is True.
@@ -188,5 +227,6 @@ async def asyncio(
             pod_id=pod_id,
             schedule_name=schedule_name,
             client=client,
+            pod_account_id=pod_account_id,
         )
     ).parsed

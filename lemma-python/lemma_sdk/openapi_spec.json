@@ -8806,7 +8806,7 @@
                 "type": "null"
               }
             ],
-            "description": "PERSONAL: yours; it runs as you and only you change what it does. TEAM: the pod's; it runs as whoever last changed what it does. PER_MEMBER: a definition each member turns on for themselves; every fire runs once for each, as them (TIME schedules only). Default: TEAM when its visibility is not PERSONAL and you may change the pod's schedules, otherwise PERSONAL.",
+            "description": "PERSONAL: yours; it runs as you and only you change what it does. TEAM: the pod's; it runs as whoever last changed what it does. PER_MEMBER: a definition each member turns on for themselves, and it runs as them: a TIME one once for each at every fire, a WEBHOOK one for the events on each member's own account. Default: TEAM when its visibility is not PERSONAL and you may change the pod's schedules, otherwise PERSONAL.",
             "title": "Kind"
           },
           "name": {
@@ -10172,6 +10172,19 @@
             ],
             "description": "Why the platform paused it for this member, e.g. `consecutive_failures` or `NEEDS_YOUR_SETUP`. Absent when they turned it off themselves.",
             "title": "Paused Reason"
+          },
+          "pod_account_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your own account it listens through, when it listens for an event. Shown only to you.",
+            "title": "Pod Account Id"
           },
           "schedule_id": {
             "format": "uuid",
@@ -59298,7 +59311,7 @@
         }
       },
       "put": {
-        "description": "Turn a per-member schedule on for yourself: it runs as you, with your\naccounts, at every fire from now on.",
+        "description": "Turn a per-member schedule on for yourself: it runs as you, with your\naccounts, at every fire from now on. One that listens for an event listens\non your own account, and is refused until you have connected one.",
         "operationId": "schedule.enrolment.turn_on",
         "parameters": [
           {
@@ -59320,6 +59333,25 @@
               "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
               "title": "Schedule Name",
               "type": "string"
+            }
+          },
+          {
+            "description": "For one that listens for an event: which of your own accounts in the pod it listens through. Omitted: the one it used before, else your default for its connector. Never somebody else's, nor one shared with the pod.",
+            "in": "query",
+            "name": "pod_account_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For one that listens for an event: which of your own accounts in the pod it listens through. Omitted: the one it used before, else your default for its connector. Never somebody else's, nor one shared with the pod.",
+              "title": "Pod Account Id"
             }
           }
         ],

@@ -43,6 +43,7 @@ from app.modules.schedule.repositories.schedule_run_repository import (
     ScheduleRunRepository,
 )
 from app.modules.schedule.services.manual_run import MANUAL
+from app.modules.schedule.services.member_triggers import drop_ended
 from app.modules.schedule.services.run_outcome_service import ScheduleRunOutcomeService
 from app.modules.workflow.contracts.run_work import (
     WorkflowStartRequest,
@@ -125,7 +126,8 @@ async def _after_skipping(
         and run.user_id is not None
     ):
         # Their instance was theirs; it ends with their membership.
-        await EnrolmentRepository(uow).end(schedule.id, run.user_id)
+        ended = await EnrolmentRepository(uow).end(schedule.id, run.user_id)
+        await drop_ended(uow, ended)
 
 
 async def _run_owner_context(
