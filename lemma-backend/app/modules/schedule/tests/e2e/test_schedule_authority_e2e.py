@@ -122,6 +122,7 @@ async def _datastore_schedule(
     if rows is not None:
         config["rows"] = rows
     payload: dict[str, object] = {
+        "name": f"schedule-{uuid4().hex[:8]}",
         "schedule_type": "DATASTORE",
         "config": config,
         "visibility": "POD",
@@ -260,6 +261,7 @@ async def test_an_editor_cannot_take_over_a_schedule_whose_target_they_may_not_r
     refused_create = await async_client.post(
         f"/pods/{pod_id}/schedules",
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": "DATASTORE",
             "agent_name": restricted["name"],
             "instruction": "Say hello.",

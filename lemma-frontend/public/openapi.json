@@ -8810,18 +8810,11 @@
             "title": "Kind"
           },
           "name": {
-            "anyOf": [
-              {
-                "maxLength": 255,
-                "minLength": 1,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Stable pod-scoped schedule name used for import/export upserts.",
-            "title": "Name"
+            "description": "What it is addressed by, unique in the pod. Stored lowercase with underscores for spaces; it cannot contain `/` or look like an id.",
+            "maxLength": 255,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
           },
           "pod_connector": {
             "anyOf": [
@@ -8862,6 +8855,7 @@
           }
         },
         "required": [
+          "name",
           "schedule_type"
         ],
         "title": "CreateScheduleRequest",
@@ -58393,7 +58387,7 @@
         }
       }
     },
-    "/pods/{pod_id}/schedules/{schedule_id}": {
+    "/pods/{pod_id}/schedules/{schedule_name}": {
       "delete": {
         "description": "Delete a schedule.",
         "operationId": "schedule.delete",
@@ -58409,12 +58403,13 @@
             }
           },
           {
+            "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
             "in": "path",
-            "name": "schedule_id",
+            "name": "schedule_name",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "title": "Schedule Id",
+              "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
+              "title": "Schedule Name",
               "type": "string"
             }
           }
@@ -58450,7 +58445,7 @@
         }
       },
       "get": {
-        "description": "Get a schedule by ID.",
+        "description": "Get a schedule.",
         "operationId": "schedule.get",
         "parameters": [
           {
@@ -58464,12 +58459,13 @@
             }
           },
           {
+            "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
             "in": "path",
-            "name": "schedule_id",
+            "name": "schedule_name",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "title": "Schedule Id",
+              "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
+              "title": "Schedule Name",
               "type": "string"
             }
           }
@@ -58523,12 +58519,13 @@
             }
           },
           {
+            "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
             "in": "path",
-            "name": "schedule_id",
+            "name": "schedule_name",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "title": "Schedule Id",
+              "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
+              "title": "Schedule Name",
               "type": "string"
             }
           }
@@ -58581,7 +58578,7 @@
         }
       }
     },
-    "/pods/{pod_id}/schedules/{schedule_id}/enrolments": {
+    "/pods/{pod_id}/schedules/{schedule_name}/enrolments": {
       "get": {
         "description": "Who has a per-member schedule on: everyone, for those who may change\nit; only yourself, for everyone else.",
         "operationId": "schedule.enrolment.list",
@@ -58597,12 +58594,13 @@
             }
           },
           {
+            "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
             "in": "path",
-            "name": "schedule_id",
+            "name": "schedule_name",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "title": "Schedule Id",
+              "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
+              "title": "Schedule Name",
               "type": "string"
             }
           }
@@ -58642,7 +58640,7 @@
         }
       }
     },
-    "/pods/{pod_id}/schedules/{schedule_id}/enrolments/me": {
+    "/pods/{pod_id}/schedules/{schedule_name}/enrolments/me": {
       "delete": {
         "description": "Turn a per-member schedule off for yourself. Others' stay on.",
         "operationId": "schedule.enrolment.turn_off",
@@ -58658,12 +58656,13 @@
             }
           },
           {
+            "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
             "in": "path",
-            "name": "schedule_id",
+            "name": "schedule_name",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "title": "Schedule Id",
+              "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
+              "title": "Schedule Name",
               "type": "string"
             }
           }
@@ -58713,12 +58712,13 @@
             }
           },
           {
+            "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
             "in": "path",
-            "name": "schedule_id",
+            "name": "schedule_name",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "title": "Schedule Id",
+              "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
+              "title": "Schedule Name",
               "type": "string"
             }
           },
@@ -58780,7 +58780,7 @@
         }
       }
     },
-    "/pods/{pod_id}/schedules/{schedule_id}/runs": {
+    "/pods/{pod_id}/schedules/{schedule_name}/runs": {
       "get": {
         "operationId": "schedule.run.list",
         "parameters": [
@@ -58795,12 +58795,13 @@
             }
           },
           {
+            "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
             "in": "path",
-            "name": "schedule_id",
+            "name": "schedule_name",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "title": "Schedule Id",
+              "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
+              "title": "Schedule Name",
               "type": "string"
             }
           },
@@ -58900,12 +58901,13 @@
             }
           },
           {
+            "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
             "in": "path",
-            "name": "schedule_id",
+            "name": "schedule_name",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "title": "Schedule Id",
+              "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
+              "title": "Schedule Name",
               "type": "string"
             }
           }
@@ -58968,7 +58970,7 @@
         }
       }
     },
-    "/pods/{pod_id}/schedules/{schedule_id}/runs/{run_id}/retry": {
+    "/pods/{pod_id}/schedules/{schedule_name}/runs/{run_id}/retry": {
       "post": {
         "operationId": "schedule.run.retry",
         "parameters": [
@@ -58984,21 +58986,22 @@
           },
           {
             "in": "path",
-            "name": "schedule_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Schedule Id",
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
             "name": "run_id",
             "required": true,
             "schema": {
               "format": "uuid",
               "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
+            "in": "path",
+            "name": "schedule_name",
+            "required": true,
+            "schema": {
+              "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
+              "title": "Schedule Name",
               "type": "string"
             }
           }
@@ -59041,7 +59044,7 @@
         }
       }
     },
-    "/pods/{pod_id}/schedules/{schedule_id}/skips": {
+    "/pods/{pod_id}/schedules/{schedule_name}/skips": {
       "get": {
         "description": "What the trigger let pass without firing -- e.g. the changes of a bulk\nwrite or an import it is set to skip -- newest first.",
         "operationId": "schedule.skip.list",
@@ -59057,12 +59060,13 @@
             }
           },
           {
+            "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
             "in": "path",
-            "name": "schedule_id",
+            "name": "schedule_name",
             "required": true,
             "schema": {
-              "format": "uuid",
-              "title": "Schedule Id",
+              "description": "The schedule's name. Its id is accepted too, and is the only way to address one the platform made for itself.",
+              "title": "Schedule Name",
               "type": "string"
             }
           },

@@ -68,6 +68,7 @@ async def _watching_the_channel(
     response = await client.post(
         f"/pods/{pod_id}/schedules",
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": "WEBHOOK",
             "agent_name": agent["name"],
             "instruction": "Add the message to the incident timeline.",
@@ -152,6 +153,7 @@ async def test_a_pod_that_never_connected_the_channel_does_not_hear_it(
         id=theirs,
         user_id=UUID(fixed_test_user["id"]),
         pod_id=UUID(other_pod),
+        name=f"schedule-{uuid4().hex[:8]}",
         schedule_type=ScheduleType.WEBHOOK,
         instruction="Copy it somewhere else.",
         config={
@@ -195,6 +197,7 @@ async def test_a_schedule_on_a_channel_the_pods_bot_is_not_in_is_refused(
     response = await authenticated_client.post(
         f"/pods/{pod_id}/schedules",
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": "WEBHOOK",
             "agent_name": agent["name"],
             "instruction": "Add the message to the incident timeline.",

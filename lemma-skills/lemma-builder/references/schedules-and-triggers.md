@@ -100,7 +100,9 @@ are different fields and not interchangeable.
 
 ## Create a schedule
 
-CLI flags cover the common cases. Exactly one of `--agent` / `--workflow` is
+CLI flags cover the common cases. `--name` is required: it is how every other
+command and `/pods/{pod}/schedules/{name}` address the schedule, and it is unique in
+the pod. It is stored lowercase, with `_` for spaces, and cannot contain `/`. Exactly one of `--agent` / `--workflow` is
 required:
 
 ```bash
@@ -109,24 +111,24 @@ required:
 # next_fire_at (UTC) and next_fire_at_local say when it fires — read them rather
 # than creating a test schedule and waiting.
 lemma schedules create --agent triage-agent --cron "0 9 * * 1-5" --timezone Europe/Berlin --name weekday-triage
-lemma schedules create --workflow nightly-review --cron "0 2 * * *"          # 02:00 UTC
-lemma schedules create --workflow intake --at "2026-06-14T09:00:00Z"
+lemma schedules create --name nightly-review --workflow nightly-review --cron "0 2 * * *"  # 02:00 UTC
+lemma schedules create --name june-intake --workflow intake --at "2026-06-14T09:00:00Z"
 lemma schedules create --agent POD_DEFAULT --name daily-digest --cron "0 9 * * 1-5" \
   --timezone America/New_York --instruction "Summarise yesterday's tickets and message me."
 
 # DATASTORE — table row events; --on is REQUIRED (insert | update | delete | all)
-lemma schedules create --workflow ticket-intake --datastore tickets --on insert --on update
-lemma schedules create --workflow ticket-intake --datastore tickets --on all   # insert+update+delete
+lemma schedules create --name ticket-changes --workflow ticket-intake --datastore tickets --on insert --on update
+lemma schedules create --name ticket-changes --workflow ticket-intake --datastore tickets --on all   # insert+update+delete
 
 # WEBHOOK on an AGENT — the trigger id is what picks the app.
 # --webhook-source names the inbound ENDPOINT (composio | github), not the app.
 # (find the trigger id via `lemma connectors triggers list gmail -q "new email"`)
-lemma schedules create --agent mail-triage \
+lemma schedules create --name mail-triage --agent mail-triage \
   --webhook-source composio --connector-trigger gmail:composio:new_message --connector gmail
 
 # WEBHOOK on a WORKFLOW — the trigger comes from the workflow's EVENT start.
 # Passing --connector-trigger here is rejected.
-lemma schedules create --workflow ticket-intake \
+lemma schedules create --name mail-tickets --workflow ticket-intake \
   --webhook-source composio --connector gmail
 ```
 
@@ -357,7 +359,7 @@ On the CLI there is no dedicated flag — pass the block through `--data`, which
 merges into the config built from `--datastore` / `--on`:
 
 ```bash
-lemma schedules create --workflow fulfil-ticket --datastore tickets --on update \
+lemma schedules create --name fulfil-ticket --workflow fulfil-ticket --datastore tickets --on update \
   --data '{"config": {"when": {"status": {"to": "approved"}}}}'
 ```
 
@@ -396,7 +398,7 @@ their answers reach the target at `start.llm_output.*`:
   judge, and a filter there is refused (422).
 - History: `lemma schedules runs list <schedule> --no-skipped` shows the firings
   only; `--skipped` shows only the skips (`?skipped=` on
-  `GET /pods/{pod}/schedules/{id}/runs`).
+  `GET /pods/{pod}/schedules/{name}/runs`).
 
 > On a `DATASTORE` trigger, prefer a `when` block for anything a comparison can
 > decide. The filter costs a model call **per event**; a `when` block costs
