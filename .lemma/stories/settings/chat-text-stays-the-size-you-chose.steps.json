@@ -1,0 +1,133 @@
+{
+ "web": {
+  "steps": [
+   {
+    "do": "goto",
+    "path": "/auth/signup"
+   },
+   {
+    "do": "click",
+    "say": "Sign up with a password",
+    "selector": "text=Use a password instead"
+   },
+   {
+    "do": "fill",
+    "value": "maya-{{new}}@example.com",
+    "selector": "#email"
+   },
+   {
+    "do": "fill",
+    "value": "QaMaya!2026",
+    "selector": "#password"
+   },
+   {
+    "do": "click",
+    "say": "Maya makes her account",
+    "selector": "role=button[name=\"Make my account\"]"
+   },
+   {
+    "do": "wait",
+    "say": "Maya is asked her name",
+    "selector": "text=What should we call you?"
+   },
+   {
+    "do": "fill",
+    "value": "Maya",
+    "selector": "input[placeholder=\"Your first name\"]"
+   },
+   {
+    "do": "click",
+    "say": "Maya gives her name",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "say": "Her new Lemma greets her by name",
+    "selector": "text=Nice to meet you, Maya"
+   },
+   {
+    "do": "click",
+    "say": "Maya continues past her Lemma's greeting",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "selector": "text=What do you do"
+   },
+   {
+    "do": "click",
+    "say": "She adds no apps",
+    "selector": "role=button[name=\"Skip\"]"
+   },
+   {
+    "do": "wait",
+    "selector": "text=Write to me from anywhere"
+   },
+   {
+    "do": "click",
+    "say": "She goes on without turning on any place to reach it",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "selector": "text=is ready, Maya"
+   },
+   {
+    "do": "screenshot",
+    "say": "Her Lemma is ready"
+   },
+   {
+    "do": "click",
+    "say": "She opens her Lemma",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "selector": "text=Or bring your work in from"
+   },
+   {
+    "do": "click",
+    "say": "Maya opens Settings",
+    "selector": "button.ox-me-row"
+   },
+   {
+    "do": "wait",
+    "selector": "nav[aria-label=\"Settings\"]"
+   },
+   {
+    "do": "click",
+    "say": "She opens Appearance",
+    "selector": "nav[aria-label=\"Settings\"] button:has-text(\"Appearance\")"
+   },
+   {
+    "do": "wait",
+    "selector": "[aria-label=\"Chat text\"]"
+   },
+   {
+    "do": "click",
+    "say": "She sets Chat text to Large",
+    "selector": "[aria-label=\"Chat text\"] label:has-text(\"Large\")"
+   },
+   {
+    "do": "expect_visible",
+    "say": "Large is chosen",
+    "selector": "[aria-label=\"Chat text\"] label:has-text(\"Large\") input:checked"
+   },
+   {
+    "do": "goto",
+    "say": "She reloads the page",
+    "path": "/settings/appearance"
+   },
+   {
+    "do": "wait",
+    "selector": "[aria-label=\"Chat text\"]"
+   },
+   {
+    "do": "expect_visible",
+    "say": "Large is still chosen after the reload",
+    "selector": "[aria-label=\"Chat text\"] label:has-text(\"Large\") input:checked"
+   }
+  ]
+ },
+ "for": "3836e18a7481"
+}

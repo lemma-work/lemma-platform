@@ -1,0 +1,172 @@
+{
+ "web": {
+  "steps": [
+   {
+    "do": "goto",
+    "path": "/auth/signup"
+   },
+   {
+    "do": "click",
+    "say": "Sign up with a password",
+    "selector": "text=Use a password instead"
+   },
+   {
+    "do": "fill",
+    "value": "maya-{{new}}@example.com",
+    "selector": "#email"
+   },
+   {
+    "do": "fill",
+    "value": "QaMaya!2026",
+    "selector": "#password"
+   },
+   {
+    "do": "click",
+    "say": "Maya makes her account",
+    "selector": "role=button[name=\"Make my account\"]"
+   },
+   {
+    "do": "wait",
+    "say": "Maya is asked her name",
+    "selector": "text=What should we call you?"
+   },
+   {
+    "do": "fill",
+    "value": "Maya",
+    "selector": "input[placeholder=\"Your first name\"]"
+   },
+   {
+    "do": "click",
+    "say": "Maya gives her name",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "say": "Her new Lemma greets her by name",
+    "selector": "text=Nice to meet you, Maya"
+   },
+   {
+    "do": "click",
+    "say": "Maya continues past her Lemma's greeting",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "selector": "text=What do you do"
+   },
+   {
+    "do": "click",
+    "say": "She adds no apps",
+    "selector": "role=button[name=\"Skip\"]"
+   },
+   {
+    "do": "wait",
+    "selector": "text=Write to me from anywhere"
+   },
+   {
+    "do": "click",
+    "say": "She goes on without turning on any place to reach it",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "selector": "text=is ready, Maya"
+   },
+   {
+    "do": "screenshot",
+    "say": "Her Lemma is ready"
+   },
+   {
+    "do": "click",
+    "say": "She opens her Lemma",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "selector": "text=Or bring your work in from"
+   },
+   {
+    "do": "expect_text",
+    "say": "Her empty Lemma offers places to bring work in from",
+    "text": "Or bring your work in from"
+   },
+   {
+    "do": "click",
+    "say": "Maya chooses Notion",
+    "selector": "role=button[name=\"Notion\"]"
+   },
+   {
+    "do": "wait",
+    "selector": "textarea.composer__input"
+   },
+   {
+    "do": "expect_url",
+    "say": "She is in a new chat, not sent yet",
+    "contains": "/chats/new"
+   },
+   {
+    "do": "expect_visible",
+    "say": "A request to bring in Notion is in the chat box",
+    "selector": "textarea.composer__input:has-text(\"Bring in Notion.\")"
+   },
+   {
+    "do": "request",
+    "url": "http://localhost:8710/organizations",
+    "save": {
+     "orgId": "\"id\":\"([0-9a-f-]{36})\""
+    },
+    "method": "GET",
+    "expect_status": 200
+   },
+   {
+    "do": "request",
+    "url": "http://localhost:8710/organizations/{{orgId}}/pods",
+    "save": {
+     "podId": "\"id\":\"([0-9a-f-]{36})\""
+    },
+    "method": "GET",
+    "expect_status": 200
+   },
+   {
+    "do": "request",
+    "say": "Nothing has been sent",
+    "url": "http://localhost:8710/pods/{{podId}}/conversations",
+    "method": "GET",
+    "expect_json": {
+     "items": []
+    },
+    "expect_status": 200
+   },
+   {
+    "do": "screenshot",
+    "say": "The request to bring in Notion is in the chat box, unsent"
+   },
+   {
+    "do": "fill",
+    "say": "She can still change the words",
+    "value": "Bring in Notion. Also Google Drive.",
+    "selector": "textarea.composer__input"
+   },
+   {
+    "do": "expect_visible",
+    "say": "Her own words are in the box now",
+    "selector": "textarea.composer__input:has-text(\"Also Google Drive.\")"
+   },
+   {
+    "do": "screenshot",
+    "say": "The words were changed in the box; still nothing sent"
+   },
+   {
+    "do": "request",
+    "say": "Still nothing has been sent",
+    "url": "http://localhost:8710/pods/{{podId}}/conversations",
+    "method": "GET",
+    "expect_json": {
+     "items": []
+    },
+    "expect_status": 200
+   }
+  ]
+ },
+ "for": "33ffce2e7000"
+}

@@ -1,0 +1,175 @@
+{
+ "web": {
+  "steps": [
+   {
+    "do": "goto",
+    "path": "/auth/signup"
+   },
+   {
+    "do": "click",
+    "say": "Sign up with a password",
+    "selector": "text=Use a password instead"
+   },
+   {
+    "do": "fill",
+    "value": "maya-{{new}}@example.com",
+    "selector": "#email"
+   },
+   {
+    "do": "fill",
+    "value": "QaMaya!2026",
+    "selector": "#password"
+   },
+   {
+    "do": "click",
+    "say": "Maya makes her account",
+    "selector": "role=button[name=\"Make my account\"]"
+   },
+   {
+    "do": "wait",
+    "say": "Maya is asked her name",
+    "selector": "text=What should we call you?"
+   },
+   {
+    "do": "fill",
+    "value": "Maya",
+    "selector": "input[placeholder=\"Your first name\"]"
+   },
+   {
+    "do": "click",
+    "say": "Maya gives her name",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "say": "Her new Lemma greets her by name",
+    "selector": "text=Nice to meet you, Maya"
+   },
+   {
+    "do": "click",
+    "say": "Maya continues past her Lemma's greeting",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "selector": "text=What do you do"
+   },
+   {
+    "do": "click",
+    "say": "She adds no apps",
+    "selector": "role=button[name=\"Skip\"]"
+   },
+   {
+    "do": "wait",
+    "selector": "text=Write to me from anywhere"
+   },
+   {
+    "do": "click",
+    "say": "She goes on without turning on any place to reach it",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "selector": "text=is ready, Maya"
+   },
+   {
+    "do": "screenshot",
+    "say": "Her Lemma is ready"
+   },
+   {
+    "do": "click",
+    "say": "She opens her Lemma",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "selector": "text=Or bring your work in from"
+   },
+   {
+    "do": "request",
+    "url": "http://localhost:8710/organizations",
+    "save": {
+     "orgId": "\"id\":\"([0-9a-f-]{36})\""
+    },
+    "method": "GET",
+    "expect_status": 200
+   },
+   {
+    "do": "request",
+    "url": "http://localhost:8710/organizations/{{orgId}}/pods",
+    "save": {
+     "podId": "\"id\":\"([0-9a-f-]{36})\""
+    },
+    "method": "GET",
+    "expect_status": 200
+   },
+   {
+    "do": "goto",
+    "path": "/logout"
+   },
+   {
+    "do": "click",
+    "say": "Maya is signed out",
+    "selector": "role=button[name=\"Sign out of Lemma\"]"
+   },
+   {
+    "do": "wait",
+    "ms": 1500
+   },
+   {
+    "do": "goto",
+    "say": "Maya opens a link to her Lemma's Tables page while signed out",
+    "path": "/l/{{podId}}/tables"
+   },
+   {
+    "do": "wait",
+    "selector": "#email"
+   },
+   {
+    "do": "expect_url",
+    "say": "She is asked to sign in first",
+    "contains": "/auth"
+   },
+   {
+    "do": "fill",
+    "value": "maya-{{new}}@example.com",
+    "selector": "#email"
+   },
+   {
+    "do": "click",
+    "say": "Sign in with a password",
+    "selector": "text=Use a password instead"
+   },
+   {
+    "do": "fill",
+    "value": "QaMaya!2026",
+    "selector": "#password"
+   },
+   {
+    "do": "click",
+    "say": "Maya signs in",
+    "selector": "role=button[name=\"Sign in\"]"
+   },
+   {
+    "do": "wait",
+    "selector": "h1.ph__t:has-text(\"Tables\")"
+   },
+   {
+    "do": "expect_url",
+    "say": "She lands on her Lemma's Tables page, not Home",
+    "contains": "/tables"
+   },
+   {
+    "do": "expect_text",
+    "text": "Personal",
+    "selector": ".ph"
+   },
+   {
+    "do": "expect_visible",
+    "say": "The page is Tables of her Lemma",
+    "selector": "h1.ph__t:has-text(\"Tables\")"
+   }
+  ]
+ },
+ "for": "154dc41e2009"
+}

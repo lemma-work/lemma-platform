@@ -1,0 +1,312 @@
+{
+ "web": {
+  "steps": [
+   {
+    "do": "goto",
+    "path": "/auth/signup"
+   },
+   {
+    "do": "click",
+    "say": "Sign up with a password",
+    "selector": "text=Use a password instead"
+   },
+   {
+    "do": "fill",
+    "value": "maya-{{new}}@example.com",
+    "selector": "#email"
+   },
+   {
+    "do": "fill",
+    "value": "QaMaya!2026",
+    "selector": "#password"
+   },
+   {
+    "do": "click",
+    "say": "Maya makes her account",
+    "selector": "role=button[name=\"Make my account\"]"
+   },
+   {
+    "do": "wait",
+    "say": "Maya is asked her name",
+    "selector": "text=What should we call you?"
+   },
+   {
+    "do": "fill",
+    "value": "Maya",
+    "selector": "input[placeholder=\"Your first name\"]"
+   },
+   {
+    "do": "click",
+    "say": "Maya gives her name",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "say": "Her new Lemma greets her by name",
+    "selector": "text=Nice to meet you, Maya"
+   },
+   {
+    "do": "click",
+    "say": "Maya continues past her Lemma's greeting",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "selector": "text=What do you do"
+   },
+   {
+    "do": "click",
+    "say": "She adds no apps",
+    "selector": "role=button[name=\"Skip\"]"
+   },
+   {
+    "do": "wait",
+    "selector": "text=Write to me from anywhere"
+   },
+   {
+    "do": "click",
+    "say": "She goes on without turning on any place to reach it",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "selector": "text=is ready, Maya"
+   },
+   {
+    "do": "screenshot",
+    "say": "Her Lemma is ready"
+   },
+   {
+    "do": "click",
+    "say": "She opens her Lemma",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "selector": "text=Or bring your work in from"
+   },
+   {
+    "do": "request",
+    "url": "http://localhost:8710/organizations",
+    "save": {
+     "orgId": "\"id\":\"([0-9a-f-]{36})\"",
+     "orgslug": "\"slug\":\"([a-z0-9-]+)\""
+    },
+    "method": "GET",
+    "expect_status": 200
+   },
+   {
+    "do": "request",
+    "url": "http://localhost:8710/pods",
+    "json": {
+     "name": "Returns",
+     "config": {
+      "join_policy": "INVITE_ONLY"
+     },
+     "organization_id": "{{orgId}}"
+    },
+    "save": {
+     "podId": "\"id\":\"([0-9a-f-]{36})\""
+    },
+    "method": "POST",
+    "expect_status": 201
+   },
+   {
+    "do": "request",
+    "url": "http://localhost:8710/organizations/{{orgId}}/invitations",
+    "json": {
+     "role": "ORG_MEMBER",
+     "email": "sam-{{new}}@example.com",
+     "pod_id": "{{podId}}",
+     "pod_role": "POD_USER",
+     "redirect_uri": "/l/{{podId}}"
+    },
+    "save": {
+     "invId": "\"id\":\"([0-9a-f-]{36})\""
+    },
+    "method": "POST",
+    "expect_status": 201
+   },
+   {
+    "do": "goto",
+    "path": "/logout"
+   },
+   {
+    "do": "click",
+    "say": "Maya signs out",
+    "selector": "role=button[name=\"Sign out of Lemma\"]"
+   },
+   {
+    "do": "wait",
+    "ms": 1500
+   },
+   {
+    "do": "goto",
+    "say": "Sam opens the invitation",
+    "path": "/invitations/{{invId}}/accept"
+   },
+   {
+    "do": "wait",
+    "selector": "role=button[name=\"Sign in to continue\"]"
+   },
+   {
+    "do": "expect_visible",
+    "say": "Sam is asked to sign in first",
+    "selector": "role=button[name=\"Sign in to continue\"]"
+   },
+   {
+    "do": "click",
+    "say": "Sam goes to sign in",
+    "selector": "role=button[name=\"Sign in to continue\"]"
+   },
+   {
+    "do": "wait",
+    "selector": "#email"
+   },
+   {
+    "do": "click",
+    "say": "Use a password",
+    "selector": "text=Use a password instead"
+   },
+   {
+    "do": "wait",
+    "ms": 300
+   },
+   {
+    "do": "click",
+    "say": "Sam follows the Make an account link",
+    "selector": "a.auth-link:has-text(\"Make an account\")"
+   },
+   {
+    "do": "expect_url",
+    "contains": "/auth/signup"
+   },
+   {
+    "do": "wait",
+    "selector": "#email"
+   },
+   {
+    "do": "wait",
+    "selector": "#email"
+   },
+   {
+    "do": "click",
+    "say": "Use a password",
+    "selector": "text=Use a password instead"
+   },
+   {
+    "do": "fill",
+    "value": "sam-{{new}}@example.com",
+    "selector": "#email"
+   },
+   {
+    "do": "fill",
+    "value": "QaSam!2026",
+    "selector": "#password"
+   },
+   {
+    "do": "click",
+    "say": "Sam signs up with the invited address",
+    "selector": "role=button[name=\"Make my account\"]"
+   },
+   {
+    "do": "wait",
+    "selector": "text=Accept and open Returns"
+   },
+   {
+    "do": "expect_text",
+    "say": "Sam sees the invitation to Returns",
+    "text": "Join Returns"
+   },
+   {
+    "do": "click",
+    "say": "Sam accepts the invitation",
+    "selector": "role=button[name=\"Accept and open Returns\"]"
+   },
+   {
+    "do": "wait",
+    "selector": "text=You’re in Returns"
+   },
+   {
+    "do": "expect_text",
+    "say": "Sam is told they are in Returns",
+    "text": "You’re in Returns"
+   },
+   {
+    "do": "click",
+    "say": "Sam opens Returns",
+    "selector": "role=link[name=\"Open Returns\"]"
+   },
+   {
+    "do": "wait",
+    "selector": "h1.ox-lp__name:has-text(\"Returns\")"
+   },
+   {
+    "do": "screenshot",
+    "say": "Sam is in Returns"
+   },
+   {
+    "do": "goto",
+    "path": "/logout"
+   },
+   {
+    "do": "click",
+    "say": "Sam signs out",
+    "selector": "role=button[name=\"Sign out of Lemma\"]"
+   },
+   {
+    "do": "wait",
+    "ms": 1500
+   },
+   {
+    "do": "goto",
+    "path": "/auth"
+   },
+   {
+    "do": "wait",
+    "selector": "#email"
+   },
+   {
+    "do": "fill",
+    "value": "maya-{{new}}@example.com",
+    "selector": "#email"
+   },
+   {
+    "do": "click",
+    "selector": "text=Use a password instead"
+   },
+   {
+    "do": "fill",
+    "value": "QaMaya!2026",
+    "selector": "#password"
+   },
+   {
+    "do": "click",
+    "say": "Maya signs in",
+    "selector": "role=button[name=\"Sign in\"]"
+   },
+   {
+    "do": "wait",
+    "selector": "a.ox-group__name:has-text(\"Returns\")"
+   },
+   {
+    "do": "goto",
+    "path": "/l/{{podId}}/people"
+   },
+   {
+    "do": "wait",
+    "selector": "text=People"
+   },
+   {
+    "do": "expect_text",
+    "say": "Maya sees Sam among the people in Returns",
+    "text": "sam-{{new}}@example.com"
+   },
+   {
+    "do": "screenshot",
+    "say": "Sam is listed among the people in Returns"
+   }
+  ]
+ },
+ "for": "e244d199ce53"
+}
