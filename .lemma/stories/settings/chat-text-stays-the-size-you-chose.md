@@ -2,7 +2,7 @@
 area: Settings
 matters: nice to have
 on: [web]
-runs-when: [lemma-frontend/src/session/theme.tsx, lemma-frontend/src/session/chat-text.ts]
+runs-when: [lemma-frontend/src/session/theme.tsx, lemma-frontend/src/session/chat-text.ts, lemma-frontend/src/app/layout.tsx]
 from: PS-ONB-005 in docs/product/journeys/getting-started.md
 ---
 # Chat text stays the size you chose
