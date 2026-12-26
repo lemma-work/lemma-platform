@@ -2,7 +2,7 @@
 area: Getting started
 matters: critical
 on: [web]
-runs-when: [lemma-frontend/src/arrival/**, lemma-frontend/src/auth/**, lemma-frontend/src/app/auth/**, lemma-backend/app/modules/identity/**]
+runs-when: [lemma-frontend/src/arrival/**, lemma-frontend/src/auth/**, lemma-frontend/src/app/auth/**, lemma-backend/app/modules/identity/**, lemma-frontend/src/session/first-profile.ts, lemma-frontend/src/session/first-profile-step.tsx]
 from: PS-ONB-009 in docs/product/journeys/getting-started.md
 ---
 # A new person signs up and lands in a Lemma of their own
