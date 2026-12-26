@@ -3,7 +3,7 @@ area: Lemmas
 matters: important
 on: [web]
 runs-when: [lemma-frontend/src/outcomes/address.ts, lemma-frontend/src/outcomes/named-address.ts, lemma-frontend/src/outcomes/shell.tsx]
-from: PS-POD-062 in docs/product/journeys/building-a-pod.md
+from: PS-POD-062 in docs/product/journeys/building-a-pod.md and PS-PACK-035 in docs/product/journeys/packaging-and-reuse.md
 ---
 # Every page of a Lemma has an address you can share
 
