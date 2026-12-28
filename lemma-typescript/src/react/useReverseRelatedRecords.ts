@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import { parseForeignKeyReference } from "../datastore-query.js";
 import type { RecordSort, Table } from "../types.js";
+import { useAutoLoad } from "./request-pace.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 
 /**
@@ -104,6 +105,33 @@ function pickDefaultFields(table: Table, foreignKey: string): string[] {
   return next.slice(0, 6);
 }
 
+/** How long one reading of the tables serves every hook that wants it. */
+const TABLES_FRESH_MS = 60_000;
+const tablesRead = new WeakMap<LemmaClient, Map<number, { at: number; tables: Promise<Table[]> }>>();
+
+/**
+ * Every table with its columns, to find the foreign keys that point somewhere.
+ *
+ * The list is lean, so this is a request for each table, and the answer is the
+ * same for every record: a page of rows each asking what refers to it shares
+ * one reading.
+ */
+function readTables(client: LemmaClient, limit: number, fresh: boolean): Promise<Table[]> {
+  const read = tablesRead.get(client) ?? new Map<number, { at: number; tables: Promise<Table[]> }>();
+  tablesRead.set(client, read);
+  const known = read.get(limit);
+  if (known && !fresh && Date.now() - known.at < TABLES_FRESH_MS) return known.tables;
+  const tables = client.tables.list({ limit }).then((response) => (
+    Promise.all((response.items ?? []).map((entry) => client.tables.get(entry.name)))
+  ));
+  const reading = { at: Date.now(), tables };
+  read.set(limit, reading);
+  tables.catch(() => {
+    if (read.get(limit) === reading) read.delete(limit);
+  });
+  return tables;
+}
+
 export function useReverseRelatedRecords<TRow extends Record<string, unknown> = Record<string, unknown>>({
   client,
   podId,
@@ -140,7 +168,9 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
   const stableSort = useMemo(() => sort, [sortKey]);
   const isEnabled = enabled && trimmedTableName.length > 0 && trimmedRecordId.length > 0;
 
-  const refresh = useCallback(async (signal?: AbortSignal): Promise<TRow[]> => {
+  const autoLoader = useAutoLoad("useReverseRelatedRecords");
+
+  const load = useCallback(async (signal?: AbortSignal, fresh = false): Promise<TRow[]> => {
     if (!isEnabled) {
       setParentTable(null);
       setRelatedTable(null);
@@ -161,18 +191,10 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
 
     try {
       const scopedClient = resolvePodClient(client, podId);
-      const [tablesResponse, parentRecordResponse] = await Promise.all([
-        scopedClient.tables.list({ limit: tablesLimit }),
+      const [listedTables, parentRecordResponse] = await Promise.all([
+        readTables(scopedClient, tablesLimit, fresh),
         scopedClient.records.get(trimmedTableName, trimmedRecordId),
       ]);
-
-      if (signal?.aborted) return [];
-
-      // The tables list returns lean summaries (no columns); fetch each table's
-      // full schema to discover foreign-key relations pointing at the parent.
-      const listedTables = await Promise.all(
-        (tablesResponse.items ?? []).map((entry) => scopedClient.tables.get(entry.name)),
-      );
 
       if (signal?.aborted) return [];
 
@@ -303,22 +325,10 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
     }
 
     if (!autoLoad) return;
-    const controller = new AbortController();
-    let cancelled = false;
-    (async () => {
-      try {
-        await refresh(controller.signal);
-      } catch {
-        if (!cancelled) {
-          setError(normalizeError(new Error("Failed to load reverse-related records."), "Failed to load reverse-related records."));
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [autoLoad, isEnabled, refresh]);
+    return autoLoader((signal) => { void load(signal); });
+  }, [autoLoad, autoLoader, isEnabled, load]);
+
+  const refresh = useCallback(() => load(undefined, true), [load]);
 
   return useMemo(() => ({
     parentTable,

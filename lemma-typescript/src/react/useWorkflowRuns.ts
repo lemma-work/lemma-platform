@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { WorkflowRunSummary } from "../types.js";
+import { useNextPage } from "./request-pace.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseWorkflowRunsOptions {
@@ -89,15 +90,17 @@ export function useWorkflowRuns({
     }
   }, [client, initialRunId, isEnabled, limit, pageToken, podId, trimmedWorkflowName]);
 
+  const nextPage = useNextPage(podId, trimmedWorkflowName, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<WorkflowRunSummary[]> => {
     if (!isEnabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];
     }
 
     setIsLoadingMore(true);
-    setError(null);
 
     try {
+      if (!(await nextPage())) return [];
+      setError(null);
       const scopedClient = resolvePodClient(client, podId);
       const response = await scopedClient.workflows.runs.list(trimmedWorkflowName, {
         limit: overrides.limit ?? limit,
@@ -115,7 +118,7 @@ export function useWorkflowRuns({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, isEnabled, isLoading, isLoadingMore, limit, nextPageToken, podId, trimmedWorkflowName]);
+  }, [client, isEnabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, podId, trimmedWorkflowName]);
 
   useEffect(() => {
     setSelectedRunId(initialRunId);

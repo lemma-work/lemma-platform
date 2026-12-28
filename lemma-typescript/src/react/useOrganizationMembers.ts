@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { OrganizationMember } from "../types.js";
+import { useNextPage } from "./request-pace.js";
 import { normalizeError } from "./utils.js";
 
 export interface UseOrganizationMembersOptions {
@@ -75,15 +76,17 @@ export function useOrganizationMembers({
     }
   }, [client, isEnabled, limit, pageToken, trimmedOrganizationId]);
 
+  const nextPage = useNextPage(trimmedOrganizationId, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<OrganizationMember[]> => {
     if (!isEnabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];
     }
 
     setIsLoadingMore(true);
-    setError(null);
 
     try {
+      if (!(await nextPage())) return [];
+      setError(null);
       const response = await client.organizations.members.list(trimmedOrganizationId, {
         limit: overrides.limit ?? limit,
         pageToken: nextPageToken,
@@ -100,7 +103,7 @@ export function useOrganizationMembers({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, isEnabled, isLoading, isLoadingMore, limit, members.length, nextPageToken, trimmedOrganizationId]);
+  }, [client, isEnabled, isLoading, isLoadingMore, limit, members.length, nextPage, nextPageToken, trimmedOrganizationId]);
 
   useEffect(() => {
     if (!isEnabled) {

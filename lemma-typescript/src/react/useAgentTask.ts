@@ -72,17 +72,21 @@ export function useAgentTask<T = unknown>(options: UseAgentTaskOptions): UseAgen
 
   useEffect(() => () => controller.destroy(), [controller]);
 
+  // Read when it runs, so that `run` is one function however the caller builds
+  // its options.
+  const created = useRef<CreateConversationInput>({});
+  created.current = {
+    title: title ?? null,
+    instructions: instructions ?? undefined,
+    metadata: metadata ?? null,
+    setActive: true,
+  };
+
   const run = useCallback(async (input: string | Record<string, unknown>): Promise<void> => {
-    const createInput: CreateConversationInput = {
-      title: title ?? null,
-      instructions: instructions ?? undefined,
-      metadata: metadata ?? null,
-      setActive: true,
-    };
-    await controller.createConversation(createInput);
+    await controller.createConversation(created.current);
     const content = typeof input === "string" ? input : JSON.stringify(input);
     await controller.sendMessage(content);
-  }, [controller, title, instructions, metadata]);
+  }, [controller]);
 
   const stop = useCallback(() => {
     controller.cancel();

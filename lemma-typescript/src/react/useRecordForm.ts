@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import {
   buildRecordFormValues,
@@ -110,6 +110,11 @@ export function useRecordForm({
   onSubmitSuccess,
   onError,
 }: UseRecordFormOptions): UseRecordFormResult {
+  // Read when they are called: a caller writes these inline, and a new one on
+  // every render is not a reason to read the record again.
+  const callbacks = useRef({ submitFunctionInput, onSubmitSuccess, onError });
+  callbacks.current = { submitFunctionInput, onSubmitSuccess, onError };
+
   const schema = useRecordSchema({
     client,
     podId,
@@ -177,12 +182,12 @@ export function useRecordForm({
     } catch (refreshError) {
       const normalized = normalizeError(refreshError, "Failed to load record.");
       setRecordError(normalized);
-      onError?.(refreshError);
+      callbacks.current.onError?.(refreshError);
       return null;
     } finally {
       setIsLoadingRecord(false);
     }
-  }, [client, enabled, onError, podId, recordId, tableName]);
+  }, [client, enabled, podId, recordId, tableName]);
 
   useEffect(() => {
     if (!enabled) {
@@ -293,7 +298,9 @@ export function useRecordForm({
 
       if (submitVia === "function") {
         const functionName = submitFunctionName ?? tableName;
-        const functionInput = submitFunctionInput ? submitFunctionInput(payload.data) : payload.data;
+        const functionInput = callbacks.current.submitFunctionInput
+          ? callbacks.current.submitFunctionInput(payload.data)
+          : payload.data;
         const run = await scopedClient.functions.runs.create(functionName, { input: functionInput });
         const nextRecord = (run.output_data as Record<string, unknown> | undefined) ?? { id: run.id, ...functionInput };
         setRecord(nextRecord);
@@ -301,7 +308,7 @@ export function useRecordForm({
           ...(nextRecord ?? {}),
           ...stableInitialValues,
         });
-        onSubmitSuccess?.(nextRecord ?? {}, run);
+        callbacks.current.onSubmitSuccess?.(nextRecord ?? {}, run);
         return nextRecord;
       }
 
@@ -314,17 +321,17 @@ export function useRecordForm({
         ...(nextRecord ?? {}),
         ...stableInitialValues,
       });
-      onSubmitSuccess?.(nextRecord ?? {}, response);
+      callbacks.current.onSubmitSuccess?.(nextRecord ?? {}, response);
       return nextRecord;
     } catch (submitError) {
       const normalized = normalizeError(submitError, "Failed to save record.");
       setRecordError(normalized);
-      onError?.(submitError);
+      callbacks.current.onError?.(submitError);
       return null;
     } finally {
       setIsSubmitting(false);
     }
-  }, [client, hydrateValues, mode, onError, onSubmitSuccess, podId, recordId, schemaTable, stableInitialValues, submitFunctionInput, submitFunctionName, submitVia, tableName, values]);
+  }, [client, hydrateValues, mode, podId, recordId, schemaTable, stableInitialValues, submitFunctionName, submitVia, tableName, values]);
 
   const isDirty = useMemo(() => {
     return stringifyComparable(values) !== stringifyComparable(baselineValues);

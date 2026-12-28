@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { FunctionRunSummary } from "../types.js";
+import { useNextPage } from "./request-pace.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseFunctionRunsOptions {
@@ -89,15 +90,17 @@ export function useFunctionRuns({
     }
   }, [client, initialRunId, isEnabled, limit, pageToken, podId, trimmedFunctionName]);
 
+  const nextPage = useNextPage(podId, trimmedFunctionName, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<FunctionRunSummary[]> => {
     if (!isEnabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];
     }
 
     setIsLoadingMore(true);
-    setError(null);
 
     try {
+      if (!(await nextPage())) return [];
+      setError(null);
       const scopedClient = resolvePodClient(client, podId);
       const response = await scopedClient.functions.runs.list(trimmedFunctionName, {
         limit: overrides.limit ?? limit,
@@ -115,7 +118,7 @@ export function useFunctionRuns({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, isEnabled, isLoading, isLoadingMore, limit, nextPageToken, podId, trimmedFunctionName]);
+  }, [client, isEnabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, podId, trimmedFunctionName]);
 
   useEffect(() => {
     setSelectedRunId(initialRunId);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { FileSearchResultSchema, RecordFilter, SearchMethod } from "../types.js";
 import { escapeSqlString, quoteIdentifierPath, renderIdentifierPath, renderRecordFilters } from "./sql-utils.js";
+import { useSearchAsTyped } from "./request-pace.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 
 export interface GlobalSearchTableSource {
@@ -116,6 +117,8 @@ export function useGlobalSearch({
   const stableTables = useMemo(() => tables, [tablesKey]);
   const stableFiles = useMemo(() => files, [filesKey]);
 
+  const searchAsTyped = useSearchAsTyped(trimmedQuery);
+
   const reset = useCallback(() => {
     setResults([]);
     setSourceErrors({});
@@ -229,16 +232,16 @@ export function useGlobalSearch({
   }, [client, enabled, minQueryLength, podId, reset, stableFiles, stableTables, trimmedQuery]);
 
   useEffect(() => {
+    if (!enabled) setIsLoading(false);
     if (!enabled || !autoLoad) return;
     if (trimmedQuery.length < minQueryLength) {
       reset();
       return;
     }
 
-    const controller = new AbortController();
-    void search({}, controller.signal);
-    return () => controller.abort();
-  }, [autoLoad, enabled, minQueryLength, reset, search, trimmedQuery]);
+    setIsLoading(true);
+    return searchAsTyped((signal) => { void search({}, signal); });
+  }, [autoLoad, enabled, minQueryLength, reset, search, searchAsTyped, trimmedQuery]);
 
   return useMemo(() => {
     const recordResults = results.filter((entry): entry is GlobalSearchRecordResult => entry.kind === "record");

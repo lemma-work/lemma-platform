@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { Schedule, ScheduleType } from "../types.js";
+import { useNextPage } from "./request-pace.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseSchedulesOptions {
@@ -88,15 +89,17 @@ export function useSchedules({
     }
   }, [agentName, client, enabled, isActive, limit, pageToken, podId, scheduleType, workflowName]);
 
+  const nextPage = useNextPage(podId, scheduleType, isActive, agentName, workflowName, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<Schedule[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];
     }
 
     setIsLoadingMore(true);
-    setError(null);
 
     try {
+      if (!(await nextPage())) return [];
+      setError(null);
       const scopedClient = resolvePodClient(client, podId);
       const response = await scopedClient.schedules.list({
         scheduleType,
@@ -126,6 +129,7 @@ export function useSchedules({
     isLoading,
     isLoadingMore,
     limit,
+    nextPage,
     nextPageToken,
     podId,
     scheduleType,

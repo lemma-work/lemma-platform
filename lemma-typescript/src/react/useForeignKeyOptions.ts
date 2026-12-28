@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import { parseForeignKeyReference, type ForeignKeyReference } from "../datastore-query.js";
 import type { ColumnSchema, Table } from "../types.js";
+import { useSearchAsTyped } from "./request-pace.js";
 import { normalizeError, resolvePodId } from "./utils.js";
 
 /**
@@ -131,6 +132,8 @@ export function useForeignKeyOptions({
   const labelFieldsKey = useMemo(() => JSON.stringify(labelFields), [labelFields]);
   const stableLabelFields = useMemo(() => labelFields, [labelFieldsKey]);
 
+  const searchAsTyped = useSearchAsTyped(search?.trim() ?? "");
+
   const refresh = useCallback(async (signal?: AbortSignal): Promise<ForeignKeyOption[]> => {
     if (!enabled) return [];
 
@@ -217,23 +220,11 @@ export function useForeignKeyOptions({
   }, [client, columnName, enabled, labelField, limit, podId, search, stableLabelFields, tableName]);
 
   useEffect(() => {
+    if (!enabled) setIsLoading(false);
     if (!enabled || !autoLoad) return;
-    const controller = new AbortController();
-    let cancelled = false;
-    (async () => {
-      try {
-        await refresh(controller.signal);
-      } catch {
-        if (!cancelled) {
-          setError(normalizeError(new Error("Failed to load foreign key options."), "Failed to load foreign key options."));
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [autoLoad, enabled, refresh]);
+    setIsLoading(true);
+    return searchAsTyped((signal) => { void refresh(signal); });
+  }, [autoLoad, enabled, refresh, searchAsTyped]);
 
   return useMemo(() => ({
     table,

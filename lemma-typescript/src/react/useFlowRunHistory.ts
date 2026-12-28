@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FlowRun, WorkflowRunSummary } from "../types.js";
 import type { UseFlowSessionResult } from "./useFlowSession.js";
 import { normalizeError } from "./utils.js";
@@ -56,13 +56,13 @@ export function useFlowRunHistory({
     }
   }, [flowName, limit, listHistory]);
 
+  // Once when it opens, and again for each run that starts.
+  const listed = useRef<{ refresh: typeof refresh; runId: string | null } | null>(null);
   useEffect(() => {
     if (!autoRefresh) return;
-    void refresh();
-  }, [autoRefresh, flowName, refresh]);
-
-  useEffect(() => {
-    if (!autoRefresh || !liveRunId) return;
+    const before = listed.current;
+    listed.current = { refresh, runId: liveRunId };
+    if (before?.refresh === refresh && (!liveRunId || before.runId === liveRunId)) return;
     void refresh();
   }, [autoRefresh, liveRunId, refresh]);
 

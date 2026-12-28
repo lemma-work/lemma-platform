@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { ListRecordsOptions } from "../types.js";
+import { useAutoLoad, useNextPage } from "./request-pace.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 
 export interface UseRecordsOptions extends ListRecordsOptions {
@@ -51,6 +52,8 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
   const stableFilters = useMemo(() => filters, [filtersKey]);
   const stableSort = useMemo(() => sort, [sortKey]);
 
+  const autoLoader = useAutoLoad("useRecords");
+
   const refresh = useCallback(async (overrides: Partial<ListRecordsOptions> = {}, signal?: AbortSignal): Promise<TRecord[]> => {
     if (!isEnabled) {
       setRecords([]);
@@ -100,6 +103,7 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
     trimmedTableName,
   ]);
 
+  const nextPage = useNextPage(podId, trimmedTableName, filtersKey, sortKey, nextPageToken, records.length);
   const loadMore = useCallback(async (overrides: Partial<ListRecordsOptions> = {}): Promise<TRecord[]> => {
     const loadedCount = records.length;
     const canLoadWithCursor = Boolean(nextPageToken);
@@ -110,9 +114,10 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
     }
 
     setIsLoadingMore(true);
-    setError(null);
 
     try {
+      if (!(await nextPage())) return [];
+      setError(null);
       const scopedClient = resolvePodClient(client, podId);
       const response = await scopedClient.records.list(trimmedTableName, {
         filters: stableFilters,
@@ -133,7 +138,7 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, isEnabled, isLoading, isLoadingMore, limit, nextPageToken, offset, podId, records.length, stableFilters, stableSort, total, trimmedTableName]);
+  }, [client, isEnabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, offset, podId, records.length, stableFilters, stableSort, total, trimmedTableName]);
 
   useEffect(() => {
     if (!isEnabled) {
@@ -147,22 +152,8 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
     }
 
     if (!autoLoad) return;
-    const controller = new AbortController();
-    let cancelled = false;
-    (async () => {
-      try {
-        await refresh({}, controller.signal);
-      } catch {
-        if (!cancelled) {
-          setError(normalizeError(new Error("Failed to load records."), "Failed to load records."));
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [autoLoad, isEnabled, refresh]);
+    return autoLoader((signal) => { void refresh({}, signal); });
+  }, [autoLoad, autoLoader, isEnabled, refresh]);
 
   return useMemo(() => ({
     records,

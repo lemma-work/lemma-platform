@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { RecordFilter } from "../types.js";
 import { encodeSqlValue, quoteIdentifierPath, renderIdentifierPath, renderRecordFilters } from "./sql-utils.js";
+import { useAutoLoad } from "./request-pace.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 
 export interface RecordAggregateMetric {
@@ -130,6 +131,8 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
   const trimmedTableName = tableName.trim();
   const isEnabled = enabled && trimmedTableName.length > 0 && stableMetrics.length > 0;
 
+  const autoLoader = useAutoLoad("useRecordAggregates");
+
   const refresh = useCallback(async (signal?: AbortSignal): Promise<TRow[]> => {
     if (!isEnabled) {
       setRows([]);
@@ -182,10 +185,8 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
     }
 
     if (!autoLoad) return;
-    const controller = new AbortController();
-    void refresh(controller.signal);
-    return () => controller.abort();
-  }, [autoLoad, isEnabled, refresh]);
+    return autoLoader((signal) => { void refresh(signal); });
+  }, [autoLoad, autoLoader, isEnabled, refresh]);
 
   return useMemo(() => ({
     rows,

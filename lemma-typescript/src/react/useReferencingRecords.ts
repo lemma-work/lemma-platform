@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { RecordSort, Table } from "../types.js";
+import { useAutoLoad } from "./request-pace.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 
 /**
@@ -128,6 +129,8 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
   const stableSort = useMemo(() => sort, [sortKey]);
   const isEnabled = enabled && trimmedTable.length > 0 && trimmedRecordId.length > 0;
 
+  const autoLoader = useAutoLoad("useReferencingRecords");
+
   const refresh = useCallback(async (signal?: AbortSignal): Promise<TRow[]> => {
     if (!isEnabled) {
       setReferencedTable(null);
@@ -211,22 +214,8 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
     }
 
     if (!autoLoad) return;
-    const controller = new AbortController();
-    let cancelled = false;
-    (async () => {
-      try {
-        await refresh(controller.signal);
-      } catch {
-        if (!cancelled) {
-          setError(normalizeError(new Error("Failed to load referencing records."), "Failed to load referencing records."));
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [autoLoad, isEnabled, refresh]);
+    return autoLoader((signal) => { void refresh(signal); });
+  }, [autoLoad, autoLoader, isEnabled, refresh]);
 
   return useMemo(() => ({
     referencedTable,

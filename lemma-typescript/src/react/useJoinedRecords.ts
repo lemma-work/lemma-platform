@@ -5,6 +5,7 @@ import {
   parseForeignKeyReference,
   type JoinedRecordsQueryDefinition,
 } from "../datastore-query.js";
+import { useAutoLoad } from "./request-pace.js";
 import { normalizeError, resolvePodId, stringifyComparable } from "./utils.js";
 
 /**
@@ -145,6 +146,8 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
   // effect below and turned one mount into a query per render.
   const stableShorthandJoins = useMemo(() => shorthandJoins, [shorthandKey]);
 
+  const autoLoader = useAutoLoad("useJoinedRecords");
+
   const refresh = useCallback(async (signal?: AbortSignal): Promise<TRecord[]> => {
     if (!enabled) {
       setRecords([]);
@@ -208,22 +211,8 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
     }
 
     if (!autoLoad) return;
-    const controller = new AbortController();
-    let cancelled = false;
-    (async () => {
-      try {
-        await refresh(controller.signal);
-      } catch {
-        if (!cancelled) {
-          setError(normalizeError(new Error("Failed to load joined records."), "Failed to load joined records."));
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [autoLoad, enabled, refresh]);
+    return autoLoader((signal) => { void refresh(signal); });
+  }, [autoLoad, autoLoader, enabled, refresh]);
 
   return useMemo(() => ({
     records,

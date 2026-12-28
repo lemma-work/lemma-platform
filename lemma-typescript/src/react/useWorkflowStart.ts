@@ -91,6 +91,8 @@ export function useWorkflowStart({
     onRun,
     onError,
   });
+  // `session` is a new object on every render; its functions are not.
+  const { start: startSession, resume: resumeSession, listHistory: listSessionHistory } = session;
 
   const refreshWorkflow = useCallback(async (): Promise<Workflow | null> => {
     if (!isEnabled) {
@@ -130,12 +132,12 @@ export function useWorkflowStart({
   }, [autoLoad, isEnabled, refreshWorkflow]);
 
   const listHistory = useCallback((options: { limit?: number; pageToken?: string } = {}) => {
-    return session.listHistory({
+    return listSessionHistory({
       flowName: workflowName,
       limit: options.limit,
       pageToken: options.pageToken,
     });
-  }, [session, workflowName]);
+  }, [listSessionHistory, workflowName]);
 
   const start = useCallback(async (
     inputs: WorkflowRunInputs = {},
@@ -151,9 +153,9 @@ export function useWorkflowStart({
     setWorkflowError(null);
 
     try {
-      // Runs take no start inputs; session.start submits `inputs` to the
+      // Runs take no start inputs; startSession submits `inputs` to the
       // entry form when the created run waits on one.
-      const created = await session.start({
+      const created = await startSession({
         flowName: workflowName,
         inputs,
       });
@@ -163,7 +165,7 @@ export function useWorkflowStart({
         && created.id
         && isWaitingOnForm(created)
       ) {
-        return session.resume({ runId: created.id, inputs });
+        return resumeSession({ runId: created.id, inputs });
       }
 
       return created;
@@ -174,7 +176,7 @@ export function useWorkflowStart({
     } finally {
       setIsStarting(false);
     }
-  }, [hasWorkflowName, refreshWorkflow, session, workflow, workflowName]);
+  }, [hasWorkflowName, resumeSession, startSession, workflowName]);
 
   return useMemo(() => {
     const formNode = findFirstFormNode(workflow);

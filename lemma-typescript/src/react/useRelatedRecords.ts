@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import { buildJoinedRecordsQuery, parseForeignKeyReference } from "../datastore-query.js";
 import type { Table } from "../types.js";
+import { useAutoLoad } from "./request-pace.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 
 /**
@@ -154,6 +155,8 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
   const stableInclude = useMemo(() => include, [includeKey]);
   const stableBaseFields = useMemo(() => baseFields, [baseFieldsKey]);
   const isEnabled = enabled && trimmedTableName.length > 0 && stableInclude.length > 0;
+
+  const autoLoader = useAutoLoad("useRelatedRecords");
 
   const refresh = useCallback(async (signal?: AbortSignal): Promise<TRow[]> => {
     if (!isEnabled) {
@@ -316,22 +319,8 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
     }
 
     if (!autoLoad) return;
-    const controller = new AbortController();
-    let cancelled = false;
-    (async () => {
-      try {
-        await refresh(controller.signal);
-      } catch {
-        if (!cancelled) {
-          setError(normalizeError(new Error("Failed to load related records."), "Failed to load related records."));
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [autoLoad, isEnabled, refresh]);
+    return autoLoader((signal) => { void refresh(signal); });
+  }, [autoLoad, autoLoader, isEnabled, refresh]);
 
   return useMemo(() => ({
     records,

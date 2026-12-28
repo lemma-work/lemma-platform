@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { DatastoreQueryResponse } from "../types.js";
+import { useAutoLoad } from "./request-pace.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseDatastoreQueryOptions {
@@ -43,6 +44,8 @@ export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<
     setIsLoading(false);
   }, []);
 
+  const autoLoader = useAutoLoad("useDatastoreQuery");
+
   const refresh = useCallback(async (
     overrides: { query?: string | null } = {},
     signal?: AbortSignal,
@@ -81,10 +84,8 @@ export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<
       if (!isEnabled) reset();
       return;
     }
-    const controller = new AbortController();
-    void refresh({}, controller.signal);
-    return () => controller.abort();
-  }, [autoLoad, isEnabled, refresh, reset]);
+    return autoLoader((signal) => { void refresh({}, signal); });
+  }, [autoLoad, autoLoader, isEnabled, refresh, reset]);
 
   return useMemo(() => ({
     response,

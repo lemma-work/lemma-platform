@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { WorkflowRunWait } from "../types.js";
+import { useNextPage } from "./request-pace.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseWorkflowRunWaitAssignmentsOptions {
@@ -76,15 +77,17 @@ export function useWorkflowRunWaitAssignments({
     }
   }, [client, enabled, limit, pageToken, podId]);
 
+  const nextPage = useNextPage(podId, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<WorkflowRunWait[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];
     }
 
     setIsLoadingMore(true);
-    setError(null);
 
     try {
+      if (!(await nextPage())) return [];
+      setError(null);
       const scopedClient = resolvePodClient(client, podId);
       const response = await scopedClient.workflows.runs.waitingAssignedToMe({
         limit: overrides.limit ?? limit,
@@ -102,7 +105,7 @@ export function useWorkflowRunWaitAssignments({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [assignments.length, client, enabled, isLoading, isLoadingMore, limit, nextPageToken, podId]);
+  }, [assignments.length, client, enabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, podId]);
 
   useEffect(() => {
     if (!enabled) {

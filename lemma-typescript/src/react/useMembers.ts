@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { PodMember } from "../types.js";
+import { useNextPage } from "./request-pace.js";
 import { normalizeError, resolvePodId } from "./utils.js";
 
 export interface UseMembersOptions {
@@ -67,15 +68,17 @@ export function useMembers({
     }
   }, [client, enabled, limit, pageToken, podId]);
 
+  const nextPage = useNextPage(podId, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<PodMember[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];
     }
 
     setIsLoadingMore(true);
-    setError(null);
 
     try {
+      if (!(await nextPage())) return [];
+      setError(null);
       const resolvedPodId = resolvePodId(client, podId);
       const response = await client.podMembers.list(resolvedPodId, {
         limit: overrides.limit ?? limit,
@@ -93,7 +96,7 @@ export function useMembers({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, enabled, isLoading, isLoadingMore, limit, members.length, nextPageToken, podId]);
+  }, [client, enabled, isLoading, isLoadingMore, limit, members.length, nextPage, nextPageToken, podId]);
 
   useEffect(() => {
     if (!enabled || !autoLoad) return;
