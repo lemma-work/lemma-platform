@@ -553,6 +553,16 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
   // What was being followed when the session ended, to follow again once it is
   // renewed.
   const heldWhileSignedOutRef = useRef<{ conversationId: string; expectRun: ExpectRun; person: object | undefined } | null>(null);
+  // The read begun last of each thing there is to read. An earlier one that
+  // fails after it has no say over what is shown.
+  const readsRef = useRef(new Map<string, object>());
+  /** Says that a read has begun, and returns what ends it and says whether it
+   *  was still the last one begun. */
+  const beginRead = useCallback((what: string) => {
+    const read = {};
+    readsRef.current.set(what, read);
+    return () => readsRef.current.get(what) === read && readsRef.current.delete(what);
+  }, []);
   const mountedRef = useRef(true);
   useEffect(() => {
     mountedRef.current = true;
@@ -848,6 +858,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
   const readConversation = useCallback(async (
     id: string,
   ): Promise<{ conversation: Conversation | null; closed: boolean }> => {
+    const endRead = beginRead(id);
     setError(null);
     try {
       const scope = normalizeScope(clientRef.current, defaultScope);
@@ -856,6 +867,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       const nextConversation = await scopedClient.conversations.get(id, {
         pod_id: scope.podId ?? undefined,
       });
+      endRead();
 
       rememberConversation(nextConversation);
       const nextStatus = typeof nextConversation.status === "string"
@@ -865,12 +877,13 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
 
       return { conversation: nextConversation, closed: false };
     } catch (refreshError) {
-      const normalized = normalizeError(refreshError, "Failed to fetch conversation.");
-      setError(normalized);
-      onErrorRef.current?.(refreshError);
+      if (endRead()) {
+        setError(normalizeError(refreshError, "Failed to fetch conversation."));
+        onErrorRef.current?.(refreshError);
+      }
       return { conversation: null, closed: conversationIsClosed(refreshError) };
     }
-  }, [clientRef, defaultScope, rememberConversation, setConversationStatus]);
+  }, [beginRead, clientRef, defaultScope, rememberConversation, setConversationStatus]);
 
   const refreshConversation = useCallback(async (explicitConversationId?: string | null): Promise<Conversation | null> => {
     const id = explicitConversationId ?? conversationId;
@@ -888,12 +901,14 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       return { items: [], limit: input.limit ?? 20, next_page_token: null };
     }
 
+    const endRead = beginRead(`${id}/messages/${input.pageToken ?? ""}`);
     setError(null);
     try {
       const response = await clientRef.current.conversations.messages.list(id, {
         limit: input.limit,
         page_token: input.pageToken,
       });
+      endRead();
 
       const nextMessages = response.items ?? [];
       if (conversationIdRef.current !== id) {
@@ -915,16 +930,17 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
         next_page_token: response.next_page_token,
       };
     } catch (messageError) {
-      const normalized = normalizeError(messageError, "Failed to fetch conversation messages.");
-      setError(normalized);
-      onErrorRef.current?.(messageError);
+      if (endRead()) {
+        setError(normalizeError(messageError, "Failed to fetch conversation messages."));
+        onErrorRef.current?.(messageError);
+      }
       return {
         items: [],
         limit: input.limit ?? 20,
         next_page_token: null,
       };
     }
-  }, [clearStreamingText, clientRef, conversationId, defaultScope, setConversationStatus]);
+  }, [beginRead, clearStreamingText, clientRef, conversationId, defaultScope, setConversationStatus]);
 
   const consume = useCallback(async ({
     stream,

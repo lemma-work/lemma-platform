@@ -81,8 +81,9 @@ async function open(options: {
   } as unknown as LemmaClient;
 
   const session = { current: null as unknown as UseAssistantSessionResult };
+  const onError = vi.fn();
   function Harness() {
-    session.current = useAssistantSession({ client, podId: "pod-1", conversationId: "conv-1", autoLoad: false });
+    session.current = useAssistantSession({ client, podId: "pod-1", conversationId: "conv-1", autoLoad: false, onError });
     return null;
   }
   const container = document.createElement("div");
@@ -95,6 +96,7 @@ async function open(options: {
     auth,
     get,
     messagesList,
+    onError,
     resumeStream,
     session,
     advance: (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); }),
@@ -288,6 +290,60 @@ describe("following a conversation that waits on its agent's own work", () => {
     await harness.advance(30_000);
     expect(harness.resumeStream).toHaveBeenCalledOnce();
     expect(harness.session.current).toMatchObject({ status: "COMPLETED", error: null });
+  });
+
+  it.each([
+    ["was answered before", 5_000, 0],
+    ["is still out", 2_000, 5_000],
+  ])("nor over what a follower that took over since asked for, when that %s", async (_, fails, answers) => {
+    let now: Conversation = onWork;
+    const harness = await open({ read: () => now });
+    const after = (ms: number) => new Promise((resolve) => { setTimeout(resolve, ms); });
+    harness.messagesList
+      .mockImplementationOnce(async () => {
+        await after(fails);
+        throw new Error("failed");
+      })
+      .mockImplementationOnce(async () => {
+        await after(answers);
+        return { items: [], limit: 100, next_page_token: null };
+      });
+    await harness.follow();
+    now = finished;
+    await harness.follow();
+    await harness.advance(1_000);
+    now = record({ status: "RUNNING" });
+    await harness.follow();
+    await harness.advance(30_000);
+    expect(harness.messagesList).toHaveBeenCalledTimes(2);
+    expect(harness.resumeStream).toHaveBeenCalledOnce();
+    expect(harness.onError).not.toHaveBeenCalled();
+    expect(harness.session.current).toMatchObject({ status: "COMPLETED", error: null });
+  });
+
+  it("does not show that an earlier follower's read failed once a later one was answered", async () => {
+    let slow = true;
+    const harness = await open({
+      read: async () => {
+        if (!slow) return onWork;
+        await new Promise((resolve) => { setTimeout(resolve, 1_200); });
+        throw new Error("failed");
+      },
+    });
+    await harness.follow();
+    slow = false;
+    await harness.follow();
+    await harness.advance(1_300);
+    expect(harness.onError).not.toHaveBeenCalled();
+    expect(harness.session.current.error).toBeNull();
+  });
+
+  it("shows that the last read failed", async () => {
+    const harness = await open({ read: () => { throw new Error("failed"); } });
+    await harness.follow();
+    await harness.follow();
+    expect(harness.onError).toHaveBeenCalledTimes(2);
+    expect(harness.session.current.error).not.toBeNull();
   });
 
   it("asks for it once, however often it is told to follow meanwhile", async () => {
