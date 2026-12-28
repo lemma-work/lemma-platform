@@ -7,7 +7,8 @@ line at that email place with a delivery there (``pause_places`` in the
 agent module). That delivery is the prompt already sent: recorded with the
 prompt's id, which a reply to it names, and nothing sent again. A pause whose
 prompt the surface never showed there is sent by its line, so it is there
-once either way; and nothing a record cannot say becomes a second send.
+once either way; and a record that cannot be read leaves it to be tried
+again, never guessed either way.
 
 ``ChannelDeliveries._to_place`` takes this outcome before any send; the rows
 are watched against Postgres in ``agent/tests/e2e``.
@@ -50,6 +51,7 @@ from app.modules.agent_surfaces.services.display_resource_renderer import (
 from app.modules.agent_surfaces.services.egress_delivery import SurfaceDelivery
 from app.modules.agent_surfaces.services.run_answer_sends import is_run_answer
 from app.modules.agent_surfaces.services.shown_prompts import (
+    NOT_KNOWN_YET,
     SHOWN_WHEN_PAUSED,
     is_paused_question,
     remember_prompt_asked_in_words,
@@ -62,6 +64,7 @@ from app.modules.agent_surfaces.services.surface_route_types import (
 from app.modules.channels.contracts import (
     Asker,
     ChannelMessage,
+    DeliveryReasonCode as Code,
     Principal,
     Question,
     QuestionAsker,
@@ -276,18 +279,37 @@ async def test_a_prompt_asked_again_in_plain_words_is_the_lines_delivery():
     assert outcome is not None and outcome.external_message_id == PROMPT_ID
 
 
-async def test_a_record_that_cannot_be_read_is_never_a_second_send(prompts_in_redis):
+async def test_a_record_that_cannot_be_read_is_tried_again_not_guessed(
+    prompts_in_redis,
+):
+    """While the record cannot be read, whether the surface showed the prompt
+    is unknown: the delivery is tried again on its backoff -- never closed as
+    shown, so a prompt that never arrived is not lost, nor sent, so one that
+    did is not repeated. Once the record reads, it is whichever it was."""
+
     class _Down:
         async def get(self, *_args, **_kwargs):
             raise RedisConnectionError("down")
 
-    prompts_in_redis._redis = _Down()
-    email = _place()
+    email, conversation_id = _place(), uuid4()
+    shown = _paused_line(email, conversation_id, call="call-1")
+    never = _paused_line(email, conversation_id, call="call-2")
+    await remember_prompt_shown(
+        f"{conversation_id}|call-1", source_id=email.id, external_message_id=PROMPT_ID
+    )
+    working, prompts_in_redis._redis = prompts_in_redis._redis, _Down()
 
-    outcome = await shown_when_paused(_paused_line(email, uuid4()), email)
+    for line in (shown, never):
+        outcome = await shown_when_paused(line, email)
+        assert outcome is not None and outcome.result is Result.FAILED
+        assert outcome.code is Code.TRANSIENT, "retried on its backoff"
+        assert outcome.reason == NOT_KNOWN_YET
 
+    prompts_in_redis._redis = working
+    outcome = await shown_when_paused(shown, email)
     assert outcome is not None and outcome.result is Result.SENT
-    assert outcome.external_message_id is None
+    assert outcome.external_message_id == PROMPT_ID
+    assert await shown_when_paused(never, email) is None, "sent by its line"
 
 
 async def test_a_line_asking_nothing_is_sent_as_it_is():
