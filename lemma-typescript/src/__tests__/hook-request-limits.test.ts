@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, createElement, useEffect, useState } from "react";
+import { StrictMode, act, createElement, useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LemmaClient } from "../client.js";
@@ -40,11 +40,12 @@ const MINUTE = 60_000;
 const REPLY_MS = 40;
 const roots: Root[] = [];
 
-async function render(component: () => null): Promise<void> {
+async function render(component: () => null, options: { strict?: boolean } = {}): Promise<void> {
   const root = createRoot(document.createElement("div"));
   roots.push(root);
   const cache = new QueryClient();
-  await act(async () => { root.render(createElement(QueryClientProvider, { client: cache }, createElement(component))); });
+  const page = createElement(QueryClientProvider, { client: cache }, createElement(component));
+  await act(async () => { root.render(options.strict ? createElement(StrictMode, null, page) : page); });
 }
 
 async function pass(ms: number): Promise<void> {
@@ -194,7 +195,10 @@ describe("options built inline", () => {
       return null;
     });
     await pass(MINUTE + 500);
-    expect(count("records.list")).toBeLessThanOrEqual(35);
+    const burst = count("records.list");
+    expect(burst).toBeLessThanOrEqual(40);
+    await pass(MINUTE);
+    expect(count("records.list") - burst).toBeLessThanOrEqual(20);
     // And what it loads is still shown.
     expect(list!.records).toHaveLength(1);
     expect(list!.isLoading).toBe(false);
@@ -416,5 +420,149 @@ describe("the same thing asked for twice", () => {
     });
     await pass(1_000);
     expect(count("workflows.runs.list")).toBe(1);
+  });
+});
+
+describe("what the pacing must leave alone", () => {
+  const row = (id: unknown) => ({ id });
+
+  it("the next page comes as fast after a refresh as it did the first time", async () => {
+    const rows = Array.from({ length: 30 }, (_, index) => row(index));
+    const { client } = fakeClient((_, args) => {
+      const from = (args[1] as { offset?: number }).offset ?? 0;
+      return { items: rows.slice(from, from + 20), total: 30, next_page_token: null };
+    });
+    let list: ReturnType<typeof useRecords> | null = null;
+    await render(() => { list = useRecords({ client, tableName: "t" }); return null; });
+    await pass(200);
+    for (let round = 0; round < 6; round += 1) {
+      await act(async () => { void list!.loadMore(); });
+      await pass(100);
+      expect(list!.records).toHaveLength(30);
+      await act(async () => { void list!.refresh(); });
+      await pass(100);
+      expect(list!.records).toHaveLength(20);
+    }
+  });
+
+  it("another list does not wait for the page of the one before it", async () => {
+    const { client } = fakeClient((_, args) => {
+      const asked = args[1] as { pageToken?: string; filters: { value: string }[] };
+      if (asked.pageToken === "a-2") throw new Error("Failed");
+      return { items: [row(asked.filters[0].value + (asked.pageToken ?? ""))], total: 9, next_page_token: `${asked.filters[0].value}-2` };
+    });
+    let list: ReturnType<typeof useRecords> | null = null;
+    let choose: (value: string) => void = () => undefined;
+    await render(() => {
+      const [value, setValue] = useState("a");
+      choose = setValue;
+      list = useRecords({ client, tableName: "t", filters: [{ field: "n", op: "eq", value }] as never });
+      return null;
+    });
+    await pass(200);
+    for (let ask = 0; ask < 4; ask += 1) {
+      await act(async () => { void list!.loadMore(); });
+      await pass(10_000);
+    }
+    await act(async () => { void list!.loadMore(); });
+    await pass(100);
+    await act(async () => { choose("b"); });
+    await pass(200);
+    expect(list!.isLoadingMore).toBe(false);
+    await act(async () => { void list!.loadMore(); });
+    await pass(200);
+    expect(list!.records).toHaveLength(2);
+  });
+
+  it("typing into a filter shows the rows for what was typed, and is not called a loop", async () => {
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { client } = fakeClient((_, args) => ({
+      items: [row((args[1] as { filters: { value: string }[] }).filters[0].value)], total: 1, next_page_token: null,
+    }));
+    let list: ReturnType<typeof useRecords> | null = null;
+    let type: (value: string) => void = () => undefined;
+    await render(() => {
+      const [value, setValue] = useState("");
+      type = setValue;
+      list = useRecords({ client, tableName: "t", filters: [{ field: "n", op: "ilike", value }] as never });
+      return null;
+    });
+    await pass(200);
+    const words = "a warehouse on north street";
+    for (let typed = 1; typed <= words.length; typed += 1) {
+      await act(async () => { type(words.slice(0, typed)); });
+      await pass(100);
+    }
+    await pass(100);
+    expect(list!.records).toEqual([row(words)]);
+    expect(list!.isLoading).toBe(false);
+    expect(warned).not.toHaveBeenCalled();
+  });
+
+  it("rows that are not yet the answer are said to be loading", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const { client } = fakeClient((_, args) => ({
+      items: [row((args[1] as { filters: { value: string }[] }).filters[0].value)], total: 1, next_page_token: null,
+    }));
+    let list: ReturnType<typeof useRecords> | null = null;
+    let type: (value: string) => void = () => undefined;
+    await render(() => {
+      const [value, setValue] = useState("");
+      type = setValue;
+      list = useRecords({ client, tableName: "t", filters: [{ field: "n", op: "ilike", value }] as never });
+      return null;
+    });
+    await pass(200);
+    // A key held down.
+    for (let change = 1; change <= 80; change += 1) {
+      await act(async () => { type(String(change)); });
+      await pass(50);
+    }
+    for (let at = 0; at < 5_000; at += 50) {
+      if ((list!.records[0] as { id: string }).id !== "80") expect(list!.isLoading).toBe(true);
+      await pass(50);
+    }
+    expect(list!.records).toEqual([row("80")]);
+    expect(list!.isLoading).toBe(false);
+  });
+
+  it("a workflow started once by an effect is followed to its end in strict mode", async () => {
+    let looks = 0;
+    const { client } = fakeClient((path) => (path === "workflows.runs.get"
+      ? { id: "r", status: (looks += 1) > 2 ? "COMPLETED" : "RUNNING" }
+      : { id: "r", status: "RUNNING", items: [] }));
+    let run: ReturnType<typeof useWorkflowRun> | null = null;
+    await render(() => {
+      run = useWorkflowRun({ client, workflowName: "w" } as never);
+      const started = useRef(false);
+      const { start } = run;
+      useEffect(() => {
+        if (started.current) return;
+        started.current = true;
+        void start();
+      }, [start]);
+      return null;
+    }, { strict: true });
+    await pass(20_000);
+    expect(run!.status).toBe("COMPLETED");
+  });
+
+  it("a history closed and opened again is read again", async () => {
+    const { client, count } = fakeClient((path) => (path === "workflows.runs.list" ? { items: [] } : { id: "r", status: "COMPLETED" }));
+    let open: (value: boolean) => void = () => undefined;
+    await render(() => {
+      const [autoRefresh, setAutoRefresh] = useState(true);
+      open = setAutoRefresh;
+      const session = useFlowSession({ client, flowName: "w" });
+      useFlowRunHistory({ session, flowName: "w", autoRefresh });
+      return null;
+    });
+    await pass(200);
+    const before = count("workflows.runs.list");
+    await act(async () => { open(false); });
+    await pass(200);
+    await act(async () => { open(true); });
+    await pass(200);
+    expect(count("workflows.runs.list")).toBe(before + 1);
   });
 });

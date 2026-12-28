@@ -168,7 +168,7 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
   const stableSort = useMemo(() => sort, [sortKey]);
   const isEnabled = enabled && trimmedTableName.length > 0 && trimmedRecordId.length > 0;
 
-  const autoLoader = useAutoLoad("useReverseRelatedRecords");
+  const { load: autoLoader, waiting } = useAutoLoad("useReverseRelatedRecords", isLoading);
 
   const load = useCallback(async (signal?: AbortSignal, fresh = false): Promise<TRow[]> => {
     if (!isEnabled) {
@@ -340,7 +340,7 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
     records,
     total,
     nextPageToken,
-    isLoading,
+    isLoading: isLoading || waiting,
     error,
     refresh,
   }), [
@@ -356,5 +356,6 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
     relations,
     selectedRelation,
     total,
+    waiting,
   ]);
 }

@@ -129,7 +129,7 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
   const stableSort = useMemo(() => sort, [sortKey]);
   const isEnabled = enabled && trimmedTable.length > 0 && trimmedRecordId.length > 0;
 
-  const autoLoader = useAutoLoad("useReferencingRecords");
+  const { load: autoLoader, waiting } = useAutoLoad("useReferencingRecords", isLoading);
 
   const refresh = useCallback(async (signal?: AbortSignal): Promise<TRow[]> => {
     if (!isEnabled) {
@@ -223,7 +223,7 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
     records,
     total,
     nextPageToken,
-    isLoading,
+    isLoading: isLoading || waiting,
     error,
     refresh,
   }), [
@@ -235,5 +235,6 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
     refresh,
     referencedTable,
     total,
+    waiting,
   ]);
 }

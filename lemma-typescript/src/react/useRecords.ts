@@ -52,7 +52,7 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
   const stableFilters = useMemo(() => filters, [filtersKey]);
   const stableSort = useMemo(() => sort, [sortKey]);
 
-  const autoLoader = useAutoLoad("useRecords");
+  const { load: autoLoader, waiting } = useAutoLoad("useRecords", isLoading);
 
   const refresh = useCallback(async (overrides: Partial<ListRecordsOptions> = {}, signal?: AbortSignal): Promise<TRecord[]> => {
     if (!isEnabled) {
@@ -159,10 +159,10 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
     records,
     total,
     nextPageToken,
-    isLoading,
+    isLoading: isLoading || waiting,
     isLoadingMore,
     error,
     refresh,
     loadMore,
-  }), [error, isLoading, isLoadingMore, loadMore, nextPageToken, records, refresh, total]);
+  }), [error, isLoading, isLoadingMore, loadMore, nextPageToken, records, refresh, total, waiting]);
 }

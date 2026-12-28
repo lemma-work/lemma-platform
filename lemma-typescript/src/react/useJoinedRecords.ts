@@ -146,7 +146,7 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
   // effect below and turned one mount into a query per render.
   const stableShorthandJoins = useMemo(() => shorthandJoins, [shorthandKey]);
 
-  const autoLoader = useAutoLoad("useJoinedRecords");
+  const { load: autoLoader, waiting } = useAutoLoad("useJoinedRecords", isLoading);
 
   const refresh = useCallback(async (signal?: AbortSignal): Promise<TRecord[]> => {
     if (!enabled) {
@@ -218,8 +218,8 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
     records,
     total,
     sql,
-    isLoading,
+    isLoading: isLoading || waiting,
     error,
     refresh,
-  }), [error, isLoading, records, refresh, sql, total]);
+  }), [error, isLoading, records, refresh, sql, total, waiting]);
 }

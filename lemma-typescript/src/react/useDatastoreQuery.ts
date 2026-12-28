@@ -44,7 +44,7 @@ export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<
     setIsLoading(false);
   }, []);
 
-  const autoLoader = useAutoLoad("useDatastoreQuery");
+  const { load: autoLoader, waiting } = useAutoLoad("useDatastoreQuery", isLoading);
 
   const refresh = useCallback(async (
     overrides: { query?: string | null } = {},
@@ -92,9 +92,9 @@ export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<
     items: (response?.items ?? []) as TRow[],
     total: response?.total ?? 0,
     sql,
-    isLoading,
+    isLoading: isLoading || waiting,
     error,
     refresh,
     reset,
-  }), [error, isLoading, refresh, reset, response, sql]);
+  }), [error, isLoading, refresh, reset, response, sql, waiting]);
 }

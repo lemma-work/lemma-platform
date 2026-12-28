@@ -1,12 +1,16 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { reconnectDelay } from "../reachability.js";
 import { applyJitter, sleep } from "../run-utils.js";
 import { stringifyComparable } from "./utils.js";
 
 /** Loads a hook may make back to back, and how long each one after takes to
- *  become available. Somebody changing filters never meets the second. */
+ *  become available. */
 const BURST = 10;
 const REFILL_MS = 3_000;
+/** What a change of options costs when the hook's own loading did not bring it
+ *  about. Somebody typing into a filter changes it many times over, and is not
+ *  what this is about. */
+const CHANGE_COST = 0.25;
 
 interface Pace {
   left: number;
@@ -18,19 +22,31 @@ interface Pace {
 }
 
 /**
- * Runs a hook's automatic loads, each with the signal that says it was
- * superseded; returns what the effect should return.
+ * Runs a hook's automatic loads. `load` takes one, with the signal that says
+ * it was superseded, and returns what the effect should return; `waiting` says
+ * that one is wanted and has not begun, so what is shown is not yet the answer.
  *
  * A hook loads again when its options change. Options that differ on every
  * render -- a filter holding `new Date()` -- never stop changing, because
  * loading is itself a render. So the loads have a pace, and when it is
- * exceeded the developer is told which hook and why.
+ * exceeded the developer is told which hook and why. `isLoading` is the hook's
+ * own: options that change in the render where it did changed because of it.
  */
-export function useAutoLoad(hook: string): (load: (signal: AbortSignal) => void) => () => void {
+export function useAutoLoad(hook: string, isLoading: boolean): {
+  load: (run: (signal: AbortSignal) => void) => () => void;
+  waiting: boolean;
+} {
   const pace = useRef<Pace>({ left: BURST, at: 0, told: false, running: null, dropped: false });
-  return useCallback((load) => {
+  const [waiting, setWaiting] = useState(false);
+  const drawn = useRef({ isLoading, waiting });
+  const ownRender = useRef(false);
+  ownRender.current = drawn.current.isLoading !== isLoading || drawn.current.waiting !== waiting;
+  useEffect(() => { drawn.current = { isLoading, waiting }; });
+  const load = useCallback((run: (signal: AbortSignal) => void) => {
     const now = Date.now();
     const state = pace.current;
+    const own = ownRender.current;
+    const cost = own ? 1 : CHANGE_COST;
     state.dropped = false;
     state.left = Math.min(BURST, state.left + (now - state.at) / REFILL_MS);
     state.at = now;
@@ -38,36 +54,43 @@ export function useAutoLoad(hook: string): (load: (signal: AbortSignal) => void)
       state.running?.abort();
       const controller = new AbortController();
       state.running = controller;
-      load(controller.signal);
+      setWaiting(false);
+      run(controller.signal);
       return controller;
     };
-    if (state.left >= 1) {
-      state.left -= 1;
+    if (state.left >= cost) {
+      state.left -= cost;
       const controller = start();
       return () => controller.abort();
     }
-    if (!state.told) {
+    if (own && !state.told) {
       state.told = true;
       console.warn(
         `${hook}: its options are different on every render, so it keeps loading again. `
         + "Keep the values they are built from the same between renders, with useMemo or useState.",
       );
     }
+    // Options that never settle have no answer to wait for: what was loaded
+    // last is what there is to show.
+    setWaiting(!own);
     const timer = setTimeout(() => {
       state.left = 0;
       state.at = Date.now();
       start();
-    }, (1 - state.left) * REFILL_MS);
+    }, (cost - state.left) * REFILL_MS);
     return () => {
       clearTimeout(timer);
       // Its own render is what superseded it, so it is let finish: called off,
       // no load would ever show. Unless nothing is loading here any more.
       state.dropped = true;
       queueMicrotask(() => {
-        if (state.dropped) state.running?.abort();
+        if (!state.dropped) return;
+        state.running?.abort();
+        setWaiting(false);
       });
     };
   }, [hook]);
+  return { load, waiting };
 }
 
 /** How long typing has to stop before it is searched for. */
@@ -105,22 +128,37 @@ export function useSearchAsTyped(query: string): (search: (signal: AbortSignal) 
  * A page that arrives changes which one is next. One that fails, or comes back
  * empty with more promised, does not, and a list that loads its next page when
  * its end is in view asks for it again the moment it has: the first ask goes
- * straight through, and each repeat waits longer than the last. False when the
- * page is no longer wanted by the end of the wait.
+ * straight through, and each repeat waits longer than the last. False as soon
+ * as the page is no longer the one wanted.
  */
 export function useNextPage(...page: unknown[]): () => Promise<boolean> {
-  const wanted = useRef<string | null>(null);
-  const asked = useRef({ page: "", times: 0 });
+  const wanted = useRef("");
+  const repeats = useRef(0);
+  const waiting = useRef<AbortController | null>(null);
+  const gone = useRef(false);
   const key = stringifyComparable(page);
-  wanted.current = key;
-  useEffect(() => () => { wanted.current = null; }, []);
+  if (wanted.current !== key) {
+    wanted.current = key;
+    repeats.current = 0;
+  }
+  useEffect(() => () => waiting.current?.abort(), [key]);
+  useEffect(() => {
+    gone.current = false;
+    return () => { gone.current = true; };
+  }, []);
   return useCallback(async () => {
     const wants = wanted.current;
-    if (wants === null) return false;
-    if (asked.current.page !== wants) asked.current = { page: wants, times: 0 };
-    const repeats = asked.current.times;
-    asked.current.times += 1;
-    if (repeats > 0) await sleep(applyJitter(reconnectDelay(repeats - 1)));
-    return wanted.current === wants;
+    const before = repeats.current;
+    repeats.current += 1;
+    if (before > 0) {
+      const controller = new AbortController();
+      waiting.current = controller;
+      try {
+        await sleep(applyJitter(reconnectDelay(before - 1)), controller.signal);
+      } catch {
+        return false;
+      }
+    }
+    return !gone.current && wanted.current === wants;
   }, []);
 }

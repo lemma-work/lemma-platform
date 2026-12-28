@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import { FunctionRunFailedError } from "../http.js";
+import { reconnectDelay, refreshFailureKind } from "../reachability.js";
 import {
+  applyJitter,
   functionRunPollDelay,
   isTerminalFunctionStatus,
   normalizeRunStatus,
@@ -113,10 +115,9 @@ export function useFunctionSession({
     }
   }, [externalRunId]);
 
-  const refresh = useCallback(async (explicitRunId?: string | null): Promise<FunctionRun | null> => {
-    const id = explicitRunId ?? runId;
-    if (!id) return null;
-
+  /** Reads the run. `unanswered` is the server not having said anything about
+   *  it, as against refusing; `tell` is whether a failure is news. */
+  const look = useCallback(async (id: string, tell: boolean): Promise<{ run: FunctionRun | null; unanswered: boolean }> => {
     try {
       const scopedClient = resolvePodClient(client, resolvePodId(client, podId));
       const name = resolveFunctionName(functionName);
@@ -130,14 +131,21 @@ export function useFunctionSession({
       setStatus(nextStatus);
       onRunRef.current?.(nextRun);
 
-      return nextRun;
+      return { run: nextRun, unanswered: false };
     } catch (refreshError) {
-      const normalized = normalizeError(refreshError, "Failed to fetch function run.");
-      setError(normalized);
-      onErrorRef.current?.(refreshError);
-      return null;
+      if (tell) {
+        const normalized = normalizeError(refreshError, "Failed to fetch function run.");
+        setError(normalized);
+        onErrorRef.current?.(refreshError);
+      }
+      return { run: null, unanswered: refreshFailureKind(refreshError) === "unreachable" };
     }
-  }, [client, functionName, podId, runId]);
+  }, [client, functionName, podId]);
+
+  const refresh = useCallback(async (explicitRunId?: string | null): Promise<FunctionRun | null> => {
+    const id = explicitRunId ?? runId;
+    return id ? (await look(id, true)).run : null;
+  }, [look, runId]);
 
   const listHistory = useCallback(async (options: {
     functionName?: string;
@@ -279,11 +287,16 @@ export function useFunctionSession({
     const loop = async () => {
       setIsPolling(true);
       let attempt = 0;
+      let failures = 0;
 
       while (active) {
-        const latest = await refresh(runId);
-        if (!latest) {
+        const { run: latest, unanswered } = await look(runId, failures === 0);
+        if (!latest && !unanswered) {
           break;
+        }
+        if (latest && failures > 0) {
+          setError(null);
+          failures = 0;
         }
         const latestStatus = normalizeRunStatus(latest?.status);
 
@@ -292,8 +305,15 @@ export function useFunctionSession({
         }
 
         try {
-          await sleep(functionRunPollDelay(attempt, pollIntervalMs), abortController.signal);
-          attempt += 1;
+          if (latest) {
+            await sleep(functionRunPollDelay(attempt, pollIntervalMs), abortController.signal);
+            attempt += 1;
+          } else {
+            // The server could not be asked. The run goes on without it.
+            const wait = applyJitter(reconnectDelay(failures));
+            failures += 1;
+            await sleep(wait, abortController.signal);
+          }
         } catch (sleepError) {
           if (sleepError instanceof Error && sleepError.name === "AbortError") {
             break;
@@ -316,7 +336,7 @@ export function useFunctionSession({
       active = false;
       abortController.abort();
     };
-  }, [autoPoll, pollIntervalMs, refresh, runId]);
+  }, [autoPoll, look, pollIntervalMs, runId]);
 
   return {
     runId,

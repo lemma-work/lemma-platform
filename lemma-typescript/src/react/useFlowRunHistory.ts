@@ -59,7 +59,10 @@ export function useFlowRunHistory({
   // Once when it opens, and again for each run that starts.
   const listed = useRef<{ refresh: typeof refresh; runId: string | null } | null>(null);
   useEffect(() => {
-    if (!autoRefresh) return;
+    if (!autoRefresh) {
+      listed.current = null;
+      return;
+    }
     const before = listed.current;
     listed.current = { refresh, runId: liveRunId };
     if (before?.refresh === refresh && (!liveRunId || before.runId === liveRunId)) return;

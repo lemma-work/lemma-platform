@@ -131,7 +131,7 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
   const trimmedTableName = tableName.trim();
   const isEnabled = enabled && trimmedTableName.length > 0 && stableMetrics.length > 0;
 
-  const autoLoader = useAutoLoad("useRecordAggregates");
+  const { load: autoLoader, waiting } = useAutoLoad("useRecordAggregates", isLoading);
 
   const refresh = useCallback(async (signal?: AbortSignal): Promise<TRow[]> => {
     if (!isEnabled) {
@@ -193,8 +193,8 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
     row: rows[0] ?? null,
     total,
     sql,
-    isLoading,
+    isLoading: isLoading || waiting,
     error,
     refresh,
-  }), [error, isLoading, refresh, rows, sql, total]);
+  }), [error, isLoading, refresh, rows, sql, total, waiting]);
 }

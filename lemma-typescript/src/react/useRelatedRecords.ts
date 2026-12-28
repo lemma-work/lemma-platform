@@ -156,7 +156,7 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
   const stableBaseFields = useMemo(() => baseFields, [baseFieldsKey]);
   const isEnabled = enabled && trimmedTableName.length > 0 && stableInclude.length > 0;
 
-  const autoLoader = useAutoLoad("useRelatedRecords");
+  const { load: autoLoader, waiting } = useAutoLoad("useRelatedRecords", isLoading);
 
   const refresh = useCallback(async (signal?: AbortSignal): Promise<TRow[]> => {
     if (!isEnabled) {
@@ -328,8 +328,8 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
     sql,
     includes,
     baseTable,
-    isLoading,
+    isLoading: isLoading || waiting,
     error,
     refresh,
-  }), [baseTable, columns, error, includes, isLoading, records, refresh, sql]);
+  }), [baseTable, columns, error, includes, isLoading, records, refresh, sql, waiting]);
 }

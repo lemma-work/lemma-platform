@@ -1343,6 +1343,8 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
     } catch (resumeError) {
       if (opening) release(opening);
       const normalized = normalizeError(resumeError, "Failed to resume conversation.");
+      // Called off, by a newer stream or by leaving: nothing went wrong.
+      if (opening?.signal.aborted) throw normalized;
       setError(normalized);
       onErrorRef.current?.(resumeError);
       throw normalized;
@@ -1415,6 +1417,9 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
           ? BACKGROUND_RESUME_DELAYS_MS
           : RESUME_RACE_DELAYS_MS;
       const attempts = expectRun ? delays.length + 1 : 1;
+      // Before taking a turn: one for a conversation the reader has left would
+      // end the wait of the one they are in.
+      if (conversationIdRef.current !== id) return false;
       const kind = expectRun ? ladderKind(expectRun) : null;
       const turn = kind ? (laddersRef.current[kind] += 1) : 0;
       const replaced = () => kind !== null && laddersRef.current[kind] !== turn;
