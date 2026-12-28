@@ -321,6 +321,10 @@ var LemmaUI = (() => {
 
   // src/core/agent/stream-progress.ts
   var STREAM_RECONNECT_MAX_MS = 1e4;
+  function conversationIsClosed(error) {
+    const status = error == null ? void 0 : error.statusCode;
+    return status === 403 || status === 404 || status === 410;
+  }
   var StreamProgress = class {
     constructor() {
       __publicField(this, "messages", /* @__PURE__ */ new Set());
@@ -472,6 +476,10 @@ var LemmaUI = (() => {
       __publicField(this, "state");
       __publicField(this, "listeners", /* @__PURE__ */ new Set());
       __publicField(this, "abort", null);
+      /** Moves on when the owner goes, so that what was being read then does not
+       *  open a stream afterwards. A count and not a flag: React runs the same
+       *  controller again after a remount. */
+      __publicField(this, "owner", 0);
       __publicField(this, "streamingBuffer", "");
       __publicField(this, "streamingThinkingBuffer", "");
       __publicField(this, "streamingToolToken", "");
@@ -502,6 +510,7 @@ var LemmaUI = (() => {
       /** Abort any active stream and clear timers. Call when the owner unmounts. */
       __publicField(this, "destroy", () => {
         var _a;
+        this.owner += 1;
         (_a = this.abort) == null ? void 0 : _a.abort();
         this.abort = null;
         if (this.pendingFlush) {
@@ -621,9 +630,14 @@ var LemmaUI = (() => {
         }
       });
       __publicField(this, "refreshConversation", async (explicitConversationId) => {
-        var _a, _b, _c;
         const id = explicitConversationId != null ? explicitConversationId : this.state.conversationId;
         if (!id) return null;
+        return (await this.readConversation(id)).conversation;
+      });
+      /** Reads the record. `closed` is the server saying it is not there to be
+       *  read, as against not having answered. */
+      __publicField(this, "readConversation", async (id) => {
+        var _a, _b, _c;
         this.patch({ error: null });
         try {
           const scope = normalizeScope(this.client, this.scopeDefaults);
@@ -635,12 +649,12 @@ var LemmaUI = (() => {
           this.setConversationStatus(
             typeof nextConversation.status === "string" ? nextConversation.status : void 0
           );
-          return nextConversation;
+          return { conversation: nextConversation, closed: false };
         } catch (refreshError) {
           const normalized = normalizeError(refreshError, "Failed to fetch conversation.");
           this.patch({ error: normalized });
           (_c = (_b = this.options).onError) == null ? void 0 : _c.call(_b, refreshError);
-          return null;
+          return { conversation: null, closed: conversationIsClosed(refreshError) };
         }
       });
       __publicField(this, "loadMessages", async (input = {}) => {
@@ -786,7 +800,11 @@ var LemmaUI = (() => {
               if (opened.madeProgress()) this.streamReconnectCount = 0;
               while (!controller.signal.aborted) {
                 if (((_m = this.client.auth) == null ? void 0 : _m.getState().status) === "unauthenticated") break;
-                const latestConversation = await this.refreshConversation(syncConversationId);
+                const { conversation: latestConversation, closed } = await this.readConversation(syncConversationId);
+                if (closed) {
+                  streamFailure = null;
+                  break;
+                }
                 await this.loadMessages({ conversationId: syncConversationId, limit: 100 });
                 if (controller.signal.aborted) break;
                 const latestStatus = (_n = latestConversation == null ? void 0 : latestConversation.status) != null ? _n : this.state.status;
@@ -835,24 +853,21 @@ var LemmaUI = (() => {
             }
           }
         } finally {
-          this.clearStreamingText();
-          this.clearStreamingThinking();
-          this.clearStreamingTool();
           if (controller.signal.aborted) this.streamReconnectCount = 0;
-          if (this.abort === controller) {
-            this.abort = null;
-          }
-          this.patch({ isStreaming: false });
+          this.release(controller);
         }
       });
       __publicField(this, "sendMessage", async (content, input = {}) => {
         var _a, _b, _c, _d;
         this.patch({ error: null });
+        const owner = this.owner;
+        let opening = null;
         try {
           const resolvedConversation = await this.ensureConversation(input.conversationId);
           const resolvedConversationId = requireConversationId(resolvedConversation.id);
           this.cancel();
           const controller = new AbortController();
+          opening = controller;
           this.abort = controller;
           const scope = normalizeScope(this.client, this.scopeDefaults);
           const scopedClient = applyPodScope(this.client, scope.podId);
@@ -861,6 +876,12 @@ var LemmaUI = (() => {
             { content, metadata: (_a = input.metadata) != null ? _a : void 0 },
             { pod_id: (_b = scope.podId) != null ? _b : void 0, signal: controller.signal }
           );
+          if (owner !== this.owner) {
+            controller.abort();
+            this.release(controller);
+            void stream.cancel().catch(() => void 0);
+            return resolvedConversation;
+          }
           this.setConversationStatus("RUNNING");
           await this.consume({
             stream,
@@ -870,6 +891,7 @@ var LemmaUI = (() => {
           });
           return resolvedConversation;
         } catch (sendError) {
+          if (opening) this.release(opening);
           const normalized = normalizeError(sendError, "Failed to send agent message.");
           this.patch({ error: normalized });
           (_d = (_c = this.options).onError) == null ? void 0 : _d.call(_c, sendError);
@@ -911,6 +933,7 @@ var LemmaUI = (() => {
       __publicField(this, "resume", async (input) => {
         var _a, _b, _c, _d;
         this.patch({ error: null });
+        let opening = null;
         try {
           const resumeInput = resolveResumeInput(input);
           const id = requireConversationId((_a = resumeInput.conversationId) != null ? _a : this.state.conversationId);
@@ -919,6 +942,7 @@ var LemmaUI = (() => {
           }
           this.cancel();
           const controller = new AbortController();
+          opening = controller;
           this.abort = controller;
           const scope = normalizeScope(this.client, this.scopeDefaults);
           const scopedClient = applyPodScope(this.client, scope.podId);
@@ -934,6 +958,7 @@ var LemmaUI = (() => {
             syncAfterStream: resumeInput.syncOnTurnEnd
           });
         } catch (resumeError) {
+          if (opening) this.release(opening);
           const normalized = normalizeError(resumeError, "Failed to resume conversation.");
           this.patch({ error: normalized });
           (_d = (_c = this.options).onError) == null ? void 0 : _d.call(_c, resumeError);
@@ -951,7 +976,9 @@ var LemmaUI = (() => {
         }
         const knownRunning = isConversationRunningStatus(this.state.status);
         if (!knownRunning) {
+          const owner = this.owner;
           const latestConversation = await this.refreshConversation(id);
+          if (owner !== this.owner) return false;
           if (!latestConversation || !isConversationRunningStatus(latestConversation.status)) {
             return false;
           }
@@ -1069,6 +1096,16 @@ var LemmaUI = (() => {
     clearStreamingTool() {
       this.streamingToolToken = "";
       this.patch({ streamingTool: null });
+    }
+    /** The stream `controller` held is over, or never opened. When a newer one
+     *  has taken its place, what is on screen is the newer one's to clear. */
+    release(controller) {
+      if (this.abort !== null && this.abort !== controller) return;
+      this.abort = null;
+      this.clearStreamingText();
+      this.clearStreamingThinking();
+      this.clearStreamingTool();
+      this.patch({ isStreaming: false });
     }
     async ensureConversation(overrideConversationId) {
       var _a;
