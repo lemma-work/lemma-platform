@@ -21,6 +21,8 @@ from app.core.authorization.delegation import DelegationClaims
 from app.core.authorization.function_run import FunctionRunClaims
 
 from app.core.api.dependencies import get_uow_factory
+from app.core.authorization.context import Context
+from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.modules.workspace.domain.machine_access import (
     CallerKind,
@@ -31,6 +33,7 @@ from app.modules.workspace.domain.machine_errors import (
     MachineAccessDenied,
     MachineNotFound,
 )
+from app.modules.workspace.services.machine_file_sync import PodContext
 from app.modules.workspace.services.machine_resolver import (
     MachineResolver,
     ResolvedMachine,
@@ -99,7 +102,7 @@ def _as_app(caller: MachineCaller, request: Request) -> MachineCaller:
     Which app, if any, is ``core/app_pin``'s: it reads the host the browser
     says the request came from, which the page's script cannot choose.
     """
-    from app.core.app_pin import app_request_of
+    from app.core.app_pin import app_host_release, app_request_of
 
     app = app_request_of(request)
     if app is None or caller.kind is not CallerKind.USER:
@@ -109,6 +112,7 @@ def _as_app(caller: MachineCaller, request: Request) -> MachineCaller:
         user_id=caller.user_id,
         pod_id=app.pod_id,
         app_id=app.app_id,
+        app_release=app_host_release(request),
     )
 
 
@@ -182,3 +186,22 @@ def acting_user(request: Request, resolved: ResolvedMachine) -> UUID:
     if caller is not None and caller.user_id is not None:
         return caller.user_id
     raise MachineAccessDenied(str(resolved.machine.id), "act for a person on")
+
+
+def app_pod_context(
+    request: Request, *, user_id: UUID, pod_id: UUID
+) -> PodContext | None:
+    """For an app's page, its viewer held to the app's publisher -- as any
+    other write to the pod's files from it is. None for everybody else."""
+    from app.core.app_pin import app_request_of
+    from app.core.authorization.dependencies import resolve_pod_context
+
+    if app_request_of(request) is None:
+        return None
+
+    async def context(uow: SqlAlchemyUnitOfWork) -> Context:
+        return await resolve_pod_context(
+            session=uow.session, request=request, user_id=user_id, pod_id=pod_id
+        )
+
+    return context

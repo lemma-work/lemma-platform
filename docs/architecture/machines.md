@@ -46,9 +46,9 @@ started it. The only runs that get no machine are those answering somebody
 outside the pod: a contact, or another pod asking over a link. Their toolset
 has no machine tools (`OUTSIDER_TOOLSETS`), `refuse_owner_workspace` is the
 backstop, and the resolver reads whom the run's conversation answers as a
-third line (`agent/contracts/run_audience.py`). Nobody else reaches `me`: not a
-function, not an app's page, not another person. An app's page acts as its
-viewer inside its own pod, and a person's own machine is not a pod resource.
+third line (`agent/contracts/run_audience.py`). A private app's page uses it
+too, as the person viewing it (below). Nobody else reaches `me`: not a
+function, not a public app, not another person.
 
 One read crosses that line, narrowly: a repository conversation's **changes**
 (`GET /pods/{pod_id}/conversations/{conversation_id}/changes`, for a Changes
@@ -80,10 +80,8 @@ like every other (`ResourceType.MACHINE`, `machine.use`, `machine.manage`):
   they act for (`workload_authority`), so a grant never lifts a run above its
   person;
 - the pod's default agent as the person it acts for;
-- an app's page as its viewer, in its own pod only, and never past use —
-  and never a terminal: it cannot start a process, read its output, type into
-  it or stop it (`APP_ROUTES` leaves those out, and the stream socket refuses
-  it), because its script is the app author's.
+- a private app's page as its viewer, in its own pod only, and never past
+  use.
 
 Grants are for agents and functions; people need none. Setting an agent's
 `machine: pod:<name>` — in the editor or in a bundle — confers that agent the
@@ -97,6 +95,28 @@ the pod's default agent acting for one, reaches the verifier too. Creating,
 changing, deleting and granting pod machines are a person's own acts, never an
 app's or an agent's.
 
+**A private app's page uses machines; a public app's does not.** The pod is
+the trust boundary: its members joined it, and its agents already work on
+their machines. So an app of the pod, open in front of a member, runs
+processes, reads and writes files and opens previews on the pod's machines
+that member may use, and on the member's own `me` — which every member has,
+whatever their role. `domain/machine_access.AppStanding` holds what that
+needs, read fresh for each decision:
+
+- the app is not `PUBLIC`. Whoever opens a public app never agreed to trust
+  its pod, so it uses no machine at all, files included: a file written to a
+  machine's home is code it goes on to run (`MACHINE_PRIVATE_APPS_ONLY`);
+- on `me`, the viewer is in the app's pod;
+- the publisher of the build is the viewer, or may use the pod's machines
+  themselves (`core/authorization/app_author.py`): a member who may not run
+  code there cannot do it through a teammate opening their app
+  (`APP_EXCEEDS_AUTHOR`).
+
+An app never manages a machine, drives its browser or its logins, or gets a
+GitHub credential for a process. On Desktop with the Linux sandbox off, `me`
+is the person's own computer, and no app runs anything there
+(`MACHINE_IS_THIS_MAC`).
+
 A connected machine (not offered yet) is its owner's. Shared into a pod, it is that pod's
 resource as above, but never more than usable by anybody else, and never by an
 app.
@@ -107,9 +127,9 @@ environment, their checkouts, their credentials, the browser's profile and
 every login in it. Plainly: **anyone with `machine.use` on a pod machine can
 see and use everything on it** — every process and its environment, every
 terminal (anyone with use can stream another person's terminal and type into
-it), every checkout, and the browser's signed-in sessions. An app's page
-cannot open a terminal there, but it can still write files that the
-machine's processes go on to run.
+it), every checkout, and the browser's signed-in sessions. That is true of `me`
+as well: what an app or an agent runs there is the same Linux user as the
+person's own terminal, and can read what that terminal holds.
 
 What Lemma keeps from co-tenants is the reach of the tokens it places there.
 Every one is short-lived (the access-token lifetime) and pinned to the pod:
@@ -118,8 +138,10 @@ with its person); a person's own process — the CLI, the SDK, an Environments
 terminal — gets the token the pod's default agent would carry for them, which
 reaches what they may do in that pod and nothing in any other pod or the
 organization, and has destructive actions approved first like any delegated
-token (`services/machine_process_credentials.py`). On `me`, where nobody else
-runs anything, a person's process keeps their own token. Work that must not
+token (`services/machine_process_credentials.py`). A process an
+app's page starts carries that same pod token, on `me` as on a pod machine:
+the page acts for its viewer in its pod and nowhere else. On `me`, a person's
+own process keeps their own token. Work that must not
 share with another run, or person, belongs on a machine of its own.
 
 A process started over the API can also ask for a GitHub credential for its
@@ -162,12 +184,13 @@ flowchart TD
   K -- "me" --> D{Who?}
   D -- "the person" --> M1[manage]
   D -- "a run of theirs answering a member" --> U1[use]
-  D -- "a run answering a contact or a pod, a function, an app, anyone else" --> N1[not found]
+  D -- "a private app of a pod they are in" --> U1
+  D -- "a run answering a contact or a pod, a function, a public app, anyone else" --> N1[not found]
   K -- "pod:&lt;name&gt;" --> A["Authorizer: machine.use / machine.manage"]
   A --> R1[members: by pod role]
   A --> R2["agents, functions: grant ∩ their person"]
   A --> R3[default pod agent: as its person]
-  A --> R4["app page: as its viewer, own pod, at most use"]
+  A --> R4["private app: as its viewer, own pod, at most use"]
 ```
 
 ## Inside a machine

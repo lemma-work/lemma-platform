@@ -39,10 +39,11 @@ _MACHINE = "/machines/{ref}"
 #: the machine through the workspace module's machine resolver, which applies
 #: the caller's own rule -- a run reaches its person's machine when it answers
 #: a member, a pod machine as a pod resource (role, or grant intersected with
-#: the person), and an app's page a pod machine as its viewer in its own pod
-#: and nobody's own machine. The browser, its logins, creating, changing and
-#: deleting machines, their grants, and resetting a machine's home are none
-#: of these: those stay a person's.
+#: the person), and a private app's page its own pod's machines and its
+#: viewer's own, as that viewer. An app open to every Lemma account uses none.
+#: The browser, its logins, creating, changing and deleting machines, their
+#: grants, and resetting a machine's home are none of these: those stay a
+#: person's.
 MACHINE_WORK_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/machines"),
@@ -65,22 +66,6 @@ MACHINE_WORK_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", f"{_MACHINE}/previews"),
         ("GET", f"{_MACHINE}/previews"),
         ("DELETE", f"{_MACHINE}/previews/{{preview_id}}"),
-    }
-)
-
-#: A machine's processes as a terminal sees them: starting one, typing into
-#: one, and stopping one. An app's page reaches a pod machine as its viewer,
-#: but its script is the app author's: a process it started would be that
-#: author's code running beside everybody else's on a machine where anything
-#: reads everything, and typing into a member's terminal is acting as them.
-#: Reading what runs is left to it; running is not.
-_MACHINE_TERMINAL_ROUTES: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("POST", f"{_MACHINE}/processes"),
-        ("GET", f"{_MACHINE}/processes/{{process_id}}/output"),
-        ("POST", f"{_MACHINE}/processes/{{process_id}}:input"),
-        ("POST", f"{_MACHINE}/processes/{{process_id}}:resize"),
-        ("DELETE", f"{_MACHINE}/processes/{{process_id}}"),
     }
 )
 
@@ -276,10 +261,11 @@ APP_ROUTES: frozenset[tuple[str, str]] = frozenset(
             "GET",
             f"{_ORG_CONNECTORS}/{{auth_config_name}}/triggers/{{trigger_name}}",
         ),
-        # A machine of the app's own pod, as its viewer: its files, previews
-        # and what runs there. Never the viewer's own machine, which is not
-        # the pod's to offer, and never a terminal (``_MACHINE_TERMINAL_ROUTES``).
-        *(MACHINE_WORK_ROUTES - _MACHINE_TERMINAL_ROUTES),
+        # Machines, as its viewer: its own pod's and the viewer's own. Which
+        # app may -- a private one, published by somebody who may use the
+        # pod's machines -- is the machine resolver's to decide
+        # (``workspace/domain/machine_access.AppStanding``).
+        *MACHINE_WORK_ROUTES,
     }
 )
 
@@ -315,7 +301,8 @@ def refuse_app_route(method: str, path_template: str | None) -> DomainError:
     route = f"{method.upper()} {path_template or 'an unmatched route'}"
     return DomainError(
         f"A pod app's page may not call {route}: an app reaches its own pod, "
-        "who is viewing it, and connector setup in its own organization.",
+        "who is viewing it, machines (from a private app), and connector setup "
+        "in its own organization.",
         code=APP_ROUTE_NOT_ALLOWED,
         status_code=403,
         details={"method": method.upper(), "route": path_template},

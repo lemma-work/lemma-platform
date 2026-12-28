@@ -32,7 +32,6 @@ from app.modules.workspace.api.controllers.machine_process_git import (
 )
 from app.modules.workspace.domain.machine_access import CallerKind, MachineCaller
 from app.modules.workspace.domain.machine_errors import (
-    MachineAccessDenied,
     MachineGitCredentialsRefused,
 )
 from app.modules.workspace.services.machine_credential_placement import (
@@ -441,13 +440,14 @@ async def test_an_apps_page_is_given_no_credential():
         )
     )
 
-    with pytest.raises(MachineAccessDenied):
+    with pytest.raises(MachineGitCredentialsRefused) as refused:
         await git_credential_for(
             request,  # type: ignore[arg-type]
             lambda: _Uow([]),
             SimpleNamespace(id=MACHINE, pod_id=POD),  # type: ignore[arg-type]
             GitCredentialsRequest(connector="github"),
         )
+    assert refused.value.code == "GIT_CREDENTIALS_NOT_FOR_APPS"
 
 
 # -- where an account's token may go -------------------------------------------

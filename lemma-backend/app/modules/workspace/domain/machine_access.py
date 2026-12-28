@@ -4,16 +4,19 @@ A **pod machine** is a pod resource and is decided by the core authorizer
 like any other (``services/machine_resolver``): members by their pod role,
 agents and functions by a ``machine.use`` grant intersected with the person
 they act for, the pod's default agent as its person, an app's page as its
-viewer in its own pod. Nothing about it is decided here except the two limits
+viewer in its own pod. Nothing about it is decided here except the limits
 that hold whatever the authorizer says: an app's page never manages a
-machine, and acts only in its own pod.
+machine, acts only in its own pod, and uses one only from a private app.
 
 What is left here is pure, so every cell is a table row in a unit test:
 
-- **a person's default machine** (``me``) is theirs and every run they own
-  that answers a member -- chat, schedule, workflow, a channel message, a
-  call, a sub-agent. A run answering a contact or another pod never reaches
-  it, and neither does a function, an app or anybody else;
+- **a person's default machine** (``me``) is theirs, every run they own that
+  answers a member -- chat, schedule, workflow, a channel message, a call, a
+  sub-agent -- and a private app of a pod they are in, open in front of them.
+  The pod is the boundary: its members joined it, and its agents already work
+  on their machines (:class:`AppStanding`). A run answering a contact or
+  another pod never reaches it, and neither does a function, a public app or
+  anybody else;
 - **a connected machine** is its owner's; shared into a pod, it is that pod's
   resource as far as the authorizer goes, but never more than usable by
   anybody but its owner, and never by an app.
@@ -67,6 +70,9 @@ class MachineCaller:
     #: The agent or function id, for grant lookups.
     workload_id: UUID | None = None
     app_id: UUID | None = None
+    #: The release an app's preview host named (``r7`` of ``orders--r7``),
+    #: None for its live one: whose build the page is depends on it.
+    app_release: str | None = None
     #: The run's conversation, for an agent: whom it answers decides whether
     #: it may use its person's own machine, and whether it is reading what
     #: people outside the pod wrote (``outside_text``).
@@ -99,11 +105,43 @@ class PodAccess:
         return MachineAccess.NONE
 
 
+@dataclass(frozen=True, slots=True)
+class AppStanding:
+    """What an app's page is, for a machine: read fresh, with the machine.
+
+    The default is an app nobody vouches for, which uses nothing.
+    """
+
+    #: Only people the pod let in can open it. An app open to every Lemma
+    #: account runs nothing on anybody's machine: whoever opens it never
+    #: agreed to trust its pod.
+    private: bool = False
+    #: The person viewing it belongs to its pod.
+    viewer_in_pod: bool = False
+    #: Whoever published this build may use the pod's machines themselves, or
+    #: is the person viewing it. Its script is theirs, so somebody who may not
+    #: run code here cannot do it through a teammate opening their app.
+    publisher_may_use: bool = False
+
+    @property
+    def may_use_viewers_own(self) -> bool:
+        return self.private and self.viewer_in_pod and self.publisher_may_use
+
+
+#: For every caller that is not an app's page.
+NO_APP = AppStanding()
+
+
 def default_machine_access(
-    caller: MachineCaller, machine: Machine, *, answers_member: bool
+    caller: MachineCaller,
+    machine: Machine,
+    *,
+    answers_member: bool,
+    app: AppStanding = NO_APP,
 ) -> MachineAccess:
     """A person's own machine: theirs to manage, and usable by every run they
-    own that answers a member -- whatever started it.
+    own that answers a member -- whatever started it -- and by a private app
+    of a pod they are in, while they have it open.
 
     ``answers_member`` is whom the agent run's conversation answers. A run
     answering a contact or another pod is the pod's, acting toward somebody
@@ -118,22 +156,30 @@ def default_machine_access(
         return MachineAccess.MANAGE
     if caller.kind is CallerKind.AGENT and answers_member:
         return MachineAccess.USE
+    if caller.kind is CallerKind.APP and app.may_use_viewers_own:
+        return MachineAccess.USE
     return MachineAccess.NONE
 
 
 def pod_machine_access(
-    caller: MachineCaller, machine: Machine, pod: PodAccess
+    caller: MachineCaller,
+    machine: Machine,
+    pod: PodAccess,
+    *,
+    app: AppStanding = NO_APP,
 ) -> MachineAccess:
-    """The authorizer's answer, with the two limits an app's page is held to.
+    """The authorizer's answer, with the limits an app's page is held to.
 
-    An app's page acts as its viewer only inside its own pod, and never
-    manages a machine: creating, resizing, resetting and deleting are a
-    person's own acts, not something an app's script does for them.
+    An app's page acts as its viewer only inside its own pod, uses a machine
+    only from a private app, and never manages one: creating, resizing,
+    resetting and deleting are a person's own acts, not something an app's
+    script does for them.
     """
     if caller.kind is CallerKind.APP:
         if caller.pod_id is None or caller.pod_id != machine.pod_id:
             return MachineAccess.NONE
-        return min(pod.level, MachineAccess.USE)
+        most = MachineAccess.USE if app.private else MachineAccess.STATUS
+        return min(pod.level, most)
     return pod.level
 
 
@@ -163,6 +209,8 @@ def is_shared(machine: Machine) -> bool:
 
 
 __all__ = [
+    "NO_APP",
+    "AppStanding",
     "CallerKind",
     "MachineAccess",
     "MachineCaller",

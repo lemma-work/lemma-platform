@@ -63,6 +63,11 @@ class TokenClaims:
     #: The GitHub credential the process asked for, never the token: a
     #: restart asks for it again, as this same principal.
     git_credentials: GitCredentialsSpec | None = None
+    #: The pod app whose page started it, and the release its preview host
+    #: named. The token is the pod agent's either way; these say who asks
+    #: again at a restart (``machine_service_starter``).
+    app_id: UUID | None = None
+    app_release: str | None = None
 
     def to_json(self) -> dict[str, object]:
         def text(value: UUID | None) -> str | None:
@@ -71,6 +76,9 @@ class TokenClaims:
         kept: dict[str, object] = {}
         if self.git_credentials is not None:
             kept["git_credentials"] = self.git_credentials.to_json()
+        if self.app_id is not None:
+            kept["app_id"] = str(self.app_id)
+            kept["app_release"] = self.app_release
         return kept | {
             "user_id": str(self.user_id),
             "pod_id": text(self.pod_id),
@@ -109,6 +117,8 @@ class TokenClaims:
             conversation_id=uuid_or_none("conversation_id"),
             session_id=str(data["session_id"]) if data.get("session_id") else None,
             git_credentials=GitCredentialsSpec.from_json(data.get("git_credentials")),
+            app_id=uuid_or_none("app_id"),
+            app_release=str(data["app_release"]) if data.get("app_release") else None,
         )
 
 

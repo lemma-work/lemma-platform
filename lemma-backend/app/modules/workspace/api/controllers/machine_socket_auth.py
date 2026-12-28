@@ -87,10 +87,6 @@ async def authorize_socket(
     try:
         async with get_uow_factory()() as uow:
             caller = await _caller(websocket, user_id)
-            if caller.kind is CallerKind.APP:
-                # A terminal, typed into as whoever started it: never an app's
-                # page, whose script is its author's (``APP_ROUTES``).
-                raise MachineAccessDenied(ref, "open a terminal from an app's page on")
             resolved = await MachineResolver(uow).resolve(ref, caller, need=need)
             await uow.commit()
     except MachineNotFound, MachineAccessDenied:
@@ -109,7 +105,11 @@ async def _caller(websocket: WebSocket, user_id: UUID) -> MachineCaller:
     own session from an app's page is the app, recognised the way
     ``core/app_pin`` recognises a request.
     """
-    from app.core.app_pin import UnknownAppHost, app_of_connection
+    from app.core.app_pin import (
+        UnknownAppHost,
+        app_host_release,
+        app_of_connection,
+    )
     from app.modules.workspace.api.controllers.browser_view_session import (
         socket_principal,
     )
@@ -137,6 +137,7 @@ async def _caller(websocket: WebSocket, user_id: UUID) -> MachineCaller:
         user_id=user_id,
         pod_id=app.pod_id,
         app_id=app.app_id,
+        app_release=app_host_release(websocket),
     )
 
 

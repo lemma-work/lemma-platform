@@ -297,8 +297,9 @@ export class MachineExecution implements AsyncIterable<MachineProcessEvent> {
  * keeps (`pod:<pod>:<name>`), and the ones they connected (`mine:<name>`).
  *
  * Hand-written rather than generated because a ref is not a plain path
- * parameter -- see `machinePathRef`. An app's page reaches the machines of its
- * own pod, as its viewer; never anybody's own (`me`).
+ * parameter -- see `machinePathRef`. A private app's page uses its viewer's own
+ * (`me`) and its own pod's, as that viewer; an app open to every Lemma account
+ * uses none.
  */
 export class MachinesNamespace {
   readonly pollWaitSeconds: number;

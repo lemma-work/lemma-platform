@@ -34,6 +34,7 @@ from app.modules.workspace.api.controllers.machine_dependencies import (
     UowFactoryDep,
     UseMachine,
     acting_user,
+    app_pod_context,
 )
 from app.modules.workspace.api.controllers.machine_failures import (
     MACHINE_FAILURES,
@@ -551,6 +552,7 @@ async def sync_files(
     user_id = acting_user(request, resolved)
     # An app's page reaches only its own pod's files, whatever pod it names.
     pod_id = app_pod_for(request, body.pod_id) or body.pod_id
+    context_for = app_pod_context(request, user_id=user_id, pod_id=pod_id)
     if body.direction == "from_pod":
         _refuse_protected(machine_path)
         written, size = await sync_from_pod(
@@ -560,6 +562,7 @@ async def sync_files(
             pod_id=pod_id,
             pod_path=body.pod_path,
             machine_path=machine_path,
+            context_for=context_for,
         )
     else:
         written, size = await sync_to_pod(
@@ -571,6 +574,7 @@ async def sync_files(
             machine_path=machine_path,
             max_files=_MAX_SYNC_FILES,
             max_bytes=_MAX_SYNC_BYTES,
+            context_for=context_for,
         )
     return SyncResponse(files=written, bytes=size)
 

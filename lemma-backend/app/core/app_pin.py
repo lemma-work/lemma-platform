@@ -45,6 +45,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.requests import HTTPConnection
 
 from app.core.api.actor_policy import (
@@ -238,38 +239,66 @@ async def app_publisher(connection: HTTPConnection, app: AppOnHost) -> UUID | No
     matching releases by different people -- and the caller then holds the page
     to nobody's authority rather than guess.
     """
-    release_ref = app_host_release(connection)
     async with async_session_maker() as session:
-        if release_ref is None:
-            return (
-                await session.execute(
-                    text(
-                        "SELECT COALESCE(app_releases.created_by, apps.user_id) "
-                        "FROM apps LEFT JOIN app_releases "
-                        "ON app_releases.id = apps.current_release_id "
-                        "WHERE apps.id = :app_id"
-                    ),
-                    {"app_id": app.app_id},
-                )
-            ).scalar_one_or_none()
-        number, prefix = _release_candidates(release_ref)
-        publishers = (
-            (
-                await session.execute(
-                    text(
-                        "SELECT DISTINCT COALESCE(app_releases.created_by, apps.user_id) "
-                        "FROM app_releases JOIN apps ON apps.id = app_releases.app_id "
-                        "WHERE app_releases.app_id = :app_id AND ("
-                        "app_releases.release_number = :number "
-                        "OR app_releases.version LIKE :prefix ESCAPE '\\')"
-                    ),
-                    {"app_id": app.app_id, "number": number, "prefix": prefix},
-                )
+        return await published_by(session, app.app_id, app_host_release(connection))
+
+
+async def published_by(
+    session: AsyncSession, app_id: UUID, release_ref: str | None
+) -> UUID | None:
+    """:func:`app_publisher`, for a caller that kept which app and release
+    rather than the request: the live release when ``release_ref`` is None."""
+    if release_ref is None:
+        return (
+            await session.execute(
+                text(
+                    "SELECT COALESCE(app_releases.created_by, apps.user_id) "
+                    "FROM apps LEFT JOIN app_releases "
+                    "ON app_releases.id = apps.current_release_id "
+                    "WHERE apps.id = :app_id"
+                ),
+                {"app_id": app_id},
             )
-            .scalars()
-            .all()
+        ).scalar_one_or_none()
+    number, prefix = _release_candidates(release_ref)
+    publishers = (
+        (
+            await session.execute(
+                text(
+                    "SELECT DISTINCT COALESCE(app_releases.created_by, apps.user_id) "
+                    "FROM app_releases JOIN apps ON apps.id = app_releases.app_id "
+                    "WHERE app_releases.app_id = :app_id AND ("
+                    "app_releases.release_number = :number "
+                    "OR app_releases.version LIKE :prefix ESCAPE '\\')"
+                ),
+                {"app_id": app_id, "number": number, "prefix": prefix},
+            )
         )
+        .scalars()
+        .all()
+    )
     return publishers[0] if len(publishers) == 1 else None
+
+
+async def app_is_private(session: AsyncSession, app_id: UUID) -> bool:
+    """Whether only people the pod let in can open this app.
+
+    Not ``PUBLIC``, which is every Lemma account. Read fresh, never from the
+    app's cache: an app opened to everyone stops being private at once. An app
+    that is gone, or a visibility nobody recognises, is not private.
+    """
+    from app.core.authorization.context import (
+        ResourceVisibility,
+        normalize_resource_visibility,
+    )
+
+    stored = (
+        await session.execute(
+            text("SELECT visibility FROM apps WHERE id = :app_id"), {"app_id": app_id}
+        )
+    ).scalar_one_or_none()
+    visibility = normalize_resource_visibility(stored) if stored else None
+    return visibility is not None and visibility is not ResourceVisibility.PUBLIC
 
 
 def _release_candidates(ref: str) -> tuple[int | None, str]:
@@ -440,6 +469,7 @@ __all__ = [
     "AppOnHost",
     "UnknownAppHost",
     "app_host_slug",
+    "app_is_private",
     "app_of_connection",
     "app_on_host",
     "app_host_release",
@@ -448,5 +478,6 @@ __all__ = [
     "app_request_of",
     "is_null_origin",
     "pin_app_request",
+    "published_by",
     "refuse_other_pod",
 ]

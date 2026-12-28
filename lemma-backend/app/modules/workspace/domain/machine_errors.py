@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from app.core.authorization.app_author import APP_EXCEEDS_AUTHOR
 from app.core.authorization.outside_text import OUTSIDE_TEXT_REQUIRES_APPROVAL
 from app.core.authorization.permissions import Permissions
 from app.core.domain.errors import DomainError
+from app.modules.workspace.domain.linux_sandbox import LINUX_SANDBOX_OFF
 
 
 class MachineNotFound(DomainError):
@@ -49,6 +51,48 @@ class MachineHeldForApproval(MachineAccessDenied):
             code=OUTSIDE_TEXT_REQUIRES_APPROVAL,
             status_code=403,
             details={"permission_ids": [Permissions.MACHINE_USE]},
+        )
+
+
+class MachinePrivateAppsOnly(MachineAccessDenied):
+    """An app every Lemma account can open asked to use a machine."""
+
+    def __init__(self) -> None:
+        DomainError.__init__(
+            self,
+            "This app is open to every Lemma account, so it cannot use "
+            "machines: whoever opens it would be running its code. Share it "
+            "with the pod or with chosen people instead and it can.",
+            code="MACHINE_PRIVATE_APPS_ONLY",
+            status_code=403,
+        )
+
+
+class MachineBeyondPublisher(MachineAccessDenied):
+    """An app published by somebody who may not use the pod's machines."""
+
+    def __init__(self) -> None:
+        DomainError.__init__(
+            self,
+            "This app's publisher may not use the pod's machines, and an app "
+            "does no more than the person who published it could. Have a pod "
+            "editor publish it.",
+            code=APP_EXCEEDS_AUTHOR,
+            status_code=403,
+            details={"permission_ids": [Permissions.MACHINE_USE]},
+        )
+
+
+class MachineNotForAppsOnThisMac(MachineAccessDenied):
+    """My machine is the person's own computer, not a sandbox, right now."""
+
+    def __init__(self) -> None:
+        DomainError.__init__(
+            self,
+            "My machine is your own computer right now, and an app does not "
+            f"run commands there. {LINUX_SANDBOX_OFF}",
+            code="MACHINE_IS_THIS_MAC",
+            status_code=403,
         )
 
 

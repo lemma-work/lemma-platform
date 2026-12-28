@@ -1,0 +1,141 @@
+"""A private app's page working on a real machine, the way a browser sends it.
+
+A cookie and the app's ``Origin``, no bearer token: a bearer is the person, not
+an app, so a page that works under ``vite dev`` says nothing about the deployed
+one. Who may is ``core/authorization/tests/e2e/test_app_machine_access_e2e``;
+this is that the ones who may can: run a program, type into it over its
+socket, and leave with no more of the viewer than the app's pod.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+from fastapi import status
+from httpx import AsyncClient
+
+from app.core.authorization.tests.e2e import test_app_pin_e2e as pin
+from app.modules.test_support.e2e.waiters import eventually
+
+pytestmark = [pytest.mark.e2e, pytest.mark.workspace, pytest.mark.timeout(900)]
+
+app_hosts = pin.app_hosts
+browser = pin.browser
+world = pin.world
+
+_DONE = {"succeeded", "failed", "cancelled", "timed_out"}
+
+
+@pytest.fixture
+async def page(
+    local_sandbox_server,
+    backend_server,
+    configure_workspace_api_url,
+    browser: AsyncClient,
+    world,
+):
+    """The editor's app, open in front of the owner, whose machine is up."""
+    del local_sandbox_server, configure_workspace_api_url
+    headers = pin._from_app(world["origin"], world["owner"])
+
+    async def probe():
+        return await browser.post(
+            "/machines/me/processes", headers=headers, json={"command": "true"}
+        )
+
+    await eventually(
+        label="the viewer's machine answering their app",
+        probe=probe,
+        done=lambda r: r.status_code == status.HTTP_201_CREATED,
+        timeout_seconds=300,
+        interval_seconds=2.0,
+    )
+    return {"headers": headers, "server": backend_server}
+
+
+async def _run(browser: AsyncClient, headers: dict[str, str], command: str) -> str:
+    started = await browser.post(
+        "/machines/me/processes", headers=headers, json={"command": command}
+    )
+    assert started.status_code == status.HTTP_201_CREATED, started.text
+    text, after = "", 0
+    for _ in range(60):
+        read = await browser.get(
+            f"/machines/me/processes/{started.json()['id']}/output",
+            headers=headers,
+            params={"after": after, "wait_seconds": 2},
+        )
+        assert read.status_code == status.HTTP_200_OK, read.text
+        body = read.json()
+        text += "".join(chunk["data"] for chunk in body["chunks"])
+        after = body["next_sequence"]
+        if body["state"] in _DONE:
+            return text
+    raise AssertionError(f"{command!r} never finished: {text}")
+
+
+async def test_an_app_keeps_a_program_open_and_types_into_it(page, browser) -> None:
+    """One process, kept open and sent jobs over its socket: how an app that
+    runs a person's code avoids a cold start for every run."""
+    import websockets
+
+    started = await browser.post(
+        "/machines/me/processes",
+        headers=page["headers"],
+        json={
+            "command": 'exec python3 -uc \'import sys\nprint("ready")\n'
+            'for line in sys.stdin: print("ran", eval(line))\'',
+            "tty": {"cols": 80, "rows": 24},
+        },
+    )
+    assert started.status_code == status.HTTP_201_CREATED, started.text
+    url = (
+        page["server"]["host_base_url"].replace("http://", "ws://")
+        + f"/machines/me/processes/{started.json()['id']}/stream"
+    )
+    seen, asked = "", False
+    async with websockets.connect(url, additional_headers=page["headers"]) as socket:
+        async with asyncio.timeout(60):
+            async for raw in socket:
+                message = json.loads(raw)
+                if message["type"] != "output":
+                    break
+                seen += message["data"]
+                if "ready" in seen and not asked:
+                    asked = True
+                    await socket.send(json.dumps({"type": "input", "data": "6*7\n"}))
+                if "ran 42" in seen:
+                    break
+    assert "ran 42" in seen, seen
+
+    stopped = await browser.delete(
+        f"/machines/me/processes/{started.json()['id']}", headers=page["headers"]
+    )
+    assert stopped.status_code == status.HTTP_204_NO_CONTENT, stopped.text
+
+
+async def test_what_an_app_starts_reaches_the_apps_pod_and_no_other(
+    page, browser, world
+) -> None:
+    """The viewer owns both pods and the organization. Their own process here
+    would carry all of it; the app's carries its pod."""
+    ask = (
+        "curl -s -o /dev/null -w '%{http_code} ' "
+        '-H "Authorization: Bearer $LEMMA_TOKEN" "$LEMMA_BASE_URL"'
+    )
+    answered = await _run(
+        browser,
+        page["headers"],
+        "; ".join(
+            f"{ask}{path}"
+            for path in (
+                f"/pods/{world['pod_id']}",
+                f"/pods/{world['other_pod_id']}",
+                f"/organizations/{world['org_id']}/invitations",
+            )
+        ),
+    )
+
+    assert answered.split() == ["200", "403", "403"], answered

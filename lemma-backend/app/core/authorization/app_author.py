@@ -119,22 +119,62 @@ async def _publisher_context(
     When no one publisher can be named, the page is held to nobody.
     """
     from app.core.app_pin import app_publisher
+
+    return await _context_of_publisher(
+        session,
+        await app_publisher(request, app),  # type: ignore[arg-type]
+        pod_id=app.pod_id,
+        organization_id=app.organization_id,
+        request_id=request_id,
+    )
+
+
+async def _context_of_publisher(
+    session: AsyncSession,
+    publisher: UUID | None,
+    *,
+    pod_id: UUID,
+    organization_id: UUID | None,
+    request_id: str | None = None,
+) -> Context:
     from app.core.authorization.service import AuthorizationDataService
 
-    publisher = await app_publisher(request, app)  # type: ignore[arg-type]
     if publisher is None:
         return Context(
             actor=Person(user_id=_NOBODY),
             actor_id=str(_NOBODY),
             authorizer=_nobody_authorizer(session),
             user_id=_NOBODY,
-            organization_id=app.organization_id,
-            pod_id=app.pod_id,
+            organization_id=organization_id,
+            pod_id=pod_id,
             request_id=request_id,
         )
     return await AuthorizationDataService(session).build_user_context(
-        user_id=publisher, pod_id=app.pod_id, request_id=request_id
+        user_id=publisher, pod_id=pod_id, request_id=request_id
     )
+
+
+async def bind_publisher_of(
+    session: AsyncSession, ctx: Context, *, app_id: UUID, release: str | None
+) -> Context:
+    """:func:`bind_app_author` for a decision made away from the request: a
+    machine's, which a service restarted hours later asks again. ``ctx`` is
+    the viewer's, in the app's own pod; ``release`` is the one a preview host
+    named, None for the live one."""
+    from app.core.app_pin import published_by
+
+    if ctx.pod_id is None:
+        raise ValueError("an app's viewer is held to its publisher in a pod")
+    publisher = await published_by(session, app_id, release)
+    if publisher is None or publisher != ctx.user_id:
+        ctx.app_author = await _context_of_publisher(
+            session,
+            publisher,
+            pod_id=ctx.pod_id,
+            organization_id=ctx.organization_id,
+            request_id=ctx.request_id,
+        )
+    return ctx
 
 
 def _nobody_authorizer(session: AsyncSession):
@@ -229,6 +269,7 @@ __all__ = [
     "APP_EXCEEDS_AUTHOR",
     "app_author_must_hold",
     "bind_app_author",
+    "bind_publisher_of",
     "bounded_by_app_author",
     "refuse_beyond_app_author",
 ]

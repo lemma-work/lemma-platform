@@ -320,6 +320,38 @@ The promise for the person exporting: their credentials do not travel with it.
 - If the app asked for is not one of the Lemma's, then the system shall say it
   is not here rather than open something else.
 
+### PS-PACK-037 — A private app runs work on a machine for the person using it
+**Status:** manual
+
+> **Verified by:** the backend's e2e suites, sending what a browser on an app's
+> address sends: `test_app_runs_on_machines_e2e.py` (a program run and typed
+> into on a real machine, and how far its token reaches) and
+> `test_app_machine_access_e2e.py` (who may, and each refusal). This suite has no
+> way to stand up a real machine.
+
+- When a member of a Lemma uses a private app of it, the system shall let the
+  app run programs and work with files on that member's own machine, whatever
+  their role in the Lemma.
+- When a person who may use one of the Lemma's own machines uses a private app
+  of it, the system shall let the app work on that machine.
+- The system shall limit what an app's program can reach in Lemma to the app's
+  own Lemma, as the person using the app.
+- If an app is open to everyone, then the system shall refuse it every machine.
+- When a private app is opened to everyone, the system shall refuse the next
+  thing it asks of a machine.
+- If the person who published an app may not use the Lemma's machines, then the
+  system shall refuse the app a machine when somebody else opens it.
+- If a person does not belong to the Lemma, then the system shall refuse its
+  apps their machine.
+- If a person's machine is their own computer rather than a sandbox, then the
+  system shall refuse every app that machine.
+- If an app asks to reset, change or share a machine, then the system shall
+  refuse.
+- If an app asks to watch or steer a machine's browser, then the system shall
+  refuse.
+
+**Contracts:** `machine.process.start`, `machine.list`
+
 ---
 
 ## Not covered here

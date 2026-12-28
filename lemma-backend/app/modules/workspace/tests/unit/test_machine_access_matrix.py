@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.modules.workspace.config import workspace_settings
 from app.modules.workspace.domain.machine import (
     Capabilities,
     DEFAULT_MACHINE_SIZE,
@@ -29,12 +30,17 @@ from app.modules.workspace.domain.machine_access import (
     CallerKind,
     MachineAccess,
     MachineCaller,
+    NO_APP,
+    AppStanding,
     PodAccess,
     connected_machine_access,
     default_machine_access,
     pod_machine_access,
 )
-from app.modules.workspace.domain.machine_errors import MachineNotFound
+from app.modules.workspace.domain.machine_errors import (
+    MachineNotFound,
+    MachinePrivateAppsOnly,
+)
 from app.modules.workspace.services.machine_resolver import MachineResolver
 
 pytestmark = pytest.mark.unit
@@ -119,8 +125,7 @@ DEFAULT_MATRIX = [
     ("somebody else's run", agent(OTHER), True, NONE),
     ("a function, with a person behind it", function(who=OWNER), True, NONE),
     ("a function with nobody behind it", function(), True, NONE),
-    ("an app's page, as its own viewer", app(), True, NONE),
-    ("an app's page, as another viewer", app(OTHER), True, NONE),
+    ("an app nobody vouches for", app(), True, NONE),
 ]
 
 
@@ -133,6 +138,55 @@ def test_default_machine(caller, answers_member, expected):
     assert (
         default_machine_access(caller, DEFAULT, answers_member=answers_member)
         is expected
+    )
+
+
+ADMITTED = AppStanding(private=True, viewer_in_pod=True, publisher_may_use=True)
+
+#: What an app's page may do with its viewer's own machine.
+APP_ON_DEFAULT = [
+    ("a private app of a pod they are in", app(), ADMITTED, USE),
+    ("the same app, open to every account", app(), NO_APP, NONE),
+    (
+        "a public app, whoever views and published it",
+        app(),
+        replace(ADMITTED, private=False),
+        NONE,
+    ),
+    (
+        "a viewer outside its pod",
+        app(),
+        replace(ADMITTED, viewer_in_pod=False),
+        NONE,
+    ),
+    (
+        "published by somebody who may not use machines",
+        app(),
+        replace(ADMITTED, publisher_may_use=False),
+        NONE,
+    ),
+    ("somebody else's machine", app(OTHER), ADMITTED, NONE),
+]
+
+
+@pytest.mark.parametrize(
+    ("caller", "standing", "expected"),
+    [row[1:] for row in APP_ON_DEFAULT],
+    ids=[row[0] for row in APP_ON_DEFAULT],
+)
+def test_an_app_on_its_viewers_own_machine(caller, standing, expected):
+    assert (
+        default_machine_access(caller, DEFAULT, answers_member=False, app=standing)
+        is expected
+    )
+
+
+def test_an_apps_standing_gives_nothing_to_anybody_else():
+    assert (
+        default_machine_access(
+            function(who=OWNER), DEFAULT, answers_member=False, app=ADMITTED
+        )
+        is NONE
     )
 
 
@@ -163,7 +217,15 @@ POD_MATRIX = [
     ids=[row[0] for row in POD_MATRIX],
 )
 def test_pod_machine(caller, pod, expected):
-    assert pod_machine_access(caller, POD_MACHINE, pod) is expected
+    assert (
+        pod_machine_access(caller, POD_MACHINE, pod, app=AppStanding(private=True))
+        is expected
+    )
+
+
+def test_an_app_open_to_every_account_only_sees_a_pod_machine():
+    assert pod_machine_access(app(OTHER), POD_MACHINE, EDITOR) is STATUS
+    assert pod_machine_access(app(OTHER), POD_MACHINE, OUTSIDER) is NONE
 
 
 # --- a connected machine ---------------------------------------------------------
@@ -225,7 +287,9 @@ class _Facts:
         member: bool = True,
         pod: PodAccess = OUTSIDER,
         reads_outside: bool = False,
+        app: AppStanding = NO_APP,
     ) -> None:
+        self.app = app
         self.member = member
         self.pod = pod
         self.reads_outside = reads_outside
@@ -246,6 +310,10 @@ class _Facts:
     async def held_for_outside_text(self, caller: MachineCaller) -> bool:
         self.asked.append("outside text")
         return self.reads_outside
+
+    async def app_standing(self, caller: MachineCaller) -> AppStanding:
+        self.asked.append("app")
+        return self.app
 
 
 class _NoDatabase:
@@ -284,6 +352,36 @@ async def test_somebody_elses_run_is_refused_without_reading_its_conversation():
 
     assert await _resolver(facts).decide(agent(OTHER), DEFAULT) is NONE
     assert facts.asked == []
+
+
+async def test_an_apps_standing_is_asked_only_of_an_app():
+    facts = _Facts(pod=USER_ROLE, app=ADMITTED)
+
+    assert await _resolver(facts).decide(app(), DEFAULT) is USE
+    assert "app" in facts.asked
+    facts.asked.clear()
+    await _resolver(facts).decide(user(), DEFAULT)
+    await _resolver(facts).decide(agent(), POD_MACHINE)
+    assert "app" not in facts.asked
+
+
+async def test_no_app_runs_anything_on_the_persons_own_computer(monkeypatch):
+    """On Desktop with the Linux sandbox off, `me` is the Mac itself."""
+    monkeypatch.setattr(workspace_settings, "provider", "lemma_local")
+    monkeypatch.setattr(workspace_settings, "local_vm_enabled", False)
+
+    assert await _resolver(_Facts(app=ADMITTED)).decide(app(), DEFAULT) is NONE
+    # A pod machine is in the VM or a cloud, never that computer.
+    facts = _Facts(pod=EDITOR, app=ADMITTED)
+    assert await _resolver(facts).decide(app(), POD_MACHINE) is USE
+    assert await _resolver(_Facts()).decide(user(), DEFAULT) is MANAGE
+
+
+async def test_a_public_app_is_told_why_whichever_machine_it_names():
+    for ref in ("me", "pod:qa", str(uuid4())):
+        with pytest.raises(MachinePrivateAppsOnly) as refused:
+            await _resolver(_Facts(pod=EDITOR)).resolve(ref, app())
+        assert refused.value.code == "MACHINE_PRIVATE_APPS_ONLY"
 
 
 def test_not_found_is_what_a_refusal_reads_as():

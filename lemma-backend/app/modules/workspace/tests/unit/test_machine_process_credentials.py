@@ -24,6 +24,7 @@ from app.modules.workspace.domain.machine_errors import MachineAccessDenied
 from app.modules.workspace.services.machine_process_credentials import (
     process_env_for,
 )
+from app.modules.workspace.services.machine_service_starter import starter_of
 from app.modules.workspace.services.machine_services import (
     TokenClaims,
 )
@@ -93,17 +94,39 @@ async def _claims_for(caller: MachineCaller, minter: _Minter, **overrides):
     return claims
 
 
-async def test_an_apps_page_starts_nothing() -> None:
-    """Its script is the app author's: a process it started would be theirs,
-    running as the viewer beside everybody else's on the pod machine."""
+@pytest.mark.parametrize("machine_pod_id", [None, POD], ids=["own", "pod"])
+async def test_an_apps_process_is_pinned_to_the_apps_pod(machine_pod_id) -> None:
+    """On the viewer's own machine too, where their own process carries their
+    whole session: the page acts for them in its pod and nowhere else."""
     minter = _Minter()
+    app = MachineCaller(
+        CallerKind.APP,
+        user_id=PERSON,
+        pod_id=POD,
+        app_id=uuid4(),
+        app_release="r7",
+    )
+
+    env = await _env(app, minter, machine_pod_id=machine_pod_id)
+    claims = await _claims_for(app, minter, machine_pod_id=machine_pod_id)
+
+    assert env["LEMMA_TOKEN"] == "minted-for-AGENT"
+    (user_id, pod_id), kwargs = minter.calls[0]
+    assert (user_id, pod_id) == (PERSON, POD)
+    assert kwargs["workload_id"] == POD, "the pod's own agent"
+    # And a service it leaves is asked about, at a restart, as that app's.
+    assert claims is not None
+    kept = TokenClaims.from_json(claims.to_json())
+    assert starter_of(kept, PERSON) == app
+
+
+@pytest.mark.parametrize("missing", ["user_id", "pod_id", "app_id"])
+async def test_an_app_nobody_could_place_starts_nothing(missing) -> None:
+    minter = _Minter()
+    known = {"user_id": PERSON, "pod_id": POD, "app_id": uuid4()} | {missing: None}
 
     with pytest.raises(MachineAccessDenied):
-        await _env(
-            MachineCaller(CallerKind.APP, user_id=PERSON, pod_id=POD, app_id=uuid4()),
-            minter,
-            machine_pod_id=POD,
-        )
+        await _env(MachineCaller(CallerKind.APP, **known), minter, machine_pod_id=POD)
     assert minter.calls == [], "nothing was minted"
 
 

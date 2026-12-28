@@ -28,6 +28,8 @@ from app.modules.workspace.domain.machine import (
     MachineSize,
 )
 from app.modules.workspace.domain.machine_access import (
+    NO_APP,
+    AppStanding,
     CallerKind,
     MachineAccess,
     MachineCaller,
@@ -39,12 +41,16 @@ from app.modules.workspace.domain.machine_access import (
 )
 from app.modules.workspace.domain.machine_errors import (
     MachineAccessDenied,
+    MachineBeyondPublisher,
     MachineHeldForApproval,
     MachineMoving,
+    MachineNotForAppsOnThisMac,
     MachineNotFound,
+    MachinePrivateAppsOnly,
 )
 from app.modules.workspace.infrastructure.machine_facts import DatabaseMachineFacts
 from app.modules.workspace.infrastructure.machine_repository import MachineRepository
+from app.modules.workspace.services.my_machine import is_my_machine_on_this_mac
 
 _VERBS = {
     MachineAccess.STATUS: "see",
@@ -65,6 +71,8 @@ class FactsSource(Protocol):
     async def pods_named(self, caller: MachineCaller, name: str) -> list[UUID]: ...
 
     async def held_for_outside_text(self, caller: MachineCaller) -> bool: ...
+
+    async def app_standing(self, caller: MachineCaller) -> AppStanding: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -100,9 +108,16 @@ class MachineResolver:
         need: MachineAccess = MachineAccess.USE,
     ) -> ResolvedMachine:
         parsed = ref if isinstance(ref, MachineRef) else _parse(ref)
+        uses = need >= MachineAccess.USE
+        if uses and caller.kind is CallerKind.APP:
+            # Said of the app, not of the machine: true whichever it named.
+            if not (await self._facts.app_standing(caller)).private:
+                raise MachinePrivateAppsOnly()
         machine = await self._find(parsed, caller)
         if machine is None:
             raise MachineNotFound(str(parsed), hint=_workload_hint(caller))
+        if uses and caller.kind is CallerKind.APP:
+            await self._explain_the_viewers_own(caller, machine)
         access, held = await self._decision(caller, machine)
         if held and access < need:
             raise MachineHeldForApproval(str(parsed))
@@ -113,6 +128,22 @@ class MachineResolver:
             # new disk before the home is back, would be silently lost.
             raise MachineMoving(str(parsed))
         return ResolvedMachine(machine=machine, access=access)
+
+    async def _explain_the_viewers_own(
+        self, caller: MachineCaller, machine: Machine
+    ) -> None:
+        """Why a private app is refused its viewer's own machine, when the
+        reason is one its author or viewer can act on: "not found" is no use
+        to the person whose machine it plainly is."""
+        if machine.kind is not MachineKind.DEFAULT:
+            return
+        if caller.user_id != machine.owner_id:
+            return
+        if is_my_machine_on_this_mac(machine):
+            raise MachineNotForAppsOnThisMac()
+        standing = await self._facts.app_standing(caller)
+        if standing.viewer_in_pod and not standing.publisher_may_use:
+            raise MachineBeyondPublisher()
 
     async def decide(self, caller: MachineCaller, machine: Machine) -> MachineAccess:
         access, _held = await self._decision(caller, machine)
@@ -131,6 +162,7 @@ class MachineResolver:
                 answers_member=caller.kind is CallerKind.AGENT
                 and caller.user_id == machine.owner_id
                 and await self._facts.answers_member(caller),
+                app=await self._app_on(caller, machine),
             )
             if access is MachineAccess.USE and caller.kind is CallerKind.AGENT:
                 if await self._facts.held_for_outside_text(caller):
@@ -138,13 +170,24 @@ class MachineResolver:
             return access, False
         if machine.kind is MachineKind.POD:
             pod = await self._facts.pod_access(caller, machine)
-            return pod_machine_access(caller, machine, pod), pod.held
+            app = await self._app_on(caller, machine)
+            return pod_machine_access(caller, machine, pod, app=app), pod.held
         pod = (
             await self._facts.pod_access(caller, machine)
             if is_shared(machine) and caller.user_id != machine.owner_id
             else PodAccess()
         )
         return connected_machine_access(caller, machine, pod), pod.held
+
+    async def _app_on(self, caller: MachineCaller, machine: Machine) -> AppStanding:
+        """What an app's page is to this machine; nothing for anybody else.
+
+        Nothing on the person's own computer either: a page running commands
+        there is not something an app's script should be able to do.
+        """
+        if caller.kind is not CallerKind.APP or is_my_machine_on_this_mac(machine):
+            return NO_APP
+        return await self._facts.app_standing(caller)
 
     async def visible(
         self, caller: MachineCaller, *, pod_ids: list[UUID]

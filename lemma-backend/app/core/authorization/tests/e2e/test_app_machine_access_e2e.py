@@ -1,29 +1,46 @@
-"""An app's page on machines: its own pod's, as its viewer -- never anybody's own.
+"""An app's page on machines: a private app's, as its viewer.
 
-An app's page acts as its viewer inside its own pod, for machines as for
-every other resource (``core/app_pin``). A pod machine is a pod resource, so
-the page reaches its processes, files and previews when its viewer could.
-A person's own machine (``me``) is not a pod resource: no app reaches it,
-and nothing an app or its viewer does changes that -- there is no consent
-to give. Managing a machine -- creating, changing, deleting, granting,
-resetting, the browser and its logins -- stays the person's own.
+An app's page acts as its viewer inside its own pod (``core/app_pin``). A pod
+machine is a pod resource, so the page reaches it when its viewer could, and
+the viewer's own machine (``me``) is open to it as it is to the pod's agents:
+the pod is the boundary, and its members joined it. Three things close it:
+
+- an app open to every Lemma account uses no machine at all -- whoever opens
+  it never agreed to trust its pod;
+- a viewer who is not in the pod lends the app nothing;
+- a publisher who may not use the pod's machines cannot do it through a
+  teammate opening their app (``core/authorization/app_author``).
+
+Managing a machine -- creating, changing, deleting, granting, resetting, the
+browser and its logins -- stays the person's own.
 
 Nothing here starts a machine: every route asked is answered from rows
-(``previews``) or refused before a sandbox would be reached.
+(``previews``) or refused before a sandbox would be reached. An app running a
+command on a real one is ``workspace/tests/e2e/test_app_runs_on_machines_e2e``.
 """
 
 from __future__ import annotations
 
+import asyncio
+from uuid import uuid4
+
 import pytest
 from httpx import AsyncClient
 from starlette import status
+from websockets.asyncio.client import connect
+from websockets.exceptions import ConnectionClosed
 
 from app.core.api.actor_policy import APP_PERSON_ONLY, APP_ROUTE_NOT_ALLOWED
+from app.core.authorization.app_author import APP_EXCEEDS_AUTHOR
 from app.core.authorization.tests.e2e import test_app_pin_e2e as pin
+from app.modules.test_support.e2e.live_socket import ws_url
+from app.modules.test_support.e2e_authz import signup_user
+from app.modules.workspace.api.controllers.machine_socket_auth import CLOSE_NOT_FOUND
 
 pytestmark = [pytest.mark.e2e, pytest.mark.asyncio]
 
 app_hosts = pin.app_hosts
+backend_server = pin.backend_server
 browser = pin.browser
 world = pin.world
 
@@ -34,20 +51,133 @@ async def _pod_machine(client: AsyncClient, pod_id: str, name: str = "shared") -
     return created.json()["ref"]
 
 
-async def test_an_app_never_reaches_its_viewers_own_machine(
-    browser: AsyncClient, world
+async def _open_to_everyone(client: AsyncClient, pod_id: str) -> None:
+    listed = await client.get(f"/pods/{pod_id}/apps")
+    assert listed.status_code == status.HTTP_200_OK, listed.text
+    for app in listed.json()["items"]:
+        changed = await client.patch(
+            f"/pods/{pod_id}/apps/{app['name']}", json={"visibility": "PUBLIC"}
+        )
+        assert changed.status_code == status.HTTP_200_OK, changed.text
+
+
+async def _roles(owner: AsyncClient, pod_id: str, user: dict, roles: list[str]):
+    found = await owner.get(f"/pods/{pod_id}/members/lookup/by-user-id/{user['id']}")
+    assert found.status_code == status.HTTP_200_OK, found.text
+    changed = await owner.patch(
+        f"/pods/{pod_id}/members/{found.json()['pod_member_id']}/roles",
+        json={"roles": roles},
+    )
+    assert changed.status_code == status.HTTP_200_OK, changed.text
+
+
+@pytest.mark.parametrize("role", ["owner", "POD_USER", "POD_VIEWER"])
+async def test_a_private_app_uses_its_viewers_own_machine(
+    authenticated_client: AsyncClient,
+    async_client: AsyncClient,
+    browser: AsyncClient,
+    world,
+    role: str,
 ):
+    """Every member has one, whatever their role: it is theirs, not the pod's,
+    so it needs no role on the pod's machines."""
+    viewer = world["owner"]
+    if role != "owner":
+        viewer = await pin._member(
+            authenticated_client, async_client, world["org_id"], world["pod_id"], role
+        )
+    as_app = pin._from_app(world["origin"], viewer)
+
+    previews = await browser.get("/machines/me/previews", headers=as_app)
+
+    assert previews.status_code == status.HTTP_200_OK, previews.text
+    listed = await browser.get("/machines", headers=as_app)
+    mine = {m["ref"]: m for m in listed.json()["machines"]}["me"]
+    # Use, and no more: the person themselves manages it.
+    assert mine["access"] == "use", mine
+
+
+async def test_an_app_open_to_every_account_uses_no_machine(
+    authenticated_client: AsyncClient, browser: AsyncClient, world
+):
+    ref = await _pod_machine(authenticated_client, world["pod_id"])
+    await _open_to_everyone(authenticated_client, world["pod_id"])
     as_app = pin._from_app(world["origin"], world["owner"])
+
+    for machine in ("me", ref):
+        for method, path, body in (
+            ("POST", "processes", {"command": "id"}),
+            ("GET", "files", None),
+            ("PUT", "files:content?path=~/.profile", None),
+            ("GET", "previews", None),
+        ):
+            response = await browser.request(
+                method, f"/machines/{machine}/{path}", headers=as_app, json=body
+            )
+            assert response.status_code == status.HTTP_403_FORBIDDEN, (
+                f"{method} {machine}/{path}: {response.text}"
+            )
+            assert pin._code(response) == "MACHINE_PRIVATE_APPS_ONLY", response.text
+
+    listed = await browser.get(
+        "/machines", headers=as_app, params={"pod_id": world["pod_id"]}
+    )
+    refs = {m["ref"]: m["access"] for m in listed.json()["machines"]}
+    assert refs == {ref: "status"}, "seen in its pod, and nobody's own machine"
+
+
+async def test_an_app_open_to_every_account_opens_no_terminal(
+    authenticated_client: AsyncClient, backend_server, world
+):
+    """The stream socket is a second door to the same processes, and a browser
+    sends it a cookie with no anti-CSRF check."""
+    await _open_to_everyone(authenticated_client, world["pod_id"])
+
+    async with connect(
+        ws_url(backend_server, f"/machines/me/processes/{uuid4()}/stream"),
+        additional_headers=pin._from_app(world["origin"], world["owner"]),
+    ) as socket:
+        with pytest.raises(ConnectionClosed) as closed:
+            await asyncio.wait_for(socket.recv(), 15)
+
+    assert closed.value.rcvd is not None
+    assert closed.value.rcvd.code == CLOSE_NOT_FOUND
+
+
+async def test_a_viewer_outside_the_pod_lends_a_private_app_nothing(
+    async_client: AsyncClient, browser: AsyncClient, world
+):
+    """A page left open, or an app shared past the pod: its viewer never
+    joined, so their own machine is not the app's."""
+    stranger = await signup_user(async_client, "app-stranger")
+    as_app = pin._from_app(world["origin"], stranger)
 
     refused = await browser.get("/machines/me/previews", headers=as_app)
 
     assert refused.status_code == status.HTTP_404_NOT_FOUND, refused.text
     assert pin._code(refused) == "MACHINE_NOT_FOUND", refused.text
-    # The same person, in Lemma, has it.
-    own = await browser.get(
-        "/machines/me/previews", headers=pin._cookie(world["owner"])
-    )
-    assert own.status_code == status.HTTP_200_OK, own.text
+    listed = await browser.get("/machines", headers=as_app)
+    assert listed.json()["machines"] == [], listed.text
+
+
+async def test_an_app_is_held_to_what_its_publisher_may_use(
+    authenticated_client: AsyncClient, browser: AsyncClient, world
+):
+    """The app's script is its publisher's. Once they may not use the pod's
+    machines, the owner opening their app does not run it anywhere."""
+    pod_id = world["pod_id"]
+    ref = await _pod_machine(authenticated_client, pod_id)
+    as_app = pin._from_app(world["origin"], world["owner"])
+    before = await browser.get(f"/machines/{ref}/previews", headers=as_app)
+    assert before.status_code == status.HTTP_200_OK, before.text
+
+    await _roles(authenticated_client, pod_id, world["editor"], ["POD_USER"])
+
+    own = await browser.get("/machines/me/previews", headers=as_app)
+    assert own.status_code == status.HTTP_403_FORBIDDEN, own.text
+    assert pin._code(own) == APP_EXCEEDS_AUTHOR, own.text
+    shared = await browser.get(f"/machines/{ref}/previews", headers=as_app)
+    assert shared.status_code == status.HTTP_403_FORBIDDEN, shared.text
 
 
 async def test_an_app_uses_a_machine_of_its_own_pod_as_its_viewer(
@@ -65,7 +195,6 @@ async def test_an_app_uses_a_machine_of_its_own_pod_as_its_viewer(
     )
     assert listed.status_code == status.HTTP_200_OK, listed.text
     refs = {m["ref"]: m for m in listed.json()["machines"]}
-    assert "me" not in refs, "an app is never shown its viewer's own machine"
     # As its viewer, but never past use: managing is the person's own.
     assert refs[ref]["access"] == "use", refs[ref]
 

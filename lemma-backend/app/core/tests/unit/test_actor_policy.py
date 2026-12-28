@@ -157,16 +157,33 @@ def test_an_agent_reads_its_organization_people_and_its_person_usage():
         ("DELETE", "/machines/{ref}/processes/{process_id}"),
     ],
 )
-def test_an_app_may_not_run_or_drive_a_terminal_on_a_machine(
-    method: str, template: str
-):
-    """A pod machine is one trust domain, and an app's script is its author's:
-    a process it started, or typing into a member's terminal, is that author
-    acting as the viewer beside everybody else on the machine."""
+def test_an_app_runs_and_drives_processes_as_an_agent_does(method: str, template: str):
+    """The route is open; which app, on which machine, is the machine
+    resolver's (``workspace/domain/machine_access.AppStanding``)."""
     from app.core.api.actor_policy import app_may_call, workload_may_call
 
+    assert app_may_call(method, template)
+    assert workload_may_call(method, template)
+
+
+@pytest.mark.parametrize(
+    ("method", "template"),
+    [
+        ("POST", "/machines/{ref}:reset"),
+        ("POST", "/machines/{ref}:restart"),
+        ("POST", "/machines/{ref}:release"),
+        ("GET", "/machines/{ref}/browser"),
+        ("POST", "/machines/{ref}/browser:navigate"),
+        ("GET", "/machines/{ref}/browser/logins"),
+    ],
+)
+def test_an_app_neither_manages_a_machine_nor_drives_its_browser(
+    method: str, template: str
+):
+    from app.core.api.actor_policy import app_may_call
+
+    assert (method, template) in _app_routes(), "names a route that exists"
     assert not app_may_call(method, template)
-    assert workload_may_call(method, template), "agents keep their terminals"
 
 
 def test_an_app_reads_what_a_conversation_cost_but_not_its_viewers_whole_usage():
