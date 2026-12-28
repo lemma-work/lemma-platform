@@ -9390,6 +9390,7 @@ var LemmaClient = (() => {
   var ANSWER_TIMEOUT_MS = 2e4;
   var RENEW_BEFORE_MS = 6e4;
   var RENEW_AT_MOST_EVERY_MS = 6e4;
+  var TOO_SHORT_TO_TIME_MS = 1e4;
   function isEmbeddedInHost() {
     if (typeof window === "undefined" || window.parent === window) return false;
     let marked = false;
@@ -9462,7 +9463,8 @@ var LemmaClient = (() => {
     renewBeforeExpiry() {
       clearTimeout(this.timer);
       if (!Number.isFinite(this.expiresAt)) return;
-      const wait = Math.max(RENEW_AT_MOST_EVERY_MS, this.expiresAt - Date.now() - RENEW_BEFORE_MS);
+      const left = this.expiresAt - Date.now();
+      const wait = left < TOO_SHORT_TO_TIME_MS ? RENEW_AT_MOST_EVERY_MS : Math.max(Math.min(RENEW_AT_MOST_EVERY_MS, left / 2), left - RENEW_BEFORE_MS);
       this.timer = setTimeout(() => {
         this.renew().catch(() => void 0);
       }, wait);
@@ -9487,16 +9489,22 @@ var LemmaClient = (() => {
     if (typeof status === "number") return isUnreachableStatus(status) ? "unreachable" : "absent";
     return error instanceof TypeError || candidate.name === "TypeError" || candidate.name === "NetworkError" ? "unreachable" : "absent";
   }
+  var PROBE_TIMEOUT_MS = 1e4;
   async function probeReachable(apiUrl, fetchImpl = fetch) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
     try {
       const response = await fetchImpl(`${apiUrl.replace(/\/$/, "")}/health/live`, {
         method: "GET",
         credentials: "omit",
-        cache: "no-store"
+        cache: "no-store",
+        signal: controller.signal
       });
       return !isUnreachableStatus(response.status);
     } catch {
       return false;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -10446,19 +10454,23 @@ var LemmaClient = (() => {
     constructor() {
       __publicField(this, "left", FULL);
     }
-    /** An answer came, to a request already sent `repeats` times before. */
-    saw(status, repeats) {
-      if (RETRYABLE_STATUS.has(status)) return;
-      this.left = Math.min(FULL, this.left + (repeats > 0 ? 1 : REFILL));
-    }
-    /** Pays for a repeat; false when it is not to be sent. A rate limit that
-     *  named its wait is taken at its word: the server chose when to be asked
-     *  again. */
-    take(status, retryAfter) {
-      const asked2 = status === 429 && serverRetryAfterMs(retryAfter) !== null;
-      if (!asked2 && this.left <= FULL / 2) return false;
-      this.left = Math.max(0, this.left - 1);
-      return true;
+    forRequest() {
+      let paid = 0;
+      return {
+        saw: (status) => {
+          if (RETRYABLE_STATUS.has(status)) return;
+          this.left = Math.min(FULL, this.left + Math.max(paid, REFILL));
+          paid = 0;
+        },
+        take: (status, retryAfter) => {
+          const asked2 = status === 429 && serverRetryAfterMs(retryAfter) !== null;
+          if (!asked2 && this.left <= FULL / 2) return false;
+          const price = Math.min(1, this.left);
+          this.left -= price;
+          paid += price;
+          return true;
+        }
+      };
     }
   };
   var budgets = /* @__PURE__ */ new WeakMap();
@@ -10806,9 +10818,10 @@ var LemmaClient = (() => {
       await this.auth.ready();
       let init = this.buildRequestInit(method, options);
       let renewed = false;
+      const repeats = this.budget.forRequest();
       for (let attempt = 0; ; attempt++) {
         const response = await this.fetchWithTimeout(url, init, options.signal);
-        this.budget.saw(response.status, attempt);
+        repeats.saw(response.status);
         if (response.status === 401) {
           const error = await this.parseError(response);
           const sessionGone = isSessionRejection(error.statusCode, error.code);
@@ -10824,7 +10837,7 @@ var LemmaClient = (() => {
         }
         const retryAfter = response.headers.get("retry-after");
         const retryDelay = retryDelayForStatus(response.status, method, attempt, this.maxRetries, retryAfter);
-        if (retryDelay !== null && this.budget.take(response.status, retryAfter)) {
+        if (retryDelay !== null && repeats.take(response.status, retryAfter)) {
           await sleep(retryDelay, options.signal);
           continue;
         }
@@ -11108,14 +11121,15 @@ var LemmaClient = (() => {
       await this.auth.ready();
       this.configure();
       let renewed = false;
+      const repeats = this.budget.forRequest();
       for (let attempt = 0; ; attempt++) {
         try {
           const answer = await this.runWithTimeout(operation);
-          this.budget.saw(200, attempt);
+          repeats.saw(200);
           return answer;
         } catch (error) {
           if (error instanceof ApiError2) {
-            this.budget.saw(error.status, attempt);
+            repeats.saw(error.status);
             if (isSessionRejection(error.status, extractCode(error.body))) {
               if (!renewed && await this.auth.renewEmbeddedToken()) {
                 renewed = true;
@@ -11132,7 +11146,7 @@ var LemmaClient = (() => {
               this.maxRetries,
               retryAfter
             );
-            if (retryDelay !== null && this.budget.take(error.status, retryAfter)) {
+            if (retryDelay !== null && repeats.take(error.status, retryAfter)) {
               await sleep(retryDelay);
               continue;
             }
@@ -23450,9 +23464,9 @@ var LemmaClient = (() => {
     }
     /**
      * Every event from after `after`, ending with the exit -- or with no exit,
-     * once `signal` is aborted. Give one to a reader that may lose interest
-     * while the process is quiet: leaving the loop only stops the asking when
-     * the next event comes.
+     * from the moment `signal` is aborted. Give one to a reader that may lose
+     * interest while the process is quiet: leaving the loop only stops the
+     * asking when the next event comes.
      */
     async *events(after = 0, options = {}) {
       var _a2;
@@ -23469,14 +23483,22 @@ var LemmaClient = (() => {
       let left = POLL_BURST;
       let at = Date.now();
       while (!(signal == null ? void 0 : signal.aborted)) {
-        const page = await this.machines.processes.output(this.ref, this.id, {
-          after: sequence,
-          waitSeconds: this.machines.pollWaitSeconds
-        });
-        if (signal == null ? void 0 : signal.aborted) return;
+        let page;
+        try {
+          page = await this.machines.processes.output(this.ref, this.id, {
+            after: sequence,
+            waitSeconds: this.machines.pollWaitSeconds,
+            signal
+          });
+        } catch (error) {
+          if (signal == null ? void 0 : signal.aborted) return;
+          throw error;
+        }
         for (const chunk of page.chunks) {
+          if (signal == null ? void 0 : signal.aborted) return;
           yield { type: "output", sequence: chunk.sequence, channel: chunk.channel, data: chunk.data };
         }
+        if (signal == null ? void 0 : signal.aborted) return;
         sequence = Math.max(sequence, page.next_sequence);
         if (page.exit_code != null || STOPPED_STATES.has(page.state)) {
           yield { type: "exit", state: page.state, exit_code: (_a2 = page.exit_code) != null ? _a2 : null };
@@ -23552,7 +23574,7 @@ var LemmaClient = (() => {
       };
       signal == null ? void 0 : signal.addEventListener("abort", leave);
       try {
-        for (; ; ) {
+        while (!(signal == null ? void 0 : signal.aborted)) {
           const next = queue.shift();
           if (next) {
             yield next;
@@ -23776,10 +23798,12 @@ var LemmaClient = (() => {
     get(ref, processId) {
       return this.machines.call("GET", processPath(ref, processId));
     }
-    /** A page of output after `after`, waiting up to `waitSeconds` for some. */
+    /** A page of output after `after`, waiting up to `waitSeconds` for some, or
+     *  until `signal` calls it off. */
     output(ref, processId, options = {}) {
       return this.machines.call("GET", `${processPath(ref, processId)}/output`, {
-        params: { after: options.after || void 0, wait_seconds: options.waitSeconds || void 0 }
+        params: { after: options.after || void 0, wait_seconds: options.waitSeconds || void 0 },
+        signal: options.signal
       });
     }
     input(ref, processId, input) {
@@ -24425,7 +24449,7 @@ var LemmaClient = (() => {
           (token) => {
             this.refreshing = false;
             this.renewedToken = token || null;
-            this.scheduleReconnect();
+            this.scheduleReconnect({ renewed: true });
           },
           (error) => this.failAll(
             new Error(
@@ -24451,7 +24475,9 @@ var LemmaClient = (() => {
       }
       this.scheduleReconnect();
     }
-    scheduleReconnect() {
+    /** `renewed`: with a token just renewed, which is one to try however few
+     *  reconnects are allowed. */
+    scheduleReconnect({ renewed = false } = {}) {
       var _a2, _b;
       if (this.closed) return;
       if (((_b = (_a2 = this.auth).getState) == null ? void 0 : _b.call(_a2).status) === "unauthenticated") {
@@ -24460,7 +24486,7 @@ var LemmaClient = (() => {
       }
       for (const sub of [...this.subscriptions.values()]) {
         const max = sub.options.maxRetries;
-        if (max != null && this.attempt >= max) {
+        if (!renewed && max != null && this.attempt >= max) {
           this.end(sub, "max reconnect attempts reached");
         }
       }
@@ -24762,8 +24788,6 @@ var LemmaClient = (() => {
     constructor(overrides = {}, internalOptions = {}) {
       __publicField(this, "_config");
       __publicField(this, "_podId");
-      /** The clients `withPod` has made, by pod, shared by all of them. */
-      __publicField(this, "_scoped");
       __publicField(this, "_currentPodId");
       /** Auth manager — subscribe to auth state, check auth, redirect to auth. */
       __publicField(this, "auth");
@@ -24810,12 +24834,11 @@ var LemmaClient = (() => {
       __publicField(this, "contacts");
       /** The caller's own surfaces across all pods (grouped by platform). */
       __publicField(this, "userSurfaces");
-      var _a2, _b;
+      var _a2;
       this._config = resolveConfig(overrides);
       this._currentPodId = this._config.podId;
       this._podId = this._config.podId;
-      this._scoped = (_a2 = internalOptions.scoped) != null ? _a2 : /* @__PURE__ */ new Map();
-      this.auth = (_b = internalOptions.authManager) != null ? _b : new AuthManager(this._config.apiUrl, this._config.authUrl, this._config.token, this._config.tokenSource);
+      this.auth = (_a2 = internalOptions.authManager) != null ? _a2 : new AuthManager(this._config.apiUrl, this._config.authUrl, this._config.token, this._config.tokenSource);
       this._http = new HttpClient(this._config.apiUrl, this.auth, {
         timeoutMs: this._config.timeoutMs,
         maxRetries: this._config.maxRetries,
@@ -24878,25 +24901,13 @@ var LemmaClient = (() => {
       this.contacts = new ContactsNamespace(this._generated);
       this.userSurfaces = new UserSurfacesNamespace(this._generated);
     }
-    /** Change the active pod ID for subsequent calls, by everybody holding this
-     *  client: `withPod` gives them all the same one. */
+    /** Change the active pod ID for subsequent calls. */
     setPodId(podId) {
       this._currentPodId = podId;
     }
-    /**
-     * The client scoped to a specific pod, sharing auth state.
-     *
-     * The same one each time, so that `client.withPod(id)` written inline in a
-     * component is not a new client, and a new load of everything read through
-     * it, on every render.
-     */
+    /** Return a new client scoped to a specific pod, sharing auth state. */
     withPod(podId) {
-      let scoped = this._scoped.get(podId);
-      if (!scoped || scoped.podId !== podId) {
-        scoped = new _LemmaClient({ ...this._config, podId }, { authManager: this.auth, scoped: this._scoped });
-        this._scoped.set(podId, scoped);
-      }
-      return scoped;
+      return new _LemmaClient({ ...this._config, podId }, { authManager: this.auth });
     }
     get podId() {
       return this._currentPodId;
