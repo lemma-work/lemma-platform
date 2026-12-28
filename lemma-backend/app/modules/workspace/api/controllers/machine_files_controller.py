@@ -56,7 +56,7 @@ from sandbox_runtime.paths import (
 )
 from sandbox_runtime.protocol import FileKind
 
-from app.modules.workspace.domain.machine import Machine
+from app.modules.workspace.domain.machine import Machine, MachineKind
 from app.modules.workspace.services.machine_roots import (
     SANDBOX_ROOTS,
     MachineRoots,
@@ -546,8 +546,12 @@ async def sync_files(
         sync_to_pod,
     )
 
-    from app.core.app_pin import app_pod_for
+    from app.core.app_pin import app_pod_for, refuse_other_pod
 
+    if resolved.machine.kind is MachineKind.DEFAULT:
+        # Whatever the cross-pod switch says: it spares apps that already
+        # reached across pods, and none has reached its viewer's own machine.
+        refuse_other_pod(request, body.pod_id, always=True)
     machine_path = _machine_path(body.machine_path, await roots_of(resolved.machine))
     user_id = acting_user(request, resolved)
     # An app's page reaches only its own pod's files, whatever pod it names.

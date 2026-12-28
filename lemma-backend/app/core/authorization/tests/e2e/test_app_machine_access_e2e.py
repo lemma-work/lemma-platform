@@ -37,6 +37,7 @@ from app.core.api.actor_policy import APP_PERSON_ONLY, APP_ROUTE_NOT_ALLOWED
 from app.core.authorization.app_author import APP_EXCEEDS_AUTHOR
 from app.core.authorization.delegation import DEFAULT_POD_AGENT_NAME, AppOrigin
 from app.core.authorization.tests.e2e import test_app_pin_e2e as pin
+from app.core.config import settings
 from app.modules.identity.contracts.delegated_tokens import mint_delegated_token
 from app.modules.test_support.e2e.live_socket import ws_url
 from app.modules.test_support.e2e_authz import signup_user
@@ -218,6 +219,28 @@ async def test_an_app_does_not_reach_another_pods_machine(
         status.HTTP_403_FORBIDDEN,
         status.HTTP_404_NOT_FOUND,
     ), refused.text
+
+
+async def test_an_app_copies_no_other_pods_files_onto_its_viewers_machine(
+    browser: AsyncClient, world, monkeypatch
+):
+    """The viewer may read both pods. Refused with the cross-pod switch off
+    too: that spares what apps already did, and this none could."""
+    monkeypatch.setattr(settings, "app_pin_cross_pod_enforced", False)
+
+    refused = await browser.post(
+        "/machines/me/files:sync",
+        headers=pin._from_app(world["origin"], world["owner"]),
+        json={
+            "direction": "from_pod",
+            "pod_id": world["other_pod_id"],
+            "pod_path": "/plans.md",
+            "machine_path": "~/lemma/plans.md",
+        },
+    )
+
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.text
+    assert pin._code(refused) == APP_ROUTE_NOT_ALLOWED, refused.text
 
 
 async def test_an_app_does_not_manage_its_pods_machines(

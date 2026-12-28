@@ -119,7 +119,8 @@ its page can no longer reach it, and it does not come back at a restart.
 
 What an app starts is still the app. The process's token is the pod agent's, but
 names the app and whose build started it (`delegation.AppOrigin`), signed with
-the rest. So it is held to that publisher, is refused what the page is, and is
+the rest and under a version of its own, so an older release that would not
+notice the app refuses the token. So it is held to that publisher, is refused what the page is, and is
 the app again when it starts a process or its service is restarted. The
 publisher is settled when it starts: somebody else publishing the app later does
 not take over what an earlier build left running.

@@ -4,10 +4,14 @@ variables were never stored in the clear."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from uuid import UUID, uuid4
 
+import pytest
 from pydantic import SecretStr
 
+from app.core.authorization.delegation import AppOrigin
+from app.core.config import settings
 from app.modules.workspace.services.local_sandbox_client import LocalProcessRef
 from app.modules.workspace.services.machine_processes import (
     MachineProcesses,
@@ -199,8 +203,6 @@ def test_an_agent_can_start_a_service() -> None:
 
 
 async def test_an_agent_service_outside_the_home_is_refused() -> None:
-    import pytest
-
     from app.modules.workspace.contracts.machine_services import (
         AgentService,
         start_agent_service,
@@ -312,6 +314,31 @@ async def test_a_service_whose_starter_lost_the_machine_is_forgotten_not_restart
     assert [record.service for record in restarted] == ["web"]
     assert minted == [kept]
     assert services.forgotten == ["old"]
+
+
+@pytest.mark.parametrize("app", [AppOrigin(app_id=uuid4()), None], ids=["app", "agent"])
+async def test_a_service_waits_while_delegated_tokens_are_off(monkeypatch, app) -> None:
+    """There is no narrowed token to give it then, and an unnarrowed one is
+    its person's whole session. Kept, so it is back once they are on."""
+    monkeypatch.setattr(settings, "authz_delegated_tokens_enabled", False)
+    pod = uuid4()
+    pinned = replace(
+        _web(uuid4()),
+        claims=TokenClaims(
+            user_id=uuid4(),
+            pod_id=pod,
+            workload_type="AGENT",
+            workload_id=pod,
+            app=app,
+        ),
+    )
+    services = _Services([pinned])
+    processes = _Processes(services)
+
+    assert await processes.restart_services(MACHINE, may_restart=_anyone) == []
+
+    assert processes.runtime.started == [], "nothing ran"
+    assert services.forgotten == [] and services.definitions == [pinned]
 
 
 async def test_one_service_that_fails_to_restart_does_not_stop_the_rest() -> None:

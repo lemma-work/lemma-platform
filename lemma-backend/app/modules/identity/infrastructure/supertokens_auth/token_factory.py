@@ -5,6 +5,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from app.core.authorization.delegation import (
+    APP_DELEGATION_VERSION,
     CLAIM_ACTOR_ID,
     CLAIM_ACTOR_NAME,
     CLAIM_ACTOR_TYPE,
@@ -43,6 +44,7 @@ def build_delegation_claims(
         claims[CLAIM_ACTOR_NAME] = workload_name
     if app is not None:
         claims.update(app.as_claims())
+        claims[CLAIM_DELEGATION_VERSION] = APP_DELEGATION_VERSION
     return claims
 
 

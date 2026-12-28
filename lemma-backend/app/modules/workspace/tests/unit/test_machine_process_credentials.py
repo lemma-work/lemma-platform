@@ -171,6 +171,32 @@ async def test_a_token_naming_an_app_badly_is_refused_not_read_as_no_app() -> No
         parse_delegation_claims(minted | {"gpy_app_id": "not-an-id"})
 
 
+async def test_a_token_with_an_app_behind_it_has_a_version_of_its_own() -> None:
+    """An older release skips the app's claims. The version it does read is
+    what makes it refuse the token rather than take it for the pod agent's."""
+
+    def minted(app: AppOrigin | None) -> dict[str, object]:
+        return build_delegation_claims(
+            workload_type="AGENT",
+            workload_id=POD,
+            pod_id=POD,
+            session_id=str(uuid4()),
+            invoked_by_user_id=PERSON,
+            app=app,
+        )
+
+    plain, for_an_app = minted(None), minted(AppOrigin(app_id=uuid4()))
+
+    assert plain["gpy_delegation_version"] == 1
+    assert for_an_app["gpy_delegation_version"] != 1
+    for swapped in (
+        for_an_app | {"gpy_delegation_version": 1},
+        plain | {"gpy_delegation_version": for_an_app["gpy_delegation_version"]},
+    ):
+        with pytest.raises(DelegationClaimsError):
+            parse_delegation_claims(swapped)
+
+
 async def test_an_older_release_can_mint_nothing_for_an_apps_service() -> None:
     """After a rollback the row is still there, and older code reads it without
     its ``app``: it must not bring the app's command back as the pod's agent."""

@@ -340,8 +340,9 @@ The promise for the person exporting: their credentials do not travel with it.
   own Lemma, as the person using the app.
 - If an app is open to everyone, then the system shall refuse it every machine.
 - When a private app is opened to everyone, the system shall refuse the next
-  thing it asks of a machine, and shall end within seconds any stream it has
-  open to a program there.
+  thing it asks of a machine.
+- When a private app is opened to everyone, the system shall end, within
+  seconds, any stream it has open to a program on a machine.
 - If a program an app started asks Lemma for something the app is refused, then
   the system shall refuse the program too.
 - If the person who published an app may not use the Lemma's machines, then the

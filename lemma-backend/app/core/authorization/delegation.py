@@ -38,6 +38,11 @@ CLAIM_APP_ID = "gpy_app_id"
 CLAIM_APP_PUBLISHER_ID = "gpy_app_publisher_id"
 
 DELEGATION_VERSION = 1
+#: A token with an app behind it (``AppOrigin``). Its own version so that a
+#: release from before that existed, which would skip the claim and read the
+#: token as the pod's own agent, refuses it instead -- during a rollout or
+#: after a rollback, for as long as the token lives.
+APP_DELEGATION_VERSION = 2
 DEFAULT_POD_AGENT_ID = UUID("00000000-0000-0000-0000-000000000001")
 DEFAULT_POD_AGENT_NAME = "pod_default"
 POD_DEFAULT_AGENT_SELECTOR = "POD_DEFAULT"
@@ -272,7 +277,8 @@ def parse_delegation_claims(payload: dict[str, Any]) -> DelegationClaims | None:
     except Exception as exc:
         raise DelegationClaimsError("Invalid delegation version") from exc
 
-    if version != DELEGATION_VERSION:
+    app = _app_origin(payload)
+    if version != (DELEGATION_VERSION if app is None else APP_DELEGATION_VERSION):
         raise DelegationClaimsError("Unsupported delegation version")
 
     return DelegationClaims(
@@ -288,5 +294,5 @@ def parse_delegation_claims(payload: dict[str, Any]) -> DelegationClaims | None:
         scope=scope,
         invoked_by_user_id=invoked_by_user_id,
         delegation_version=version,
-        app=_app_origin(payload),
+        app=app,
     )

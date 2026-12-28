@@ -29,8 +29,9 @@ from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.authorization.delegation import AppOrigin, WorkloadPrincipalType
-from app.core.config import reveal_secret
+from app.core.config import reveal_secret, settings
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
+from app.modules.workspace.domain.machine_errors import MachineAccessDenied
 from app.modules.workspace.infrastructure.machine_models import MachineServiceModel
 
 if TYPE_CHECKING:
@@ -132,7 +133,15 @@ class TokenClaims:
 
 async def mint_env(claims: TokenClaims) -> dict[str, str]:
     """A fresh ``LEMMA_TOKEN`` and the rest of a process's Lemma environment,
-    for these claims."""
+    for these claims.
+
+    Refused, and the service left for later, while delegated tokens are off:
+    the token minted then carries no claims at all, and once they are back on
+    that is the person's whole session. Starting one is refused the same way
+    (``machine_process_credentials``).
+    """
+    if claims.workload_type and not settings.authz_delegated_tokens_enabled:
+        raise MachineAccessDenied("this machine", "restart a service on")
     from app.modules.workspace.services.workspace_sandbox_service import (
         WorkspaceSandboxService,
     )

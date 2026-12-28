@@ -137,8 +137,10 @@ async def test_an_open_terminal_ends_when_the_app_is_opened_to_everyone(
     )
     async with websockets.connect(url, additional_headers=page["headers"]) as socket:
         await socket.send(json.dumps({"type": "input", "data": "hello\n"}))
+        seen = ""
         async with asyncio.timeout(30):
-            assert "hello" in json.loads(await socket.recv())["data"]
+            while "hello" not in seen:
+                seen += json.loads(await socket.recv())["data"]
 
         await access._open_to_everyone(authenticated_client, world["pod_id"])
 
