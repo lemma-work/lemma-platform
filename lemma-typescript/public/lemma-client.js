@@ -9817,7 +9817,6 @@ var LemmaClient = (() => {
       __publicField(this, "state", { status: "loading", user: null });
       __publicField(this, "listeners", /* @__PURE__ */ new Set());
       __publicField(this, "authCheckPromise", null);
-      /** Ends the check under way, once what it finds out no longer matters. */
       __publicField(this, "checkOver", new AbortController());
       __publicField(this, "authRevision", 0);
       /** When `state.user` was read from `/users/me`, for `recentUser`. */
@@ -23632,7 +23631,12 @@ var LemmaClient = (() => {
         return;
       }
       this.socket = socket;
+      const hangUp = () => {
+        if (this.socket === socket) this.socket = null;
+        if (socket.readyState === 0 || socket.readyState === 1) socket.close();
+      };
       socket.onmessage = (message) => {
+        if (signal == null ? void 0 : signal.aborted) return;
         try {
           const event = JSON.parse(String(message.data));
           if (event.type === "output" || event.type === "exit") queue.push(event);
@@ -23650,6 +23654,8 @@ var LemmaClient = (() => {
       };
       const leave = () => {
         closed = true;
+        queue.length = 0;
+        hangUp();
         notify();
       };
       signal == null ? void 0 : signal.addEventListener("abort", leave);
@@ -23668,8 +23674,7 @@ var LemmaClient = (() => {
         }
       } finally {
         signal == null ? void 0 : signal.removeEventListener("abort", leave);
-        this.socket = null;
-        if (socket.readyState === 0 || socket.readyState === 1) socket.close();
+        hangUp();
       }
     }
   };
