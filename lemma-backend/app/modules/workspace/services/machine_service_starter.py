@@ -5,7 +5,8 @@ claims its first start used. Minting that token is a new grant of authority,
 so it is decided again, the way the first start was: through the machine
 resolver, as the caller that started it. A person who left the pod, an agent
 whose ``machine.use`` was taken away, a run that no longer answers its
-person's own machine -- each is refused at the restart as it would be at a
+person's own machine, an app since opened to every account -- each is refused
+at the restart as it would be at a
 new start, and the service is forgotten rather than started with a token its
 starter could no longer get.
 """
@@ -33,14 +34,21 @@ def starter_of(
 
     None for a service that carries no Lemma authority to re-grant: one
     started by a person-less function run, whose restart mints no token.
-    One with no claims but a person behind it (an app's page, which gets no
-    token) is checked as that person: it is their use of the machine.
+    One with no claims but a person behind it is checked as that person: it
+    is their use of the machine.
     """
     if claims is None:
         if started_by is None:
             return None
         return MachineCaller(CallerKind.USER, user_id=started_by)
-    if claims.workload_type is None:
+    if claims.app is not None:
+        return MachineCaller(
+            CallerKind.APP,
+            user_id=claims.user_id,
+            pod_id=claims.pod_id,
+            app=claims.app,
+        )
+    if claims.workload_type is None or claims.by_person:
         return MachineCaller(CallerKind.USER, user_id=claims.user_id)
     kind = (
         CallerKind.FUNCTION
@@ -60,7 +68,9 @@ def starter_of(
 async def starter_may_restart(
     uow_factory: UnitOfWorkFactory, definition: ServiceDefinition
 ) -> bool:
-    """Whether the service's starter may still use its machine."""
+    """Whether the service's starter may still use its machine, and is still
+    in the pod its token is for."""
+    from app.modules.workspace.infrastructure.machine_facts import DatabaseMachineFacts
     from app.modules.workspace.infrastructure.machine_repository import (
         MachineRepository,
     )
@@ -69,12 +79,17 @@ async def starter_may_restart(
     caller = starter_of(definition.claims, definition.started_by)
     if caller is None:
         return True
+    claims = definition.claims
     async with uow_factory() as uow:
         machine = await MachineRepository(uow).get(definition.machine_id)
         if machine is None:
             return False
-        access = await MachineResolver(uow).decide(caller, machine)
-    return access >= MachineAccess.USE
+        if await MachineResolver(uow).decide(caller, machine) < MachineAccess.USE:
+            return False
+        if claims is None or not claims.by_person or claims.pod_id is None:
+            return True
+        # On their own machine, use says nothing about the pod its token is for.
+        return await DatabaseMachineFacts(uow).belongs_to(caller, claims.pod_id)
 
 
 __all__ = ["starter_may_restart", "starter_of"]

@@ -11,7 +11,7 @@ server-side record: the signature is the record.
 The cookie proves who the viewer was. Whether they may still read the app --
 session alive, account in good standing, permission unchanged -- is asked again
 at most every ``app_access_cache_ttl_seconds``, which is how late a sign-out or
-a revoked share reaches the app's files. That is shared through Redis for the
+a revoked share reaches what this host serves. That is shared through Redis for the
 same reason the account-standing cache is, and an outage there degrades to
 asking again rather than to admitting anyone.
 """

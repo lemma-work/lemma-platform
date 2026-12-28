@@ -12,6 +12,8 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from app.core.config import settings
+from app.modules.workspace.config import workspace_settings
 from app.modules.workspace.domain.machine_errors import MachineConflict
 from app.modules.workspace.services.local_sandbox_client import LocalProcessRef
 from app.modules.workspace.services.machine_processes import (
@@ -59,10 +61,15 @@ class _Runtime:
         self.states: dict[UUID, ProcessState] = {}
         #: Set to make a start wait, the way a real start waits on its machine.
         self.gate: asyncio.Event | None = None
+        #: What the last process was started with.
+        self.environment: dict[str, str] = {}
 
-    async def start_process(self, kind, machine_id, *, operation_id, **_) -> None:
+    async def start_process(
+        self, kind, machine_id, *, operation_id, environment=(), **_
+    ) -> None:
         if self.gate is not None:
             await self.gate.wait()
+        self.environment = {item.name: item.value for item in environment}
         self.states[operation_id] = ProcessState.RUNNING
 
     async def list_processes(self, kind, machine_id) -> tuple[LocalProcessRef, ...]:
@@ -224,3 +231,33 @@ async def test_a_host_service_is_stopped_on_the_mac_it_was_started_on():
         await processes.kill(machine, started.process_id)
     assert terminated_on == [first_mac, first_mac]
     assert processes.store.stopped_ids == [started.process_id]
+
+
+IN_THE_VM = "http://host.lemma.internal:8711"
+ON_THE_MAC = "http://127.0.0.1:8711"
+
+
+async def _address_given() -> str:
+    processes = _Processes()
+    await processes.start_process(
+        MACHINE, _service(), base_env={"LEMMA_BASE_URL": IN_THE_VM, "LEMMA_TOKEN": "t"}
+    )
+    assert processes.runtime.environment["LEMMA_TOKEN"] == "t"
+    return processes.runtime.environment["LEMMA_BASE_URL"]
+
+
+async def test_a_process_on_the_mac_is_given_an_address_the_mac_can_reach(monkeypatch):
+    """The callback address is one only the VM's containers resolve, so a
+    program holding a good token could not reach Lemma with it."""
+    monkeypatch.setattr(workspace_settings, "provider", "lemma_local")
+    monkeypatch.setattr(workspace_settings, "local_vm_enabled", False)
+    monkeypatch.setattr(settings, "cli_api_url", "http://127.0.0.1:8711")
+
+    assert await _address_given() == ON_THE_MAC
+
+
+async def test_a_process_in_the_vm_keeps_the_vms_address(monkeypatch):
+    monkeypatch.setattr(workspace_settings, "provider", "lemma_local")
+    monkeypatch.setattr(workspace_settings, "local_vm_enabled", True)
+
+    assert await _address_given() == IN_THE_VM

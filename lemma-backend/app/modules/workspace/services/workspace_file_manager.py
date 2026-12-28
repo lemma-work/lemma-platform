@@ -95,6 +95,9 @@ class WorkspaceFileManager:
             session_id=f"files-{self.user_id.hex}",
             initial_cwd=WORKSPACE_ROOT,
             close_on_exit=False,
+            # It reads and writes files, and needs no token to. The default
+            # would be the person's whole session.
+            env_vars={},
         )
 
     async def list_files(self, path: str) -> list[FileInfo]:

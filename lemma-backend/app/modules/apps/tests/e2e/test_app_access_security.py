@@ -713,6 +713,53 @@ async def test_a_public_apps_other_pages_revalidate(
     assert script.headers["cache-control"] == "public, max-age=31536000, immutable"
 
 
+async def test_a_private_script_is_gzipped_and_reused_for_minutes_by_its_viewer(
+    browser, hosted_app, authenticated_client
+):
+    """The gzipped copy has a tag of its own. It must revalidate for someone who
+    may read the app, and confirm nothing to someone who no longer may."""
+    script = f"console.log({CONTENT!r});\n" * 200
+    archive = io.BytesIO(build_dist_archive(CONTENT))
+    with ZipFile(archive, "a") as bundle:
+        bundle.writestr("assets/index-CNOd4Umr.js", script)
+    await _upload(
+        authenticated_client, hosted_app.pod_id, hosted_app.name, archive.getvalue()
+    )
+    await establish(browser, authenticated_client, hosted_app.origin)
+    url = hosted_app.origin + "/assets/index-CNOd4Umr.js"
+
+    opened = await browser.get(url, headers={"Accept-Encoding": "gzip"})
+    assert opened.status_code == 200 and opened.text == script
+    assert opened.headers["content-encoding"] == "gzip"
+    assert int(opened.headers["content-length"]) < len(script) / 10
+    assert opened.headers["cache-control"] == "private, max-age=240"
+    # The page that loads it is asked for every time, whatever the browser kept.
+    page = await browser.get(hosted_app.origin + "/")
+    assert page.headers["cache-control"] == "private, no-cache"
+    assert "Accept-Encoding" in opened.headers["vary"]
+    plain = await browser.get(url, headers={"Accept-Encoding": "identity"})
+    assert "content-encoding" not in plain.headers and plain.text == script
+    assert plain.headers["etag"] != opened.headers["etag"]
+
+    conditional = {
+        "Accept-Encoding": "gzip",
+        "If-None-Match": opened.headers["etag"],
+    }
+    revalidated = await browser.get(url, headers=conditional)
+    assert revalidated.status_code == 304
+    assert revalidated.headers["etag"] == opened.headers["etag"]
+    assert revalidated.headers["cache-control"] == "private, max-age=240"
+    # A caller that cannot read gzip is sent the file, not told its copy is good.
+    unreadable = await browser.get(
+        url, headers=conditional | {"Accept-Encoding": "identity"}
+    )
+    assert unreadable.status_code == 200 and unreadable.text == script
+
+    browser.cookies.clear()
+    assert_gate(await browser.get(url, headers=conditional))
+    assert_gate(await browser.get(hosted_app.origin + "/"))
+
+
 async def test_public_to_private_stops_anonymous_and_conditional_reads(
     browser, hosted_app, authenticated_client
 ):

@@ -3,6 +3,10 @@
 /* tslint:disable */
 /* eslint-disable */
 export type ProcessResponse = {
+    /**
+     * The pod app whose page started it, as `started_by`.
+     */
+    app_id?: (string | null);
     command: string;
     cwd: string;
     exit_code?: (number | null);

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
@@ -137,6 +137,32 @@ async def test_a_single_file_past_the_cap_is_refused_before_it_is_read() -> None
 
     assert refused.value.code == "MACHINE_SYNC_TOO_LARGE"
     assert machine.read_bytes == 0
+
+
+class _NotAllowed(Exception):
+    pass
+
+
+async def test_an_apps_sync_writes_the_pods_files_as_the_app() -> None:
+    """Asked as the app, not as the person alone, and nothing written when
+    that says no."""
+
+    async def as_the_app(_uow):
+        raise _NotAllowed
+
+    with pytest.raises(_NotAllowed):
+        await machine_file_sync.sync_to_pod(
+            lambda: nullcontext(object()),  # type: ignore[arg-type]
+            machine_id=uuid4(),
+            user_id=uuid4(),
+            pod_id=uuid4(),
+            pod_folder="/out",
+            machine_path=f"{WORKSPACE_ROOT}/small.bin",
+            max_files=10,
+            max_bytes=1024 * 1024,
+            client=_Machine(1024),
+            context_for=as_the_app,
+        )
 
 
 async def test_a_file_that_grows_past_the_cap_stops_streaming_at_it() -> None:

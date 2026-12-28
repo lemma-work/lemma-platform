@@ -417,7 +417,8 @@ const TABS: { id: DockTab; label: string; needs: keyof Machine["capabilities"] }
 
 /** Tools for the selected machine, under its screen. On a narrow pane it is a
  *  bottom sheet: the tab strip stays, the body opens over the screen. */
-export function Dock({ machine, visible, myFiles, open, onOpen }: {
+export function Dock({ podId, machine, visible, myFiles, open, onOpen }: {
+    podId: string;
     machine: Machine;
     visible: boolean;
     /** The full file explorer, for your own machine. */
@@ -466,7 +467,7 @@ export function Dock({ machine, visible, myFiles, open, onOpen }: {
                 <div className="envdock__body" hidden={!open}>
                     {shellOpened && available("pty") && (
                         <div className="envdock__panel" hidden={tab !== "terminal"}>
-                            <Terminal key={machine.ref} machineRef={machine.ref} session={shell} onRestart={() => setShell((was) => was + 1)} />
+                            <Terminal key={machine.ref} podId={podId} machineRef={machine.ref} session={shell} onRestart={() => setShell((was) => was + 1)} />
                         </div>
                     )}
                     {tab === "processes" && <Processes machine={machine} visible={visible && open} />}
