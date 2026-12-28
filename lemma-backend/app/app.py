@@ -6,7 +6,6 @@ from fastapi import Depends, FastAPI
 from opentelemetry import metrics
 from fastapi.openapi.utils import get_openapi
 from scalar_fastapi import get_scalar_api_reference
-from starlette.middleware.cors import CORSMiddleware
 from starlette.types import ASGIApp
 from supertokens_python import get_all_cors_headers
 from supertokens_python.framework.fastapi import get_middleware
@@ -18,6 +17,7 @@ from app.core.api.streaming_multipart import install_streaming_multipart_openapi
 from app.core.config import settings
 from app.health import router as health_router
 from app.middleware import (
+    ErrorReadableCORSMiddleware,
     RequestBodyLimitMiddleware,
     RequestIdMiddleware,
     TrailingSlashMiddleware,
@@ -325,7 +325,7 @@ async def lifespan(app: FastAPI):
 
 def _app_cors(app: ASGIApp) -> ASGIApp:
     """The CORS policy for Lemma's own frontends: every path but `/public/web`."""
-    return CORSMiddleware(
+    return ErrorReadableCORSMiddleware(
         app,
         allow_origins=get_allowed_cors_origins(),
         allow_origin_regex=get_allowed_cors_origin_regex(),

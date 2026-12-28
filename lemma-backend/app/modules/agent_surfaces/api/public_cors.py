@@ -13,7 +13,8 @@ unchanged, and answers ``/public/web/*`` from the widget the path names:
 * every other response names the page's origin when, and only when, the widget
   allows it -- including the 401, 413 and 500 a page most needs to read. The
   500 is built outside every middleware, so the headers are left on the
-  request for the app's error handler to put on it;
+  request for the app's error handler to put on it, as the app-wide policy
+  does (``ErrorReadableCORSMiddleware``);
 * ``Access-Control-Allow-Credentials`` is never sent.
 
 It also caps a public request's body: the sender chooses the size, and a key
