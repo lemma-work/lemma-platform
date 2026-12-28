@@ -22543,6 +22543,19 @@
       },
       "ProcessResponse": {
         "properties": {
+          "app_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The pod app whose page started it, as `started_by`.",
+            "title": "App Id"
+          },
           "command": {
             "title": "Command",
             "type": "string"
@@ -26082,6 +26095,19 @@
               }
             ],
             "description": "Let `git` and `gh` in this process use a pod connector's GitHub credential, as the caller. Held in a directory of the process's own and removed when it ends; a service restarted after a pause gets a fresh one."
+          },
+          "pod_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "On a person's own machine, the pod their process works in: its `LEMMA_TOKEN` reaches what they may do in that pod and nothing else. Without one the process gets no Lemma token. Ignored on a pod's machine, and from an agent, a function or an app: theirs is always their own pod's.",
+            "title": "Pod Id"
           },
           "restart_on_resume": {
             "default": false,

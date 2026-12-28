@@ -28,8 +28,13 @@ from pydantic import SecretStr
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
-from app.core.config import reveal_secret
+from app.core.authorization.delegation import AppOrigin, WorkloadPrincipalType
+from app.core.config import reveal_secret, settings
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
+from app.modules.workspace.domain.machine_errors import (
+    MachineAccessDenied,
+    MachineConflict,
+)
 from app.modules.workspace.infrastructure.machine_models import MachineServiceModel
 
 if TYPE_CHECKING:
@@ -43,6 +48,13 @@ if TYPE_CHECKING:
 #: name is refused (``MACHINE_SERVICE_LIMIT``) rather than kept and never
 #: brought back.
 MAX_SERVICES = 64
+
+
+#: What an app's service is kept as in place of its token's workload type. A
+#: release from before apps could start one reads this row without its ``app``
+#: and would bring it back as the pod's own agent. It can mint no token for
+#: this type, so after a rollback the service stays down instead.
+_KEPT_FOR_AN_APP = "APP"
 
 
 @dataclass(frozen=True, slots=True)
@@ -63,6 +75,16 @@ class TokenClaims:
     #: The GitHub credential the process asked for, never the token: a
     #: restart asks for it again, as this same principal.
     git_credentials: GitCredentialsSpec | None = None
+    #: The pod app whose page started it. In the token too, and what asks
+    #: again at a restart (``machine_service_starter``).
+    app: AppOrigin | None = None
+    #: A person started it themselves. Its token is the pod agent's, but who
+    #: may start it again is asked of them (``machine_service_starter``).
+    by_person: bool = False
+
+    @property
+    def app_id(self) -> str | None:
+        return str(self.app.app_id) if self.app else None
 
     def to_json(self) -> dict[str, object]:
         def text(value: UUID | None) -> str | None:
@@ -71,11 +93,15 @@ class TokenClaims:
         kept: dict[str, object] = {}
         if self.git_credentials is not None:
             kept["git_credentials"] = self.git_credentials.to_json()
+        if self.app is not None:
+            kept["app"] = self.app.model_dump(mode="json")
+        if self.by_person:
+            kept["by_person"] = True
         return kept | {
             "user_id": str(self.user_id),
             "pod_id": text(self.pod_id),
             "organization_id": text(self.organization_id),
-            "workload_type": self.workload_type,
+            "workload_type": _KEPT_FOR_AN_APP if self.app else self.workload_type,
             "workload_id": text(self.workload_id),
             "workload_name": self.workload_name,
             "scope": list(self.scope) if self.scope is not None else None,
@@ -94,12 +120,16 @@ class TokenClaims:
             return UUID(str(value)) if value else None
 
         scope = data.get("scope")
+        app = AppOrigin.model_validate(data["app"]) if data.get("app") else None
+        workload_type = (
+            WorkloadPrincipalType.AGENT if app else data.get("workload_type")
+        )
         return cls(
             user_id=UUID(str(data["user_id"])),
             pod_id=uuid_or_none("pod_id"),
             organization_id=uuid_or_none("organization_id"),
-            workload_type=str(data["workload_type"])
-            if data.get("workload_type")
+            workload_type=str(getattr(workload_type, "value", workload_type))
+            if workload_type
             else None,
             workload_id=uuid_or_none("workload_id"),
             workload_name=str(data["workload_name"])
@@ -109,12 +139,26 @@ class TokenClaims:
             conversation_id=uuid_or_none("conversation_id"),
             session_id=str(data["session_id"]) if data.get("session_id") else None,
             git_credentials=GitCredentialsSpec.from_json(data.get("git_credentials")),
+            app=app,
+            by_person=data.get("by_person") is True,
         )
 
 
 async def mint_env(claims: TokenClaims) -> dict[str, str]:
     """A fresh ``LEMMA_TOKEN`` and the rest of a process's Lemma environment,
-    for these claims."""
+    for these claims.
+
+    Refused, and the service left for later, while delegated tokens are off:
+    the token minted then carries no claims at all, and once they are back on
+    that is the person's whole session. Starting one is refused the same way
+    (``machine_process_credentials``).
+
+    Claims with no workload get no token: a person's own process started from
+    no pod, and one from before theirs were pinned, whose token was their whole
+    session.
+    """
+    if claims.workload_type and not settings.authz_delegated_tokens_enabled:
+        raise MachineAccessDenied("this machine", "restart a service on")
     from app.modules.workspace.services.workspace_sandbox_service import (
         WorkspaceSandboxService,
     )
@@ -131,6 +175,8 @@ async def mint_env(claims: TokenClaims) -> dict[str, str]:
             scope=list(claims.scope) if claims.scope is not None else None,
             conversation_id=claims.conversation_id,
             session_id=claims.session_id,
+            app=claims.app,
+            with_token=claims.workload_type is not None,
         )
     finally:
         await service.close()
@@ -260,13 +306,41 @@ class MachineServices:
             )
         return int(count or 0)
 
-    async def forget(self, machine_id: UUID, name: str) -> None:
-        """One service's definition gone: it is never started again."""
+    async def require_kept(self, definition: ServiceDefinition) -> None:
+        """Refuse to bring back what is no longer kept under its name: somebody
+        may have started their own by it, or stopped it, since it was read.
+        Asked under the name's start lock, so it cannot be replaced after. A
+        reset of the machine takes no such lock."""
+        async with self._uow_factory() as uow:
+            found = await uow.session.scalar(
+                select(MachineServiceModel.id).where(
+                    MachineServiceModel.sandbox_id == definition.machine_id,
+                    MachineServiceModel.name == definition.name,
+                    MachineServiceModel.process_id.is_not_distinct_from(
+                        definition.process_id
+                    ),
+                    MachineServiceModel.stopped_at.is_(None),
+                )
+            )
+        if found is None:
+            raise MachineConflict(
+                f"The service named {definition.name!r} was replaced or stopped "
+                "while it was being brought back.",
+                code="MACHINE_SERVICE_CHANGED",
+            )
+
+    async def forget(self, definition: ServiceDefinition) -> None:
+        """This definition gone: it is never started again. Not whatever has
+        its name by now -- somebody may have started their own since it was
+        read, and theirs is to come back."""
         async with self._uow_factory() as uow:
             await uow.session.execute(
                 delete(MachineServiceModel).where(
-                    MachineServiceModel.sandbox_id == machine_id,
-                    MachineServiceModel.name == name,
+                    MachineServiceModel.sandbox_id == definition.machine_id,
+                    MachineServiceModel.name == definition.name,
+                    MachineServiceModel.process_id.is_not_distinct_from(
+                        definition.process_id
+                    ),
                 )
             )
             await uow.commit()

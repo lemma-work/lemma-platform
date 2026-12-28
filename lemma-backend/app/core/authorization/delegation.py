@@ -21,7 +21,7 @@ from enum import Enum
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.authorization.permissions import Permissions
 
@@ -34,8 +34,14 @@ CLAIM_SESSION_ID = "gpy_session_id"
 CLAIM_SCOPE = "gpy_scope"
 CLAIM_INVOKED_BY_USER_ID = "gpy_invoked_by_user_id"
 CLAIM_DELEGATION_VERSION = "gpy_delegation_version"
+CLAIM_APP_ID = "gpy_app_id"
 
 DELEGATION_VERSION = 1
+#: A token with an app behind it (``AppOrigin``). Its own version so that a
+#: release from before that existed, which would skip the claim and read the
+#: token as the pod's own agent, refuses it instead -- during a rollout or
+#: after a rollback, for as long as the token lives.
+APP_DELEGATION_VERSION = 2
 DEFAULT_POD_AGENT_ID = UUID("00000000-0000-0000-0000-000000000001")
 DEFAULT_POD_AGENT_NAME = "pod_default"
 POD_DEFAULT_AGENT_SELECTOR = "POD_DEFAULT"
@@ -150,6 +156,23 @@ class WorkloadPrincipalType(str, Enum):
         return None
 
 
+class AppOrigin(BaseModel):
+    """The pod app whose page started what acts here.
+
+    A process an app's page starts on a machine carries the pod's own agent's
+    token. Without this in it, that token is the agent's and nothing says an
+    app is behind it, so what the page is refused -- a git credential, managing
+    the pod's members -- its process could ask for instead.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    app_id: UUID
+
+    def as_claims(self) -> dict[str, str]:
+        return {CLAIM_APP_ID: str(self.app_id)}
+
+
 class DelegationClaims(BaseModel):
     actor_type: WorkloadPrincipalType
     actor_id: UUID
@@ -159,6 +182,8 @@ class DelegationClaims(BaseModel):
     scope: list[str] = Field(default_factory=list)
     invoked_by_user_id: UUID
     delegation_version: int
+    #: Set when a pod app's page started what carries this token.
+    app: AppOrigin | None = None
 
 
 def is_default_pod_agent_claims(claims: DelegationClaims | None) -> bool:
@@ -191,6 +216,17 @@ def _coerce_scope(value: Any) -> list[str]:
     if isinstance(value, list) and all(isinstance(v, str) for v in value):
         return value
     raise DelegationClaimsError("Invalid delegated scope")
+
+
+def _app_origin(payload: dict[str, Any]) -> AppOrigin | None:
+    app_id = payload.get(CLAIM_APP_ID)
+    if app_id in (None, ""):
+        return None
+    try:
+        return AppOrigin(app_id=UUID(str(app_id)))
+    except ValueError as exc:
+        # Never read as "no app": that is the wider standing.
+        raise DelegationClaimsError("Invalid app in delegated claims") from exc
 
 
 def parse_delegation_claims(payload: dict[str, Any]) -> DelegationClaims | None:
@@ -230,7 +266,8 @@ def parse_delegation_claims(payload: dict[str, Any]) -> DelegationClaims | None:
     except Exception as exc:
         raise DelegationClaimsError("Invalid delegation version") from exc
 
-    if version != DELEGATION_VERSION:
+    app = _app_origin(payload)
+    if version != (DELEGATION_VERSION if app is None else APP_DELEGATION_VERSION):
         raise DelegationClaimsError("Unsupported delegation version")
 
     return DelegationClaims(
@@ -246,4 +283,5 @@ def parse_delegation_claims(payload: dict[str, Any]) -> DelegationClaims | None:
         scope=scope,
         invoked_by_user_id=invoked_by_user_id,
         delegation_version=version,
+        app=app,
     )

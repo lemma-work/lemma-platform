@@ -211,11 +211,18 @@ The promise for the person exporting: their credentials do not travel with it.
 - When a person opens a private release preview, the system shall additionally
   require permission to edit that app.
 - When a person loses access to a private app, the system shall refuse to load
-  its pages and files even if they opened them before.
+  its pages and data even if they opened them before.
+- When a person loses access to a private app in any of these ways, the system
+  shall refuse its files too, within the same minute. The one exception is a
+  script, style, image or font their browser already loaded: that browser may
+  reuse its own copy, whoever is using it, for up to five minutes.
 - When a person opens a private app, the system shall grant no access to other
   apps merely because they opened it.
 - When an app acts on a person's behalf, the system shall allow only actions
   that person is permitted to perform.
+- If an app asks to change who is in the pod or what they may do, or to delete
+  the pod, then the system shall refuse, whoever published it and whoever is
+  using it.
 - When an agent opens a private app in its browser, the system shall show the
   app only if it is in the pod the agent is working in and the agent may read
   it, and shall end that access within fifteen minutes.
@@ -319,6 +326,51 @@ The promise for the person exporting: their credentials do not travel with it.
   only that app, at its own origin.
 - If the app asked for is not one of the Lemma's, then the system shall say it
   is not here rather than open something else.
+
+### PS-PACK-037 — A private app runs work on a machine for the person using it
+**Status:** manual
+
+> **Verified by:** the backend's e2e suites, sending what a browser on an app's
+> address sends: `test_app_runs_on_machines_e2e.py` (a program run and typed
+> into on a real machine, how far its token reaches, and how far the viewer's
+> own open terminal takes it),
+> `test_app_runs_on_this_mac_e2e.py` (the same on a Mac, through the real
+> Agent Host) and
+> `test_app_machine_access_e2e.py` (who may, and each refusal). This suite has no
+> way to stand up a real machine.
+
+- When a member of a Lemma uses a private app of it, the system shall let the
+  app run programs and work with files on that member's own machine, whatever
+  their role in the Lemma.
+- When a person who may use one of the Lemma's own machines uses a private app
+  of it, the system shall let the app work on that machine.
+- The system shall limit what an app's program can reach in Lemma to the app's
+  own Lemma, as the person using the app.
+- If an app is open to everyone, then the system shall refuse it every machine.
+- When a private app is opened to everyone, the system shall refuse the next
+  thing it asks of a machine.
+- When a private app is opened to everyone, the system shall end, within
+  seconds, any stream it has open to a program on a machine.
+- When a person signs out, or may no longer open a private app, the system shall
+  end within a minute any stream the app's page has open to a program on a
+  machine.
+- If a program an app started asks Lemma for something the app is refused, then
+  the system shall refuse the program too.
+- While a person has a terminal open on the same machine, the system shall give
+  an app that uses it no reach beyond the Lemma the terminal was opened from.
+- When the person who published an app leaves the Lemma, the system shall keep
+  the app working for the people still in it.
+- If a person does not belong to the Lemma, then the system shall refuse its
+  apps their machine.
+- Where a person's machine is their own Mac, the system shall hold an app to
+  the same rules and shall confine what it runs as it confines an agent's
+  commands there.
+- If an app asks to reset, change or share a machine, then the system shall
+  refuse.
+- If an app asks to watch or steer a machine's browser, then the system shall
+  refuse.
+
+**Contracts:** `machine.process.start`, `machine.list`
 
 ---
 

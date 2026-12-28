@@ -1,6 +1,6 @@
-"""The three ASGI middlewares the application installs.
+"""The ASGI middlewares the application installs.
 
-Split out of `app.py`, which was 999 lines holding the lifespan, these three
+Split out of `app.py`, which was 999 lines holding the lifespan, these
 classes, the OpenAPI post-processing and a 382-line `create_app`. They are
 self-contained: each takes the ASGI app and a little configuration, and none of
 them touches the rest of that file.
@@ -15,11 +15,13 @@ from types import TracebackType
 from opentelemetry import metrics, trace
 from opentelemetry.trace import SpanKind
 from fastapi.responses import JSONResponse
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.middleware.cors import CORSMiddleware
 from starlette.routing import BaseRoute, Match, Route
 
-from app.core.api.exception_handlers import ERROR_REQUEST_ID
+from app.core.api.exception_handlers import ERROR_CORS_HEADERS, ERROR_REQUEST_ID
 from app.core.domain.errors import PayloadTooLargeError
-from starlette.types import Scope
+from starlette.types import Receive, Scope, Send
 
 from app.core.config import settings
 from app.version import API_VERSION
@@ -100,6 +102,26 @@ def _release_parts(version: str) -> tuple[int, int, int] | None:
     if match is None:
         return None
     return int(match.group(1)), int(match.group(2)), int(match.group(3))
+
+
+class ErrorReadableCORSMiddleware(CORSMiddleware):
+    """The CORS policy, also for the errors that are written outside it.
+
+    Starlette answers an exception nothing handled from its outermost layer,
+    past every middleware. Without these headers the page is told of a CORS
+    failure, with the status, the body and ``Retry-After`` withheld. So they
+    are left on the request, where that answer's builder picks them up.
+    """
+
+    async def simple_response(
+        self, scope: Scope, receive: Receive, send: Send, request_headers: Headers
+    ) -> None:
+        origin = request_headers.get("origin")
+        if origin is not None and self.is_allowed_origin(origin):
+            headers = MutableHeaders(self.simple_headers)
+            self.allow_explicit_origin(headers, origin)
+            scope.setdefault("state", {})[ERROR_CORS_HEADERS] = dict(headers)
+        await super().simple_response(scope, receive, send, request_headers)
 
 
 class RequestObserverMiddleware:

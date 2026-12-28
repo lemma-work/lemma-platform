@@ -504,7 +504,9 @@ def _host_tools(cli_root: Path) -> None:
     (tools / "bin").mkdir(parents=True)
     (tools / "python").mkdir()
     launcher = tools / "bin" / "python3"
-    launcher.write_text(builder.HOST_PYTHON_LAUNCHER.replace("__ARGS__", ""))
+    launcher.write_text(
+        builder.HOST_PYTHON_LAUNCHER.replace("__ARGS__", "").replace("__PIP__", "")
+    )
     launcher.chmod(0o755)
     shutil.copy2(
         _REPOSITORY / "lemma-backend/sandbox_runtime/workspace/python_worker.py",
@@ -544,6 +546,12 @@ async def test_python_sessions_and_ports_work_on_the_mac(
     cli_root = _lemma_cli_root(tmp_path / "pack")
     _host_tools(cli_root)
     monkeypatch.setattr(workspace_settings, "host_cli_root", str(cli_root))
+    # What locald sets: a port is reached only on this Mac's own Agent Host.
+    monkeypatch.setattr(
+        workspace_settings,
+        "desktop_agent_host_config_path",
+        str(tmp_path / "host-data" / "config.json"),
+    )
     minted = await scenario.owner_client.post(
         "/me/runtime/agent-host-pairings", json={"display_name": "host python"}
     )

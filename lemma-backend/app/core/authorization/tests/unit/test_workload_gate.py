@@ -146,7 +146,7 @@ async def test_an_apps_page_is_refused_where_the_act_is_the_viewers_consent():
 
 
 @pytest.mark.asyncio
-async def test_an_apps_page_passes_where_its_publisher_bounds_it():
+async def test_an_apps_page_passes_where_the_authorizer_bounds_it():
     from app.core.api.actor_policy import require_person_or_approval
 
     dependency = require_person_or_approval(

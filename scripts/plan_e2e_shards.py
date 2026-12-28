@@ -616,6 +616,11 @@ DESKTOP_CONTRACT_PATH = "app/modules/agent/tests/e2e/test_agent_host_process_e2e
 HOST_EXECUTION_CONTRACT_PATH = (
     "app/modules/agent/tests/e2e/test_host_execution_binary_e2e.py"
 )
+# A pod app's page working on the Mac, through the same binary and beside it for
+# the same reason. macOS only, and skipped on that lane, as the file above is.
+APP_ON_THIS_MAC_CONTRACT_PATH = (
+    "app/modules/agent/tests/e2e/test_app_runs_on_this_mac_e2e.py"
+)
 # Chaos runs the same built binary through a backend, a host and a link that
 # each fail mid-answer, and runs beside the two above for the same reason.
 CHAOS_CONTRACT_PATH = "app/modules/agent/tests/e2e/test_agent_host_chaos_e2e.py"
@@ -727,6 +732,7 @@ def _lanes_for(
         ("surface-live-smoke", SMOKE_PATH),
         ("desktop-contract", DESKTOP_CONTRACT_PATH),
         ("desktop-contract", HOST_EXECUTION_CONTRACT_PATH),
+        ("desktop-contract", APP_ON_THIS_MAC_CONTRACT_PATH),
         ("desktop-contract", CHAOS_CONTRACT_PATH),
         ("desktop-contract", STEER_CONTRACT_PATH),
         ("sandbox-function-benchmark", BENCHMARK_PATH),

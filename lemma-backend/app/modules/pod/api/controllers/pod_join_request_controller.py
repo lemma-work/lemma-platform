@@ -140,9 +140,8 @@ async def list_join_requests(
     summary="Approve Pod Join Request",
     description="Approve a pending pod join request and add user to org/pod",
     response_model=PodJoinRequestCreateResponse,
-    # Approving picks the new member's roles by the approver's role rather than
-    # through the authorizer, so an app's page could not be held to its
-    # publisher here: apps stay out. An agent approves once its person does.
+    # Who is in the pod is never an app's to decide (``app_limits``). An agent
+    # approves once its person does.
     dependencies=[_decides("approve join requests")],
 )
 async def approve_join_request(

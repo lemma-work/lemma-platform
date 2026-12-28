@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any, TypeVar, cast
+from uuid import UUID
 
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
@@ -28,6 +29,9 @@ class StartProcessRequest:
         git_credentials (GitCredentialsRequest | None | Unset): Let `git` and `gh` in this process use a pod connector's
             GitHub credential, as the caller. Held in a directory of the process's own and removed when it ends; a service
             restarted after a pause gets a fresh one.
+        pod_id (None | Unset | UUID): On a person's own machine, the pod their process works in: its `LEMMA_TOKEN`
+            reaches what they may do in that pod and nothing else. Without one the process gets no Lemma token. Ignored on a
+            pod's machine, and from an agent, a function or an app: theirs is always their own pod's.
         restart_on_resume (bool | Unset): With `service`: start it again after a pause. Default: False.
         run_id (None | str | Unset): Stop it when this run ends (pod machines tag agent work this way).
         service (None | str | Unset): Run as a named service: not stopped when the run that started it ends, listed
@@ -41,6 +45,7 @@ class StartProcessRequest:
     cwd: None | str | Unset = UNSET
     env: StartProcessRequestEnv | Unset = UNSET
     git_credentials: GitCredentialsRequest | None | Unset = UNSET
+    pod_id: None | Unset | UUID = UNSET
     restart_on_resume: bool | Unset = False
     run_id: None | str | Unset = UNSET
     service: None | str | Unset = UNSET
@@ -71,6 +76,14 @@ class StartProcessRequest:
             git_credentials = self.git_credentials.to_dict()
         else:
             git_credentials = self.git_credentials
+
+        pod_id: None | str | Unset
+        if isinstance(self.pod_id, Unset):
+            pod_id = UNSET
+        elif isinstance(self.pod_id, UUID):
+            pod_id = str(self.pod_id)
+        else:
+            pod_id = self.pod_id
 
         restart_on_resume = self.restart_on_resume
 
@@ -113,6 +126,8 @@ class StartProcessRequest:
             field_dict["env"] = env
         if git_credentials is not UNSET:
             field_dict["git_credentials"] = git_credentials
+        if pod_id is not UNSET:
+            field_dict["pod_id"] = pod_id
         if restart_on_resume is not UNSET:
             field_dict["restart_on_resume"] = restart_on_resume
         if run_id is not UNSET:
@@ -170,6 +185,23 @@ class StartProcessRequest:
 
         git_credentials = _parse_git_credentials(d.pop("git_credentials", UNSET))
 
+        def _parse_pod_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                pod_id_type_0 = UUID(data)
+
+                return pod_id_type_0
+            except TypeError, ValueError, AttributeError, KeyError:
+                pass
+            return cast(None | Unset | UUID, data)
+
+        pod_id = _parse_pod_id(d.pop("pod_id", UNSET))
+
         restart_on_resume = d.pop("restart_on_resume", UNSET)
 
         def _parse_run_id(data: object) -> None | str | Unset:
@@ -221,6 +253,7 @@ class StartProcessRequest:
             cwd=cwd,
             env=env,
             git_credentials=git_credentials,
+            pod_id=pod_id,
             restart_on_resume=restart_on_resume,
             run_id=run_id,
             service=service,
