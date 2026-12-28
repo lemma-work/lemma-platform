@@ -386,7 +386,9 @@ describe("a live socket the server takes and then drops", () => {
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
     handle.close();
     expect(opened.length).toBeGreaterThanOrEqual(9);
-    for (const [at, when] of opened.slice(1).entries()) {
+    // Up to the end: the last one opened is no older than any was when the
+    // next took its place.
+    for (const [at, when] of [...opened.slice(1), Date.now()].entries()) {
       expect(when - opened[at]).toBeLessThanOrEqual(MINUTE + 1_000);
     }
   });
