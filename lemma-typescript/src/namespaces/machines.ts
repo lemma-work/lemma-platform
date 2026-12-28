@@ -218,6 +218,7 @@ export class MachineExecution implements AsyncIterable<MachineProcessEvent> {
     const factory = this.machines.webSocketFactory();
     if (factory && !signal?.aborted) {
       for await (const event of this.streamed(factory, sequence, signal)) {
+        if (signal?.aborted) return;
         if (event.type === "output") sequence = event.sequence;
         yield event;
         if (event.type === "exit") return;
@@ -331,7 +332,7 @@ export class MachineExecution implements AsyncIterable<MachineProcessEvent> {
       hangUp();
       notify();
     };
-    signal?.addEventListener("abort", leave);
+    signal?.addEventListener("abort", leave, { once: true });
     try {
       while (!signal?.aborted) {
         const next = queue.shift();

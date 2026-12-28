@@ -381,6 +381,56 @@ describe("a machine process's output", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it("says nothing once called off, though it was just being handed over", async () => {
+    const opened: Socket[] = [];
+    class Socket {
+      readyState = 1;
+      onmessage: ((message: { data: string }) => void) | null = null;
+      constructor() { opened.push(this); }
+      close() { this.readyState = 3; }
+    }
+    const http = { getBaseUrl: () => "https://api.example.test", request: () => reply(undefined) } as unknown as HttpClient;
+    const execution = new MachineExecution(new MachinesNamespace(http, { WebSocket: Socket as never }), "me", { id: "p1" } as never);
+    const calledOff = new AbortController();
+    const events = execution.events(0, { signal: calledOff.signal });
+    const first = events.next();
+    opened[0].onmessage?.({ data: JSON.stringify({ type: "exit", state: "succeeded", exit_code: 0 }) });
+    await Promise.resolve();
+    calledOff.abort();
+    await expect(first).resolves.toMatchObject({ done: true });
+  });
+
+  it("leaves nothing behind on the signal that called it off", async () => {
+    const opened: Socket[] = [];
+    class Socket {
+      readyState = 1;
+      onmessage: ((message: { data: string }) => void) | null = null;
+      constructor() { opened.push(this); }
+      close() { this.readyState = 3; }
+    }
+    const http = { getBaseUrl: () => "https://api.example.test", request: () => reply(undefined) } as unknown as HttpClient;
+    const execution = new MachineExecution(new MachinesNamespace(http, { WebSocket: Socket as never }), "me", { id: "p1" } as never);
+    const calledOff = new AbortController();
+    const { signal } = calledOff;
+    const kept = new Set<unknown>();
+    const add = signal.addEventListener.bind(signal);
+    const remove = signal.removeEventListener.bind(signal);
+    signal.addEventListener = (type: string, listener: never, options?: AddEventListenerOptions) => {
+      if (!options?.once) kept.add(listener);
+      add(type, listener, options);
+    };
+    signal.removeEventListener = (type: string, listener: never) => {
+      kept.delete(listener);
+      remove(type, listener);
+    };
+    const events = execution.events(0, { signal });
+    const first = events.next();
+    opened[0].onmessage?.({ data: JSON.stringify({ type: "output", sequence: 1, channel: "stdout", data: "x" }) });
+    await first;
+    calledOff.abort();
+    expect(kept.size).toBe(0);
+  });
+
   it("of a command that is soon over is there as soon as it is", async () => {
     const { output, execution, finish } = machine({ chatty: true });
     let endedAt = 0;
@@ -575,6 +625,22 @@ describe("a conversation's stream", () => {
     expect(resumeStream).not.toHaveBeenCalled();
     expect(now().isStreaming).toBe(false);
     expect(now().error).not.toBeNull();
+  });
+
+  it("is not gone back to by a controller once somebody else is signed in", async () => {
+    const theirs = { ...auth, person: {} };
+    const resumeStream = vi.fn(async () => sse());
+    const server = conversations({ resumeStream, sendMessageStream: async () => sse() });
+    server.get.mockImplementation(() => reply({ ...server.record, status: "RUNNING" }));
+    const controller = follow({ ...server.client, auth: theirs } as unknown as LemmaClient);
+    void controller.sendMessage("Hello").catch(() => undefined);
+    await pass(20_000);
+    expect(resumeStream).toHaveBeenCalled();
+    theirs.person = {};
+    const asked = () => [server.get, server.list, resumeStream].map((one) => one.mock.calls.length);
+    const before = asked();
+    await pass(MINUTE);
+    expect(asked()).toEqual(before);
   });
 
   it("is still gone back to when the server only failed to answer", async () => {
