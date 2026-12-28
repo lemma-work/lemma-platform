@@ -10,13 +10,6 @@ import { OpenAPI } from "../openapi_client/core/OpenAPI.js";
 import { request as generatedRequest } from "../openapi_client/core/request.js";
 import { useAuth } from "../react/index.js";
 
-/**
- * What a client asks of a server that is failing.
- *
- * Every one of these is work added exactly when the server has least to spare,
- * by every page open at the time, so each is held to a number.
- */
-
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const API = "https://api.example.test";

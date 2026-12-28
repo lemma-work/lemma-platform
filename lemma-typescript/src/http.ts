@@ -461,7 +461,6 @@ export class HttpClient {
       const retryDelay = retryDelayForStatus(response.status, method, attempt, this.maxRetries, retryAfter);
       if (retryDelay !== null && repeats.take(response.status, retryAfter)) {
         await sleep(retryDelay, options.signal);
-        // Not in the name of whoever is signed in after them.
         if (this.auth.person === person) continue;
       }
 

@@ -462,7 +462,6 @@ export class AuthManager {
   private state: AuthState = { status: "loading", user: null };
   private listeners: Set<AuthListener> = new Set();
   private authCheckPromise: Promise<AuthState> | null = null;
-  /** Ends the check under way, once what it finds out no longer matters. */
   private checkOver = new AbortController();
   private authRevision = 0;
   /** When `state.user` was read from `/users/me`, for `recentUser`. */
