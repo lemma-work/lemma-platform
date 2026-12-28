@@ -2,10 +2,11 @@
 
 A pod machine is a pod resource, so whether a caller may see, use or manage
 one is asked of the core authorizer with the caller's own context -- built
-the way every request builds it: a person's for a person and an app's
-viewer (held to ``core/authorization/app_limits``), the delegated workload's (grant intersected with its person) for an
-agent or a function, the person's own for the pod's default agent, the
-function's grants alone for a function run with nobody behind it.
+the way every request builds it: a person's for a person and an app's viewer
+(held to ``core/authorization/app_limits``), the delegated workload's (grant
+intersected with its person) for an agent or a function, the person's own for
+the pod's default agent, the function's grants alone for a function run with
+nobody behind it.
 
 The ref handed to the authorizer is already hydrated from the machine row
 the resolver read, so the core needs nothing of this module's tables.
@@ -60,8 +61,8 @@ class DatabaseMachineFacts:
         """What this app's page may do with machines (:class:`AppStanding`).
 
         Read with the machine, never cached past this decision: an app opened
-        to every account, a viewer removed from the pod and a publisher who
-        lost their role each count from the next call.
+        to every account, a viewer removed from the pod and one who may no
+        longer open a restricted app each count from the next call.
         """
         if caller.app is None or caller.pod_id is None:
             return NO_APP
@@ -82,7 +83,11 @@ class DatabaseMachineFacts:
         ctx = await self.context(caller, pod_id)
         if ctx is None or ctx.pod_is_deleted:
             return AppStanding(private=True)
-        return AppStanding(private=True, viewer_in_pod=ctx.belongs_to_its_pod())
+        return AppStanding(
+            private=True,
+            viewer_may_open=ctx.belongs_to_its_pod()
+            and await ctx.can(Permissions.APP_READ, ResourceRef.app(pod_id, app_id)),
+        )
 
     async def answers_member(self, caller: MachineCaller) -> bool:
         """Whether the agent run's conversation answers a member, not a contact

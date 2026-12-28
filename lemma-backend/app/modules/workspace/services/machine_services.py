@@ -31,7 +31,10 @@ from sqlalchemy.dialects.postgresql import insert
 from app.core.authorization.delegation import AppOrigin, WorkloadPrincipalType
 from app.core.config import reveal_secret, settings
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
-from app.modules.workspace.domain.machine_errors import MachineAccessDenied
+from app.modules.workspace.domain.machine_errors import (
+    MachineAccessDenied,
+    MachineConflict,
+)
 from app.modules.workspace.infrastructure.machine_models import MachineServiceModel
 
 if TYPE_CHECKING:
@@ -72,8 +75,8 @@ class TokenClaims:
     #: The GitHub credential the process asked for, never the token: a
     #: restart asks for it again, as this same principal.
     git_credentials: GitCredentialsSpec | None = None
-    #: The pod app whose page started it, and whose build that was. In the
-    #: token too, and what asks again at a restart (``machine_service_starter``).
+    #: The pod app whose page started it. In the token too, and what asks
+    #: again at a restart (``machine_service_starter``).
     app: AppOrigin | None = None
 
     def to_json(self) -> dict[str, object]:
@@ -287,6 +290,28 @@ class MachineServices:
                 )
             )
         return int(count or 0)
+
+    async def require_kept(self, definition: ServiceDefinition) -> None:
+        """Refuse to bring back what is no longer kept under its name: somebody
+        may have started their own by it, or stopped it, since it was read.
+        Asked under the name's start lock, so it cannot be replaced after."""
+        async with self._uow_factory() as uow:
+            found = await uow.session.scalar(
+                select(MachineServiceModel.id).where(
+                    MachineServiceModel.sandbox_id == definition.machine_id,
+                    MachineServiceModel.name == definition.name,
+                    MachineServiceModel.process_id.is_not_distinct_from(
+                        definition.process_id
+                    ),
+                    MachineServiceModel.stopped_at.is_(None),
+                )
+            )
+        if found is None:
+            raise MachineConflict(
+                f"The service named {definition.name!r} was replaced or stopped "
+                "while it was being brought back.",
+                code="MACHINE_SERVICE_CHANGED",
+            )
 
     async def forget(self, definition: ServiceDefinition) -> None:
         """This definition gone: it is never started again. Not whatever has

@@ -168,10 +168,12 @@ installations and never edits one, which every member's credentials go
 through. The routes that are the viewer's own consent (sharing their account
 into the pod or sandboxes, answering an agent's approval or question,
 approving a join request) refuse an app the same way. The person's own browser
-socket, `/machines/{ref}/browser/view`, refuses any app host's origin. Bearer
-tokens are never read as an app. The authenticated asset route serves an app's
-files with `Content-Security-Policy: sandbox`, so they never run on the API's
-own origin.
+socket, `/machines/{ref}/browser/view`, refuses any app host's origin. A
+person's own bearer token is never read as an app. The token of a process a
+page started on a machine is: it names the app (`delegation.AppOrigin`),
+`app_pin.acts_for_an_app` recognises it, and it is held to the same limits.
+The authenticated asset route serves an app's files with
+`Content-Security-Policy: sandbox`, so they never run on the API's own origin.
 
 ## Tests and operations
 

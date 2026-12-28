@@ -90,6 +90,74 @@ async def test_a_private_app_uses_its_viewers_own_machine(
     assert mine["access"] == "use", mine
 
 
+async def test_an_app_uses_no_machine_of_a_viewer_who_may_no_longer_open_it(
+    authenticated_client: AsyncClient, async_client: AsyncClient, browser, world
+):
+    """Still in the pod, and still able to use its machines themselves."""
+    pod = f"/pods/{world['pod_id']}"
+    ref = await _pod_machine(authenticated_client, world["pod_id"])
+    member = await pin._member(
+        authenticated_client,
+        async_client,
+        world["org_id"],
+        world["pod_id"],
+        "POD_EDITOR",
+    )
+    origin = await pin._app(authenticated_client, world["pod_id"])
+    listed = await authenticated_client.get(f"{pod}/apps")
+    (app,) = [
+        item["name"] for item in listed.json()["items"] if item["public_slug"] in origin
+    ]
+    role = f"readers_{uuid4().hex[:6]}"
+    created = await authenticated_client.post(
+        f"{pod}/roles", json={"name": role, "permission_ids": ["pod.read"]}
+    )
+    assert created.status_code == status.HTTP_201_CREATED, created.text
+    found = await authenticated_client.get(
+        f"{pod}/members/lookup/by-user-id/{member['id']}"
+    )
+    given = await authenticated_client.patch(
+        f"{pod}/members/{found.json()['pod_member_id']}/roles",
+        json={"roles": ["POD_EDITOR", role]},
+    )
+    assert given.status_code == status.HTTP_200_OK, given.text
+    restricted = await authenticated_client.patch(
+        f"{pod}/apps/{app}", json={"visibility": "RESTRICTED"}
+    )
+    assert restricted.status_code == status.HTTP_200_OK, restricted.text
+
+    async def readers_may(permission_ids: list[str]) -> None:
+        grant = {
+            "resource_type": "app",
+            "resource_name": app,
+            "permission_ids": permission_ids,
+        }
+        granted = await authenticated_client.put(
+            f"{pod}/roles/{role}/permissions",
+            json={"grants": [grant] if permission_ids else []},
+        )
+        assert granted.status_code == status.HTTP_200_OK, granted.text
+
+    async def previews() -> list[int]:
+        as_app = pin._from_app(origin, member)
+        return [
+            (
+                await browser.get(f"/machines/{machine}/previews", headers=as_app)
+            ).status_code
+            for machine in ("me", ref)
+        ]
+
+    await readers_may(["app.read"])
+    assert await previews() == [status.HTTP_200_OK] * 2
+
+    await readers_may([])
+    assert not {status.HTTP_200_OK} & set(await previews())
+    themselves = await browser.get(
+        f"/machines/{ref}/previews", headers=pin._cookie(member)
+    )
+    assert themselves.status_code == status.HTTP_200_OK, themselves.text
+
+
 async def test_an_app_open_to_every_account_uses_no_machine(
     authenticated_client: AsyncClient, browser: AsyncClient, world
 ):

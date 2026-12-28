@@ -34,7 +34,10 @@ from app.modules.workspace.domain.machine_access import (
     MachineAccess,
     MachineCaller,
 )
-from app.modules.workspace.domain.machine_errors import MachineNotFound
+from app.modules.workspace.domain.machine_errors import (
+    MachineConflict,
+    MachineNotFound,
+)
 from app.modules.workspace.infrastructure.machine_repository import MachineRepository
 from app.modules.workspace.services.machine_resolver import MachineResolver
 from app.modules.workspace.services.machine_service_starter import starter_may_restart
@@ -376,7 +379,7 @@ async def test_an_open_stream_is_decided_again_for_an_app(pod, kind, expected):
     assert (opened.close_code == machine_socket_auth.CLOSE_NOT_FOUND) is not expected
 
 
-async def test_forgetting_a_service_spares_one_started_under_its_name_since(pod):
+async def test_a_service_replaced_or_stopped_since_it_was_read_is_left_alone(pod):
     """The restart that refuses a service read it a moment ago. Somebody who
     has started their own by that name since keeps it."""
     owner = pod["people"]["owner"]
@@ -400,10 +403,17 @@ async def test_forgetting_a_service_spares_one_started_under_its_name_since(pod)
     (refused,) = await services.running(machine.id)
     await record("since")
 
+    with pytest.raises(MachineConflict):
+        await services.require_kept(refused)
     await services.forget(refused)
     (kept,) = await services.running(machine.id)
     assert kept.process_id == "since"
+    await services.require_kept(kept)
 
+    # Stopped since it was read, it is not brought back either.
+    await services.stopped(machine.id, "since")
+    with pytest.raises(MachineConflict):
+        await services.require_kept(kept)
     await services.forget(kept)
     assert await services.running(machine.id) == []
 

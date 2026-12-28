@@ -142,7 +142,7 @@ def test_default_machine(caller, answers_member, expected):
     )
 
 
-ADMITTED = AppStanding(private=True, viewer_in_pod=True)
+ADMITTED = AppStanding(private=True, viewer_may_open=True)
 
 #: What an app's page may do with its viewer's own machine.
 APP_ON_DEFAULT = [
@@ -155,9 +155,9 @@ APP_ON_DEFAULT = [
         NONE,
     ),
     (
-        "a viewer outside its pod",
+        "a viewer who may not open it",
         app(),
-        replace(ADMITTED, viewer_in_pod=False),
+        replace(ADMITTED, viewer_may_open=False),
         NONE,
     ),
     ("somebody else's machine", app(OTHER), ADMITTED, NONE),
@@ -212,10 +212,13 @@ POD_MATRIX = [
     ids=[row[0] for row in POD_MATRIX],
 )
 def test_pod_machine(caller, pod, expected):
-    assert (
-        pod_machine_access(caller, POD_MACHINE, pod, app=AppStanding(private=True))
-        is expected
-    )
+    assert pod_machine_access(caller, POD_MACHINE, pod, app=ADMITTED) is expected
+
+
+def test_an_app_its_viewer_may_not_open_does_not_see_a_pod_machine():
+    """Though they may use the machine themselves."""
+    closed = replace(ADMITTED, viewer_may_open=False)
+    assert pod_machine_access(app(OTHER), POD_MACHINE, EDITOR, app=closed) is NONE
 
 
 def test_an_app_open_to_every_account_only_sees_a_pod_machine():

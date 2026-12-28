@@ -106,7 +106,9 @@ needs, read fresh for each decision:
 - the app is not `PUBLIC`. Whoever opens a public app never agreed to trust
   its pod, so it uses no machine at all, files included: a file written to a
   machine's home is code it goes on to run (`MACHINE_PRIVATE_APPS_ONLY`);
-- on `me`, the viewer is in the app's pod.
+- the viewer is in the app's pod and may open the app. Somebody whose access to
+  a restricted app was taken away lends it nothing, on `me` or on the pod's
+  machines.
 
 Who published the app is not asked: they were an editor of the pod when they
 did, and it goes on working when they leave. What no app does, whoever wrote it
@@ -116,6 +118,9 @@ the pod (`core/authorization/app_limits.py`, `APP_PERSON_ONLY`).
 A stream stays open long after it was let in, so an app's is decided again for
 each thing it sends, and every few seconds while it only reads
 (`machine_socket_auth.SocketMachine`), and closed as a new one would be refused.
+Whether its viewer is still signed in is asked of the session itself every
+30 seconds, not of the token the stream was opened with, which runs out by
+itself while they are.
 A program already running is not killed: its page can no longer reach it, and it
 does not come back at a restart.
 

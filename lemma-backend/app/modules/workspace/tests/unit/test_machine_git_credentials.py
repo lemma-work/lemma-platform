@@ -333,6 +333,9 @@ class _Services:
     async def record(self, machine_id: UUID, *, name: str, **values: object) -> None:
         self.recorded[name] = values
 
+    async def require_kept(self, definition: ServiceDefinition) -> None:
+        return None
+
     async def others_kept(self, machine_id: UUID, name: str) -> int:
         return 0
 

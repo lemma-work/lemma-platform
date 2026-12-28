@@ -19,6 +19,7 @@ from httpx import AsyncClient
 from app.core.authorization.tests.e2e import test_app_machine_access_e2e as access
 from app.core.authorization.tests.e2e import test_app_pin_e2e as pin
 from app.modules.test_support.e2e.waiters import eventually
+from app.modules.workspace.api.controllers import machine_socket_auth
 from app.modules.workspace.api.controllers.machine_socket_auth import CLOSE_NOT_FOUND
 
 pytestmark = [pytest.mark.e2e, pytest.mark.workspace, pytest.mark.timeout(900)]
@@ -154,6 +155,43 @@ async def test_an_open_terminal_ends_when_the_app_is_opened_to_everyone(
     assert "too late" not in after, "it reached the machine"
     assert closed.value.rcvd is not None
     assert closed.value.rcvd.code == CLOSE_NOT_FOUND
+
+
+async def test_an_open_terminal_ends_when_its_viewer_signs_out(
+    page, browser, monkeypatch
+) -> None:
+    """Every request of theirs is refused from then on. Nothing on an open
+    socket presents the session again, so it has to be asked about."""
+    import websockets
+
+    monkeypatch.setattr(machine_socket_auth, "APP_SIGN_IN_RECHECK_SECONDS", 0.5)
+    started = await browser.post(
+        "/machines/me/processes",
+        headers=page["headers"],
+        json={"command": "exec cat", "tty": {"cols": 80, "rows": 24}},
+    )
+    assert started.status_code == status.HTTP_201_CREATED, started.text
+    url = (
+        page["server"]["host_base_url"].replace("http://", "ws://")
+        + f"/machines/me/processes/{started.json()['id']}/stream"
+    )
+    async with websockets.connect(url, additional_headers=page["headers"]) as socket:
+        # Signed in, it outlives several checks.
+        with pytest.raises(TimeoutError):
+            async with asyncio.timeout(4):
+                while True:
+                    await socket.recv()
+
+        cookie = {k: v for k, v in page["headers"].items() if k != "Origin"}
+        left = await browser.post("/st/auth/signout", headers=cookie)
+        assert left.status_code == status.HTTP_200_OK, left.text
+
+        with pytest.raises(websockets.ConnectionClosed) as closed:
+            async with asyncio.timeout(30):
+                while True:
+                    await socket.recv()
+    assert closed.value.rcvd is not None
+    assert closed.value.rcvd.code == machine_socket_auth.CLOSE_UNAUTHENTICATED
 
 
 async def test_what_an_app_starts_reaches_the_apps_pod_and_no_other(

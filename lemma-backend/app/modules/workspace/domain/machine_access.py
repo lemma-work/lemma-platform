@@ -116,12 +116,13 @@ class AppStanding:
     #: account runs nothing on anybody's machine: whoever opens it never
     #: agreed to trust its pod.
     private: bool = False
-    #: The person viewing it belongs to its pod.
-    viewer_in_pod: bool = False
+    #: The person viewing it is in its pod and may open it. One whose access
+    #: to a restricted app was taken away lends it nothing.
+    viewer_may_open: bool = False
 
     @property
     def may_use_viewers_own(self) -> bool:
-        return self.private and self.viewer_in_pod
+        return self.private and self.viewer_may_open
 
 
 #: For every caller that is not an app's page.
@@ -173,6 +174,8 @@ def pod_machine_access(
     """
     if caller.kind is CallerKind.APP:
         if caller.pod_id is None or caller.pod_id != machine.pod_id:
+            return MachineAccess.NONE
+        if app.private and not app.viewer_may_open:
             return MachineAccess.NONE
         most = MachineAccess.USE if app.private else MachineAccess.STATUS
         return min(pod.level, most)

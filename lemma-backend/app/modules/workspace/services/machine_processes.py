@@ -112,6 +112,8 @@ class StartProcess:
     #: What the process's token was minted for. Kept with a service, so a
     #: restart mints the same reach afresh.
     claims: TokenClaims | None = None
+    #: The kept service this brings back, started only if it still is.
+    restarts: ServiceDefinition | None = None
     #: Written into a directory of the process's own; never kept.
     git_credential: GitCredential | None = field(default=None, repr=False)
 
@@ -188,6 +190,8 @@ class MachineProcesses:
                 code="MACHINE_SERVICE_RUNNING",
             )
         try:
+            if request.restarts is not None:
+                await self.services.require_kept(request.restarts)
             await self._refuse_a_second(machine_id, request.service)
             await self._refuse_past_the_limit(machine_id, request.service)
             return await self._start(machine_id, request, base_env=base_env)
@@ -588,6 +592,7 @@ class MachineProcesses:
                 started_by=definition.started_by,
                 claims=definition.claims,
                 git_credential=await git(machine_id, definition),
+                restarts=definition,
             ),
             base_env=base_env,
         )
