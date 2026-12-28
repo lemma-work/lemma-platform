@@ -1432,6 +1432,7 @@ desktop-agent-host-e2e:
 		app/modules/agent/tests/e2e/test_agent_host_process_e2e.py \
 		app/modules/agent/tests/e2e/test_agent_host_steer_e2e.py \
 		app/modules/agent/tests/e2e/test_host_execution_binary_e2e.py \
+		app/modules/agent/tests/e2e/test_app_runs_on_this_mac_e2e.py \
 		app/modules/agent/tests/e2e/test_agent_host_chaos_e2e.py \
 		-m 'not agent_host_browser' --no-showlocals
 

@@ -325,7 +325,9 @@ The promise for the person exporting: their credentials do not travel with it.
 
 > **Verified by:** the backend's e2e suites, sending what a browser on an app's
 > address sends: `test_app_runs_on_machines_e2e.py` (a program run and typed
-> into on a real machine, and how far its token reaches) and
+> into on a real machine, and how far its token reaches),
+> `test_app_runs_on_this_mac_e2e.py` (the same on a Mac, through the real
+> Agent Host) and
 > `test_app_machine_access_e2e.py` (who may, and each refusal). This suite has no
 > way to stand up a real machine.
 
@@ -343,8 +345,9 @@ The promise for the person exporting: their credentials do not travel with it.
   system shall refuse the app a machine when somebody else opens it.
 - If a person does not belong to the Lemma, then the system shall refuse its
   apps their machine.
-- If a person's machine is their own computer rather than a sandbox, then the
-  system shall refuse every app that machine.
+- Where a person's machine is their own Mac, the system shall hold an app to
+  the same rules and shall confine what it runs as it confines an agent's
+  commands there.
 - If an app asks to reset, change or share a machine, then the system shall
   refuse.
 - If an app asks to watch or steer a machine's browser, then the system shall

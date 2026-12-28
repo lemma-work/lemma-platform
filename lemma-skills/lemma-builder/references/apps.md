@@ -246,9 +246,10 @@ for await (const event of run) { /* output events, then the exit */ }
   longer; show that it is starting. For many short runs, keep one process open
   and send it work with `run.input(...)`.
 - The browser, its logins, git credentials, resets, and creating, changing or
-  granting machines stay the person's own. On Lemma Desktop with the Linux
-  sandbox off, `"me"` is the person's computer and refuses apps
-  (`MACHINE_IS_THIS_MAC`).
+  granting machines stay the person's own.
+- **`"me"` can be the person's own Mac**, on Lemma Desktop with the Linux sandbox
+  off. Commands then run on macOS, in `~/lemma`: use relative paths, don't assume
+  Linux tools or `apt`, and never touch files the person did not ask about.
 - **Test it deployed.** `vite dev` signs in with your own token and is not an
   app to the API, so none of these refusals show up there.
 

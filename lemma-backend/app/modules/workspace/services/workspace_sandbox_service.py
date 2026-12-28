@@ -327,8 +327,7 @@ class WorkspaceSandboxService(
         """The environment a process on a machine runs with.
 
         ``with_token=False`` leaves ``LEMMA_TOKEN`` out without minting one --
-        for a caller whose process must not carry a Lemma credential (an app's
-        page, which has the SDK) or that brings its own (a function run).
+        for a caller that brings its own (a function run).
         """
         from app.modules.identity.contracts.delegated_tokens import (
             mint_delegated_token,

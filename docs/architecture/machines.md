@@ -114,8 +114,12 @@ needs, read fresh for each decision:
 
 An app never manages a machine, drives its browser or its logins, or gets a
 GitHub credential for a process. On Desktop with the Linux sandbox off, `me`
-is the person's own computer, and no app runs anything there
-(`MACHINE_IS_THIS_MAC`).
+is the person's own Mac, and the same rule holds there: what a private app runs
+is a command on that Mac, under the Seatbelt profile every command Lemma runs
+there is under. It writes only in Lemma's folder, temporary folders and
+Lemma's own cache, but reads most of the Mac and can use its `gh` sign-in
+([Desktop host execution §6](desktop-host-execution.md#6-the-seatbelt-profile)).
+The person's "Run commands on this Mac" switch turns all of it off.
 
 A connected machine (not offered yet) is its owner's. Shared into a pod, it is that pod's
 resource as above, but never more than usable by anybody else, and never by an

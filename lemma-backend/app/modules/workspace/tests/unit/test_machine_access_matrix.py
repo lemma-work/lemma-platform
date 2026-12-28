@@ -365,16 +365,14 @@ async def test_an_apps_standing_is_asked_only_of_an_app():
     assert "app" not in facts.asked
 
 
-async def test_no_app_runs_anything_on_the_persons_own_computer(monkeypatch):
+async def test_an_app_is_held_to_the_same_rule_when_my_machine_is_the_mac(monkeypatch):
     """On Desktop with the Linux sandbox off, `me` is the Mac itself."""
     monkeypatch.setattr(workspace_settings, "provider", "lemma_local")
     monkeypatch.setattr(workspace_settings, "local_vm_enabled", False)
 
-    assert await _resolver(_Facts(app=ADMITTED)).decide(app(), DEFAULT) is NONE
-    # A pod machine is in the VM or a cloud, never that computer.
-    facts = _Facts(pod=EDITOR, app=ADMITTED)
-    assert await _resolver(facts).decide(app(), POD_MACHINE) is USE
-    assert await _resolver(_Facts()).decide(user(), DEFAULT) is MANAGE
+    assert await _resolver(_Facts(app=ADMITTED)).decide(app(), DEFAULT) is USE
+    public = replace(ADMITTED, private=False)
+    assert await _resolver(_Facts(app=public)).decide(app(), DEFAULT) is NONE
 
 
 async def test_a_public_app_is_told_why_whichever_machine_it_names():

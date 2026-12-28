@@ -42,6 +42,8 @@ from app.modules.workspace.domain.machine_errors import (
     MachineConflict,
 )
 from app.modules.workspace.process_output import has_stopped
+from app.modules.workspace.services.host_environment import with_host_addresses
+from app.modules.workspace.services.my_machine import my_machine_is_this_mac
 from app.modules.workspace.services.machine_process_registry import (
     MachineProcessRegistry,
     ProcessRecord,
@@ -215,6 +217,10 @@ class MachineProcesses:
         shell_command, git_env = await place_git_credential(
             client, machine_id, str(operation_id), request
         )
+        if my_machine_is_this_mac():
+            # Only My machine runs with the VM off, and it is the Mac: the
+            # callback addresses are ones only the VM's containers resolve.
+            base_env = with_host_addresses(base_env)
         environment = tuple(
             EnvironmentVariable(name=name, value=value)
             for name, value in {**base_env, **request.env, **git_env}.items()

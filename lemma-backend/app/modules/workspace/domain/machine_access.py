@@ -188,8 +188,7 @@ def connected_machine_access(
 ) -> MachineAccess:
     """A laptop or VM: its owner's; shared into a pod, the pod's resource --
     but only ever usable, never managed, by anyone but its owner. Never an
-    app's: a page running code on somebody's own computer is not something
-    an app's script should be able to do."""
+    app's, which has its viewer's own machine and its pod's."""
     if machine.kind is not MachineKind.CONNECTED:
         raise ValueError("connected_machine_access is for a connected machine")
     if caller.kind is CallerKind.APP:

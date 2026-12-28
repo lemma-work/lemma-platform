@@ -6,7 +6,6 @@ from app.core.authorization.app_author import APP_EXCEEDS_AUTHOR
 from app.core.authorization.outside_text import OUTSIDE_TEXT_REQUIRES_APPROVAL
 from app.core.authorization.permissions import Permissions
 from app.core.domain.errors import DomainError
-from app.modules.workspace.domain.linux_sandbox import LINUX_SANDBOX_OFF
 
 
 class MachineNotFound(DomainError):
@@ -80,19 +79,6 @@ class MachineBeyondPublisher(MachineAccessDenied):
             code=APP_EXCEEDS_AUTHOR,
             status_code=403,
             details={"permission_ids": [Permissions.MACHINE_USE]},
-        )
-
-
-class MachineNotForAppsOnThisMac(MachineAccessDenied):
-    """My machine is the person's own computer, not a sandbox, right now."""
-
-    def __init__(self) -> None:
-        DomainError.__init__(
-            self,
-            "My machine is your own computer right now, and an app does not "
-            f"run commands there. {LINUX_SANDBOX_OFF}",
-            code="MACHINE_IS_THIS_MAC",
-            status_code=403,
         )
 
 

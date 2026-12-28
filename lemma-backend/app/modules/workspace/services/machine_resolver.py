@@ -44,13 +44,11 @@ from app.modules.workspace.domain.machine_errors import (
     MachineBeyondPublisher,
     MachineHeldForApproval,
     MachineMoving,
-    MachineNotForAppsOnThisMac,
     MachineNotFound,
     MachinePrivateAppsOnly,
 )
 from app.modules.workspace.infrastructure.machine_facts import DatabaseMachineFacts
 from app.modules.workspace.infrastructure.machine_repository import MachineRepository
-from app.modules.workspace.services.my_machine import is_my_machine_on_this_mac
 
 _VERBS = {
     MachineAccess.STATUS: "see",
@@ -139,8 +137,6 @@ class MachineResolver:
             return
         if caller.user_id != machine.owner_id:
             return
-        if is_my_machine_on_this_mac(machine):
-            raise MachineNotForAppsOnThisMac()
         standing = await self._facts.app_standing(caller)
         if standing.viewer_in_pod and not standing.publisher_may_use:
             raise MachineBeyondPublisher()
@@ -162,7 +158,7 @@ class MachineResolver:
                 answers_member=caller.kind is CallerKind.AGENT
                 and caller.user_id == machine.owner_id
                 and await self._facts.answers_member(caller),
-                app=await self._app_on(caller, machine),
+                app=await self._app_of(caller),
             )
             if access is MachineAccess.USE and caller.kind is CallerKind.AGENT:
                 if await self._facts.held_for_outside_text(caller):
@@ -170,7 +166,7 @@ class MachineResolver:
             return access, False
         if machine.kind is MachineKind.POD:
             pod = await self._facts.pod_access(caller, machine)
-            app = await self._app_on(caller, machine)
+            app = await self._app_of(caller)
             return pod_machine_access(caller, machine, pod, app=app), pod.held
         pod = (
             await self._facts.pod_access(caller, machine)
@@ -179,13 +175,9 @@ class MachineResolver:
         )
         return connected_machine_access(caller, machine, pod), pod.held
 
-    async def _app_on(self, caller: MachineCaller, machine: Machine) -> AppStanding:
-        """What an app's page is to this machine; nothing for anybody else.
-
-        Nothing on the person's own computer either: a page running commands
-        there is not something an app's script should be able to do.
-        """
-        if caller.kind is not CallerKind.APP or is_my_machine_on_this_mac(machine):
+    async def _app_of(self, caller: MachineCaller) -> AppStanding:
+        """What an app's page is to a machine; nothing for anybody else."""
+        if caller.kind is not CallerKind.APP:
             return NO_APP
         return await self._facts.app_standing(caller)
 
