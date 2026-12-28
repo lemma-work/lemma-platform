@@ -70,17 +70,20 @@ def guess_media_type(path: str) -> str:
 _HASH_IN_NAME = re.compile(
     r"[-.](?P<hash>[A-Za-z0-9_-]{8}|[0-9a-f]{9,64})(?:\.[a-z0-9]+)+$"
 )
-#: What a word or a date in that place lacks: digits among letters, or capitals
-#: where a word has none.
-_LOOKS_HASHED = re.compile(r"(?=.*[A-Za-z])(?=.*(?:\d|[a-z][A-Z]|[A-Z]{2}))")
+#: What tells one from a name in that place: a digit before a letter, in hex or
+#: beside a capital, or capitals on both sides of a small letter. ``darkMode``,
+#: ``LinkedIn``, ``iPhone15`` and ``1024x768`` have neither.
+_LOOKS_HASHED = re.compile(
+    r"(?=.*\d.*[A-Za-z])(?:(?=.*[A-Z])|[0-9a-f]+$)|(?=.*[A-Z]{2}.*[a-z].*[A-Z])"
+)
 
 
 def name_has_hash(path: str) -> bool:
     """Whether a bundler named this file after its content.
 
-    Read from the name, since a build does not say. A hash that happens to look
-    like a word is missed, which costs a revalidation; a word that looks like a
-    hash is a file reused for a few minutes after it was redeployed.
+    Read from the name, since a build does not say. When unsure, no: a hash
+    that reads like a name costs a revalidation, but a name taken for a hash is
+    a file its author still sees minutes after replacing it.
     """
     match = _HASH_IN_NAME.search(PurePosixPath(path).name)
     return match is not None and _LOOKS_HASHED.match(match["hash"]) is not None

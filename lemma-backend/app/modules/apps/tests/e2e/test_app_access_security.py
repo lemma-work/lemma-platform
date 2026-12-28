@@ -732,7 +732,7 @@ async def test_a_private_script_is_gzipped_and_reused_for_minutes_by_its_viewer(
     assert opened.status_code == 200 and opened.text == script
     assert opened.headers["content-encoding"] == "gzip"
     assert int(opened.headers["content-length"]) < len(script) / 10
-    assert opened.headers["cache-control"] == "private, max-age=300"
+    assert opened.headers["cache-control"] == "private, max-age=240"
     # The page that loads it is asked for every time, whatever the browser kept.
     page = await browser.get(hosted_app.origin + "/")
     assert page.headers["cache-control"] == "private, no-cache"
@@ -748,7 +748,7 @@ async def test_a_private_script_is_gzipped_and_reused_for_minutes_by_its_viewer(
     revalidated = await browser.get(url, headers=conditional)
     assert revalidated.status_code == 304
     assert revalidated.headers["etag"] == opened.headers["etag"]
-    assert revalidated.headers["cache-control"] == "private, max-age=300"
+    assert revalidated.headers["cache-control"] == "private, max-age=240"
     # A caller that cannot read gzip is sent the file, not told its copy is good.
     unreadable = await browser.get(
         url, headers=conditional | {"Accept-Encoding": "identity"}

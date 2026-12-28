@@ -23,7 +23,7 @@ class AppsSettings(BaseSettings):
         ge=0,
         # PS-PACK-031 promises revocation reaches an app within a minute. A
         # browser's own copy of a hashed file can outlast it by
-        # ``PRIVATE_FILE_MAX_AGE_SECONDS``.
+        # ``PRIVATE_FILE_MAX_AGE_SECONDS``, sized to this limit.
         le=60,
         description=(
             "How long a private app host trusts its last check that a viewer may "

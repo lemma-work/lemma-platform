@@ -88,8 +88,36 @@ def test_private_hashed_file_is_reused_for_minutes_by_that_browser_only():
             private=True,
             name_has_hash=True,
         )
-        assert resp.headers["cache-control"] == "private, max-age=300"
+        assert resp.headers["cache-control"] == "private, max-age=240"
         assert resp.headers["x-robots-tag"] == "noindex"
+
+
+def test_only_how_a_private_app_looks_and_runs_is_reused():
+    """A hashed data file or document is what the app knows: asked for each time."""
+    reused = ("text/css", "text/javascript; charset=utf-8", "image/png", "font/woff2")
+    asked_for = (
+        "application/json",
+        "application/xhtml+xml",
+        "application/pdf",
+        "text/csv",
+        "application/octet-stream",
+    )
+    for media_types, expected in (
+        (reused, "private, max-age=240"),
+        (asked_for, "private, no-cache"),
+    ):
+        for media_type in media_types:
+            for not_modified in (False, True):
+                resp = build_asset_response(
+                    content=None if not_modified else b"x",
+                    media_type=media_type,
+                    etag='"v1"',
+                    is_entrypoint=False,
+                    not_modified=not_modified,
+                    private=True,
+                    name_has_hash=True,
+                )
+                assert resp.headers["cache-control"] == expected, media_type
 
 
 def test_private_page_revalidates_whatever_its_name():

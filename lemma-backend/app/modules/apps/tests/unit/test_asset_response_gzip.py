@@ -7,7 +7,9 @@ import gzip
 import pytest
 from starlette.requests import Request
 
+from app.core.api.html_response import PRIVATE_FILE_MAX_AGE_SECONDS
 from app.modules.apps.api.asset_response import app_asset_response
+from app.modules.apps.config import AppsSettings
 from app.modules.apps.domain.entities import AppAssetDocument
 
 pytestmark = pytest.mark.asyncio
@@ -97,3 +99,11 @@ async def test_a_304_confirms_the_copy_the_browser_holds(held):
     assert response.headers["etag"] == held
     assert response.headers["vary"] == "Accept-Encoding"
     assert "content-encoding" not in response.headers
+
+
+async def test_a_kept_file_outlasts_lost_access_by_five_minutes_at_most():
+    """PS-PACK-031: the access check's own age counts against the five."""
+    ttl = AppsSettings.model_fields["app_access_cache_ttl_seconds"]
+    oldest_check = next(m.le for m in ttl.metadata if hasattr(m, "le"))
+
+    assert oldest_check + PRIVATE_FILE_MAX_AGE_SECONDS <= 5 * 60
