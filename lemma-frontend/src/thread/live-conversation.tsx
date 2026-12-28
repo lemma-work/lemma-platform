@@ -25,7 +25,8 @@ import { FolderChip } from "@/desktop/folder-chip";
 import { RepositoryChip } from "./repository-chip";
 import { needsAiModel, pointsAtModels, runFailure } from "./model-setup";
 import { RECONNECTED_EVENT, isTransportFailure } from "@/shell/connection";
-import { STUCK_AFTER_MS, TRANSPORT_RELOAD_MS, runLooksStuck } from "./stuck-run";
+import { STUCK_AFTER_MS, runLooksStuck } from "./stuck-run";
+import { useTransportReload } from "./transport-reload";
 import { runFailure as describeRunFailure } from "./transcript-state";
 import { CLIENT_MESSAGE_KEY, isSending, pendingQueued, pendingSend, stillPending, withPending, type PendingSend } from "./pending-sends";
 import { openedTranscripts } from "./opened-transcripts";
@@ -172,15 +173,14 @@ export function LiveConversation({
     /* Set below, once the session it reloads exists; read here from the
        session's own error callback. */
     const reloadConversationRef = useRef<() => Promise<void>>(async () => undefined);
+    const transportReload = useTransportReload(reloadConversationRef);
     const session = useAssistantSession({
         onError: problem => {
             historyRequestFailed.current = true;
             /* The run's stream failed in transport -- a server restarting under
                it, most often. Re-read the conversation once it is likely back;
                the reconnect strip's recovery event covers a longer outage. */
-            if (isTransportFailure(problem)) {
-                setTimeout(() => void reloadConversationRef.current(), TRANSPORT_RELOAD_MS);
-            }
+            if (isTransportFailure(problem)) transportReload.failed();
         },
         client,
         podId: pod.id,
@@ -399,18 +399,18 @@ export function LiveConversation({
         try {
             const record = await refreshConversation(liveId);
             await loadMessages({ conversationId: liveId, limit: 100 });
-            await resumeIfRunningRef.current(liveId, { knownConversation: record ?? undefined, force: true });
+            /* Not waited for: it lasts as long as the run it follows. */
+            void resumeIfRunningRef.current(liveId, { knownConversation: record ?? undefined, force: true }).catch(() => undefined);
         } catch {
-            /* Still unreachable, or the run ended while we looked: either way
-               what is on screen is what the server last said. */
+            /* Still unreachable: what is on screen is what the server last said. */
         }
     }, [liveId, refreshConversation, loadMessages]);
     useEffect(() => { reloadConversationRef.current = reloadConversation; }, [reloadConversation]);
     useEffect(() => {
-        const reconnected = () => void reloadConversation();
+        const reconnected = () => void transportReload.now();
         window.addEventListener(RECONNECTED_EVENT, reconnected);
         return () => window.removeEventListener(RECONNECTED_EVENT, reconnected);
-    }, [reloadConversation]);
+    }, [transportReload]);
 
     /* "is working…" with nothing carrying the run: offer to reload rather
        than leave it saying that for ever. */
@@ -428,8 +428,8 @@ export function LiveConversation({
     }, [quiet]);
     const reloadStuck = useCallback(() => {
         setStuck(false);
-        void reloadConversation();
-    }, [reloadConversation]);
+        void transportReload.now();
+    }, [transportReload]);
     const running = state === "running";
     /* What a run made — a table, a page, an app, a workflow — belongs in the
        space's lists as soon as the run is over, not whenever their cache next

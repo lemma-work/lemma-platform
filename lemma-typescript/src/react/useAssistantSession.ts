@@ -15,6 +15,7 @@ import {
   getLatestAssistantMessage,
   isConversationRunningStatus,
 } from "./assistant-output.js";
+import { STREAM_RECONNECT_MAX_MS, StreamProgress } from "../core/agent/stream-progress.js";
 import { normalizeError } from "./utils.js";
 
 interface ConversationScope {
@@ -288,6 +289,21 @@ const BACKGROUND_RESUME_DELAYS_MS = [
   ...Array.from({ length: 59 }, () => 15_000),
 ];
 
+/** What a caller of `resumeIfRunning` says about the run it expects. */
+type ExpectRun = boolean | "queued" | "background";
+
+/** The three ladders above, by how long they wait. */
+type LadderKind = "soon" | "queued" | "background";
+
+function ladderKind(expectRun: ExpectRun): LadderKind {
+  return typeof expectRun === "string" ? expectRun : "soon";
+}
+
+/** Nothing the session asks can be answered until somebody signs in again. */
+function isSignedOut(client: LemmaClient): boolean {
+  return client.auth?.getState().status === "unauthenticated";
+}
+
 /**
  * The conversation as it stood before the run a caller is waiting for: enough
  * to tell, from a later read, that the run has already been and gone.
@@ -345,7 +361,7 @@ function waitForStreamReconnect(
 ): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false);
 
-  const delayMs = Math.min(2 ** Math.min(Math.max(attempt - 1, 0), 4) * 1000, 10_000);
+  const delayMs = Math.min(2 ** Math.min(Math.max(attempt - 1, 0), 4) * 1000, STREAM_RECONNECT_MAX_MS);
   return new Promise((resolve) => {
     let timeoutId: ReturnType<typeof setTimeout>;
     const settle = (shouldReconnect: boolean) => {
@@ -504,6 +520,20 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
   // Set while `consume` is sleeping between reconnect attempts; calling it
   // ends that sleep early. Null whenever nobody is waiting.
   const streamReconnectWakeRef = useRef<(() => void) | null>(null);
+  const [streamProgress] = useState(() => new StreamProgress());
+  // Which ladder of each kind is the one asking. A caller may ask again while
+  // an earlier ladder is still waiting -- every re-read of a conversation that
+  // waits on its own work does -- and a ladder each would add up to a read for
+  // every time anybody asked. The newest carries on; the others end.
+  const laddersRef = useRef<Record<LadderKind, number>>({ soon: 0, queued: 0, background: 0 });
+  // What was being followed when the session ended, to follow again once it is
+  // renewed.
+  const heldWhileSignedOutRef = useRef<{ conversationId: string; expectRun: ExpectRun } | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
 
   // The only way the conversation record is written, so the ref above can never
   // drift from the state it shadows.
@@ -880,11 +910,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
     // Set where the buffer is cleared, read where the turn is reconciled.
     let unclaimedAnswer = false;
     let streamFailure: unknown = null;
-    // Whether this stream said anything. The reconnect backoff resets on it,
-    // not on the connection opening: a stream that opens and closes with
-    // nothing in it is a failure, and resetting on open retried that every
-    // second for as long as the conversation read RUNNING.
-    let deliveredEvent = false;
+    const opened = streamProgress.opened();
 
     try {
       for await (const event of readSSE(stream)) {
@@ -903,7 +929,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
           // below, which is what the server asked for by sending this.
           continue;
         }
-        deliveredEvent = true;
+        opened.heard(parsed.message?.id);
         if (parsed.error) {
           const streamError = new AssistantRunError(parsed.error, parsed.errorCode, parsed.errorReason);
           setError(streamError);
@@ -1008,12 +1034,16 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       if (!controller.signal.aborted) {
         const syncConversationId = streamConversationId ?? conversationId;
         if (!sawTerminalStatus && syncConversationId) {
-          if (deliveredEvent) streamReconnectCountRef.current = 0;
-          while (!controller.signal.aborted) {
+          if (opened.madeProgress()) streamReconnectCountRef.current = 0;
+          // A view that has gone has nobody to catch up.
+          while (!controller.signal.aborted && mountedRef.current) {
             // A 401 anywhere marks the shared session signed out. Nothing this
             // loop does can succeed after that, and it would otherwise go on
             // asking every ten seconds for as long as the view stayed open.
-            if (client.auth?.getState().status === "unauthenticated") break;
+            if (isSignedOut(client)) {
+              heldWhileSignedOutRef.current = { conversationId: syncConversationId, expectRun: true };
+              break;
+            }
             const latestConversation = await refreshConversation(syncConversationId);
             await loadMessages({ conversationId: syncConversationId, limit: 100 });
             if (controller.signal.aborted) break;
@@ -1111,6 +1141,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
     refreshConversation,
     rememberConversation,
     setConversationStatus,
+    streamProgress,
     syncOnTurnEnd,
   ]);
 
@@ -1293,7 +1324,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
     explicitConversationId?: string | null,
     options?: {
       knownConversation?: Conversation | null;
-      expectRun?: boolean | "queued" | "background";
+      expectRun?: ExpectRun;
       force?: boolean;
     },
   ): Promise<boolean> => {
@@ -1355,6 +1386,9 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
           ? BACKGROUND_RESUME_DELAYS_MS
           : RESUME_RACE_DELAYS_MS;
       const attempts = expectRun ? delays.length + 1 : 1;
+      const kind = expectRun ? ladderKind(expectRun) : null;
+      const turn = kind ? (laddersRef.current[kind] += 1) : 0;
+      const replaced = () => kind !== null && laddersRef.current[kind] !== turn;
       // The status is the caller's own view of the moment it acted. The finish
       // time waits for the first read rather than coming from the record the
       // session holds: that record is only rewritten when it is re-read, not
@@ -1365,6 +1399,11 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       let finishedUnseen = false;
       for (let attempt = 0; attempt < attempts; attempt += 1) {
         if (attempt > 0) await delay(delays[attempt - 1]);
+        if (!mountedRef.current || replaced()) return false;
+        if (expectRun && isSignedOut(client)) {
+          heldWhileSignedOutRef.current = { conversationId: id, expectRun };
+          return false;
+        }
         // Someone else got there first (a send, or a stream that attached while
         // this was waiting). The ref, not the state: this is inside an await.
         if (abortRef.current !== null) return false;
@@ -1375,6 +1414,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
         // looking at any more.
         if (conversationIdRef.current !== id) return false;
         const latestConversation = await refreshConversation(id);
+        if (replaced()) return false;
         if (latestConversation && isConversationRunningStatus(latestConversation.status)) {
           started = true;
           break;
@@ -1438,7 +1478,21 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       }
       throw error;
     }
-  }, [conversationId, isStreaming, loadMessages, refreshConversation, resume, setConversationStatus]);
+  }, [client, conversationId, isStreaming, loadMessages, refreshConversation, resume, setConversationStatus]);
+
+  const resumeIfRunningRef = useRef(resumeIfRunning);
+  useEffect(() => {
+    resumeIfRunningRef.current = resumeIfRunning;
+  }, [resumeIfRunning]);
+
+  useEffect(() => client.auth?.subscribe?.((session) => {
+    if (session.status !== "authenticated") return;
+    const held = heldWhileSignedOutRef.current;
+    heldWhileSignedOutRef.current = null;
+    if (!held || held.conversationId !== conversationIdRef.current || abortRef.current !== null) return;
+    void resumeIfRunningRef.current(held.conversationId, { expectRun: held.expectRun, force: true })
+      .catch(() => undefined);
+  }), [client]);
 
   const stop = useCallback(async (explicitConversationId?: string | null): Promise<void> => {
     setError(null);

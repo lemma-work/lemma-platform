@@ -25,7 +25,8 @@ import { repositoryOf, repositoryPayload } from "./repository";
 import type { Choice } from "./runtimes";
 import { sendToConversation, steerConversation } from "@web/thread/send-message";
 import { stepTimes, type StepTime } from "./steps";
-import { STUCK_AFTER_MS, TRANSPORT_RELOAD_MS, runLooksStuck } from "@web/thread/stuck-run";
+import { STUCK_AFTER_MS, runLooksStuck } from "@web/thread/stuck-run";
+import { useTransportReload } from "@web/thread/transport-reload";
 import { runFailure as describeRunFailure } from "@web/thread/transcript-state";
 import { isTransportFailure, saidAboutSending } from "./trouble";
 import type { Interaction, OpenSignIn, RawMessage, RuntimeNote, Streaming, Turn } from "@web/thread/turns";
@@ -179,6 +180,7 @@ function useLiveEngine(podId: string, routeId: string, enabled: boolean, lastTur
     const streamingIn = useRef<string | null>(null);
     const historyRequestFailed = useRef(false);
     const reloadRef = useRef<() => Promise<void>>(async () => undefined);
+    const transportReload = useTransportReload(reloadRef);
     const createdHere = useRef<string | null>(null);
 
     const session = useAssistantSession({
@@ -194,7 +196,7 @@ function useLiveEngine(podId: string, routeId: string, enabled: boolean, lastTur
             historyRequestFailed.current = true;
             /* A stream lost in transport -- a server restarting under it --
                is read again once it is likely back. */
-            if (isTransportFailure(problem)) setTimeout(() => void reloadRef.current(), TRANSPORT_RELOAD_MS);
+            if (isTransportFailure(problem)) transportReload.failed();
         },
         onTitle: (named, id) => {
             const target = id ?? streamingIn.current;
@@ -288,7 +290,8 @@ function useLiveEngine(podId: string, routeId: string, enabled: boolean, lastTur
         try {
             const held = await refreshConversation(liveId);
             await loadMessages({ conversationId: liveId, limit: PAGE });
-            await resumeRef.current(liveId, { knownConversation: held ?? undefined, force: true });
+            /* Not waited for: it lasts as long as the run it follows. */
+            void resumeRef.current(liveId, { knownConversation: held ?? undefined, force: true }).catch(() => undefined);
         } catch {
             /* What is on screen is what the server last said. */
         }
@@ -300,10 +303,10 @@ function useLiveEngine(podId: string, routeId: string, enabled: boolean, lastTur
     useEffect(() => {
         if (!enabled) return;
         const listening = AppState.addEventListener("change", (state) => {
-            if (state === "active") void reloadRef.current();
+            if (state === "active") void transportReload.now();
         });
         return () => listening.remove();
-    }, [enabled]);
+    }, [enabled, transportReload]);
 
     /* The conversation's own topic, held while the chat is open. While the
        session streams it carries that run itself; otherwise a run starting
@@ -389,7 +392,7 @@ function useLiveEngine(podId: string, routeId: string, enabled: boolean, lastTur
         loadingOlder,
         loadOlder,
         retryLoad: () => setLoadAttempt((attempt) => attempt + 1),
-        reload,
+        reload: () => transportReload.now(),
         markCreated: (id) => { createdHere.current = id; },
         create: async (choice, repository) => {
             /* Created straight off the client, naming no agent: that is the

@@ -22,6 +22,7 @@ import {
   isConversationRunningStatus,
   normalizeConversationStatus,
 } from "./messages.js";
+import { STREAM_RECONNECT_MAX_MS, StreamProgress } from "./stream-progress.js";
 
 export interface ConversationScope {
   podId?: string | null;
@@ -147,7 +148,7 @@ function requireConversationId(conversationId?: string | null): string {
 function waitForStreamReconnect(attempt: number, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) return Promise.resolve(false);
 
-  const delayMs = Math.min(2 ** Math.min(Math.max(attempt - 1, 0), 4) * 1000, 10_000);
+  const delayMs = Math.min(2 ** Math.min(Math.max(attempt - 1, 0), 4) * 1000, STREAM_RECONNECT_MAX_MS);
   return new Promise((resolve) => {
     let timeoutId: ReturnType<typeof setTimeout>;
     const handleAbort = () => {
@@ -297,6 +298,7 @@ export class AgentController {
   private streamingToolToken = "";
   private autoResumedKey: string | null = null;
   private streamReconnectCount = 0;
+  private readonly streamProgress = new StreamProgress();
   private pendingFlush: ReturnType<typeof setTimeout> | null = null;
   private pendingThinkingFlush: ReturnType<typeof setTimeout> | null = null;
 
@@ -657,9 +659,7 @@ export class AgentController {
     // Set where the buffer is cleared, read where the turn is reconciled.
     let unclaimedAnswer = false;
     let streamFailure: unknown = null;
-    // The reconnect backoff resets when a stream says something, not when it
-    // opens; see `useAssistantSession`, which has the same loop.
-    let deliveredEvent = false;
+    const opened = this.streamProgress.opened();
 
     try {
       for await (const event of readSSE(stream)) {
@@ -675,7 +675,7 @@ export class AgentController {
           // below, which is what the server is asking for.
           continue;
         }
-        deliveredEvent = true;
+        opened.heard(parsed.message?.id);
         if (parsed.notice) {
           this.options.onNotice?.(parsed.notice, parsed.noticeKind);
         }
@@ -765,7 +765,7 @@ export class AgentController {
       if (!controller.signal.aborted) {
         const syncConversationId = streamConversationId ?? this.state.conversationId;
         if (!sawTerminalStatus && syncConversationId) {
-          if (deliveredEvent) this.streamReconnectCount = 0;
+          if (opened.madeProgress()) this.streamReconnectCount = 0;
           while (!controller.signal.aborted) {
             // Signed out is final for this loop: every request it makes would
             // answer 401, every ten seconds, for as long as it ran.

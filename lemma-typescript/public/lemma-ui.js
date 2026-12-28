@@ -319,6 +319,28 @@ var LemmaUI = (() => {
     return next;
   }
 
+  // src/core/agent/stream-progress.ts
+  var STREAM_RECONNECT_MAX_MS = 1e4;
+  var StreamProgress = class {
+    constructor() {
+      __publicField(this, "messages", /* @__PURE__ */ new Set());
+    }
+    opened() {
+      const openedAt = Date.now();
+      let spoke = false;
+      let news = false;
+      return {
+        heard: (messageId) => {
+          spoke = true;
+          if (messageId === void 0 || this.messages.has(messageId)) return;
+          this.messages.add(messageId);
+          news = true;
+        },
+        madeProgress: () => news || spoke && Date.now() - openedAt >= STREAM_RECONNECT_MAX_MS
+      };
+    }
+  };
+
   // src/core/agent/agent-controller.ts
   function normalizeError(error, fallback) {
     if (error instanceof Error) return error;
@@ -340,7 +362,7 @@ var LemmaUI = (() => {
   }
   function waitForStreamReconnect(attempt, signal) {
     if (signal.aborted) return Promise.resolve(false);
-    const delayMs = Math.min(2 ** Math.min(Math.max(attempt - 1, 0), 4) * 1e3, 1e4);
+    const delayMs = Math.min(2 ** Math.min(Math.max(attempt - 1, 0), 4) * 1e3, STREAM_RECONNECT_MAX_MS);
     return new Promise((resolve) => {
       let timeoutId;
       const handleAbort = () => {
@@ -455,6 +477,7 @@ var LemmaUI = (() => {
       __publicField(this, "streamingToolToken", "");
       __publicField(this, "autoResumedKey", null);
       __publicField(this, "streamReconnectCount", 0);
+      __publicField(this, "streamProgress", new StreamProgress());
       __publicField(this, "pendingFlush", null);
       __publicField(this, "pendingThinkingFlush", null);
       // -- store ------------------------------------------------------------------
@@ -665,14 +688,14 @@ var LemmaUI = (() => {
         streamConversationId,
         syncAfterStream
       }) => {
-        var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p;
+        var _a, _b, _c, _d, _e, _f, _g, _h, _i, _j, _k, _l, _m, _n, _o, _p, _q;
         this.patch({ isStreaming: true, error: null });
         this.clearStreamingText();
         this.clearStreamingThinking();
         let sawTerminalStatus = false;
         let unclaimedAnswer = false;
         let streamFailure = null;
-        let deliveredEvent = false;
+        const opened = this.streamProgress.opened();
         try {
           for await (const event of readSSE(stream)) {
             if (controller.signal.aborted) break;
@@ -682,15 +705,15 @@ var LemmaUI = (() => {
             if (parsed.interrupted) {
               continue;
             }
-            deliveredEvent = true;
+            opened.heard((_c = parsed.message) == null ? void 0 : _c.id);
             if (parsed.notice) {
-              (_d = (_c = this.options).onNotice) == null ? void 0 : _d.call(_c, parsed.notice, parsed.noticeKind);
+              (_e = (_d = this.options).onNotice) == null ? void 0 : _e.call(_d, parsed.notice, parsed.noticeKind);
             }
             if (parsed.error) {
               const streamError = new Error(parsed.error);
               this.patch({ error: streamError });
-              (_f = (_e = this.options).onError) == null ? void 0 : _f.call(_e, streamError);
-              this.setConversationStatus((_g = parsed.status) != null ? _g : "FAILED");
+              (_g = (_f = this.options).onError) == null ? void 0 : _g.call(_f, streamError);
+              this.setConversationStatus((_h = parsed.status) != null ? _h : "FAILED");
               sawTerminalStatus = true;
               this.clearStreamingText();
               this.clearStreamingThinking();
@@ -726,7 +749,7 @@ var LemmaUI = (() => {
             }
             if (parsed.message) {
               this.patch({ messages: upsertConversationMessage(this.state.messages, parsed.message) });
-              (_i = (_h = this.options).onMessage) == null ? void 0 : _i.call(_h, parsed.message);
+              (_j = (_i = this.options).onMessage) == null ? void 0 : _j.call(_i, parsed.message);
               const role = typeof parsed.message.role === "string" ? parsed.message.role.toLowerCase() : "";
               if (role === "assistant" || role === "tool") {
                 this.clearStreamingText();
@@ -737,7 +760,7 @@ var LemmaUI = (() => {
             if (parsed.title) {
               this.setConversationTitle(
                 parsed.title,
-                (_k = (_j = parsed.conversationId) != null ? _j : streamConversationId) != null ? _k : this.state.conversationId
+                (_l = (_k = parsed.conversationId) != null ? _k : streamConversationId) != null ? _l : this.state.conversationId
               );
             }
             if (parsed.status) {
@@ -760,13 +783,13 @@ var LemmaUI = (() => {
           if (!controller.signal.aborted) {
             const syncConversationId = streamConversationId != null ? streamConversationId : this.state.conversationId;
             if (!sawTerminalStatus && syncConversationId) {
-              if (deliveredEvent) this.streamReconnectCount = 0;
+              if (opened.madeProgress()) this.streamReconnectCount = 0;
               while (!controller.signal.aborted) {
-                if (((_l = this.client.auth) == null ? void 0 : _l.getState().status) === "unauthenticated") break;
+                if (((_m = this.client.auth) == null ? void 0 : _m.getState().status) === "unauthenticated") break;
                 const latestConversation = await this.refreshConversation(syncConversationId);
                 await this.loadMessages({ conversationId: syncConversationId, limit: 100 });
                 if (controller.signal.aborted) break;
-                const latestStatus = (_m = latestConversation == null ? void 0 : latestConversation.status) != null ? _m : this.state.status;
+                const latestStatus = (_n = latestConversation == null ? void 0 : latestConversation.status) != null ? _n : this.state.status;
                 if (!isConversationRunningStatus(latestStatus)) {
                   this.streamReconnectCount = 0;
                   streamFailure = null;
@@ -782,7 +805,7 @@ var LemmaUI = (() => {
                   const scope = normalizeScope(this.client, this.scopeDefaults);
                   const scopedClient = applyPodScope(this.client, scope.podId);
                   const newStream = await scopedClient.conversations.resumeStream(syncConversationId, {
-                    pod_id: (_n = scope.podId) != null ? _n : void 0,
+                    pod_id: (_o = scope.podId) != null ? _o : void 0,
                     signal: controller.signal
                   });
                   return await this.consume({
@@ -808,7 +831,7 @@ var LemmaUI = (() => {
             if (!controller.signal.aborted && streamFailure) {
               const normalized = normalizeError(streamFailure, "Failed to stream conversation.");
               this.patch({ error: normalized });
-              (_p = (_o = this.options).onError) == null ? void 0 : _p.call(_o, streamFailure);
+              (_q = (_p = this.options).onError) == null ? void 0 : _q.call(_p, streamFailure);
             }
           }
         } finally {

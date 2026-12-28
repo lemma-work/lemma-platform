@@ -1,0 +1,231 @@
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AuthState } from "../auth.js";
+import type { LemmaClient } from "../client.js";
+import type { Conversation } from "../types.js";
+import { useAssistantSession, type UseAssistantSessionResult } from "../react/index.js";
+
+/**
+ * How often an open conversation may ask the server about itself.
+ *
+ * Every read here is one the person did not ask for, so nothing about the
+ * page -- how many times it asked, a session that ended, a stream that keeps
+ * dropping -- may turn them into a loop.
+ */
+
+(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const roots: Root[] = [];
+
+function sse(...events: Record<string, unknown>[]): ReadableStream<Uint8Array> {
+  const encoder = new TextEncoder();
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const event of events) controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+      controller.close();
+    },
+  });
+}
+
+/** The session every scoped client shares, as `AuthManager` publishes it. */
+function fakeAuth() {
+  let state: AuthState = { status: "authenticated", user: null };
+  const listeners = new Set<(state: AuthState) => void>();
+  return {
+    getState: () => state,
+    subscribe(listener: (state: AuthState) => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    become(status: AuthState["status"]) {
+      state = { status, user: null };
+      for (const listener of [...listeners]) listener(state);
+    },
+  };
+}
+
+function record(fields: Record<string, unknown>): Conversation {
+  return { id: "conv-1", pod_id: "pod-1", ...fields } as unknown as Conversation;
+}
+
+const onWork = record({ status: "WAITING", waiting_on_work: true, last_run_finished_at: "2026-01-01T00:00:00.000Z" });
+
+async function open(options: {
+  read: () => Conversation;
+  resumeStream?: () => Promise<ReadableStream<Uint8Array>>;
+}) {
+  const auth = fakeAuth();
+  const get = vi.fn(async () => {
+    if (auth.getState().status === "unauthenticated") {
+      throw Object.assign(new Error("Unauthorized"), { statusCode: 401 });
+    }
+    return options.read();
+  });
+  const messagesList = vi.fn(async () => ({ items: [], limit: 100, next_page_token: null }));
+  const resumeStream = vi.fn(options.resumeStream ?? (async () => sse({ type: "completed", data: { status: "COMPLETED" } })));
+  const client = {
+    podId: "pod-1",
+    auth,
+    withPod() {
+      return this;
+    },
+    conversations: {
+      get,
+      list: async () => ({ items: [], limit: 20, next_page_token: null }),
+      messages: { list: messagesList },
+      resumeStream,
+    },
+  } as unknown as LemmaClient;
+
+  const session = { current: null as unknown as UseAssistantSessionResult };
+  function Harness() {
+    session.current = useAssistantSession({ client, podId: "pod-1", conversationId: "conv-1", autoLoad: false });
+    return null;
+  }
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const root = createRoot(container);
+  roots.push(root);
+  await act(async () => { root.render(createElement(Harness)); });
+
+  return {
+    auth,
+    get,
+    messagesList,
+    resumeStream,
+    session,
+    advance: (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); }),
+    follow: () => act(async () => {
+      void session.current.resumeIfRunning("conv-1", { knownConversation: onWork, force: true });
+      await vi.advanceTimersByTimeAsync(0);
+    }),
+    unmount: async () => {
+      roots.splice(roots.indexOf(root), 1);
+      await act(async () => root.unmount());
+    },
+  };
+}
+
+beforeEach(() => { vi.useFakeTimers(); });
+
+afterEach(async () => {
+  while (roots.length > 0) await act(async () => roots.pop()!.unmount());
+  document.body.innerHTML = "";
+  vi.useRealTimers();
+});
+
+describe("following a conversation that waits on its agent's own work", () => {
+  it("asks no more often for having been told to follow it many times", async () => {
+    const once = await open({ read: () => onWork });
+    await once.follow();
+    await once.advance(120_000);
+    const reads = once.get.mock.calls.length;
+
+    const often = await open({ read: () => onWork });
+    for (let time = 0; time < 20; time += 1) await often.follow();
+    const asking = often.get.mock.calls.length;
+    await often.advance(120_000);
+
+    // Each ask reads once, at once; after that there is one follower.
+    expect(asking).toBe(20);
+    expect(often.get.mock.calls.length - asking).toBeLessThanOrEqual(reads);
+  });
+
+  it("still attaches to the run when it comes, after being asked again", async () => {
+    let status: Conversation = onWork;
+    const harness = await open({ read: () => status });
+    await harness.follow();
+    await harness.follow();
+    status = record({ status: "RUNNING" });
+    await harness.advance(500);
+
+    expect(harness.resumeStream).toHaveBeenCalledOnce();
+  });
+
+  it("asks nothing once the session has ended, and carries on when it is renewed", async () => {
+    let status: Conversation = onWork;
+    const harness = await open({ read: () => status });
+    await harness.follow();
+    await harness.advance(20_000);
+
+    await act(async () => { harness.auth.become("unauthenticated"); });
+    const reads = harness.get.mock.calls.length;
+    await harness.advance(20 * 60_000);
+    expect(harness.get.mock.calls.length).toBe(reads);
+
+    status = record({ status: "RUNNING" });
+    await act(async () => {
+      harness.auth.become("loading");
+      harness.auth.become("authenticated");
+    });
+    await harness.advance(1_000);
+    expect(harness.resumeStream).toHaveBeenCalledOnce();
+  });
+
+  it("ends with the view that asked for it", async () => {
+    const harness = await open({ read: () => onWork });
+    await harness.follow();
+    const reads = harness.get.mock.calls.length;
+    await harness.unmount();
+    await harness.advance(20 * 60_000);
+
+    expect(harness.get.mock.calls.length).toBe(reads);
+  });
+});
+
+describe("reconnecting to a run whose stream keeps dropping", () => {
+  const running = record({ status: "RUNNING" });
+
+  async function reconnecting(resumeStream: () => Promise<ReadableStream<Uint8Array>>) {
+    const harness = await open({ read: () => running, resumeStream });
+    await act(async () => {
+      void harness.session.current.resume("conv-1").catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    return harness;
+  }
+
+  it("backs off from a stream that says one thing and ends", async () => {
+    const harness = await reconnecting(async () => sse({ type: "token", data: "Thinking" }));
+    await harness.advance(15_000);
+
+    // The first attach, then 1 + 2 + 4 + 8 s.
+    expect(harness.resumeStream).toHaveBeenCalledTimes(5);
+  });
+
+  it("backs off from a stream that keeps repeating the same message", async () => {
+    const message = { id: "m-1", role: "assistant", kind: "text", text: "Same", created_at: "2026-01-01T00:00:00.000Z" };
+    const harness = await reconnecting(async () => sse({ type: "message", data: message }));
+    await harness.advance(15_000);
+
+    // The message is news the first time only.
+    expect(harness.resumeStream.mock.calls.length).toBeLessThanOrEqual(5);
+  });
+
+  it("comes back within a second each time the run has moved on", async () => {
+    let sent = 0;
+    const harness = await reconnecting(async () => {
+      sent += 1;
+      return sse({ type: "message", data: { id: `m-${sent}`, role: "assistant", kind: "text", text: "Next", created_at: "2026-01-01T00:00:00.000Z" } });
+    });
+    await harness.advance(5_000);
+
+    expect(harness.resumeStream).toHaveBeenCalledTimes(6);
+  });
+
+  it("carries on with the run when the session is renewed", async () => {
+    const harness = await reconnecting(async () => sse());
+    await act(async () => { harness.auth.become("unauthenticated"); });
+    await harness.advance(60_000);
+    const reads = harness.get.mock.calls.length;
+    const attaches = harness.resumeStream.mock.calls.length;
+    await harness.advance(10 * 60_000);
+    expect(harness.get.mock.calls.length).toBe(reads);
+    expect(harness.session.current.isStreaming).toBe(false);
+
+    await act(async () => { harness.auth.become("authenticated"); });
+    await harness.advance(1_000);
+    expect(harness.resumeStream.mock.calls.length).toBeGreaterThan(attaches);
+  });
+});
