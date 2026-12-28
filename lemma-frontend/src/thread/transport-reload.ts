@@ -13,7 +13,8 @@ export const TRANSPORT_RELOAD_MAX_MS = 60_000;
  *  it gone: enough copies of a transcript at once hold each other past the
  *  request timeout on a slow link, and every one of those is a failure too.
  *  So one re-read is waited for at a time, however much failed, and each waits
- *  longer than the last.
+ *  longer than the last. Nor does one asked for at once join another on its
+ *  way: it comes straight after.
  *
  *  Getting through is not what brings the wait back down, since a re-read can
  *  succeed and the stream it opens fail, over and over: a quiet spell is. */
@@ -21,7 +22,8 @@ export class TransportReload {
     private readonly read: () => Promise<void>;
     private timer: ReturnType<typeof setTimeout> | null = null;
     private mounted = false;
-    private reading = 0;
+    private reading = false;
+    private askedWhileReading = false;
     private failedWhileReading = false;
     private attempt = 0;
     private lastReadAt = 0;
@@ -42,7 +44,7 @@ export class TransportReload {
 
     /** A request failed in transport. */
     failed(): void {
-        if (this.reading > 0) this.failedWhileReading = true;
+        if (this.reading) this.failedWhileReading = true;
         else this.schedule();
     }
 
@@ -50,16 +52,22 @@ export class TransportReload {
     async now(): Promise<void> {
         if (!this.mounted) return;
         this.cancel();
-        this.reading += 1;
+        if (this.reading) {
+            this.askedWhileReading = true;
+            return;
+        }
+        this.reading = true;
         try {
             await this.read();
         } finally {
-            this.reading -= 1;
+            this.reading = false;
             this.lastReadAt = Date.now();
-            if (this.reading === 0 && this.failedWhileReading) {
-                this.failedWhileReading = false;
-                this.schedule();
-            }
+            const asked = this.askedWhileReading;
+            const failed = this.failedWhileReading;
+            this.askedWhileReading = false;
+            this.failedWhileReading = false;
+            if (asked) void this.now();
+            else if (failed) this.schedule();
         }
     }
 

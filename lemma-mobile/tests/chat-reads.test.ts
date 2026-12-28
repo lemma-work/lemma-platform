@@ -71,6 +71,20 @@ describe("reads of an open chat", () => {
         expect(read.mock.calls.length).toBe(3);
     });
 
+    it("does not take a refusal still on its way for the answer to being asked again", async () => {
+        let given = false;
+        const { reads, read, most } = chat({ given: () => given });
+        reads.poll();
+        await vi.advanceTimersByTimeAsync(ANSWER_MS / 2);
+        reads.again();
+        await vi.advanceTimersByTimeAsync(5_000);
+        given = true;
+        reads.poll();
+        await vi.advanceTimersByTimeAsync(1_000);
+        expect(read).toHaveBeenCalledTimes(2);
+        expect(most()).toBe(1);
+    });
+
     it("does not hold the last chat's refusal against the next one", async () => {
         const { reads, read } = chat({ given: () => false });
         reads.poll();

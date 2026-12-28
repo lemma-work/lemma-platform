@@ -118,6 +118,18 @@ test("asked for, it reads at once, and in place of the wait", async () => {
     });
 });
 
+test("asked for while a read is on its way, it is read once more straight after, not alongside", async () => {
+    await reloading({ takesMs: 5_000, fails: () => false }, async ({ reload, began, advance }) => {
+        void reload.now();
+        await advance(1_000);
+        for (let ask = 0; ask < 5; ask += 1) void reload.now();
+        await advance(8_000);
+        assert.deepEqual(began, [0]);
+        await advance(TRANSPORT_RELOAD_MAX_MS);
+        assert.deepEqual(began, [0, 10_000]);
+    });
+});
+
 test("nothing is read for a view that has gone", async () => {
     await reloading({ fails: () => true }, async ({ reload, began, advance }) => {
         reload.failed();

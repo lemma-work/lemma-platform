@@ -37,6 +37,7 @@ async function page(run: (at: {
     advance: (ms: number) => Promise<void>;
     ask: () => Promise<void>;
     network: (online: boolean) => Promise<void>;
+    tryNow: () => Promise<void>;
 }) => Promise<void>) {
     const { createRoot } = await import("react-dom/client");
     const { ReconnectStrip } = await import("../src/shell/reconnect-strip.tsx");
@@ -71,6 +72,7 @@ async function page(run: (at: {
             server, advance,
             text: () => host.textContent ?? "",
             ask: () => act(async () => { void cache.invalidateQueries(); await settle(); }),
+            tryNow: () => act(async () => { host.querySelector("button")!.click(); await settle(); }),
             network: (online) => act(async () => { dom.window.dispatchEvent(new dom.window.Event(online ? "online" : "offline")); await settle(); }),
         });
     } finally {
@@ -129,5 +131,40 @@ test("going offline before the page was read again leaves it to be read once onl
     assert.equal(server.reconnected, 1);
     await network(true);
     await advance(1_000);
+    assert.equal(server.reconnected, 2);
+}));
+
+test("asked to try now, a page read again a moment ago is read again at once", () => page(async ({ server, text, advance, ask, tryNow }) => {
+    const outage = async () => {
+        server.up = false;
+        await ask();
+        await advance(1_000);
+        server.up = true;
+    };
+    await outage();
+    await advance(6_000);
+    assert.equal(server.reconnected, 1);
+    await outage();
+    await tryNow();
+    await advance(500);
+    assert.equal(server.reconnected, 2);
+    assert.match(text(), /success$/);
+}));
+
+test("a try that finds nobody there leaves the wait to the recovery after it", () => page(async ({ server, advance, ask, tryNow }) => {
+    server.up = false;
+    await ask();
+    await advance(1_000);
+    server.up = true;
+    await advance(6_000);
+    server.up = false;
+    await ask();
+    await advance(1_000);
+    await tryNow();
+    await advance(200);
+    server.up = true;
+    await advance(6_000);
+    assert.equal(server.reconnected, 1);
+    await advance(30_000);
     assert.equal(server.reconnected, 2);
 }));

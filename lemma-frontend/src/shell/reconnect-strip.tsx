@@ -69,6 +69,9 @@ export function ReconnectStrip() {
     /* A Try now press: the next probe goes at once. */
     const [asked, setAsked] = useState(0);
     const hurry = useRef(false);
+    /* The server is being looked for because somebody asked: if it is there,
+       the page is read again without the wait a recovery may have. */
+    const pressed = useRef(false);
     const [back, setBack] = useState(false);
 
     /* Start looking only when something failed in transport, or the browser
@@ -117,6 +120,7 @@ export function ReconnectStrip() {
             setNextAt(null);
             const answered = await probe();
             if (cancelled) return;
+            if (!answered) pressed.current = false;
             setConnection((was) => afterProbe(was, answered).next);
         }, delay);
         return () => {
@@ -132,11 +136,12 @@ export function ReconnectStrip() {
         if (!enabled || offline || connection.phase !== "up" || !missed.current) return;
         const timer = setTimeout(async () => {
             missed.current = false;
+            pressed.current = false;
             reread.current = Date.now();
             window.dispatchEvent(new Event(RECONNECTED_EVENT));
             await cache.invalidateQueries();
             if (!stillUnanswered(cache)) setBack(true);
-        }, rereadDelay(reread.current, Date.now()));
+        }, pressed.current ? 0 : rereadDelay(reread.current, Date.now()));
         return () => clearTimeout(timer);
     }, [cache, connection, enabled, offline]);
 
@@ -177,6 +182,7 @@ export function ReconnectStrip() {
                     disabled={nextAt === null}
                     onClick={() => {
                         hurry.current = true;
+                        pressed.current = true;
                         setAsked((n) => n + 1);
                     }}
                 >

@@ -24,9 +24,9 @@ export class ChatReads {
     private started = false;
     private asked = false;
     private answeredAt = Number.NEGATIVE_INFINITY;
-    /** Which chat this is for: an answer about the one before says nothing
-     *  about this one. */
-    private chat = 0;
+    /** Which asking this is: what is still to come of one before, about
+     *  another chat or from before the person asked again, says nothing now. */
+    private asking = 0;
 
     constructor(private readonly deps: ChatReadsDeps) {}
 
@@ -42,11 +42,12 @@ export class ChatReads {
 
     /** The person asked for it, or it is another chat: refusals are forgotten. */
     again(): void {
+        this.asking += 1;
         this.refused = false;
     }
 
     stop(): void {
-        this.chat += 1;
+        this.asking += 1;
         if (this.timer) clearTimeout(this.timer);
         this.timer = null;
         this.asked = false;
@@ -69,10 +70,10 @@ export class ChatReads {
         this.started = false;
         if (this.deps.covered()) return;
         this.reading = true;
-        const chat = this.chat;
+        const asking = this.asking;
         try {
             const given = await this.deps.read(started);
-            if (chat === this.chat) this.refused = !given;
+            if (asking === this.asking) this.refused = !given;
         } catch {
             /* What is on screen is what the server last said. */
         } finally {
