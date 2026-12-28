@@ -14,6 +14,7 @@ from fastapi import (
 )
 from fastapi.responses import Response, StreamingResponse
 
+from app.core.api.content_encoding import file_if_none_match
 from app.core.api.dependencies import CurrentUser
 from app.core.api.pagination import parse_uuid_page_token
 from app.core.api.streaming_multipart import (
@@ -452,9 +453,9 @@ async def get_app_root_asset(
         request=request,
         user_id=user.id,
         asset_path=None,
-        request_etag=request.headers.get("if-none-match"),
+        request_etag=file_if_none_match(request),
     )
-    return app_asset_response(asset, sandboxed=True)
+    return await app_asset_response(request, asset, sandboxed=True)
 
 
 @router.get(
@@ -478,9 +479,9 @@ async def get_app_asset(
         request=request,
         user_id=user.id,
         asset_path=asset_path,
-        request_etag=request.headers.get("if-none-match"),
+        request_etag=file_if_none_match(request),
     )
-    return app_asset_response(asset, sandboxed=True)
+    return await app_asset_response(request, asset, sandboxed=True)
 
 
 @router.get(

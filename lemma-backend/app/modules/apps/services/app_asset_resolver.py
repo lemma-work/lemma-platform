@@ -35,6 +35,7 @@ from app.modules.apps.services.app_cover import AppCoverSpec
 from app.modules.apps.services.app_storage_phase import (
     _AssetReadInputs,
     guess_media_type,
+    name_has_hash,
 )
 from app.modules.apps.config import apps_settings
 
@@ -305,6 +306,7 @@ class AppAssetResolver:
                 # takes the entrypoint's revalidating cache policy.
                 is_entrypoint=is_entrypoint or cover is not None,
                 private=private,
+                name_has_hash=name_has_hash(normalized_asset_path),
             )
 
         return _AssetReadInputs(

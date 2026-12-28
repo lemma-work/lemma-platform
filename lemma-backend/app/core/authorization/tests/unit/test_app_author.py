@@ -168,7 +168,7 @@ def _published_by(monkeypatch, publisher: UUID | None) -> list[_BuildArgs]:
     """``app_publisher`` answering ``publisher``; contexts built recorded."""
     built: list[_BuildArgs] = []
 
-    async def _app_publisher(connection, app):
+    async def _app_publisher(session, connection, app):
         return publisher
 
     class _Service:
@@ -246,7 +246,7 @@ async def test_a_pages_reads_never_look_up_its_publisher(monkeypatch):
     publisher is looked up only when a change is, and then only once."""
     looked_up: list[UUID] = []
 
-    async def _app_publisher(connection, app):
+    async def _app_publisher(session, connection, app):
         looked_up.append(PUBLISHER)
         return PUBLISHER
 
@@ -281,7 +281,7 @@ async def test_a_failed_publisher_lookup_refuses_and_is_tried_again(monkeypatch)
     with it, and the next change asks again rather than going through."""
     calls: list[int] = []
 
-    async def _app_publisher(connection, app):
+    async def _app_publisher(session, connection, app):
         calls.append(1)
         if len(calls) == 1:
             raise RuntimeError("database away")
@@ -311,7 +311,7 @@ async def test_overlapping_checks_share_one_lookup(monkeypatch):
     release = asyncio.Event()
     calls: list[int] = []
 
-    async def _app_publisher(connection, app):
+    async def _app_publisher(session, connection, app):
         calls.append(1)
         started.set()
         await release.wait()

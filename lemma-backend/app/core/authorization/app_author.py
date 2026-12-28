@@ -121,7 +121,7 @@ async def _publisher_context(
     from app.core.app_pin import app_publisher
     from app.core.authorization.service import AuthorizationDataService
 
-    publisher = await app_publisher(request, app)  # type: ignore[arg-type]
+    publisher = await app_publisher(session, request, app)  # type: ignore[arg-type]
     if publisher is None:
         return Context(
             actor=Person(user_id=_NOBODY),
