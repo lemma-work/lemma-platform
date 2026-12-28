@@ -349,6 +349,38 @@ describe("a machine process's output", () => {
     expect(seen).toEqual(["one"]);
   });
 
+  it("is no longer listened for once called off between two reads", async () => {
+    const opened: Socket[] = [];
+    class Socket {
+      readyState = 1;
+      onmessage: ((message: { data: string }) => void) | null = null;
+      constructor() { opened.push(this); }
+      close = vi.fn(() => { this.readyState = 3; });
+      says(sequence: number) {
+        this.onmessage?.({ data: JSON.stringify({ type: "output", sequence, channel: "stdout", data: "x" }) });
+      }
+    }
+    const request = vi.fn(() => reply(undefined));
+    const machines = new MachinesNamespace(
+      { getBaseUrl: () => "https://api.example.test", request } as unknown as HttpClient,
+      { WebSocket: Socket as never },
+    );
+    const execution = new MachineExecution(machines, "me", { id: "p1" } as never);
+    const calledOff = new AbortController();
+    const events = execution.events(0, { signal: calledOff.signal });
+    const first = events.next();
+    opened[0].says(1);
+    await expect(first).resolves.toMatchObject({ value: { sequence: 1 } });
+
+    calledOff.abort();
+    expect(opened[0].close).toHaveBeenCalledTimes(1);
+    opened[0].says(2);
+    await expect(events.next()).resolves.toMatchObject({ done: true });
+    expect(opened).toHaveLength(1);
+    expect(opened[0].close).toHaveBeenCalledTimes(1);
+    expect(request).not.toHaveBeenCalled();
+  });
+
   it("of a command that is soon over is there as soon as it is", async () => {
     const { output, execution, finish } = machine({ chatty: true });
     let endedAt = 0;

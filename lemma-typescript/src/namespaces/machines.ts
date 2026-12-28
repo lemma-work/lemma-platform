@@ -303,7 +303,12 @@ export class MachineExecution implements AsyncIterable<MachineProcessEvent> {
       return;
     }
     this.socket = socket;
+    const hangUp = () => {
+      if (this.socket === socket) this.socket = null;
+      if (socket.readyState === 0 || socket.readyState === 1) socket.close();
+    };
     socket.onmessage = (message: MessageEvent) => {
+      if (signal?.aborted) return;
       try {
         const event = JSON.parse(String(message.data)) as MachineProcessEvent;
         if (event.type === "output" || event.type === "exit") queue.push(event);
@@ -322,6 +327,8 @@ export class MachineExecution implements AsyncIterable<MachineProcessEvent> {
     };
     const leave = () => {
       closed = true;
+      queue.length = 0;
+      hangUp();
       notify();
     };
     signal?.addEventListener("abort", leave);
@@ -340,8 +347,7 @@ export class MachineExecution implements AsyncIterable<MachineProcessEvent> {
       }
     } finally {
       signal?.removeEventListener("abort", leave);
-      this.socket = null;
-      if (socket.readyState === 0 || socket.readyState === 1) socket.close();
+      hangUp();
     }
   }
 }
