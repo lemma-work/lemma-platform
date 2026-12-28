@@ -39,6 +39,8 @@ pytestmark = pytest.mark.asyncio
 PERSON = uuid4()
 POD = uuid4()
 AGENT = uuid4()
+#: A token names its caller; only an app's page is looked up.
+_NO_DATABASE = SimpleNamespace()
 
 
 def _socket(**headers: str) -> SimpleNamespace:
@@ -81,7 +83,7 @@ async def test_an_agent_token_is_the_agent_on_the_socket_too() -> None:
     socket = _socket()
     await remember_principal(socket, str(PERSON), _agent_payload(), lookups=_lookups())
 
-    caller = await _caller(socket, PERSON)
+    caller = await _caller(socket, PERSON, _NO_DATABASE)
 
     assert caller.kind is CallerKind.AGENT, "never the person it acts for"
     assert caller.user_id == PERSON
@@ -106,19 +108,19 @@ async def test_a_refused_delegation_never_becomes_the_person(payload, revoked) -
         )
 
     with pytest.raises(MachineNotFound):
-        await _caller(socket, PERSON)
+        await _caller(socket, PERSON, _NO_DATABASE)
 
 
 async def test_a_socket_whose_principal_was_not_resolved_is_refused() -> None:
     with pytest.raises(MachineNotFound):
-        await _caller(_socket(), PERSON)
+        await _caller(_socket(), PERSON, _NO_DATABASE)
 
 
 async def test_a_principal_for_another_user_is_not_used() -> None:
     socket = _socket()
     await remember_principal(socket, str(PERSON), _agent_payload(), lookups=_lookups())
     with pytest.raises(MachineNotFound):
-        await _caller(socket, uuid4())
+        await _caller(socket, uuid4(), _NO_DATABASE)
 
 
 async def test_a_function_run_token_may_not_open_a_machine_socket() -> None:

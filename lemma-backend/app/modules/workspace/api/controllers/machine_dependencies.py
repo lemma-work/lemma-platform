@@ -102,7 +102,9 @@ def caller_from_principal(
     return MachineCaller(CallerKind.USER, user_id=user_id, pod_id=pod_id)
 
 
-async def _as_app(caller: MachineCaller, request: Request) -> MachineCaller:
+async def _as_app(
+    caller: MachineCaller, request: Request, uow: SqlAlchemyUnitOfWork
+) -> MachineCaller:
     """The same person, held to the app's rule when an app's page sent this.
 
     Which app, if any, is ``core/app_pin``'s: it reads the host the browser
@@ -118,16 +120,16 @@ async def _as_app(caller: MachineCaller, request: Request) -> MachineCaller:
         user_id=caller.user_id,
         pod_id=app.pod_id,
         app=AppOrigin(
-            app_id=app.app_id, publisher_id=await app_publisher(request, app)
+            app_id=app.app_id,
+            publisher_id=await app_publisher(uow.session, request, app),
         ),
     )
 
 
 async def caller_for(
-    request: Request, uow=None, *, pod_id: UUID | None = None
+    request: Request, uow: SqlAlchemyUnitOfWork, *, pod_id: UUID | None = None
 ) -> MachineCaller:
-    del uow
-    return await _as_app(caller_from_request(request, pod_id=pod_id), request)
+    return await _as_app(caller_from_request(request, pod_id=pod_id), request, uow)
 
 
 async def resolve_for_request(

@@ -21,13 +21,15 @@ class AppsSettings(BaseSettings):
     app_access_cache_ttl_seconds: int = Field(
         default=60,
         ge=0,
-        # PS-PACK-031 promises revocation reaches app files within a minute.
+        # PS-PACK-031 promises revocation reaches an app within a minute. A
+        # browser's own copy of a hashed file can outlast it by
+        # ``PRIVATE_FILE_MAX_AGE_SECONDS``, sized to this limit.
         le=60,
         description=(
             "How long a private app host trusts its last check that a viewer may "
             "still read the app. Bounds how late sign-out, account deactivation "
-            "or permission removal takes effect on app files, so it may not "
-            "exceed 60. 0 checks every request against the session service and "
+            "or permission removal takes effect on what the app host serves, so "
+            "it may not exceed 60. 0 checks every request against the session service and "
             "the database."
         ),
     )

@@ -25,29 +25,43 @@ command on a real one is ``workspace/tests/e2e/test_app_runs_on_machines_e2e``.
 from __future__ import annotations
 
 import asyncio
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import text
 from starlette import status
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
 from app.core.api.actor_policy import APP_PERSON_ONLY, APP_ROUTE_NOT_ALLOWED
+from app.core.api.dependencies import get_uow_factory
 from app.core.authorization.app_author import APP_EXCEEDS_AUTHOR
 from app.core.authorization.delegation import DEFAULT_POD_AGENT_NAME, AppOrigin
+from app.core.authorization.tests.e2e import test_app_author_e2e as author
 from app.core.authorization.tests.e2e import test_app_pin_e2e as pin
 from app.core.config import settings
 from app.modules.identity.contracts.delegated_tokens import mint_delegated_token
 from app.modules.test_support.e2e.live_socket import ws_url
 from app.modules.test_support.e2e_authz import signup_user
-from app.modules.workspace.api.controllers.machine_socket_auth import CLOSE_NOT_FOUND
+from app.modules.workspace.api.controllers.browser_view_session import (
+    remember_principal,
+)
+from app.modules.workspace.api.controllers.machine_dependencies import caller_for
+from app.modules.workspace.api.controllers.machine_socket_auth import (
+    CLOSE_NOT_FOUND,
+    _caller,
+)
+from app.modules.workspace.domain.machine_access import CallerKind, MachineAccess
+from app.modules.workspace.services.machine_resolver import MachineResolver
 
 pytestmark = [pytest.mark.e2e, pytest.mark.asyncio]
 
 app_hosts = pin.app_hosts
 backend_server = pin.backend_server
 browser = pin.browser
+small_pool = author.small_pool
 world = pin.world
 
 
@@ -385,3 +399,38 @@ async def test_what_a_page_started_writes_no_more_than_its_publisher_could(
     refused = await make_a_table()
     assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.text
     assert pin._code(refused) == APP_EXCEEDS_AUTHOR, refused.text
+
+
+@pytest.mark.parametrize("via", ["request", "socket"])
+async def test_a_page_asking_for_a_machine_many_times_at_once_does_not_starve_itself(
+    authenticated_client: AsyncClient, world, small_pool, via: str
+):
+    """Who the page is, and whether it may, are read on the connection the
+    request already holds: on a second one, as many requests at once as the
+    pool has connections would wait on each other, and everybody else on them.
+    """
+    ref = await _pod_machine(authenticated_client, world["pod_id"])
+    owner = UUID(world["owner"]["id"])
+    pages = [
+        await author._page_request(world["origin"]) for _ in range(author._POOL_SIZE)
+    ]
+    for page in pages:
+        page.state.user = SimpleNamespace(id=owner)
+        await remember_principal(page, str(owner), {})
+    all_hold_one = asyncio.Barrier(author._POOL_SIZE)
+
+    async def ask(page) -> MachineAccess:
+        async with get_uow_factory()() as uow:
+            await uow.session.execute(text("SELECT 1"))
+            await all_hold_one.wait()
+            caller = (
+                await caller_for(page, uow)
+                if via == "request"
+                else await _caller(page, owner, uow)
+            )
+            assert caller.kind is CallerKind.APP
+            assert caller.app.publisher_id == UUID(world["editor"]["id"])
+            return (await MachineResolver(uow).resolve(ref, caller)).access
+
+    asked = await asyncio.gather(*map(ask, pages))
+    assert asked == [MachineAccess.USE] * author._POOL_SIZE

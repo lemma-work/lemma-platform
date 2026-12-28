@@ -223,7 +223,9 @@ async def app_of_connection(connection: HTTPConnection) -> AppOnHost | None:
     return app
 
 
-async def app_publisher(connection: HTTPConnection, app: AppOnHost) -> UUID | None:
+async def app_publisher(
+    session: AsyncSession, connection: HTTPConnection, app: AppOnHost
+) -> UUID | None:
     """Who published the build this request's page runs, or None.
 
     The page's script is that person's, so an app's page never does more than
@@ -238,38 +240,41 @@ async def app_publisher(connection: HTTPConnection, app: AppOnHost) -> UUID | No
     preview's reference does not settle on one publisher -- unknown, or
     matching releases by different people -- and the caller then holds the page
     to nobody's authority rather than guess.
+
+    Read on the caller's ``session``: the change being authorized has one open
+    already. A second connection, asked for while the first is held, is how a
+    page making many changes at once emptied the pool and waited on itself.
     """
     release_ref = app_host_release(connection)
-    async with async_session_maker() as session:
-        if release_ref is None:
-            return (
-                await session.execute(
-                    text(
-                        "SELECT COALESCE(app_releases.created_by, apps.user_id) "
-                        "FROM apps LEFT JOIN app_releases "
-                        "ON app_releases.id = apps.current_release_id "
-                        "WHERE apps.id = :app_id"
-                    ),
-                    {"app_id": app.app_id},
-                )
-            ).scalar_one_or_none()
-        number, prefix = _release_candidates(release_ref)
-        publishers = (
-            (
-                await session.execute(
-                    text(
-                        "SELECT DISTINCT COALESCE(app_releases.created_by, apps.user_id) "
-                        "FROM app_releases JOIN apps ON apps.id = app_releases.app_id "
-                        "WHERE app_releases.app_id = :app_id AND ("
-                        "app_releases.release_number = :number "
-                        "OR app_releases.version LIKE :prefix ESCAPE '\\')"
-                    ),
-                    {"app_id": app.app_id, "number": number, "prefix": prefix},
-                )
+    if release_ref is None:
+        return (
+            await session.execute(
+                text(
+                    "SELECT COALESCE(app_releases.created_by, apps.user_id) "
+                    "FROM apps LEFT JOIN app_releases "
+                    "ON app_releases.id = apps.current_release_id "
+                    "WHERE apps.id = :app_id"
+                ),
+                {"app_id": app.app_id},
             )
-            .scalars()
-            .all()
+        ).scalar_one_or_none()
+    number, prefix = _release_candidates(release_ref)
+    publishers = (
+        (
+            await session.execute(
+                text(
+                    "SELECT DISTINCT COALESCE(app_releases.created_by, apps.user_id) "
+                    "FROM app_releases JOIN apps ON apps.id = app_releases.app_id "
+                    "WHERE app_releases.app_id = :app_id AND ("
+                    "app_releases.release_number = :number "
+                    "OR app_releases.version LIKE :prefix ESCAPE '\\')"
+                ),
+                {"app_id": app.app_id, "number": number, "prefix": prefix},
+            )
         )
+        .scalars()
+        .all()
+    )
     return publishers[0] if len(publishers) == 1 else None
 
 

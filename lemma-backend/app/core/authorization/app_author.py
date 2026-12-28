@@ -122,7 +122,7 @@ async def _publisher_context(
 
     return await _context_of_publisher(
         session,
-        await app_publisher(request, app),  # type: ignore[arg-type]
+        await app_publisher(session, request, app),  # type: ignore[arg-type]
         pod_id=app.pod_id,
         organization_id=app.organization_id,
         request_id=request_id,
