@@ -38,6 +38,8 @@ class ProcessRecord:
     cwd: str
     started_at: str
     started_by: str | None = None
+    #: The pod app whose page started it, as ``started_by``.
+    app_id: str | None = None
     tty: bool = False
     run_id: str | None = None
     service: str | None = None

@@ -332,7 +332,8 @@ The promise for the person exporting: their credentials do not travel with it.
 
 > **Verified by:** the backend's e2e suites, sending what a browser on an app's
 > address sends: `test_app_runs_on_machines_e2e.py` (a program run and typed
-> into on a real machine, and how far its token reaches),
+> into on a real machine, how far its token reaches, and how far the viewer's
+> own open terminal takes it),
 > `test_app_runs_on_this_mac_e2e.py` (the same on a Mac, through the real
 > Agent Host) and
 > `test_app_machine_access_e2e.py` (who may, and each refusal). This suite has no
@@ -355,6 +356,8 @@ The promise for the person exporting: their credentials do not travel with it.
   machine.
 - If a program an app started asks Lemma for something the app is refused, then
   the system shall refuse the program too.
+- While a person has a terminal open on the same machine, the system shall give
+  an app that uses it no reach beyond the Lemma the terminal was opened from.
 - When the person who published an app leaves the Lemma, the system shall keep
   the app working for the people still in it.
 - If a person does not belong to the Lemma, then the system shall refuse its

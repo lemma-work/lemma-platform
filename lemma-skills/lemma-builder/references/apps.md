@@ -241,6 +241,11 @@ for await (const event of run) { /* output events, then the exit */ }
 - **What it runs acts for the viewer in this pod only**: `LEMMA_TOKEN` in the
   process reaches this pod, not their other pods or organization, and is refused
   what the app's page is, a git credential included.
+- **Never put anyone else's words in the page as HTML**: a form answer, a
+  contact's message, an imported row, a fetched page. Show them as text
+  (`textContent`, or as a React child), never through `innerHTML` or
+  `dangerouslySetInnerHTML`. A script hidden in one runs as the app, and so can
+  run commands on the viewer's machine.
 - **A viewer's machine may be asleep.** The first command after a while takes
   longer; show that it is starting. For many short runs, keep one process open
   and send it work with `run.input(...)`.

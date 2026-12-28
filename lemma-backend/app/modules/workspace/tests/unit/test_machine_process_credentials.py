@@ -106,8 +106,8 @@ async def _claims_for(caller: MachineCaller, minter: _Minter, **overrides):
 
 @pytest.mark.parametrize("machine_pod_id", [None, POD], ids=["own", "pod"])
 async def test_an_apps_process_is_pinned_to_the_apps_pod(machine_pod_id) -> None:
-    """On the viewer's own machine too, where their own process carries their
-    whole session: the page acts for them in its pod and nowhere else."""
+    """On the viewer's own machine as on the pod's: the page acts for them in
+    its pod and nowhere else."""
     minter = _Minter()
     app = MachineCaller(
         CallerKind.APP,
@@ -229,21 +229,47 @@ async def test_an_app_nobody_could_place_starts_nothing(missing) -> None:
     assert minter.calls == [], "nothing was minted"
 
 
-async def test_a_person_gets_their_own_token_on_their_own_machine() -> None:
+@pytest.mark.parametrize(
+    "overrides",
+    [{}, {"token_pod_id": POD, "delegated_tokens_enabled": False}],
+    ids=["no pod named", "no pinned token to give"],
+)
+async def test_a_persons_own_process_is_never_given_their_session(overrides) -> None:
+    """On their own machine it runs all the same, signed in to nothing. Agents
+    and private apps run there too and read its environment."""
     minter = _Minter()
-    env = await _env(MachineCaller(CallerKind.USER, user_id=PERSON), minter)
+    person = MachineCaller(CallerKind.USER, user_id=PERSON)
 
-    assert env["LEMMA_TOKEN"] == "minted-for-None"
-    assert minter.calls[0] == ((PERSON, None), {})
+    env = await _env(person, minter, **overrides)
+    claims = await _claims_for(person, minter, **overrides)
+
+    assert "LEMMA_TOKEN" not in env
+    assert all(kwargs == {"with_token": False} for _, kwargs in minter.calls)
+    assert claims is not None and claims.workload_type is None
 
 
-async def test_a_person_on_a_pod_machine_gets_a_token_pinned_to_the_pod() -> None:
-    """Every co-tenant reads every process's environment there: the token is
-    the pod's own agent acting for the person, never their whole session."""
+async def test_a_pods_machine_is_its_own_pods_whatever_was_asked() -> None:
+    minter = _Minter()
+
+    await _env(
+        MachineCaller(CallerKind.USER, user_id=PERSON),
+        minter,
+        machine_pod_id=POD,
+        token_pod_id=uuid4(),
+    )
+
+    assert minter.calls[0][0] == (PERSON, POD)
+
+
+@pytest.mark.parametrize("where", ["machine_pod_id", "token_pod_id"])
+async def test_a_persons_process_gets_a_token_pinned_to_one_pod(where) -> None:
+    """The machine's pod, or on their own the one they started it from. What
+    shares the machine reads its environment: the token is the pod's own agent
+    acting for the person, never their whole session."""
     minter = _Minter()
 
     env = await _env(
-        MachineCaller(CallerKind.USER, user_id=PERSON), minter, machine_pod_id=POD
+        MachineCaller(CallerKind.USER, user_id=PERSON), minter, **{where: POD}
     )
 
     assert env["LEMMA_TOKEN"] == "minted-for-AGENT"
@@ -255,10 +281,10 @@ async def test_a_person_on_a_pod_machine_gets_a_token_pinned_to_the_pod() -> Non
     assert kwargs["session_id"]
 
 
-async def test_a_persons_pod_machine_service_restarts_pinned_to_the_same_pod() -> None:
-    claims = await _claims_for(
-        MachineCaller(CallerKind.USER, user_id=PERSON), _Minter(), machine_pod_id=POD
-    )
+@pytest.mark.parametrize("where", ["machine_pod_id", "token_pod_id"])
+async def test_a_persons_service_restarts_pinned_to_the_same_pod(where) -> None:
+    person = MachineCaller(CallerKind.USER, user_id=PERSON)
+    claims = await _claims_for(person, _Minter(), **{where: POD})
 
     assert claims is not None
     assert (claims.pod_id, claims.workload_type, claims.workload_id) == (
@@ -266,7 +292,11 @@ async def test_a_persons_pod_machine_service_restarts_pinned_to_the_same_pod() -
         "AGENT",
         POD,
     )
-    assert TokenClaims.from_json(claims.to_json()) == claims
+    kept = TokenClaims.from_json(claims.to_json())
+    assert kept == claims
+    # Asked of the person, not of the agent whose token it is: a run with no
+    # conversation is never given a person's own machine.
+    assert starter_of(kept, PERSON) == person
 
 
 async def test_a_person_on_a_pod_machine_is_refused_when_no_pinned_token_exists() -> (

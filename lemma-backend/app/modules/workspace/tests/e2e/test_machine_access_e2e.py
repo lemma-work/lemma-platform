@@ -345,6 +345,38 @@ async def test_an_apps_service_comes_back_only_while_the_app_may_use_it(pod):
     assert await starter_may_restart(get_uow_factory(), service) is False
 
 
+async def test_a_persons_service_comes_back_only_while_they_are_in_its_pod(pod):
+    """Their own machine is always theirs. The token the service carries is
+    for a pod, and is minted afresh each time."""
+
+    def service(who: str, machine_id: UUID) -> ServiceDefinition:
+        person = pod["people"][who]
+        return ServiceDefinition(
+            machine_id=machine_id,
+            name="site",
+            command="serve",
+            cwd="/home/user/lemma",
+            claims=TokenClaims(
+                user_id=person,
+                pod_id=pod["pod_id"],
+                workload_type="AGENT",
+                workload_id=pod["pod_id"],
+                by_person=True,
+            ),
+            started_by=person,
+            restart_on_resume=True,
+            process_id=None,
+        )
+
+    async def comes_back(who: str) -> bool:
+        machine = await _own_machine(pod["people"][who])
+        return await starter_may_restart(get_uow_factory(), service(who, machine.id))
+
+    assert await comes_back("owner") is True
+    assert await comes_back("POD_VIEWER") is True
+    assert await comes_back("outsider") is False
+
+
 async def _open_to_everyone(app: AppOrigin) -> None:
     async with get_uow_factory()() as uow:
         await uow.session.execute(

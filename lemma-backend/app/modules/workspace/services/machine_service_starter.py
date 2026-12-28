@@ -48,7 +48,7 @@ def starter_of(
             pod_id=claims.pod_id,
             app=claims.app,
         )
-    if claims.workload_type is None:
+    if claims.workload_type is None or claims.by_person:
         return MachineCaller(CallerKind.USER, user_id=claims.user_id)
     kind = (
         CallerKind.FUNCTION
@@ -68,7 +68,9 @@ def starter_of(
 async def starter_may_restart(
     uow_factory: UnitOfWorkFactory, definition: ServiceDefinition
 ) -> bool:
-    """Whether the service's starter may still use its machine."""
+    """Whether the service's starter may still use its machine, and is still
+    in the pod its token is for."""
+    from app.modules.workspace.infrastructure.machine_facts import DatabaseMachineFacts
     from app.modules.workspace.infrastructure.machine_repository import (
         MachineRepository,
     )
@@ -77,12 +79,17 @@ async def starter_may_restart(
     caller = starter_of(definition.claims, definition.started_by)
     if caller is None:
         return True
+    claims = definition.claims
     async with uow_factory() as uow:
         machine = await MachineRepository(uow).get(definition.machine_id)
         if machine is None:
             return False
-        access = await MachineResolver(uow).decide(caller, machine)
-    return access >= MachineAccess.USE
+        if await MachineResolver(uow).decide(caller, machine) < MachineAccess.USE:
+            return False
+        if claims is None or not claims.by_person or claims.pod_id is None:
+            return True
+        # On their own machine, use says nothing about the pod its token is for.
+        return await DatabaseMachineFacts(uow).belongs_to(caller, claims.pod_id)
 
 
 __all__ = ["starter_may_restart", "starter_of"]

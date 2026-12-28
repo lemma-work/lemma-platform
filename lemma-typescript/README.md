@@ -89,7 +89,7 @@ for await (const run of client.workflows.runs.watch(runId)) console.log(run.stat
 
 ### Machines
 
-`client.machines` reaches the computers commands, files and a browser run on. A machine is named by a ref: `"me"` (the person's own default machine), `"pod:<pod>:<name>"` (one a pod keeps, the pod by id or name), `"mine:<name>"` (one they connected), or its id.
+`client.machines` reaches the computers commands, files and a browser run on. A machine is named by a ref: `"me"` (the person's own default machine), `"pod:<pod>:<name>"` (one a pod keeps, the pod by id or name), `"mine:<name>"` (one they connected), or its id. What you start on `"me"` is signed in to one pod, the client's unless you pass `podId`, and to nothing when there is neither.
 
 ```ts
 const run = await client.machines.exec("me", { command: "npm test", cwd: "~/app" });

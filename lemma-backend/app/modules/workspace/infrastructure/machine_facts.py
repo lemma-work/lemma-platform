@@ -89,6 +89,11 @@ class DatabaseMachineFacts:
             and await ctx.can(Permissions.APP_READ, ResourceRef.app(pod_id, app_id)),
         )
 
+    async def belongs_to(self, caller: MachineCaller, pod_id: UUID) -> bool:
+        """Whether the caller's person is in this pod, and it is still there."""
+        ctx = await self.context(caller, pod_id)
+        return ctx is not None and not ctx.pod_is_deleted and ctx.belongs_to_its_pod()
+
     async def answers_member(self, caller: MachineCaller) -> bool:
         """Whether the agent run's conversation answers a member, not a contact
         or another pod. No conversation reads as no: fail closed."""

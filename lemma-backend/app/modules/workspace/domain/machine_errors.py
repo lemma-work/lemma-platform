@@ -112,6 +112,19 @@ class MachineConflict(DomainError):
         super().__init__(message, code=code, status_code=409)
 
 
+class MachineProcessPodRefused(DomainError):
+    """A process was asked to work in a pod its person is not in. The same
+    answer for one that does not exist."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "You aren't in the pod this process was asked to work in. Choose "
+            "one of yours, or none to start it without a Lemma sign-in.",
+            code="MACHINE_PROCESS_POD_REFUSED",
+            status_code=403,
+        )
+
+
 class MachineGitCredentialsRefused(DomainError):
     """A process asked for a GitHub credential its caller cannot have here.
 

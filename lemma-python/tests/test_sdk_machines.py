@@ -112,6 +112,22 @@ def test_a_process_starts_with_its_terminal_and_the_bound_pod() -> None:
     }
 
 
+def test_a_process_on_your_own_machine_works_in_one_pod() -> None:
+    other = "99999999-9999-9999-9999-999999999999"
+    transport = RecordingTransport()
+    bound = Machines(transport, pod_id=POD)  # type: ignore[arg-type]
+    unbound = Machines(transport)  # type: ignore[arg-type]
+
+    bound.processes.start("me", "lemma tables list")
+    bound.processes.start("me", "lemma tables list", pod_id=other)
+    unbound.processes.start("me", "true")
+    # A pod's machine has a pod of its own.
+    bound.processes.start("pod:builder", "true", pod_id=other)
+
+    asked = [kwargs["body"].to_dict().get("pod_id") for _, _, kwargs in transport.calls]
+    assert asked == [str(POD), other, None, None]
+
+
 def test_a_process_asks_for_a_git_credential_by_connector() -> None:
     transport = RecordingTransport()
 

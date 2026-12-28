@@ -154,20 +154,34 @@ see and use everything on it** — every process and its environment, every
 terminal (anyone with use can stream another person's terminal and type into
 it), every checkout, and the browser's signed-in sessions. That is true of `me`
 as well: what an app or an agent runs there is the same Linux user as the
-person's own terminal, and can read what that terminal holds.
+person's own terminal, and can read what that terminal holds and type into it.
 
 What Lemma keeps from co-tenants is the reach of the tokens it places there.
-Every one is short-lived (the access-token lifetime) and pinned to the pod:
-an agent's or function's carries its own delegation (its grant intersected
-with its person); a person's own process — the CLI, the SDK, an Environments
-terminal — gets the token the pod's default agent would carry for them, which
-reaches what they may do in that pod and nothing in any other pod or the
-organization, and has destructive actions approved first like any delegated
-token (`services/machine_process_credentials.py`). A process an
-app's page starts carries that same pod token, on `me` as on a pod machine:
-the page acts for its viewer in its pod and nowhere else. On `me`, a person's
-own process keeps their own token. Work that must not
-share with another run, or person, belongs on a machine of its own.
+Every one is short-lived (the access-token lifetime) and pinned to one pod, on
+`me` as on a pod machine (`services/machine_process_credentials.py`):
+
+- an agent's or function's carries its own delegation, its grant intersected
+  with its person;
+- a process an app's page starts carries the pod agent's, naming the app;
+- a person's own — the CLI, the SDK, an Environments terminal — is the token
+  the pod's default agent would carry for them. It reaches what they may do in
+  that pod and nothing in any other pod or the organization, and is refused
+  what a person does themselves: deleting things, managing members.
+
+So an app that borrows its viewer's open terminal gets no further than it would
+alone, except that the terminal's token does not name the app.
+
+On a pod machine that pod is the machine's. On `me` it is the one the process
+was started from: `pod_id` on the request, which the app, the CLI (`--pod`, or
+the selected pod) and both SDKs send. The person has to be in it. **With no
+`pod_id`, or with delegated tokens switched off, a process on `me` starts with
+no Lemma token**, never with the person's session. A service comes back with a
+token for the same pod, as long as its person is still in it; one kept from
+before this rule comes back with none.
+
+What a person signs in to there themselves is still there to be read: a `lemma`
+login, `gh`, the browser. Work that must not share with another run, or person,
+belongs on a machine of its own.
 
 A process started over the API can also ask for a GitHub credential for its
 `git` and `gh` (`git_credentials`: a pod connector, `read` or `write`, and the

@@ -99,6 +99,22 @@ async function collect(events: AsyncIterable<MachineProcessEvent>): Promise<Mach
 describe("exec", () => {
   const started = { id: "proc-1", command: "ls", cwd: "/home/user", state: "running" };
 
+  it("works in the client's pod on your own machine, and in its own on a pod's", async () => {
+    const { http, asked } = fakeHttp({
+      "POST /machines/me/processes": started,
+      "POST /machines/pod:p2:ci/processes": started,
+    });
+    const bound = new MachinesNamespace(http, { podId: () => "p1" });
+
+    await bound.processes.start("me", { command: "ls" });
+    await bound.processes.start("me", { command: "ls", podId: "p3" });
+    await bound.processes.start("pod:p2:ci", { command: "ls", podId: "p3" });
+    await new MachinesNamespace(http).processes.start("me", { command: "ls" });
+
+    const pods = asked.map(({ options }) => (options.body as { pod_id?: string }).pod_id);
+    expect(pods).toEqual(["p1", "p3", undefined, undefined]);
+  });
+
   it("streams output and the exit over the process socket", async () => {
     const { http, asked } = fakeHttp({ "POST /machines/me/processes": started });
     const { factory, opened } = fakeSocket((socket) => {

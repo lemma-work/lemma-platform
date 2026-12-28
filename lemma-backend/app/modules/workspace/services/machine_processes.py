@@ -253,6 +253,7 @@ class MachineProcesses:
             cwd=request.cwd,
             started_at=now.isoformat(),
             started_by=str(request.started_by) if request.started_by else None,
+            app_id=request.claims.app_id if request.claims else None,
             tty=request.tty is not None,
             run_id=request.run_id,
             service=request.service,
@@ -513,6 +514,7 @@ class MachineProcesses:
                 started_by=str(definition.started_by)
                 if definition.started_by
                 else None,
+                app_id=definition.claims.app_id if definition.claims else None,
                 service=definition.name,
                 restart_on_resume=True,
             )

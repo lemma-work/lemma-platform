@@ -110,8 +110,8 @@ async def git_credential_for(
     pod_id = machine.pod_id or caller.pod_id
     if pod_id is None:
         raise MachineGitCredentialsRefused(
-            "a pod connector is named in a pod, and this call has none. Start "
-            "it on a pod machine, or from a run in the pod.",
+            "a pod connector's is given on a pod machine, or to a run in the "
+            "pod, and this is neither.",
             code="GIT_CREDENTIALS_POD_REQUIRED",
             status_code=422,
         )

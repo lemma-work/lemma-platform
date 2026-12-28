@@ -16,6 +16,10 @@ export type StartProcessRequest = {
      */
     git_credentials?: (GitCredentialsRequest | null);
     /**
+     * On a person's own machine, the pod their process works in: its `LEMMA_TOKEN` reaches what they may do in that pod and nothing else. Without one the process gets no Lemma token. Ignored on a pod's machine, and from an agent, a function or an app: theirs is always their own pod's.
+     */
+    pod_id?: (string | null);
+    /**
      * With `service`: start it again after a pause.
      */
     restart_on_resume?: boolean;

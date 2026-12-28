@@ -21,6 +21,7 @@ class ProcessResponse:
         cwd (str):
         id (str):
         state (ProcessResponseState):
+        app_id (None | Unset | UUID): The pod app whose page started it, as `started_by`.
         exit_code (int | None | Unset):
         run_id (None | str | Unset):
         service (None | str | Unset):
@@ -33,6 +34,7 @@ class ProcessResponse:
     cwd: str
     id: str
     state: ProcessResponseState
+    app_id: None | Unset | UUID = UNSET
     exit_code: int | None | Unset = UNSET
     run_id: None | str | Unset = UNSET
     service: None | str | Unset = UNSET
@@ -49,6 +51,14 @@ class ProcessResponse:
         id = self.id
 
         state = self.state.value
+
+        app_id: None | str | Unset
+        if isinstance(self.app_id, Unset):
+            app_id = UNSET
+        elif isinstance(self.app_id, UUID):
+            app_id = str(self.app_id)
+        else:
+            app_id = self.app_id
 
         exit_code: int | None | Unset
         if isinstance(self.exit_code, Unset):
@@ -94,6 +104,8 @@ class ProcessResponse:
                 "state": state,
             }
         )
+        if app_id is not UNSET:
+            field_dict["app_id"] = app_id
         if exit_code is not UNSET:
             field_dict["exit_code"] = exit_code
         if run_id is not UNSET:
@@ -119,6 +131,23 @@ class ProcessResponse:
         id = d.pop("id")
 
         state = ProcessResponseState(d.pop("state"))
+
+        def _parse_app_id(data: object) -> None | Unset | UUID:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, str):
+                    raise TypeError()
+                app_id_type_0 = UUID(data)
+
+                return app_id_type_0
+            except TypeError, ValueError, AttributeError, KeyError:
+                pass
+            return cast(None | Unset | UUID, data)
+
+        app_id = _parse_app_id(d.pop("app_id", UNSET))
 
         def _parse_exit_code(data: object) -> int | None | Unset:
             if data is None:
@@ -180,6 +209,7 @@ class ProcessResponse:
             cwd=cwd,
             id=id,
             state=state,
+            app_id=app_id,
             exit_code=exit_code,
             run_id=run_id,
             service=service,

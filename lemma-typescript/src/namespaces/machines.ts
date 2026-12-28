@@ -124,6 +124,11 @@ export interface ExecOptions {
   service?: string;
   restartOnResume?: boolean;
   runId?: string;
+  /** On your own machine, the pod the process works in: its `lemma` and its
+   *  `LEMMA_TOKEN` reach what you may do there and nothing else. Defaults to
+   *  the client's pod. With neither, the process is signed in to nothing. A
+   *  pod's machine always uses its own pod. */
+  podId?: string;
   gitCredentials?: GitCredentials;
 }
 
@@ -137,7 +142,8 @@ export interface MachinesOptions {
   WebSocket?: WebSocketFactory | null;
   /** How long one output poll waits on the server for something new. */
   pollWaitSeconds?: number;
-  /** The client's pod: the default for creating and changing pod machines. */
+  /** The client's pod: the default for creating and changing pod machines, and
+   *  for what a process on your own machine works in. */
   podId?: () => string | undefined;
 }
 
@@ -325,6 +331,12 @@ export class MachinesNamespace {
       throw new Error("podId is required for a pod's machines: pass it, or bind the client to a pod.");
     }
     return `/pods/${encodeURIComponent(chosen)}/machines`;
+  }
+
+  /** @internal The pod a process on `ref` is asked to work in. A pod's
+   *  machine has its own, so none is named for one. */
+  processPod(ref: string, podId: string | undefined): string | undefined {
+    return ref.startsWith("pod:") ? undefined : (podId ?? this.options.podId?.());
   }
 
   /** @internal A request. */
@@ -552,6 +564,7 @@ export class MachineProcessesApi {
         service: options.service,
         restart_on_resume: options.restartOnResume,
         run_id: options.runId,
+        pod_id: this.machines.processPod(ref, options.podId),
         git_credentials: options.gitCredentials,
       },
     });

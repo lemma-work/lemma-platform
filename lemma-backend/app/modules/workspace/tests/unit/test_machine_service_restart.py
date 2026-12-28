@@ -22,6 +22,7 @@ from app.modules.workspace.services.machine_services import (
     TokenClaims,
     _open,
     _seal,
+    mint_env,
 )
 from sandbox_runtime.protocol import ProcessState
 
@@ -167,6 +168,26 @@ async def test_a_restarted_service_gets_a_fresh_token_for_its_own_claims() -> No
     assert minted == [claims]
     assert processes.runtime.started == [{"LEMMA_TOKEN": "fresh", "PORT": "3000"}]
     assert services.recorded[0]["claims"] == claims
+
+
+async def test_a_service_kept_with_its_persons_session_comes_back_without_one(
+    monkeypatch,
+) -> None:
+    """Kept before a person's processes were pinned to a pod: which pod it was
+    for is not known, and the token it had was everything they can reach."""
+
+    async def minted(**kwargs) -> str:
+        raise AssertionError(f"a token was minted: {kwargs}")
+
+    monkeypatch.setattr(
+        "app.modules.identity.contracts.delegated_tokens.mint_delegated_token", minted
+    )
+    owner = uuid4()
+
+    env = await mint_env(TokenClaims.from_json({"user_id": str(owner)}))
+
+    assert "LEMMA_TOKEN" not in env
+    assert env["LEMMA_USER_ID"] == str(owner)
 
 
 async def test_a_running_service_is_not_started_twice() -> None:

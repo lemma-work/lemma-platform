@@ -78,6 +78,13 @@ class TokenClaims:
     #: The pod app whose page started it. In the token too, and what asks
     #: again at a restart (``machine_service_starter``).
     app: AppOrigin | None = None
+    #: A person started it themselves. Its token is the pod agent's, but who
+    #: may start it again is asked of them (``machine_service_starter``).
+    by_person: bool = False
+
+    @property
+    def app_id(self) -> str | None:
+        return str(self.app.app_id) if self.app else None
 
     def to_json(self) -> dict[str, object]:
         def text(value: UUID | None) -> str | None:
@@ -88,6 +95,8 @@ class TokenClaims:
             kept["git_credentials"] = self.git_credentials.to_json()
         if self.app is not None:
             kept["app"] = self.app.model_dump(mode="json")
+        if self.by_person:
+            kept["by_person"] = True
         return kept | {
             "user_id": str(self.user_id),
             "pod_id": text(self.pod_id),
@@ -131,6 +140,7 @@ class TokenClaims:
             session_id=str(data["session_id"]) if data.get("session_id") else None,
             git_credentials=GitCredentialsSpec.from_json(data.get("git_credentials")),
             app=app,
+            by_person=data.get("by_person") is True,
         )
 
 
@@ -142,6 +152,10 @@ async def mint_env(claims: TokenClaims) -> dict[str, str]:
     the token minted then carries no claims at all, and once they are back on
     that is the person's whole session. Starting one is refused the same way
     (``machine_process_credentials``).
+
+    Claims with no workload get no token: a person's own process started from
+    no pod, and one from before theirs were pinned, whose token was their whole
+    session.
     """
     if claims.workload_type and not settings.authz_delegated_tokens_enabled:
         raise MachineAccessDenied("this machine", "restart a service on")
@@ -162,6 +176,7 @@ async def mint_env(claims: TokenClaims) -> dict[str, str]:
             conversation_id=claims.conversation_id,
             session_id=claims.session_id,
             app=claims.app,
+            with_token=claims.workload_type is not None,
         )
     finally:
         await service.close()
