@@ -201,6 +201,8 @@ export class WorkflowController {
    *  start polling. Until it is back: React runs the same controller again
    *  after a remount. */
   private gone = false;
+  /** The error shown for a read the server did not answer, until it does. */
+  private unanswered: Error | null = null;
 
   constructor(options: WorkflowControllerOptions) {
     this.options = options;
@@ -277,7 +279,7 @@ export class WorkflowController {
             await sleep(wait, abort.signal);
             continue;
           }
-          if (failures > 0) this.patch({ error: null });
+          if (failures > 0 && this.state.error === this.unanswered) this.patch({ error: null });
           failures = 0;
           const latestStatus = normalizeRunStatus(latest.status);
           if (latestStatus && isTerminalWorkflowStatus(latestStatus)) break;
@@ -351,18 +353,22 @@ export class WorkflowController {
     id: string,
     { tell = true, signal }: { tell?: boolean; signal?: AbortSignal } = {},
   ): Promise<{ run: FlowRun | null; unanswered: { error: unknown } | null }> => {
+    let read = false;
     try {
       const resolvedPodId = resolvePodId(this.client, this.scope.podId);
       const nextRun = await this.client.workflows.runs.get(id, resolvedPodId);
       if (signal?.aborted) return { run: null, unanswered: null };
+      read = true;
       this.patch({ run: nextRun, status: normalizeRunStatus(nextRun.status) });
       this.options.onRun?.(nextRun);
       return { run: nextRun, unanswered: null };
     } catch (refreshError) {
       if (signal?.aborted) return { run: null, unanswered: null };
-      const unanswered = refreshFailureKind(refreshError) === "unreachable" ? { error: refreshError } : null;
+      // Once the run has been read, what failed is the caller's own `onRun`.
+      const unanswered = !read && refreshFailureKind(refreshError) === "unreachable" ? { error: refreshError } : null;
       if (tell || !unanswered) {
         const normalized = normalizeError(refreshError, "Failed to fetch flow run.");
+        if (unanswered) this.unanswered = normalized;
         this.patch({ error: normalized });
         this.options.onError?.(refreshError);
       }

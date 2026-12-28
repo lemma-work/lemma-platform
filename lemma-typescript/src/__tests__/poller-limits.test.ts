@@ -55,6 +55,7 @@ describe("following a workflow run", () => {
       withPod() { return this; },
       workflows: { runs: {
         get,
+        list: vi.fn(() => refuse(403)),
         create: vi.fn(() => reply(now)),
         submitForm: vi.fn(() => reply(now)),
       } },
@@ -170,6 +171,31 @@ describe("following a workflow run", () => {
     expect(server.get).toHaveBeenCalledTimes(1);
     expect(controller.getState()).toMatchObject({ isPolling: false });
     expect(controller.getState().error).not.toBeNull();
+  });
+
+  it("is over with the run, though the page fails at what it is told", async () => {
+    const onError = vi.fn();
+    const server = runs({ status: "COMPLETED" });
+    const onRun = () => { throw new TypeError("undefined is not a function"); };
+    const controller = new WorkflowController({ client: server.client, scope: { podId: "pod-1", flowName: "flow" }, onError, onRun });
+    controller.setRunId("run-1");
+    await pass(MINUTE);
+    expect(server.get).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(controller.getState()).toMatchObject({ status: "COMPLETED", isPolling: false });
+  });
+
+  it("does not take back an error of something else once it is answered", async () => {
+    const server = runs();
+    server.get.mockImplementationOnce(() => refuse(503));
+    const controller = follow(server.client);
+    controller.setRunId("run-1");
+    await pass(250);
+    expect(controller.getState().error).toMatchObject({ statusCode: 503 });
+    void controller.listHistory({});
+    await pass(10_000);
+    expect(server.get.mock.calls.length).toBeGreaterThan(1);
+    expect(controller.getState().error).toMatchObject({ statusCode: 403 });
   });
 
   it("says that the run was refused, though it had already said there was no answer", async () => {
@@ -338,11 +364,11 @@ describe("a machine process's output", () => {
 });
 
 describe("following a function run", () => {
-  async function session(get: () => Promise<unknown>) {
+  async function session(get: () => Promise<unknown>, onRun?: () => void) {
     const client = {
       podId: "pod-1",
       withPod() { return this; },
-      functions: { runs: { get } },
+      functions: { runs: { get, list: () => refuse(403) } },
     } as unknown as LemmaClient;
     const onError = vi.fn();
     const hook = { current: null as UseFunctionSessionResult | null };
@@ -350,7 +376,7 @@ describe("following a function run", () => {
     roots.push(root);
     await act(async () => {
       root.render(createElement(() => {
-        hook.current = useFunctionSession({ client, functionName: "save", runId: "run-1", onError });
+        hook.current = useFunctionSession({ client, functionName: "save", runId: "run-1", onError, onRun });
         return null;
       }));
     });
@@ -397,6 +423,26 @@ describe("following a function run", () => {
     expect(get).toHaveBeenCalledTimes(1);
     expect(now().isPolling).toBe(false);
     expect(now().error).not.toBeNull();
+  });
+
+  it("is over with the run, though the page fails at what it is told", async () => {
+    const get = vi.fn((): Promise<unknown> => reply({ id: "run-1", status: "COMPLETED" }));
+    const { now, onError } = await session(get, () => { throw new TypeError("undefined is not a function"); });
+    await pass(MINUTE);
+    expect(get).toHaveBeenCalledTimes(1);
+    expect(onError).toHaveBeenCalledTimes(1);
+    expect(now()).toMatchObject({ status: "COMPLETED", isPolling: false });
+  });
+
+  it("does not take back an error of something else once it is answered", async () => {
+    const get = vi.fn((): Promise<unknown> => reply({ id: "run-1", status: "RUNNING" })).mockImplementationOnce(() => refuse(503));
+    const { now } = await session(get);
+    await pass(250);
+    expect(now().error).toMatchObject({ statusCode: 503 });
+    await act(async () => { void now().listHistory(); });
+    await pass(10_000);
+    expect(get.mock.calls.length).toBeGreaterThan(1);
+    expect(now().error).toMatchObject({ statusCode: 403 });
   });
 });
 

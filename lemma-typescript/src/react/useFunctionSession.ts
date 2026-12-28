@@ -93,6 +93,8 @@ export function useFunctionSession({
   // The latest `start`'s wait. A second `start` aborts the first one's, and
   // so does unmounting: only the latest start's run reaches the state.
   const startControllerRef = useRef<AbortController | null>(null);
+  /** The error shown for a read the server did not answer, until it does. */
+  const unansweredRef = useRef<Error | null>(null);
 
   useEffect(() => { onRunRef.current = onRun; }, [onRun]);
   useEffect(() => () => {
@@ -125,11 +127,13 @@ export function useFunctionSession({
     id: string,
     { tell = true, signal }: { tell?: boolean; signal?: AbortSignal } = {},
   ): Promise<{ run: FunctionRun | null; unanswered: { error: unknown } | null }> => {
+    let read = false;
     try {
       const scopedClient = resolvePodClient(clientRef.current, resolvePodId(clientRef.current, podId));
       const name = resolveFunctionName(functionName);
       const nextRun = await scopedClient.functions.runs.get(name, id);
       if (signal?.aborted) return { run: null, unanswered: null };
+      read = true;
 
       setRun(nextRun);
       const nextStatus = normalizeRunStatus(nextRun.status);
@@ -142,9 +146,11 @@ export function useFunctionSession({
       return { run: nextRun, unanswered: null };
     } catch (refreshError) {
       if (signal?.aborted) return { run: null, unanswered: null };
-      const unanswered = refreshFailureKind(refreshError) === "unreachable" ? { error: refreshError } : null;
+      // Once the run has been read, what failed is the caller's own `onRun`.
+      const unanswered = !read && refreshFailureKind(refreshError) === "unreachable" ? { error: refreshError } : null;
       if (tell || !unanswered) {
         const normalized = normalizeError(refreshError, "Failed to fetch function run.");
+        if (unanswered) unansweredRef.current = normalized;
         setError(normalized);
         onErrorRef.current?.(refreshError);
       }
@@ -303,7 +309,7 @@ export function useFunctionSession({
         const { run: latest, unanswered } = await look(runId, { tell: failures === 0, signal: abortController.signal });
         if (!latest && !unanswered) break;
         if (latest && failures > 0) {
-          setError(null);
+          setError((shown) => (shown === unansweredRef.current ? null : shown));
           failures = 0;
         }
         const latestStatus = normalizeRunStatus(latest?.status);
