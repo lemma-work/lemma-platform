@@ -460,6 +460,7 @@ def test_the_non_shard_lanes_match_their_workflows() -> None:
     )
     for owned in (
         planner.HOST_EXECUTION_CONTRACT_PATH,
+        planner.APP_ON_THIS_MAC_CONTRACT_PATH,
         planner.CHAOS_CONTRACT_PATH,
         planner.STEER_CONTRACT_PATH,
     ):

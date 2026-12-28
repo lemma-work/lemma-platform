@@ -248,7 +248,7 @@ async def pod_connector_coverage(
         "posted, or whose last ask could not be checked, as `not_asked`."
     ),
     # An agent asks once its person approves; an app's page asks as its viewer,
-    # held to its publisher's ``pod.connector.manage`` too (``app_author``).
+    # who must manage the pod's connectors.
     dependencies=[
         require_person_or_approval(
             Permissions.POD_CONNECTOR_MANAGE,

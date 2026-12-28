@@ -58,7 +58,9 @@ def _is_duplicate(exc: object) -> bool:
 _NEXT_STEP_BY_CODE: dict[str, str] = {
     "DESTRUCTIVE_ACTION_REQUIRES_APPROVAL": (
         "An agent may not do this on its own. Ask the person to approve it "
-        "(request_approval), then try again, or ask them to do it themselves."
+        "(request_approval), then try again, or ask them to do it themselves. "
+        "In your own terminal on a Lemma machine there is nothing to approve "
+        "it with: do it in the app, or from your own computer."
     ),
     "OUTSIDE_TEXT_REQUIRES_APPROVAL": (
         "This run is reading what people outside the pod wrote, so it asks "
@@ -66,8 +68,9 @@ _NEXT_STEP_BY_CODE: dict[str, str] = {
         "(request_approval), then try again."
     ),
     "WORKLOAD_NOT_ALLOWED": (
-        "An agent may never do this, approved or not. Ask the person to do it "
-        "themselves."
+        "Neither an agent nor a terminal on a Lemma machine may do this, "
+        "approved or not. A person does it themselves, in the app or from their "
+        "own computer."
     ),
 }
 

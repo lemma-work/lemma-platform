@@ -79,11 +79,15 @@ class SessionWatch:
         *,
         lookup: SessionLookup = _session_exists,
         clock: Callable[[], float] = time.time,
+        every: float | None = None,
     ) -> None:
+        """``every``: look this often from the start, in seconds, for a socket
+        no announcement closes (one not held by :class:`OpenSockets`)."""
         self._session = session
         self._lookup = lookup
         self._clock = clock
-        self._next = session.access_expires_at
+        self._every = every or SESSION_RECHECK_SECONDS
+        self._next = clock() + every if every else session.access_expires_at
 
     async def still_valid(self) -> bool:
         """False once the session is known to be gone. A lookup that fails
@@ -92,7 +96,7 @@ class SessionWatch:
         handle = self._session.handle
         if handle is None or self._next is None or self._clock() < self._next:
             return True
-        self._next = self._clock() + SESSION_RECHECK_SECONDS
+        self._next = self._clock() + self._every
         try:
             return await self._lookup(handle)
         except (SuperTokensError, OSError) as exc:

@@ -335,6 +335,12 @@ class _MachineResource(Resource):
     def _ref(self, ref: str) -> str:
         return machine_ref(ref, pod_id=self.pod_id)
 
+    def _process_pod(self, ref: str, pod_id: str | UUID | None) -> str | None:
+        """The pod a process on ``ref`` is asked to work in. A pod's machine
+        has its own, so none is named for one."""
+        chosen = pod_id if pod_id is not None else self.pod_id
+        return None if chosen is None or ref.startswith("pod:") else str(chosen)
+
     def _pod(self, pod_id: str | UUID | None) -> UUID:
         resolved = pod_id if pod_id is not None else self.pod_id
         if resolved is None:
@@ -393,14 +399,19 @@ class MachineProcesses(_MachineResource):
         service: str | None = None,
         restart_on_resume: bool = False,
         run_id: str | None = None,
+        pod_id: str | UUID | None = None,
         git_credentials: GitCredentials | None = None,
     ) -> ProcessResponse:
         """Start ``command`` (a shell line) and return at once.
 
         ``tty=(cols, rows)`` runs it in a terminal, for a shell or anything
         that draws. ``cwd`` must be inside the machine's home; it defaults to
-        ``~/lemma``. ``git_credentials`` lets its ``git`` and ``gh`` reach
-        GitHub through a pod connector (:class:`GitCredentials`)::
+        ``~/lemma``. On your own machine ``pod_id`` is the pod the process
+        works in, this client's by default: its ``lemma`` and ``LEMMA_TOKEN``
+        reach what you may do there and nothing else, and with neither it is
+        signed in to nothing. A pod's machine always uses its own pod.
+        ``git_credentials`` lets its ``git`` and ``gh`` reach GitHub through a
+        pod connector (:class:`GitCredentials`)::
 
             lemma.machines.processes.start(
                 "pod:builder",
@@ -417,6 +428,7 @@ class MachineProcesses(_MachineResource):
                 "timeout_seconds": timeout_seconds,
                 "service": service,
                 "run_id": run_id,
+                "pod_id": self._process_pod(ref, pod_id),
                 "git_credentials": git_credentials.to_dict()
                 if git_credentials
                 else None,
@@ -981,6 +993,7 @@ class Machines(_MachineResource):
         tty: tuple[int, int] | None = None,
         timeout_seconds: int | None = None,
         via: Literal["auto", "socket", "poll"] = "auto",
+        pod_id: str | UUID | None = None,
         git_credentials: GitCredentials | None = None,
     ) -> ProcessStream:
         """Start ``command`` and follow its output as it is produced.
@@ -1000,6 +1013,7 @@ class Machines(_MachineResource):
             env=env,
             tty=tty,
             timeout_seconds=timeout_seconds,
+            pod_id=pod_id,
             git_credentials=git_credentials,
         )
         return processes.attach(ref, process, via=via)
@@ -1013,6 +1027,7 @@ class Machines(_MachineResource):
         env: Mapping[str, str] | None = None,
         timeout_seconds: int | None = None,
         via: Literal["auto", "socket", "poll"] = "auto",
+        pod_id: str | UUID | None = None,
         git_credentials: GitCredentials | None = None,
     ) -> RunResult:
         """Run ``command`` to the end and return its exit code and output."""
@@ -1023,6 +1038,7 @@ class Machines(_MachineResource):
             env=env,
             timeout_seconds=timeout_seconds,
             via=via,
+            pod_id=pod_id,
             git_credentials=git_credentials,
         )
         chunks = list(stream)

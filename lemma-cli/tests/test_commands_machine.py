@@ -180,11 +180,9 @@ def test_exec_streams_output_and_exits_with_the_commands_code(
     ]
 
 
-def test_exec_runs_a_single_argument_as_a_shell_line(
-    runner, use_client, json_state
-) -> None:
+def test_exec_runs_a_single_argument_as_a_shell_line(runner, use_client) -> None:
     machines = FakeMachines(FakeStream([("stdout", "ok\n")], 0, "succeeded"))
-    _patch(use_client, json_state, machines)
+    _patch(use_client, _state_with_pod(POD_B, "json"), machines)
 
     result = runner.invoke(
         app, ["machines", "exec", "--json", "me", "npm ci && npm test"]
@@ -292,7 +290,6 @@ def test_a_quoted_command_may_itself_mention_pod(runner, use_client) -> None:
 @pytest.mark.parametrize(
     "args",
     [
-        ["machine", "exec", "--pod", POD_A, "me", "true"],
         ["machine", "ps", "--pod", POD_A, "me"],
         ["machine", "kill", "--pod", POD_A, "me", "p-1", "-y"],
     ],
@@ -305,6 +302,44 @@ def test_the_pod_flag_needs_a_pod_ref(runner, use_client, args) -> None:
 
     assert result.exit_code == 2
     assert machines.calls == []
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (["me", "true"], {"pod_id": POD_B}),
+        (["--pod", POD_A, "me", "true"], {"pod_id": POD_A}),
+        (["mine:mac", "true"], {"pod_id": POD_B}),
+        # A pod's machine has a pod of its own.
+        (["pod:bay-1", "true"], {}),
+        (["--pod", POD_A, "pod:bay-1", "true"], {}),
+    ],
+)
+def test_exec_on_your_own_machine_works_in_one_pod(
+    runner, use_client, args, expected
+) -> None:
+    machines = FakeMachines(FakeStream([], 0, "succeeded"))
+    _patch(use_client, _state_with_pod(POD_B), machines)
+
+    result = runner.invoke(app, ["machine", "exec", *args])
+
+    assert result.exit_code == 0, result.stderr
+    _verb, _args, kwargs = machines.calls[0]
+    assert {k: v for k, v in kwargs.items() if k == "pod_id"} == expected
+
+
+def test_exec_with_no_pod_selected_names_none(runner, use_client, monkeypatch) -> None:
+    monkeypatch.delenv("LEMMA_POD_ID", raising=False)
+    machines = FakeMachines(FakeStream([], 0, "succeeded"))
+    state = SimpleNamespace(
+        config={"defaults": {"org_id": "org-1"}}, output="pretty", full=False
+    )
+    _patch(use_client, state, machines)
+
+    result = runner.invoke(app, ["machine", "exec", "me", "true"])
+
+    assert result.exit_code == 0, result.stderr
+    assert "pod_id" not in machines.calls[0][2]
 
 
 def test_ps_and_kill_resolve_the_ref_like_exec(runner, use_client) -> None:
@@ -482,11 +517,9 @@ def test_exec_refuses_its_own_option_after_the_ref(
     assert machines.calls == []
 
 
-def test_exec_passes_anything_after_a_double_dash_through(
-    runner, use_client, pod_state
-) -> None:
+def test_exec_passes_anything_after_a_double_dash_through(runner, use_client) -> None:
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(use_client, pod_state, machines)
+    _patch(use_client, _state_with_pod(POD_B), machines)
 
     result = runner.invoke(app, ["machine", "exec", "me", "--", "--time-limit", "30"])
 
@@ -572,10 +605,10 @@ def test_exec_refuses_an_exec_only_option_anywhere_in_the_command(
 
 
 def test_an_exec_only_option_after_a_double_dash_is_the_commands(
-    runner, use_client, pod_state
+    runner, use_client
 ) -> None:
     machines = FakeMachines(FakeStream([], 0, "succeeded"))
-    _patch(use_client, pod_state, machines)
+    _patch(use_client, _state_with_pod(POD_B), machines)
 
     leading = runner.invoke(
         app, ["machine", "exec", "me", "--", "tool", "--repo", "acme/x"]

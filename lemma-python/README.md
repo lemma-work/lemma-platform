@@ -385,7 +385,9 @@ Facades: `lemma.orgs` · `lemma.org` · `lemma.pods` · `lemma.user` ·
 
 A machine is addressed by ref: `me` (your default machine), `pod:<pod>:<name>`
 (`pod:<name>` for the client's pod), `mine:<name>`, or its id. Inside a
-function, `ctx.machines` is the same facade acting as the run.
+function, `ctx.machines` is the same facade acting as the run. What you start on
+`me` is signed in to one pod, the client's unless you pass `pod_id`, and to
+nothing when there is neither.
 
 ```python
 result = lemma.machines.run("me", "python --version")

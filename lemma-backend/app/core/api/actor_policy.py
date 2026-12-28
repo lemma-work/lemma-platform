@@ -39,10 +39,11 @@ _MACHINE = "/machines/{ref}"
 #: the machine through the workspace module's machine resolver, which applies
 #: the caller's own rule -- a run reaches its person's machine when it answers
 #: a member, a pod machine as a pod resource (role, or grant intersected with
-#: the person), and an app's page a pod machine as its viewer in its own pod
-#: and nobody's own machine. The browser, its logins, creating, changing and
-#: deleting machines, their grants, and resetting a machine's home are none
-#: of these: those stay a person's.
+#: the person), and a private app's page its own pod's machines and its
+#: viewer's own, as that viewer. An app open to every Lemma account uses none.
+#: The browser, its logins, creating, changing and deleting machines, their
+#: grants, and resetting a machine's home are none of these: those stay a
+#: person's.
 MACHINE_WORK_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/machines"),
@@ -65,22 +66,6 @@ MACHINE_WORK_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("POST", f"{_MACHINE}/previews"),
         ("GET", f"{_MACHINE}/previews"),
         ("DELETE", f"{_MACHINE}/previews/{{preview_id}}"),
-    }
-)
-
-#: A machine's processes as a terminal sees them: starting one, typing into
-#: one, and stopping one. An app's page reaches a pod machine as its viewer,
-#: but its script is the app author's: a process it started would be that
-#: author's code running beside everybody else's on a machine where anything
-#: reads everything, and typing into a member's terminal is acting as them.
-#: Reading what runs is left to it; running is not.
-_MACHINE_TERMINAL_ROUTES: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("POST", f"{_MACHINE}/processes"),
-        ("GET", f"{_MACHINE}/processes/{{process_id}}/output"),
-        ("POST", f"{_MACHINE}/processes/{{process_id}}:input"),
-        ("POST", f"{_MACHINE}/processes/{{process_id}}:resize"),
-        ("DELETE", f"{_MACHINE}/processes/{{process_id}}"),
     }
 )
 
@@ -196,15 +181,15 @@ WORKLOAD_ROUTES: frozenset[tuple[str, str]] = frozenset(
 _ORG_CONNECTORS = "/organizations/{organization_id}/connectors"
 
 #: Routes outside a pod that a pod app's page may call (H20, ``core/app_pin``).
-#: The page acts as its viewer, only in its own pod, and never beyond what the
-#: person who published it could do (``authorization/app_author``). Outside
-#: the pod: who is viewing, the connector catalogue, the organization's
-#: installations and the viewer's own connect flow, inviting someone as a
-#: member. An installation can be edited here because the publisher must hold
-#: ``org.installation.manage`` too -- an editor's app opened by an owner
-#: borrows nothing the editor lacks. Someone's role or membership stays out:
-#: those are bounded by *level* (an editor manages people up to their own),
-#: which a permission set cannot express (review of #1059).
+#: The page acts as its viewer, but only in its own pod, and even there never
+#: manages who is in it (``authorization/app_limits``). Outside it, reads, and
+#: the steps that start something new: who is viewing, the connector catalogue,
+#: a new installation and the viewer's own connect flow, inviting someone as a
+#: member. Nothing that changes what already exists for other people -- an
+#: installation every member's credentials go through, someone's role,
+#: someone's membership -- because the pod is what its members trust, not the
+#: organization: an editor's app, opened by an owner, would borrow the owner's
+#: permission for all of it.
 APP_ROUTES: frozenset[tuple[str, str]] = frozenset(
     {
         ("GET", "/users/me"),
@@ -212,19 +197,12 @@ APP_ROUTES: frozenset[tuple[str, str]] = frozenset(
         ("GET", "/connectors"),
         ("GET", "/connectors/{connector_id}"),
         ("GET", "/connectors/{connector_id}/skill"),
-        # Installations: create, read, edit and refresh -- what an onboarding
-        # app sets up. Editing points every member's credentials somewhere, so
-        # the route holds the page to its publisher's ``org.installation.manage``
-        # as well as the viewer's (``app_author_must_hold``). Deleting one,
-        # which takes every member's connected account with it, stays in Lemma.
+        # Installations: create a new one, and read. Never edit, refresh or
+        # delete one: its server and client are where every member's
+        # credentials go, and members reach a new one only by choosing it.
         ("POST", f"{_ORG_CONNECTORS}/auth-configs"),
         ("GET", f"{_ORG_CONNECTORS}/auth-configs"),
         ("GET", f"{_ORG_CONNECTORS}/auth-configs/{{auth_config_name}}"),
-        ("PATCH", f"{_ORG_CONNECTORS}/auth-configs/{{auth_config_name}}"),
-        (
-            "POST",
-            f"{_ORG_CONNECTORS}/auth-configs/{{auth_config_name}}/operations/refresh",
-        ),
         # The viewer's own accounts: connect, read, update; never delete.
         ("POST", f"{_ORG_CONNECTORS}/accounts"),
         ("GET", f"{_ORG_CONNECTORS}/accounts"),
@@ -276,10 +254,10 @@ APP_ROUTES: frozenset[tuple[str, str]] = frozenset(
             "GET",
             f"{_ORG_CONNECTORS}/{{auth_config_name}}/triggers/{{trigger_name}}",
         ),
-        # A machine of the app's own pod, as its viewer: its files, previews
-        # and what runs there. Never the viewer's own machine, which is not
-        # the pod's to offer, and never a terminal (``_MACHINE_TERMINAL_ROUTES``).
-        *(MACHINE_WORK_ROUTES - _MACHINE_TERMINAL_ROUTES),
+        # Machines, as its viewer: its own pod's and the viewer's own. Which
+        # app may -- a private one -- is the machine resolver's to decide
+        # (``workspace/domain/machine_access.AppStanding``).
+        *MACHINE_WORK_ROUTES,
     }
 )
 
@@ -315,7 +293,8 @@ def refuse_app_route(method: str, path_template: str | None) -> DomainError:
     route = f"{method.upper()} {path_template or 'an unmatched route'}"
     return DomainError(
         f"A pod app's page may not call {route}: an app reaches its own pod, "
-        "who is viewing it, and connector setup in its own organization.",
+        "who is viewing it, machines (from a private app), and connector setup "
+        "in its own organization.",
         code=APP_ROUTE_NOT_ALLOWED,
         status_code=403,
         details={"method": method.upper(), "route": path_template},
@@ -411,8 +390,8 @@ def require_person_or_approval(
     outright and left a chat with nothing to offer but "go do it in Lemma".
 
     ``open_to_apps`` says whether a pod app's page may call it as its viewer.
-    True where the route's own checks go through the authorizer, which holds
-    the page to its publisher as well (``authorization/app_author``). False
+    True where the route's own checks go through the authorizer, which keeps
+    from an app what no app may do (``authorization/app_limits``). False
     where the act is the viewer's consent rather than anybody's authority --
     sharing their own account -- which an app's script must not give for them.
     """
