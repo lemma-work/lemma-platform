@@ -1,34 +1,39 @@
 import type { AuthManager } from "./auth.js";
 import { RETRYABLE_STATUS, serverRetryAfterMs } from "./run-utils.js";
 
-const FULL = 10;
-/** What an answer gives back, against the one a failure takes. */
+/** Twice as many repeats as may be on their way at once: enough for a page's
+ *  worth of requests to get past the same blip. */
+const FULL = 40;
+/** What an answer gives back, against the one a repeat takes. */
 const REFILL = 0.5;
 
 /**
- * Whether a failed request is worth repeating, judged on how the others went.
+ * Whether a failed request is worth repeating, judged on how repeating goes.
  *
- * Repeating one request past a blip costs nothing. Repeating every request
- * while nothing is answered multiplies the load on a server by the number of
- * tries, at the moment it is least able to take it, and an app that retries as
- * well multiplies it again. So failures spend from one allowance, answers put
- * back into it, and below half of it a failure is simply reported.
+ * Repeating a request past a blip costs nothing. Repeating every request while
+ * nothing is answered multiplies the load on a server by the number of tries,
+ * at the moment it is least able to take it, and an app that retries as well
+ * multiplies it again. So a repeat is paid for from one allowance, and given
+ * back if it works; answers add to it, and below half of it a failure is
+ * simply reported.
  */
 export class RetryBudget {
   private left = FULL;
 
-  /** A response came; `status` says whether it counts for or against. */
-  saw(status: number): void {
-    this.left = RETRYABLE_STATUS.has(status)
-      ? Math.max(0, this.left - 1)
-      : Math.min(FULL, this.left + REFILL);
+  /** An answer came, to a request already sent `repeats` times before. */
+  saw(status: number, repeats: number): void {
+    if (RETRYABLE_STATUS.has(status)) return;
+    this.left = Math.min(FULL, this.left + (repeats > 0 ? 1 : REFILL));
   }
 
-  /** A rate limit that named its wait is taken at its word: the server chose
-   *  when to be asked again. */
-  allows(status: number, retryAfter: string | null | undefined): boolean {
-    if (status === 429 && serverRetryAfterMs(retryAfter) !== null) return true;
-    return this.left > FULL / 2;
+  /** Pays for a repeat; false when it is not to be sent. A rate limit that
+   *  named its wait is taken at its word: the server chose when to be asked
+   *  again. */
+  take(status: number, retryAfter: string | null | undefined): boolean {
+    const asked = status === 429 && serverRetryAfterMs(retryAfter) !== null;
+    if (!asked && this.left <= FULL / 2) return false;
+    this.left = Math.max(0, this.left - 1);
+    return true;
   }
 }
 

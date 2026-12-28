@@ -329,7 +329,7 @@ def test_a_forbidden_or_not_found_close_stops_without_retrying(
 
 
 @pytest.mark.parametrize(
-    ("steady_after", "waited"), [(10.0, [0, 1, 2]), (0.0, [0] * 3)]
+    ("steady_after", "waited"), [(10.0, [0.5, 1.0, 2.0]), (0.0, [0.5] * 3)]
 )
 def test_only_a_socket_that_was_usable_for_a_while_starts_the_wait_again(
     monkeypatch, tmp_path, steady_after, waited
@@ -339,13 +339,13 @@ def test_only_a_socket_that_was_usable_for_a_while_starts_the_wait_again(
 
     from lemma_cli.cli_core import watch as watch_module
 
-    waits: list[int] = []
+    waits: list[float] = []
 
-    def no_wait(attempt: int) -> float:
-        waits.append(attempt)
-        return 0.0
+    async def note(seconds: float) -> None:
+        waits.append(seconds)
 
-    monkeypatch.setattr(watch_module, "reconnect_delay", no_wait)
+    monkeypatch.setattr("random.uniform", lambda _least, most: most)
+    monkeypatch.setattr("asyncio.sleep", note)
     monkeypatch.setattr(watch_module, "_STEADY_AFTER_SECONDS", steady_after)
     _closing_server(monkeypatch, code=1011, give_up_after=3, ready=True)
 

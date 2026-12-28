@@ -140,10 +140,33 @@ describe("retrying a request the server could not answer", () => {
     const http = new HttpClient(API, session);
     // A client scoped to a pod is a client of its own on the same session.
     const scoped = new HttpClient(API, session);
-    const all = Array.from({ length: 40 }, (_, at) => (at % 2 ? http : scoped).request("GET", `/x/${at}`).catch(() => undefined));
-    await vi.advanceTimersByTimeAsync(MINUTE);
-    await Promise.all(all);
-    expect(fetched.mock.calls.length).toBeLessThanOrEqual(50);
+    const page = async () => {
+      fetched.mockClear();
+      const all = Array.from({ length: 40 }, (_, at) => (at % 2 ? http : scoped).request("GET", `/x/${at}`).catch(() => undefined));
+      await vi.advanceTimersByTimeAsync(MINUTE);
+      await Promise.all(all);
+      return fetched.mock.calls.length;
+    };
+    // The first finds out, at the price of half of it again.
+    expect(await page()).toBeLessThanOrEqual(60);
+    expect(await page()).toBe(40);
+    expect(await page()).toBe(40);
+  });
+
+  it("gets a whole page of requests past the same blip", async () => {
+    const seen = new Set<string>();
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const first = !seen.has(String(url));
+      seen.add(String(url));
+      return reply(first ? 503 : 200);
+    }));
+    const http = new HttpClient(API, auth());
+    // More than once: a retry that worked is not held against the next.
+    for (let blip = 0; blip < 3; blip += 1) {
+      const all = Promise.allSettled(Array.from({ length: 20 }, (_, at) => http.request("GET", `/${blip}/${at}`)));
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect((await all).filter((one) => one.status === "rejected")).toEqual([]);
+    }
   });
 
   it("retries again once the server has been answering", async () => {

@@ -287,6 +287,28 @@ async def test_watch_changes_refreshes_once_then_stops_on_forbidden() -> None:
     assert refreshes == [True]
 
 
+@pytest.mark.asyncio
+async def test_a_renewed_token_is_tried_even_when_no_reconnects_are_allowed() -> None:
+    closes = [4401, 4403]
+
+    async def handler(ws: ServerConnection) -> None:
+        await ws.send(json.dumps({"type": "ready", "connection": "c"}))
+        await ws.close(closes.pop(0))
+
+    async with serve(handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        with pytest.raises(LiveAccessError):
+            async for _ in watch_changes(
+                base_url=f"http://127.0.0.1:{port}",
+                pod_id="P",
+                token=lambda: "T",
+                refresh=lambda: True,
+                max_reconnects=0,
+            ):
+                pass
+    assert closes == []
+
+
 def test_session_keeps_an_unavailable_subscription_and_retries_it() -> None:
     session = LiveSession(max_retries=2)
     sub = session.add(table="t", since="c.3")

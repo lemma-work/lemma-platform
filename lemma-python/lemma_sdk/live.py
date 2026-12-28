@@ -416,6 +416,7 @@ async def _watch(
     while session.active:
         close_code: int | None = None
         ready_at: float | None = None
+        renewed = False
         retries: set[asyncio.Task[None]] = set()
         try:
             async with websockets.connect(
@@ -463,12 +464,13 @@ async def _watch(
         if close_code == CLOSE_UNAUTHENTICATED:
             if refreshed or refresh is None or not refresh():
                 raise LiveAuthError("The session was rejected; sign in again.")
-            refreshed = True
+            refreshed = renewed = True
             # At once only when the token was never taken: one that was, and
             # then refused, waits its turn like any other drop.
             if not was_ready:
                 continue
-        if max_reconnects is not None and attempt >= max_reconnects:
+        # A token renewed is one to try, however few reconnects are allowed.
+        if not renewed and max_reconnects is not None and attempt >= max_reconnects:
             raise ConnectionError("Live socket: max reconnect attempts reached.")
         await asyncio.sleep(reconnect_delay(attempt))
         attempt += 1
