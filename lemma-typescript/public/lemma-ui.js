@@ -711,24 +711,25 @@ var LemmaUI = (() => {
         let unclaimedAnswer = false;
         let streamFailure = null;
         const opened = this.streamProgress.opened();
+        const person = (_a = this.client.auth) == null ? void 0 : _a.person;
         try {
           for await (const event of readSSE(stream)) {
             if (controller.signal.aborted) break;
             const payload = parseSSEJson(event);
-            (_b = (_a = this.options).onEvent) == null ? void 0 : _b.call(_a, event, payload);
+            (_c = (_b = this.options).onEvent) == null ? void 0 : _c.call(_b, event, payload);
             const parsed = parseAssistantStreamEvent(payload);
             if (parsed.interrupted) {
               continue;
             }
-            opened.heard((_c = parsed.message) == null ? void 0 : _c.id);
+            opened.heard((_d = parsed.message) == null ? void 0 : _d.id);
             if (parsed.notice) {
-              (_e = (_d = this.options).onNotice) == null ? void 0 : _e.call(_d, parsed.notice, parsed.noticeKind);
+              (_f = (_e = this.options).onNotice) == null ? void 0 : _f.call(_e, parsed.notice, parsed.noticeKind);
             }
             if (parsed.error) {
               const streamError = new Error(parsed.error);
               this.patch({ error: streamError });
-              (_g = (_f = this.options).onError) == null ? void 0 : _g.call(_f, streamError);
-              this.setConversationStatus((_h = parsed.status) != null ? _h : "FAILED");
+              (_h = (_g = this.options).onError) == null ? void 0 : _h.call(_g, streamError);
+              this.setConversationStatus((_i = parsed.status) != null ? _i : "FAILED");
               sawTerminalStatus = true;
               this.clearStreamingText();
               this.clearStreamingThinking();
@@ -764,7 +765,7 @@ var LemmaUI = (() => {
             }
             if (parsed.message) {
               this.patch({ messages: upsertConversationMessage(this.state.messages, parsed.message) });
-              (_j = (_i = this.options).onMessage) == null ? void 0 : _j.call(_i, parsed.message);
+              (_k = (_j = this.options).onMessage) == null ? void 0 : _k.call(_j, parsed.message);
               const role = typeof parsed.message.role === "string" ? parsed.message.role.toLowerCase() : "";
               if (role === "assistant" || role === "tool") {
                 this.clearStreamingText();
@@ -775,7 +776,7 @@ var LemmaUI = (() => {
             if (parsed.title) {
               this.setConversationTitle(
                 parsed.title,
-                (_l = (_k = parsed.conversationId) != null ? _k : streamConversationId) != null ? _l : this.state.conversationId
+                (_m = (_l = parsed.conversationId) != null ? _l : streamConversationId) != null ? _m : this.state.conversationId
               );
             }
             if (parsed.status) {
@@ -799,13 +800,18 @@ var LemmaUI = (() => {
             const syncConversationId = streamConversationId != null ? streamConversationId : this.state.conversationId;
             if (!sawTerminalStatus && syncConversationId) {
               if (opened.madeProgress()) this.streamReconnectCount = 0;
+              const isOver = () => {
+                var _a2, _b2;
+                return ((_a2 = this.client.auth) == null ? void 0 : _a2.getState().status) === "unauthenticated" || ((_b2 = this.client.auth) == null ? void 0 : _b2.person) !== person;
+              };
               while (!controller.signal.aborted) {
-                if (((_m = this.client.auth) == null ? void 0 : _m.getState().status) === "unauthenticated") break;
+                if (isOver()) break;
                 const { conversation: latestConversation, closed } = await this.readConversation(syncConversationId);
                 if (closed) {
                   streamFailure = null;
                   break;
                 }
+                if (isOver()) break;
                 await this.loadMessages({ conversationId: syncConversationId, limit: 100 });
                 if (controller.signal.aborted) break;
                 const latestStatus = (_n = latestConversation == null ? void 0 : latestConversation.status) != null ? _n : this.state.status;
@@ -819,7 +825,7 @@ var LemmaUI = (() => {
                   this.streamReconnectCount,
                   controller.signal
                 );
-                if (!shouldReconnect) break;
+                if (!shouldReconnect || isOver()) break;
                 try {
                   const scope = normalizeScope(this.client, this.scopeDefaults);
                   const scopedClient = applyPodScope(this.client, scope.podId);

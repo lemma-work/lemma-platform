@@ -23554,6 +23554,7 @@ var LemmaClient = (() => {
       const factory = this.machines.webSocketFactory();
       if (factory && !(signal == null ? void 0 : signal.aborted)) {
         for await (const event of this.streamed(factory, sequence, signal)) {
+          if (signal == null ? void 0 : signal.aborted) return;
           if (event.type === "output") sequence = event.sequence;
           yield event;
           if (event.type === "exit") return;
@@ -23658,7 +23659,7 @@ var LemmaClient = (() => {
         hangUp();
         notify();
       };
-      signal == null ? void 0 : signal.addEventListener("abort", leave);
+      signal == null ? void 0 : signal.addEventListener("abort", leave, { once: true });
       try {
         while (!(signal == null ? void 0 : signal.aborted)) {
           const next = queue.shift();
