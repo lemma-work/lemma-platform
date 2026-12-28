@@ -33,6 +33,8 @@ function fakeAuth() {
   let state: AuthState = { status: "authenticated", user: null };
   const listeners = new Set<(state: AuthState) => void>();
   return {
+    /** Another one once somebody else is signed in. */
+    person: {},
     getState: () => state,
     subscribe(listener: (state: AuthState) => void) {
       listeners.add(listener);
@@ -52,7 +54,7 @@ function record(fields: Record<string, unknown>): Conversation {
 const onWork = record({ status: "WAITING", waiting_on_work: true, last_run_finished_at: "2026-01-01T00:00:00.000Z" });
 
 async function open(options: {
-  read: (id: string) => Conversation;
+  read: (id: string) => Conversation | Promise<Conversation>;
   resumeStream?: () => Promise<ReadableStream<Uint8Array>>;
 }) {
   const auth = fakeAuth();
@@ -221,6 +223,63 @@ describe("following a conversation that waits on its agent's own work", () => {
     expect(harness.messagesList).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ["is answered first", 100, 200],
+    ["is answered last", 200, 100],
+  ])("shows it though the earlier follower's own first read was still out, and %s", async (_, earlier, later) => {
+    const answers: [Conversation, number][] = [[onWork, earlier], [finished, later]];
+    let now: Conversation = finished;
+    const harness = await open({
+      read: async () => {
+        const [answer, after] = answers.shift() ?? [now, 0];
+        await new Promise((resolve) => { setTimeout(resolve, after); });
+        return answer;
+      },
+    });
+    await harness.follow();
+    await harness.follow();
+    expect(harness.get).toHaveBeenCalledTimes(2);
+    await harness.advance(10_000);
+    expect(harness.messagesList).toHaveBeenCalledOnce();
+    expect(harness.resumeStream).not.toHaveBeenCalled();
+
+    now = record({ status: "RUNNING" });
+    await harness.advance(15_000);
+    expect(harness.resumeStream).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["had stopped when they signed out", 60_000],
+    ["was asleep all the while", 0],
+  ])("does not go on for whoever signs in next, though it %s", async (_, signedOutFor) => {
+    const harness = await open({ read: () => onWork });
+    await harness.follow();
+    await harness.advance(20_000);
+    harness.auth.person = {};
+    await act(async () => { harness.auth.become("unauthenticated"); });
+    await harness.advance(signedOutFor);
+    const reads = harness.get.mock.calls.length;
+    await act(async () => { harness.auth.become("authenticated"); });
+    await harness.advance(5 * 60_000);
+    expect(harness.get.mock.calls.length).toBe(reads);
+
+    // One of their own is another matter.
+    await harness.follow();
+    expect(harness.get.mock.calls.length).toBe(reads + 1);
+  });
+
+  it("nor when somebody else is only found to be signed in once they are", async () => {
+    const harness = await open({ read: () => onWork });
+    await harness.follow();
+    await act(async () => { harness.auth.become("unauthenticated"); });
+    await harness.advance(60_000);
+    const reads = harness.get.mock.calls.length;
+    harness.auth.person = {};
+    await act(async () => { harness.auth.become("authenticated"); });
+    await harness.advance(5 * 60_000);
+    expect(harness.get.mock.calls.length).toBe(reads);
+  });
+
   it("does not read the messages again for a follower that had ended", async () => {
     let now: Conversation = onWork;
     const harness = await open({ read: () => now });
@@ -298,6 +357,24 @@ describe("reconnecting to a run whose stream keeps dropping", () => {
     await act(async () => { harness.auth.become("authenticated"); });
     await harness.advance(1_000);
     expect(harness.resumeStream.mock.calls.length).toBeGreaterThan(attaches);
+  });
+
+  it.each([
+    ["had stopped when they signed out", 60_000],
+    ["was waiting to reconnect all the while", 0],
+  ])("does not go on for whoever signs in next, though it %s", async (_, signedOutFor) => {
+    const harness = await reconnecting(async () => sse());
+    await harness.advance(20_000);
+    harness.auth.person = {};
+    await act(async () => { harness.auth.become("unauthenticated"); });
+    await harness.advance(signedOutFor);
+    const reads = harness.get.mock.calls.length;
+    const attaches = harness.resumeStream.mock.calls.length;
+    await act(async () => { harness.auth.become("authenticated"); });
+    await harness.advance(5 * 60_000);
+    expect(harness.get.mock.calls.length).toBe(reads);
+    expect(harness.resumeStream.mock.calls.length).toBe(attaches);
+    expect(harness.session.current).toMatchObject({ isStreaming: false, error: null });
   });
 
   it("carries on when it is renewed before the page has drawn that the stream ended", async () => {
