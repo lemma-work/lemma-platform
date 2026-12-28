@@ -420,6 +420,7 @@ export function ComputerView({ podId, conversationId, visible, lead, trail }: {
                 {selected && (
                     <Dock
                         key={selected.ref}
+                        podId={podId}
                         machine={selected}
                         visible={visible}
                         myFiles={explorer}
