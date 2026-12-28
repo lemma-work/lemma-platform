@@ -248,6 +248,137 @@ describe("following a conversation that waits on its agent's own work", () => {
     expect(harness.resumeStream).toHaveBeenCalledOnce();
   });
 
+  /** Two followers, the earlier one's first read answered last: only then is
+   *  it known that a run came and went between the two. */
+  async function takenOver() {
+    const answers: [Conversation, number][] = [[onWork, 300], [finished, 100]];
+    const served = { now: finished };
+    const harness = await open({
+      read: async () => {
+        const [answer, after] = answers.shift() ?? [served.now, 0];
+        await new Promise((resolve) => { setTimeout(resolve, after); });
+        return answer;
+      },
+    });
+    await harness.follow();
+    await harness.follow();
+    return { harness, served };
+  }
+
+  it("does not ask for it once the session has ended, and does when it is renewed", async () => {
+    const { harness } = await takenOver();
+    await harness.advance(200);
+    await act(async () => { harness.auth.become("unauthenticated"); });
+    await harness.advance(60_000);
+    expect(harness.messagesList).not.toHaveBeenCalled();
+
+    await act(async () => { harness.auth.become("authenticated"); });
+    await harness.advance(10_000);
+    expect(harness.messagesList).toHaveBeenCalledOnce();
+  });
+
+  it("does not show a failure to ask for it over what was shown since", async () => {
+    const { harness, served } = await takenOver();
+    harness.messagesList.mockImplementationOnce(async () => {
+      await new Promise((resolve) => { setTimeout(resolve, 5_000); });
+      throw new Error("failed");
+    });
+    await harness.advance(400);
+    served.now = record({ status: "RUNNING" });
+    await harness.advance(30_000);
+    expect(harness.resumeStream).toHaveBeenCalledOnce();
+    expect(harness.session.current).toMatchObject({ status: "COMPLETED", error: null });
+  });
+
+  it("asks for it once, however often it is told to follow meanwhile", async () => {
+    let now: Conversation = onWork;
+    const harness = await open({ read: () => now });
+    harness.messagesList.mockImplementation(async () => {
+      await new Promise((resolve) => { setTimeout(resolve, 2_000); });
+      return { items: [], limit: 100, next_page_token: null };
+    });
+    await harness.follow();
+    now = finished;
+    for (let time = 0; time < 10; time += 1) {
+      await harness.follow();
+      await harness.advance(100);
+    }
+    await harness.advance(10_000);
+    expect(harness.messagesList).toHaveBeenCalledOnce();
+  });
+
+  it("shows it before the run that is already on when asked again", async () => {
+    let now: Conversation = onWork;
+    const harness = await open({ read: () => now });
+    const expectOne = () => act(async () => {
+      void harness.session.current.resumeIfRunning("conv-1", { expectRun: true, force: true });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await expectOne();
+    now = record({ status: "RUNNING", last_run_finished_at: "2026-01-01T00:05:00.000Z" });
+    await expectOne();
+    await harness.advance(1_000);
+    expect(harness.messagesList).toHaveBeenCalledOnce();
+    expect(harness.resumeStream).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["the run is on", record({ status: "RUNNING" })],
+    ["it has ended", record({ status: "COMPLETED", last_run_finished_at: "2026-01-01T00:05:00.000Z" })],
+  ])("asks for nothing more when %s, but the session ended while that was read", async (_, answer) => {
+    let slow = 0;
+    let now: Conversation = onWork;
+    const harness = await open({
+      read: async () => {
+        const read = now;
+        await new Promise((resolve) => { setTimeout(resolve, slow); });
+        return read;
+      },
+    });
+    await harness.follow();
+    now = answer;
+    slow = 1_000;
+    await harness.advance(700);
+    await act(async () => { harness.auth.become("unauthenticated"); });
+    await harness.advance(60_000);
+    expect(harness.messagesList).not.toHaveBeenCalled();
+    expect(harness.resumeStream).not.toHaveBeenCalled();
+
+    await act(async () => { harness.auth.become("authenticated"); });
+    await harness.advance(10_000);
+    expect(harness.messagesList).toHaveBeenCalledOnce();
+    expect(harness.resumeStream).toHaveBeenCalledTimes(answer.status === "RUNNING" ? 1 : 0);
+  });
+
+  it.each([
+    ["the run is on", record({ status: "RUNNING" })],
+    ["it has ended", record({ status: "COMPLETED", last_run_finished_at: "2026-01-01T00:05:00.000Z" })],
+  ])("asks for nothing more when %s, but somebody else signed in while that was read", async (_, answer) => {
+    let slow = 0;
+    let now: Conversation = onWork;
+    const harness = await open({
+      read: async () => {
+        const read = now;
+        await new Promise((resolve) => { setTimeout(resolve, slow); });
+        return read;
+      },
+    });
+    await harness.follow();
+    now = answer;
+    slow = 1_000;
+    await harness.advance(700);
+    harness.auth.person = {};
+    await act(async () => {
+      harness.auth.become("unauthenticated");
+      harness.auth.become("authenticated");
+    });
+    const reads = harness.get.mock.calls.length;
+    await harness.advance(5 * 60_000);
+    expect(harness.get.mock.calls.length).toBe(reads);
+    expect(harness.messagesList).not.toHaveBeenCalled();
+    expect(harness.resumeStream).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["had stopped when they signed out", 60_000],
     ["was asleep all the while", 0],
@@ -307,8 +438,8 @@ describe("following a conversation that waits on its agent's own work", () => {
 describe("reconnecting to a run whose stream keeps dropping", () => {
   const running = record({ status: "RUNNING" });
 
-  async function reconnecting(resumeStream: () => Promise<ReadableStream<Uint8Array>>) {
-    const harness = await open({ read: () => running, resumeStream });
+  async function reconnecting(resumeStream: () => Promise<ReadableStream<Uint8Array>>, read = () => running) {
+    const harness = await open({ read, resumeStream });
     await act(async () => {
       void harness.session.current.resume("conv-1").catch(() => undefined);
       await vi.advanceTimersByTimeAsync(0);
@@ -375,6 +506,65 @@ describe("reconnecting to a run whose stream keeps dropping", () => {
     expect(harness.get.mock.calls.length).toBe(reads);
     expect(harness.resumeStream.mock.calls.length).toBe(attaches);
     expect(harness.session.current).toMatchObject({ isStreaming: false, error: null });
+  });
+
+  it.each([
+    ["goes on", running, 1],
+    ["has ended", record({ status: "COMPLETED", last_run_finished_at: "2026-01-01T00:05:00.000Z" }), 0],
+  ])("shows what was said while nobody was signed in, when the run %s", async (_, later, attaches) => {
+    let now = running;
+    let stream = () => sse();
+    const harness = await reconnecting(async () => stream(), () => now);
+    await act(async () => { harness.auth.become("unauthenticated"); });
+    await harness.advance(60_000);
+    for (const asked of [harness.get, harness.messagesList, harness.resumeStream]) asked.mockClear();
+    now = later;
+    stream = () => sse({ type: "completed", data: { status: "COMPLETED" } });
+    await act(async () => { harness.auth.become("authenticated"); });
+    await harness.advance(5 * 60_000);
+    expect(harness.get).toHaveBeenCalledOnce();
+    expect(harness.messagesList).toHaveBeenCalledOnce();
+    expect(harness.resumeStream).toHaveBeenCalledTimes(attaches);
+    expect(harness.session.current).toMatchObject({ status: "COMPLETED", isStreaming: false, error: null });
+  });
+
+  it("outlasts a server that does not answer as the session is renewed", async () => {
+    let failing = false;
+    const harness = await reconnecting(async () => sse(), () => {
+      if (failing) throw Object.assign(new Error("Unavailable"), { statusCode: 503 });
+      return running;
+    });
+    await act(async () => { harness.auth.become("unauthenticated"); });
+    await harness.advance(60_000);
+    harness.resumeStream.mockClear();
+    failing = true;
+    await act(async () => { harness.auth.become("authenticated"); });
+    await harness.advance(20_000);
+    failing = false;
+    await harness.advance(30_000);
+    expect(harness.resumeStream).toHaveBeenCalled();
+  });
+
+  it("asks for nothing more when somebody else signed in while it read whether the run is on", async () => {
+    let slow = 0;
+    const harness = await open({
+      read: async () => {
+        await new Promise((resolve) => { setTimeout(resolve, slow); });
+        return running;
+      },
+      resumeStream: async () => sse(),
+    });
+    slow = 1_000;
+    await act(async () => {
+      void harness.session.current.resume("conv-1").catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    harness.auth.person = {};
+    await harness.advance(5 * 60_000);
+    expect(harness.get).toHaveBeenCalledOnce();
+    expect(harness.messagesList).not.toHaveBeenCalled();
+    expect(harness.resumeStream).toHaveBeenCalledOnce();
+    expect(harness.session.current.isStreaming).toBe(false);
   });
 
   it("carries on when it is renewed before the page has drawn that the stream ended", async () => {

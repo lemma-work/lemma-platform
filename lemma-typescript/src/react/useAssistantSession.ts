@@ -299,12 +299,17 @@ type LadderKind = "soon" | "queued" | "background";
 /** One wait for a run, up one of the ladders. */
 interface Ladder {
   conversationId: string;
-  /** The finish time last seen by it, or by the one it took over from, once
-   *  the read that says so is answered. Undefined when none was. */
+  /** The finish time the messages on screen go up to, as far as it knows or
+   *  the one it took over from did, once the read that says so is answered.
+   *  Undefined when none was. */
   finishedAt: Promise<string | null | undefined>;
   /** It has nothing left to tell: what it waited for came, or it gave up. */
   over: boolean;
 }
+
+/** The finish time of no run: whatever the last one was, there is something the
+ *  messages on screen lack. */
+const SOMETHING_MISSED = "";
 
 function ladderKind(expectRun: ExpectRun): LadderKind {
   return typeof expectRun === "string" ? expectRun : "soon";
@@ -341,14 +346,16 @@ interface BeforeTheRun {
  * and kept asking for two minutes, while the card sat on "Approval sent." over
  * an answer that was already written.
  *
- * Two signs, either enough. A conversation that was waiting on someone and
- * now is neither waiting nor running has moved on, and only a run (or
- * stopping one) moves it. And a run that ended in the same state it began,
- * paused on a second request, still leaves a new finish time behind.
+ * Three signs, any enough. A conversation that was running and now is not. One
+ * that was waiting on someone and now is neither waiting nor running has moved
+ * on, and only a run (or stopping one) moves it. And a run that ended in the
+ * same state it began, paused on a second request, still leaves a new finish
+ * time behind.
  */
 function runFinishedSince(before: BeforeTheRun, latest: Conversation): boolean {
   const status = normalizeConversationStatus(latest.status);
   if (isConversationRunningStatus(status)) return false;
+  if (isConversationRunningStatus(before.status)) return true;
   if (before.status === "WAITING" && status !== "WAITING") return true;
   if (before.finishedAt === undefined) return false;
   return status !== before.status || (latest.last_run_finished_at ?? null) !== before.finishedAt;
@@ -925,14 +932,15 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
     streamConversationId,
     agentRunId,
     syncAfterStream,
-    person = personOf(clientRef.current),
+    person,
   }: {
     stream: ReadableStream<Uint8Array>;
     controller: AbortController;
     streamConversationId?: string | null;
     agentRunId?: string | null;
     syncAfterStream?: boolean;
-    person?: object;
+    /** Whoever asked for the stream. */
+    person: object | undefined;
   }): Promise<void> => {
     setIsStreaming(true);
     setError(null);
@@ -1072,6 +1080,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
         const syncConversationId = streamConversationId ?? conversationId;
         if (!sawTerminalStatus && syncConversationId) {
           if (opened.madeProgress()) streamReconnectCountRef.current = 0;
+          const isOver = () => personOf(clientRef.current) !== person || isSignedOut(clientRef.current);
           // A view that has gone has nobody to catch up.
           while (!controller.signal.aborted && mountedRef.current) {
             if (personOf(clientRef.current) !== person) {
@@ -1082,7 +1091,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
             // loop does can succeed after that, and it would otherwise go on
             // asking every ten seconds for as long as the view stayed open.
             if (isSignedOut(clientRef.current)) {
-              heldWhileSignedOutRef.current = { conversationId: syncConversationId, expectRun: true, person };
+              heldWhileSignedOutRef.current = { conversationId: syncConversationId, expectRun: "queued", person };
               break;
             }
             const { conversation: latestConversation, closed } = await readConversation(syncConversationId);
@@ -1092,6 +1101,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
               streamFailure = null;
               break;
             }
+            if (isOver()) continue;
             await loadMessages({ conversationId: syncConversationId, limit: 100 });
             if (controller.signal.aborted) break;
 
@@ -1109,7 +1119,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
               streamReconnectWakeRef,
             );
             if (!shouldReconnect) break;
-            if (personOf(clientRef.current) !== person) continue;
+            if (isOver()) continue;
 
             try {
               const scope = normalizeScope(clientRef.current, defaultScope);
@@ -1238,6 +1248,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
 
       cancel();
       const controller = new AbortController();
+      const person = personOf(clientRef.current);
       opening = controller;
       abortRef.current = controller;
 
@@ -1259,6 +1270,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
         controller,
         streamConversationId: resolvedConversationId,
         syncAfterStream: input.syncOnTurnEnd,
+        person,
       });
       return resolvedConversation;
     } catch (sendError) {
@@ -1281,6 +1293,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
 
       cancel();
       const controller = new AbortController();
+      const person = personOf(clientRef.current);
       opening = controller;
       abortRef.current = controller;
 
@@ -1323,6 +1336,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
         streamConversationId: resolvedConversationId,
         agentRunId: start.agent_run_id,
         syncAfterStream: syncOnTurnEnd,
+        person,
       });
       return resolvedConversation;
     } catch (retryError) {
@@ -1347,6 +1361,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
 
       cancel();
       const controller = new AbortController();
+      const person = personOf(clientRef.current);
       opening = controller;
       abortRef.current = controller;
 
@@ -1364,6 +1379,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
         controller,
         streamConversationId: id,
         syncAfterStream: resumeInput.syncOnTurnEnd,
+        person,
       });
     } catch (resumeError) {
       if (opening) release(opening);
@@ -1382,6 +1398,9 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       knownConversation?: Conversation | null;
       expectRun?: ExpectRun;
       force?: boolean;
+      /** Taken up again after the session ended: what was known then is out
+       *  of date. */
+      renewed?: boolean;
     },
   ): Promise<boolean> => {
     const id = explicitConversationId ?? conversationId;
@@ -1425,7 +1444,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       if (!isConversationRunningStatus(knownConversation.status)) return false;
       rememberConversation(knownConversation);
       setConversationStatus(statusKey);
-    } else if (waitsOnWork || !isConversationRunningStatus(statusRef.current)) {
+    } else if (waitsOnWork || options?.renewed || !isConversationRunningStatus(statusRef.current)) {
       // `expectRun` is a caller saying it just did the thing that starts a run.
       // The read then has to survive the gap between "the server accepted it"
       // and "the run exists": an approved `request_approval` commits its
@@ -1462,6 +1481,19 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
         return false;
       };
       const person = personOf(clientRef.current);
+      // Asked again after every wait. The queued ladder runs for minutes, which
+      // is long enough for the reader to have moved on. `refreshConversation`
+      // writes the session's status from whatever it reads, so one that
+      // outlived its conversation would stamp this session with the status of
+      // a conversation nobody is looking at any more. Nor is it what to go
+      // back to after signing in.
+      const mayAsk = () => {
+        if (!mountedRef.current || replaced()) return false;
+        if (conversationIdRef.current !== id || personOf(clientRef.current) !== person) return over();
+        if (!expectRun || !isSignedOut(clientRef.current)) return true;
+        heldWhileSignedOutRef.current = { conversationId: id, expectRun, person };
+        return false;
+      };
       // The status is the caller's own view of the moment it acted. The finish
       // time waits for the first read rather than coming from the record the
       // session holds: that record is only rewritten when it is re-read, not
@@ -1470,34 +1502,39 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       let before: BeforeTheRun = { status: normalizeConversationStatus(statusRef.current) };
       let started = false;
       let finishedUnseen = false;
+      // A run may have come and gone between a read of the ladder this one took
+      // over from, which may still be out, and the first of this one. What is
+      // waited for may be the next, so this only catches up.
+      const inherited = ladder.finishedAt;
+      let shown: string | null | undefined;
+      void inherited.then((finishedAt) => { shown = finishedAt; });
+      let latest: string | null | undefined;
+      const showLatest = async () => {
+        const upTo = latest;
+        const settle = () => (isSignedOut(clientRef.current) ? SOMETHING_MISSED : upTo);
+        ladder.finishedAt = loadMessages({ conversationId: id, limit: 100 }).then(settle, settle);
+        shown = await ladder.finishedAt;
+      };
+      const catchUp = async () => {
+        if (shown !== undefined && latest !== undefined && shown !== latest) await showLatest();
+      };
       for (let attempt = 0; attempt < attempts; attempt += 1) {
         if (attempt > 0) await delay(delays[attempt - 1]);
-        if (!mountedRef.current || replaced()) return false;
-        // The queued ladder runs for minutes, which is long enough for the
-        // reader to have moved on. `refreshConversation` writes the session's
-        // status from whatever it reads, so one that outlived its conversation
-        // would stamp this session with the status of a conversation nobody is
-        // looking at any more. Nor is it what to go back to after signing in.
-        if (conversationIdRef.current !== id) return over();
-        if (personOf(clientRef.current) !== person) return over();
-        if (expectRun && isSignedOut(clientRef.current)) {
-          heldWhileSignedOutRef.current = { conversationId: id, expectRun, person };
-          return false;
-        }
+        if (!mayAsk()) return false;
         // Someone else got there first (a send, or a stream that attached while
         // this was waiting). The ref, not the state: this is inside an await.
         if (abortRef.current !== null) return over();
         const reading = readConversation(id);
-        const seenEarlier = ladder.finishedAt;
         if (before.finishedAt === undefined) {
           const answered = reading.then(({ conversation: read }) => read, () => null);
-          ladder.finishedAt = Promise.all([seenEarlier, answered]).then(([seen, read]) => (
+          ladder.finishedAt = Promise.all([ladder.finishedAt, answered]).then(([seen, read]) => (
             seen === undefined && read ? read.last_run_finished_at ?? null : seen
           ));
         }
         const { conversation: latestConversation, closed } = await reading;
         if (closed) return over();
-        if (replaced()) return false;
+        if (!mayAsk()) return false;
+        if (latestConversation) latest = latestConversation.last_run_finished_at ?? null;
         if (latestConversation && isConversationRunningStatus(latestConversation.status)) {
           started = true;
           break;
@@ -1508,42 +1545,26 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
             break;
           }
           if (before.finishedAt === undefined) {
-            const finishedAt = latestConversation.last_run_finished_at ?? null;
-            before = { status: normalizeConversationStatus(latestConversation.status), finishedAt };
-            ladder.finishedAt = Promise.resolve(finishedAt);
-            // A run came and went between a read of the ladder this one took
-            // over from and the first of this one. What is waited for may be
-            // the next, so this only catches up, whenever that read is
-            // answered.
-            void seenEarlier.then(async (seen) => {
-              if (seen === undefined || seen === finishedAt) return;
-              if (!mountedRef.current || conversationIdRef.current !== id || personOf(clientRef.current) !== person) return;
-              await loadMessages({ conversationId: id, limit: 100 });
-            }).catch(() => undefined);
+            before = { status: normalizeConversationStatus(latestConversation.status), finishedAt: latest };
           }
+          await catchUp();
         }
       }
-      ladder.over = true;
       if (!started) {
+        const readAnyway = finishedUnseen || expectRun === "queued" || expectRun === "background";
+        if (!readAnyway) await inherited;
+        if (!mayAsk()) return false;
         // The run came and went between two rungs, so its tool return and its
         // answer are in the transcript with nothing left to stream them: read
         // it now. A queued ladder that ran out without seeing anything reads it
         // too, once — the run may have ended in a way no rung could tell apart
         // from the pause (a second pause, landing before the first read), and
         // a stale card until the ladder ends beats one until a reload.
-        if (
-          conversationIdRef.current === id
-          && (
-            finishedUnseen
-            || expectRun === "queued"
-            || expectRun === "background"
-          )
-        ) {
-          await loadMessages({ conversationId: id, limit: 100 }).catch(() => undefined);
-        }
-        return false;
+        if (readAnyway) await showLatest();
+        else await catchUp();
+        return mayAsk() && over();
       }
-      if (expectRun === "queued" || expectRun === "background") {
+      if (expectRun === "queued" || expectRun === "background" || takesOver || options?.renewed) {
         // The gap this ladder just waited out is a gap in which the server was
         // writing. A queued decision appends the approved call's tool return,
         // and a background wait its sub-agent's or process's result, and only
@@ -1551,9 +1572,11 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
         // published while nothing was subscribed, and the stream we are opening
         // carries the new run, not what preceded it. One read, at the only
         // moment we know there is something to catch up on.
-        await loadMessages({ conversationId: id, limit: 100 }).catch(() => undefined);
-        if (conversationIdRef.current !== id || abortRef.current !== null) return false;
+        await showLatest();
+        if (abortRef.current !== null) return over();
+        if (!mayAsk()) return false;
       }
+      ladder.over = true;
     }
 
     const previousResumeKey = autoResumedKeyRef.current;
@@ -1583,7 +1606,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
     heldWhileSignedOutRef.current = null;
     if (!held || held.person !== personOf(clientRef.current)) return;
     if (held.conversationId !== conversationIdRef.current || abortRef.current !== null) return;
-    void resumeIfRunningRef.current(held.conversationId, { expectRun: held.expectRun, force: true })
+    void resumeIfRunningRef.current(held.conversationId, { expectRun: held.expectRun, force: true, renewed: true })
       .catch(() => undefined);
   }), [clientRef]);
 

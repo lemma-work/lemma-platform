@@ -684,6 +684,7 @@ export class AgentController {
     let unclaimedAnswer = false;
     let streamFailure: unknown = null;
     const opened = this.streamProgress.opened();
+    const person = this.client.auth?.person;
 
     try {
       for await (const event of readSSE(stream)) {
@@ -790,10 +791,14 @@ export class AgentController {
         const syncConversationId = streamConversationId ?? this.state.conversationId;
         if (!sawTerminalStatus && syncConversationId) {
           if (opened.madeProgress()) this.streamReconnectCount = 0;
+          // Signed out is final for this loop: every request it makes would
+          // answer 401, every ten seconds, for as long as it ran. So is
+          // somebody else signed in.
+          const isOver = () => (
+            this.client.auth?.getState().status === "unauthenticated" || this.client.auth?.person !== person
+          );
           while (!controller.signal.aborted) {
-            // Signed out is final for this loop: every request it makes would
-            // answer 401, every ten seconds, for as long as it ran.
-            if (this.client.auth?.getState().status === "unauthenticated") break;
+            if (isOver()) break;
             const { conversation: latestConversation, closed } = await this.readConversation(syncConversationId);
             if (closed) {
               // Deleted, or shared with somebody else now. The read has said
@@ -801,6 +806,7 @@ export class AgentController {
               streamFailure = null;
               break;
             }
+            if (isOver()) break;
             await this.loadMessages({ conversationId: syncConversationId, limit: 100 });
             if (controller.signal.aborted) break;
 
@@ -816,7 +822,7 @@ export class AgentController {
               this.streamReconnectCount,
               controller.signal,
             );
-            if (!shouldReconnect) break;
+            if (!shouldReconnect || isOver()) break;
 
             try {
               const scope = normalizeScope(this.client, this.scopeDefaults);
