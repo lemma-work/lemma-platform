@@ -50,14 +50,11 @@ export type { AuthState, AuthListener };
 
 interface LemmaClientInternalOptions {
   authManager?: AuthManager;
-  scoped?: Map<string, LemmaClient>;
 }
 
 export class LemmaClient {
   private readonly _config: LemmaConfig;
   private readonly _podId: string | undefined;
-  /** The clients `withPod` has made, by pod, shared by all of them. */
-  private readonly _scoped: Map<string, LemmaClient>;
   private _currentPodId: string | undefined;
 
   /** Auth manager — subscribe to auth state, check auth, redirect to auth. */
@@ -116,7 +113,6 @@ export class LemmaClient {
     this._config = resolveConfig(overrides);
     this._currentPodId = this._config.podId;
     this._podId = this._config.podId;
-    this._scoped = internalOptions.scoped ?? new Map();
 
     this.auth =
       internalOptions.authManager ??
@@ -187,26 +183,14 @@ export class LemmaClient {
     this.userSurfaces = new UserSurfacesNamespace(this._generated);
   }
 
-  /** Change the active pod ID for subsequent calls, by everybody holding this
-   *  client: `withPod` gives them all the same one. */
+  /** Change the active pod ID for subsequent calls. */
   setPodId(podId: string): void {
     this._currentPodId = podId;
   }
 
-  /**
-   * The client scoped to a specific pod, sharing auth state.
-   *
-   * The same one each time, so that `client.withPod(id)` written inline in a
-   * component is not a new client, and a new load of everything read through
-   * it, on every render.
-   */
+  /** Return a new client scoped to a specific pod, sharing auth state. */
   withPod(podId: string): LemmaClient {
-    let scoped = this._scoped.get(podId);
-    if (!scoped || scoped.podId !== podId) {
-      scoped = new LemmaClient({ ...this._config, podId }, { authManager: this.auth, scoped: this._scoped });
-      this._scoped.set(podId, scoped);
-    }
-    return scoped;
+    return new LemmaClient({ ...this._config, podId }, { authManager: this.auth });
   }
 
   get podId(): string | undefined {

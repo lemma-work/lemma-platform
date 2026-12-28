@@ -563,7 +563,7 @@ export class LiveConnection {
                 (token) => {
                     this.refreshing = false;
                     this.renewedToken = token || null;
-                    this.scheduleReconnect();
+                    this.scheduleReconnect({ renewed: true });
                 },
                 (error: unknown) =>
                     this.failAll(
@@ -595,7 +595,9 @@ export class LiveConnection {
         this.scheduleReconnect();
     }
 
-    private scheduleReconnect(): void {
+    /** `renewed`: with a token just renewed, which is one to try however few
+     *  reconnects are allowed. */
+    private scheduleReconnect({ renewed = false } = {}): void {
         if (this.closed) return;
         if (this.auth.getState?.().status === "unauthenticated") {
             this.failAll(new Error("Datastore change stream: signed out"));
@@ -603,7 +605,7 @@ export class LiveConnection {
         }
         for (const sub of [...this.subscriptions.values()]) {
             const max = sub.options.maxRetries;
-            if (max != null && this.attempt >= max) {
+            if (!renewed && max != null && this.attempt >= max) {
                 this.end(sub, "max reconnect attempts reached");
             }
         }

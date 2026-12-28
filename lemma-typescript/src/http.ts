@@ -430,10 +430,11 @@ export class HttpClient {
     await this.auth.ready();
     let init = this.buildRequestInit(method, options);
     let renewed = false;
+    const repeats = this.budget.forRequest();
 
     for (let attempt = 0; ; attempt++) {
       const response = await this.fetchWithTimeout(url, init, options.signal);
-      this.budget.saw(response.status, attempt);
+      repeats.saw(response.status);
 
       // A framed app holds a short-lived token from the view around it; when
       // the session is refused, ask that view once for another before giving
@@ -455,7 +456,7 @@ export class HttpClient {
 
       const retryAfter = response.headers.get("retry-after");
       const retryDelay = retryDelayForStatus(response.status, method, attempt, this.maxRetries, retryAfter);
-      if (retryDelay !== null && this.budget.take(response.status, retryAfter)) {
+      if (retryDelay !== null && repeats.take(response.status, retryAfter)) {
         await sleep(retryDelay, options.signal);
         continue;
       }

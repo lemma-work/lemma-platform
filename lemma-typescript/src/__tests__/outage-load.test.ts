@@ -77,6 +77,40 @@ describe("looking for a server that is up but cannot say who is signed in", () =
     // A look is a probe and a session check; at the longest wait that is a
     // look every fifteen to thirty seconds.
     expect(asked.live + asked.me - before).toBeLessThanOrEqual(8);
+    expect(asked.live + asked.me - before).toBeGreaterThanOrEqual(2);
+  });
+
+  it("finds a server that comes back after a long time, with nobody doing anything", async () => {
+    const { server, auth, client } = outage();
+    await render(() => { useAuth(client); return null; });
+    await pass(10 * MINUTE);
+    server.failing = false;
+    await pass(35_000);
+    expect(auth.getState().status).toBe("authenticated");
+  });
+
+  it("is not held up by a look that is never answered", async () => {
+    const { auth, client } = outage();
+    const answering = globalThis.fetch;
+    let hanging = false;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (!hanging || !String(url).endsWith("/health/live")) return answering(url, init);
+      return new Promise((_, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+      });
+    }));
+    const root = await render(() => { useAuth(client); return null; });
+    await pass(1_000);
+    hanging = true;
+    await pass(10_000);
+    await act(async () => { root.unmount(); });
+    // The connection that hung is left behind, and the server is well again.
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => (String(url).endsWith("/health/live")
+      ? reply(200)
+      : new Response(JSON.stringify({ id: "u1", email: "a@example.test" }), { status: 200 }))));
+    await render(() => { useAuth(client); return null; });
+    await pass(45_000);
+    expect(auth.getState().status).toBe("authenticated");
   });
 
   it("asks once however many components want to know", async () => {
@@ -85,8 +119,11 @@ describe("looking for a server that is up but cannot say who is signed in", () =
       await render(() => { useAuth(client); return null; });
     }
     asked.live = 0;
-    await pass(5 * MINUTE);
+    await pass(4 * MINUTE);
+    const early = asked.live;
+    await pass(MINUTE);
     expect(asked.live).toBeLessThanOrEqual(20);
+    expect(asked.live).toBeGreaterThan(early);
   });
 
   it("does not start again for a component mounted anew by each look", async () => {
@@ -107,6 +144,7 @@ describe("looking for a server that is up but cannot say who is signed in", () =
     await pass(MINUTE);
     stop();
     expect(asked.live + asked.me - before).toBeLessThanOrEqual(8);
+    expect(asked.live + asked.me - before).toBeGreaterThanOrEqual(2);
   });
 
   it.each([0, 150])("finds a server that was only restarting within a few seconds, answers taking %i ms", async (takesMs) => {
@@ -166,6 +204,25 @@ describe("retrying a request the server could not answer", () => {
       const all = Promise.allSettled(Array.from({ length: 20 }, (_, at) => http.request("GET", `/${blip}/${at}`)));
       await vi.advanceTimersByTimeAsync(5_000);
       expect((await all).filter((one) => one.status === "rejected")).toEqual([]);
+    }
+  });
+
+  it("keeps getting requests past blips that take more than one try", async () => {
+    const tries = new Map<string, number>();
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const tried = (tries.get(String(url)) ?? 0) + 1;
+      tries.set(String(url), tried);
+      return reply(tried <= 2 ? 503 : 200);
+    }));
+    const http = new HttpClient(API, auth());
+    const adapter = new GeneratedClientAdapter(API, auth());
+    for (let at = 0; at < 60; at += 1) {
+      const both = Promise.allSettled([
+        http.request("GET", `/x/${at}`),
+        adapter.request(() => generatedRequest(OpenAPI, { method: "GET", url: `/y/${at}` })),
+      ]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect((await both).map((one) => one.status), `request ${at}`).toEqual(["fulfilled", "fulfilled"]);
     }
   });
 
@@ -244,12 +301,14 @@ describe("a live socket the server takes and then drops", () => {
     await vi.advanceTimersByTimeAsync(MINUTE);
     handle.close();
     expect(opened.length - before).toBeLessThanOrEqual(6);
+    expect(opened.length - before).toBeGreaterThanOrEqual(2);
   });
 
   it("is opened again at once when it had been working", async () => {
     const { opened, handle } = watch(MINUTE);
     await vi.advanceTimersByTimeAsync(10 * MINUTE);
     handle.close();
+    expect(opened.length).toBeGreaterThanOrEqual(9);
     for (const [at, when] of opened.slice(1).entries()) {
       expect(when - opened[at]).toBeLessThanOrEqual(MINUTE + 1_000);
     }

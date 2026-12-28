@@ -17,6 +17,7 @@ from lemma_sdk.live import (
     LiveSession,
     LiveTopicEvent,
     live_ws_url,
+    reconnect_delay,
     watch_changes,
 )
 
@@ -210,14 +211,15 @@ async def test_watch_changes_resumes_from_its_cursor_after_a_drop() -> None:
 
 async def _watch_a_server_that_drops_at_once(
     monkeypatch: pytest.MonkeyPatch, *, code: int, connections: int
-) -> list[int]:
-    """The attempt each wait was for, over ``connections`` accepted and dropped."""
-    waited: list[int] = []
+) -> list[float]:
+    """The longest each wait could have been, over ``connections`` accepted and
+    dropped. The draw is the only thing decided here: it comes out at nothing."""
+    waited: list[float] = []
     left = [code] * connections + [4403]
 
-    def no_wait(attempt: int) -> float:
-        waited.append(attempt)
-        return 0.0
+    def least(low: float, high: float) -> float:
+        waited.append(high)
+        return low
 
     async def handler(ws: ServerConnection) -> None:
         close = left.pop(0)
@@ -225,7 +227,7 @@ async def _watch_a_server_that_drops_at_once(
             await ws.send(json.dumps({"type": "ready", "connection": "c"}))
         await ws.close(close)
 
-    monkeypatch.setattr(live, "reconnect_delay", no_wait)
+    monkeypatch.setattr("random.uniform", least)
     async with serve(handler, "127.0.0.1", 0) as server:
         port = server.sockets[0].getsockname()[1]
         with pytest.raises(LiveAccessError):
@@ -248,7 +250,7 @@ async def test_a_socket_taken_and_dropped_at_once_is_waited_for_longer_each_time
     waited = await _watch_a_server_that_drops_at_once(
         monkeypatch, code=code, connections=4
     )
-    assert waited == [0, 1, 2, 3]
+    assert waited == [0.5, 1.0, 2.0, 4.0]
 
 
 @pytest.mark.asyncio
@@ -259,7 +261,14 @@ async def test_a_socket_that_had_been_usable_is_opened_again_without_the_wait(
     waited = await _watch_a_server_that_drops_at_once(
         monkeypatch, code=1011, connections=4
     )
-    assert waited == [0, 0, 0, 0]
+    assert waited == [0.5] * 4
+
+
+def test_the_wait_has_a_limit_however_many_connections_were_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("random.uniform", lambda _low, high: high)
+    assert [reconnect_delay(attempt) for attempt in (6, 1_024, 10**6)] == [30.0] * 3
 
 
 @pytest.mark.asyncio

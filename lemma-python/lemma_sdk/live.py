@@ -316,10 +316,14 @@ def _subscribe_frame(subscription: _Subscription) -> str:
 
 
 def reconnect_delay(attempt: int) -> float:
-    """Full-jitter exponential backoff, capped."""
+    """Full-jitter exponential backoff, capped.
+
+    So is the exponent, long after the delay is: a watch may go on for ever,
+    and a float does not.
+    """
     ceiling = min(
         _RECONNECT_MAX_DELAY_SECONDS,
-        _RECONNECT_BASE_DELAY_SECONDS * (2 ** max(0, attempt)),
+        _RECONNECT_BASE_DELAY_SECONDS * (2 ** min(max(0, attempt), 16)),
     )
     return random.uniform(0.0, ceiling)
 

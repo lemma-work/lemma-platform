@@ -853,6 +853,32 @@ describe("watchDatastoreChanges", () => {
         );
     });
 
+    it("tries a renewed token however few reconnects are allowed", async () => {
+        const onError = vi.fn();
+        const handle = watchDatastoreChanges(
+            "https://api.x.test",
+            makeAuth(),
+            "POD",
+            { onChange: vi.fn(), onError, maxRetries: 1 },
+        );
+        await flush();
+        last().onclose?.({ code: 1006 });
+        await settle();
+        last().receive({ type: "ready" });
+        last().onclose?.({ code: 4401 });
+        await settle();
+
+        expect(FakeWebSocket.instances.length).toBe(3);
+        expect(last().url).toContain("TOKEN2");
+        expect(onError).not.toHaveBeenCalled();
+
+        // One, and not one more: the reconnects themselves are used up.
+        last().onclose?.({ code: 1006 });
+        await settle();
+        expect(FakeWebSocket.instances.length).toBe(3);
+        expect(handle.closed).toBe(true);
+    });
+
     it("stops for good once the session is signed out", async () => {
         const onError = vi.fn();
         const auth = {

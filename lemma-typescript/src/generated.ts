@@ -70,15 +70,16 @@ export class GeneratedClientAdapter {
     await this.auth.ready();
     this.configure();
     let renewed = false;
+    const repeats = this.budget.forRequest();
 
     for (let attempt = 0; ; attempt++) {
       try {
         const answer = await this.runWithTimeout(operation);
-        this.budget.saw(200, attempt);
+        repeats.saw(200);
         return answer;
       } catch (error) {
         if (error instanceof GeneratedApiError) {
-          this.budget.saw(error.status, attempt);
+          repeats.saw(error.status);
           if (isSessionRejection(error.status, extractCode(error.body))) {
             // As in `HttpClient.request`: a framed app asks its view once for
             // a fresh token, and the generated client reads it again.
@@ -100,7 +101,7 @@ export class GeneratedClientAdapter {
             this.maxRetries,
             retryAfter,
           );
-          if (retryDelay !== null && this.budget.take(error.status, retryAfter)) {
+          if (retryDelay !== null && repeats.take(error.status, retryAfter)) {
             await sleep(retryDelay);
             continue;
           }
