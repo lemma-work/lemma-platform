@@ -10440,21 +10440,25 @@ var LemmaClient = (() => {
   }
 
   // src/retry-budget.ts
-  var FULL = 10;
+  var FULL = 40;
   var REFILL = 0.5;
   var RetryBudget = class {
     constructor() {
       __publicField(this, "left", FULL);
     }
-    /** A response came; `status` says whether it counts for or against. */
-    saw(status) {
-      this.left = RETRYABLE_STATUS.has(status) ? Math.max(0, this.left - 1) : Math.min(FULL, this.left + REFILL);
+    /** An answer came, to a request already sent `repeats` times before. */
+    saw(status, repeats) {
+      if (RETRYABLE_STATUS.has(status)) return;
+      this.left = Math.min(FULL, this.left + (repeats > 0 ? 1 : REFILL));
     }
-    /** A rate limit that named its wait is taken at its word: the server chose
-     *  when to be asked again. */
-    allows(status, retryAfter) {
-      if (status === 429 && serverRetryAfterMs(retryAfter) !== null) return true;
-      return this.left > FULL / 2;
+    /** Pays for a repeat; false when it is not to be sent. A rate limit that
+     *  named its wait is taken at its word: the server chose when to be asked
+     *  again. */
+    take(status, retryAfter) {
+      const asked2 = status === 429 && serverRetryAfterMs(retryAfter) !== null;
+      if (!asked2 && this.left <= FULL / 2) return false;
+      this.left = Math.max(0, this.left - 1);
+      return true;
     }
   };
   var budgets = /* @__PURE__ */ new WeakMap();
@@ -10804,7 +10808,7 @@ var LemmaClient = (() => {
       let renewed = false;
       for (let attempt = 0; ; attempt++) {
         const response = await this.fetchWithTimeout(url, init, options.signal);
-        this.budget.saw(response.status);
+        this.budget.saw(response.status, attempt);
         if (response.status === 401) {
           const error = await this.parseError(response);
           const sessionGone = isSessionRejection(error.statusCode, error.code);
@@ -10820,7 +10824,7 @@ var LemmaClient = (() => {
         }
         const retryAfter = response.headers.get("retry-after");
         const retryDelay = retryDelayForStatus(response.status, method, attempt, this.maxRetries, retryAfter);
-        if (retryDelay !== null && this.budget.allows(response.status, retryAfter)) {
+        if (retryDelay !== null && this.budget.take(response.status, retryAfter)) {
           await sleep(retryDelay, options.signal);
           continue;
         }
@@ -11107,11 +11111,11 @@ var LemmaClient = (() => {
       for (let attempt = 0; ; attempt++) {
         try {
           const answer = await this.runWithTimeout(operation);
-          this.budget.saw(200);
+          this.budget.saw(200, attempt);
           return answer;
         } catch (error) {
           if (error instanceof ApiError2) {
-            this.budget.saw(error.status);
+            this.budget.saw(error.status, attempt);
             if (isSessionRejection(error.status, extractCode(error.body))) {
               if (!renewed && await this.auth.renewEmbeddedToken()) {
                 renewed = true;
@@ -11128,7 +11132,7 @@ var LemmaClient = (() => {
               this.maxRetries,
               retryAfter
             );
-            if (retryDelay !== null && this.budget.allows(error.status, retryAfter)) {
+            if (retryDelay !== null && this.budget.take(error.status, retryAfter)) {
               await sleep(retryDelay);
               continue;
             }
@@ -23416,9 +23420,8 @@ var LemmaClient = (() => {
     const match = /^bytes (\d+)-\d+\/(\d+)$/.exec(contentRange.trim());
     return match !== null && Number(match[1]) + received < Number(match[2]);
   }
+  var POLL_BURST = 10;
   var POLL_EVERY_MS = 1e3;
-  var SOCKET_AGAIN_MS = 3e4;
-  var SOCKET_AGAIN_MAX_MS = 5 * 6e4;
   function pause(ms, signal) {
     if (ms <= 0 || (signal == null ? void 0 : signal.aborted)) return Promise.resolve();
     return new Promise((resolve2) => {
@@ -23455,35 +23458,34 @@ var LemmaClient = (() => {
       var _a2;
       const { signal } = options;
       let sequence = after;
-      let socketAgain = SOCKET_AGAIN_MS;
       const factory = this.machines.webSocketFactory();
+      if (factory && !(signal == null ? void 0 : signal.aborted)) {
+        for await (const event of this.streamed(factory, sequence, signal)) {
+          if (event.type === "output") sequence = event.sequence;
+          yield event;
+          if (event.type === "exit") return;
+        }
+      }
+      let left = POLL_BURST;
+      let at = Date.now();
       while (!(signal == null ? void 0 : signal.aborted)) {
-        if (factory) {
-          for await (const event of this.streamed(factory, sequence, signal)) {
-            if (event.type === "output") sequence = event.sequence;
-            yield event;
-            if (event.type === "exit") return;
-          }
+        const page = await this.machines.processes.output(this.ref, this.id, {
+          after: sequence,
+          waitSeconds: this.machines.pollWaitSeconds
+        });
+        if (signal == null ? void 0 : signal.aborted) return;
+        for (const chunk of page.chunks) {
+          yield { type: "output", sequence: chunk.sequence, channel: chunk.channel, data: chunk.data };
         }
-        const until = factory ? Date.now() + socketAgain : Infinity;
-        socketAgain = Math.min(socketAgain * 2, SOCKET_AGAIN_MAX_MS);
-        while (!(signal == null ? void 0 : signal.aborted) && Date.now() < until) {
-          const askedAt = Date.now();
-          const page = await this.machines.processes.output(this.ref, this.id, {
-            after: sequence,
-            waitSeconds: this.machines.pollWaitSeconds
-          });
-          if (signal == null ? void 0 : signal.aborted) return;
-          for (const chunk of page.chunks) {
-            yield { type: "output", sequence: chunk.sequence, channel: chunk.channel, data: chunk.data };
-          }
-          sequence = Math.max(sequence, page.next_sequence);
-          if (page.exit_code != null || STOPPED_STATES.has(page.state)) {
-            yield { type: "exit", state: page.state, exit_code: (_a2 = page.exit_code) != null ? _a2 : null };
-            return;
-          }
-          await pause(POLL_EVERY_MS - (Date.now() - askedAt), signal);
+        sequence = Math.max(sequence, page.next_sequence);
+        if (page.exit_code != null || STOPPED_STATES.has(page.state)) {
+          yield { type: "exit", state: page.state, exit_code: (_a2 = page.exit_code) != null ? _a2 : null };
+          return;
         }
+        const now = Date.now();
+        left = Math.min(POLL_BURST, left + (now - at) / POLL_EVERY_MS) - 1;
+        at = now;
+        if (left < 0) await pause(-left * POLL_EVERY_MS, signal);
       }
     }
     /** The exit, having read (and dropped) all the output before it. */

@@ -476,10 +476,9 @@ var LemmaUI = (() => {
       __publicField(this, "state");
       __publicField(this, "listeners", /* @__PURE__ */ new Set());
       __publicField(this, "abort", null);
-      /** Moves on when the owner goes, so that what was being read then does not
-       *  open a stream afterwards. A count and not a flag: React runs the same
-       *  controller again after a remount. */
-      __publicField(this, "owner", 0);
+      /** The owner has gone, so what was being read then is not to open a stream.
+       *  Until it is back: React runs the same controller again after a remount. */
+      __publicField(this, "gone", false);
       __publicField(this, "streamingBuffer", "");
       __publicField(this, "streamingThinkingBuffer", "");
       __publicField(this, "streamingToolToken", "");
@@ -490,6 +489,7 @@ var LemmaUI = (() => {
       __publicField(this, "pendingThinkingFlush", null);
       // -- store ------------------------------------------------------------------
       __publicField(this, "subscribe", (listener) => {
+        this.gone = false;
         this.listeners.add(listener);
         return () => {
           this.listeners.delete(listener);
@@ -510,7 +510,7 @@ var LemmaUI = (() => {
       /** Abort any active stream and clear timers. Call when the owner unmounts. */
       __publicField(this, "destroy", () => {
         var _a;
-        this.owner += 1;
+        this.gone = true;
         (_a = this.abort) == null ? void 0 : _a.abort();
         this.abort = null;
         if (this.pendingFlush) {
@@ -525,6 +525,7 @@ var LemmaUI = (() => {
       });
       __publicField(this, "setConversationId", (nextConversationId) => {
         var _a;
+        this.gone = false;
         (_a = this.abort) == null ? void 0 : _a.abort();
         this.abort = null;
         if (this.state.conversationId === nextConversationId) {
@@ -860,7 +861,6 @@ var LemmaUI = (() => {
       __publicField(this, "sendMessage", async (content, input = {}) => {
         var _a, _b, _c, _d;
         this.patch({ error: null });
-        const owner = this.owner;
         let opening = null;
         try {
           const resolvedConversation = await this.ensureConversation(input.conversationId);
@@ -876,7 +876,7 @@ var LemmaUI = (() => {
             { content, metadata: (_a = input.metadata) != null ? _a : void 0 },
             { pod_id: (_b = scope.podId) != null ? _b : void 0, signal: controller.signal }
           );
-          if (owner !== this.owner) {
+          if (this.gone) {
             controller.abort();
             this.release(controller);
             void stream.cancel().catch(() => void 0);
@@ -960,6 +960,7 @@ var LemmaUI = (() => {
         } catch (resumeError) {
           if (opening) this.release(opening);
           const normalized = normalizeError(resumeError, "Failed to resume conversation.");
+          if (opening == null ? void 0 : opening.signal.aborted) throw normalized;
           this.patch({ error: normalized });
           (_d = (_c = this.options).onError) == null ? void 0 : _d.call(_c, resumeError);
           throw normalized;
@@ -976,9 +977,8 @@ var LemmaUI = (() => {
         }
         const knownRunning = isConversationRunningStatus(this.state.status);
         if (!knownRunning) {
-          const owner = this.owner;
           const latestConversation = await this.refreshConversation(id);
-          if (owner !== this.owner) return false;
+          if (this.gone) return false;
           if (!latestConversation || !isConversationRunningStatus(latestConversation.status)) {
             return false;
           }
