@@ -220,6 +220,9 @@ The promise for the person exporting: their credentials do not travel with it.
   apps merely because they opened it.
 - When an app acts on a person's behalf, the system shall allow only actions
   that person is permitted to perform.
+- If an app asks to change who is in the pod or what they may do, or to delete
+  the pod, then the system shall refuse, whoever published it and whoever is
+  using it.
 - When an agent opens a private app in its browser, the system shall show the
   app only if it is in the pod the agent is working in and the agent may read
   it, and shall end that access within fifteen minutes.
@@ -349,8 +352,8 @@ The promise for the person exporting: their credentials do not travel with it.
   seconds, any stream it has open to a program on a machine.
 - If a program an app started asks Lemma for something the app is refused, then
   the system shall refuse the program too.
-- If the person who published an app may not use the Lemma's machines, then the
-  system shall refuse the app a machine when somebody else opens it.
+- When the person who published an app leaves the Lemma, the system shall keep
+  the app working for the people still in it.
 - If a person does not belong to the Lemma, then the system shall refuse its
   apps their machine.
 - Where a person's machine is their own Mac, the system shall hold an app to

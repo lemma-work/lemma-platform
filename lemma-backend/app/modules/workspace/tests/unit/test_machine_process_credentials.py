@@ -113,7 +113,7 @@ async def test_an_apps_process_is_pinned_to_the_apps_pod(machine_pod_id) -> None
         CallerKind.APP,
         user_id=PERSON,
         pod_id=POD,
-        app=AppOrigin(app_id=uuid4(), publisher_id=uuid4()),
+        app=AppOrigin(app_id=uuid4()),
     )
 
     env = await _env(app, minter, machine_pod_id=machine_pod_id)
@@ -130,13 +130,10 @@ async def test_an_apps_process_is_pinned_to_the_apps_pod(machine_pod_id) -> None
     assert starter_of(kept, PERSON) == app
 
 
-@pytest.mark.parametrize("publisher", [uuid4(), None], ids=["known", "nobody"])
-async def test_what_an_app_started_is_that_app_when_its_token_is_used(
-    publisher,
-) -> None:
+async def test_what_an_app_started_is_that_app_when_its_token_is_used() -> None:
     """The token is the pod agent's. Read as only that, it could ask for the
     git credential, or the browser, that the page itself is refused."""
-    app = AppOrigin(app_id=uuid4(), publisher_id=publisher)
+    app = AppOrigin(app_id=uuid4())
     minted = build_delegation_claims(
         workload_type="AGENT",
         workload_id=POD,

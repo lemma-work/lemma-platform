@@ -144,8 +144,8 @@ class _NotAllowed(Exception):
 
 
 async def test_an_apps_sync_writes_the_pods_files_as_the_app() -> None:
-    """Its viewer held to its publisher, and nothing written when that says no.
-    The person alone would let a publisher write what they may not."""
+    """Asked as the app, not as the person alone, and nothing written when
+    that says no."""
 
     async def as_the_app(_uow):
         raise _NotAllowed

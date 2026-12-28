@@ -168,12 +168,12 @@ async def test_a_function_by_its_grant(pod):
     assert await _decide(caller, pod["machine_id"]) is USE
 
 
-async def _app_of(pod, publisher: str, *, visibility: str = "POD") -> AppOrigin:
-    """An app in the pod, published by ``publisher``."""
+async def _app_of(pod, *, visibility: str = "POD") -> AppOrigin:
+    """An app in the pod."""
     app = AppModel(
         id=uuid7(),
         pod_id=pod["pod_id"],
-        user_id=pod["people"][publisher],
+        user_id=pod["people"]["POD_EDITOR"],
         name=f"app-{uuid4().hex[:8]}",
         public_slug=f"app-{uuid4().hex[:8]}",
         visibility=visibility,
@@ -181,11 +181,11 @@ async def _app_of(pod, publisher: str, *, visibility: str = "POD") -> AppOrigin:
     async with get_uow_factory()() as uow:
         uow.session.add(app)
         await uow.commit()
-    return AppOrigin(app_id=app.id, publisher_id=app.user_id)
+    return AppOrigin(app_id=app.id)
 
 
 async def test_an_app_uses_its_own_pods_machine_as_its_viewer(pod):
-    origin = await _app_of(pod, "POD_EDITOR")
+    origin = await _app_of(pod)
 
     def app(person: str, pod_id: UUID) -> MachineCaller:
         return MachineCaller(
@@ -197,19 +197,12 @@ async def test_an_app_uses_its_own_pods_machine_as_its_viewer(pod):
     assert await _decide(app("owner", uuid4()), pod["machine_id"]) is NONE
 
 
-@pytest.mark.parametrize(
-    ("publisher", "visibility"),
-    [("POD_EDITOR", "PUBLIC"), ("POD_USER", "POD"), ("outsider", "POD")],
-    ids=["open to every account", "by a member who may not", "by somebody gone"],
-)
-async def test_an_app_that_may_not_use_machines_only_sees_them(
-    pod, publisher, visibility
-):
+async def test_an_app_open_to_every_account_only_sees_machines(pod):
     caller = MachineCaller(
         CallerKind.APP,
         user_id=pod["people"]["owner"],
         pod_id=pod["pod_id"],
-        app=await _app_of(pod, publisher, visibility=visibility),
+        app=await _app_of(pod, visibility="PUBLIC"),
     )
     machine = await _own_machine(pod["people"]["owner"])
 
@@ -298,7 +291,7 @@ async def test_a_run_answering_a_contact_gets_no_machine(pod):
 
 async def test_a_private_app_uses_the_own_machine_of_whoever_opens_it(pod):
     """Any member, whatever their role in the pod -- and only their own."""
-    app = await _app_of(pod, "POD_EDITOR")
+    app = await _app_of(pod)
 
     async def access(viewer: str, whose: str) -> MachineAccess:
         machine = await _own_machine(pod["people"][whose])
@@ -323,7 +316,7 @@ async def test_an_apps_service_comes_back_only_while_the_app_may_use_it(pod):
     as the pod's agent whose token it carries, which has no conversation and
     would never be given a person's own machine."""
     owner = pod["people"]["owner"]
-    app = await _app_of(pod, "POD_EDITOR")
+    app = await _app_of(pod)
     machine = await _own_machine(owner)
     service = ServiceDefinition(
         machine_id=machine.id,
@@ -359,35 +352,6 @@ async def _open_to_everyone(app: AppOrigin) -> None:
         await uow.commit()
 
 
-async def test_an_apps_service_answers_for_whoever_published_what_started_it(pod):
-    """Somebody else publishing the app since does not take over what an
-    earlier build left running: its publisher is settled when it starts."""
-    owner = pod["people"]["owner"]
-    app = await _app_of(pod, "POD_EDITOR")
-    machine = await _own_machine(owner)
-
-    async def comes_back(publisher: str) -> bool:
-        claims = TokenClaims(
-            user_id=owner,
-            pod_id=pod["pod_id"],
-            app=app.model_copy(update={"publisher_id": pod["people"][publisher]}),
-        )
-        service = ServiceDefinition(
-            machine_id=machine.id,
-            name="lab",
-            command="serve",
-            cwd="/home/user/lemma",
-            claims=claims,
-            started_by=owner,
-            restart_on_resume=True,
-            process_id=None,
-        )
-        return await starter_may_restart(get_uow_factory(), service)
-
-    assert await comes_back("POD_EDITOR") is True
-    assert await comes_back("POD_USER") is False
-
-
 @pytest.mark.parametrize(
     ("kind", "expected"), [(CallerKind.APP, False), (CallerKind.USER, True)]
 )
@@ -396,7 +360,7 @@ async def test_an_open_stream_is_decided_again_for_an_app(pod, kind, expected):
     account since, it is refused the next thing it sends, however recently it
     was let through; a person's own terminal is their own either way."""
     owner = pod["people"]["owner"]
-    app = await _app_of(pod, "POD_EDITOR")
+    app = await _app_of(pod)
     caller = MachineCaller(kind, user_id=owner, pod_id=pod["pod_id"], app=app)
     await _own_machine(owner)
     async with get_uow_factory()() as uow:

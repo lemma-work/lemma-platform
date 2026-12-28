@@ -102,15 +102,13 @@ def caller_from_principal(
     return MachineCaller(CallerKind.USER, user_id=user_id, pod_id=pod_id)
 
 
-async def _as_app(
-    caller: MachineCaller, request: Request, uow: SqlAlchemyUnitOfWork
-) -> MachineCaller:
+def _as_app(caller: MachineCaller, request: Request) -> MachineCaller:
     """The same person, held to the app's rule when an app's page sent this.
 
     Which app, if any, is ``core/app_pin``'s: it reads the host the browser
     says the request came from, which the page's script cannot choose.
     """
-    from app.core.app_pin import app_publisher, app_request_of
+    from app.core.app_pin import app_request_of
 
     app = app_request_of(request)
     if app is None or caller.kind is not CallerKind.USER:
@@ -119,17 +117,15 @@ async def _as_app(
         CallerKind.APP,
         user_id=caller.user_id,
         pod_id=app.pod_id,
-        app=AppOrigin(
-            app_id=app.app_id,
-            publisher_id=await app_publisher(uow.session, request, app),
-        ),
+        app=AppOrigin(app_id=app.app_id),
     )
 
 
 async def caller_for(
-    request: Request, uow: SqlAlchemyUnitOfWork, *, pod_id: UUID | None = None
+    request: Request, uow=None, *, pod_id: UUID | None = None
 ) -> MachineCaller:
-    return await _as_app(caller_from_request(request, pod_id=pod_id), request, uow)
+    del uow
+    return _as_app(caller_from_request(request, pod_id=pod_id), request)
 
 
 async def resolve_for_request(
@@ -200,9 +196,9 @@ def acting_user(request: Request, resolved: ResolvedMachine) -> UUID:
 def app_pod_context(
     request: Request, *, user_id: UUID, pod_id: UUID
 ) -> PodContext | None:
-    """For an app, its viewer held to the app's publisher and to its own pod
-    -- as any other write to the pod's files from it is, whether its page asks
-    or something the page started. None for everybody else."""
+    """For an app, its viewer held to the app's limits and to its own pod --
+    as any other write to the pod's files from it is, whether its page asks or
+    something the page started. None for everybody else."""
     from app.core.app_pin import acts_for_an_app
     from app.core.authorization.dependencies import resolve_pod_context
 

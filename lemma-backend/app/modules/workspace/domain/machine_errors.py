@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from app.core.authorization.app_author import APP_EXCEEDS_AUTHOR
 from app.core.authorization.outside_text import OUTSIDE_TEXT_REQUIRES_APPROVAL
 from app.core.authorization.permissions import Permissions
 from app.core.domain.errors import DomainError
@@ -64,21 +63,6 @@ class MachinePrivateAppsOnly(MachineAccessDenied):
             "with the pod or with chosen people instead and it can.",
             code="MACHINE_PRIVATE_APPS_ONLY",
             status_code=403,
-        )
-
-
-class MachineBeyondPublisher(MachineAccessDenied):
-    """An app published by somebody who may not use the pod's machines."""
-
-    def __init__(self) -> None:
-        DomainError.__init__(
-            self,
-            "This app's publisher may not use the pod's machines, and an app "
-            "does no more than the person who published it could. Have a pod "
-            "editor publish it.",
-            code=APP_EXCEEDS_AUTHOR,
-            status_code=403,
-            details={"permission_ids": [Permissions.MACHINE_USE]},
         )
 
 

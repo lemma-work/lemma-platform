@@ -106,11 +106,12 @@ needs, read fresh for each decision:
 - the app is not `PUBLIC`. Whoever opens a public app never agreed to trust
   its pod, so it uses no machine at all, files included: a file written to a
   machine's home is code it goes on to run (`MACHINE_PRIVATE_APPS_ONLY`);
-- on `me`, the viewer is in the app's pod;
-- the publisher of the build is the viewer, or may use the pod's machines
-  themselves (`core/authorization/app_author.py`): a member who may not run
-  code there cannot do it through a teammate opening their app
-  (`APP_EXCEEDS_AUTHOR`).
+- on `me`, the viewer is in the app's pod.
+
+Who published the app is not asked: they were an editor of the pod when they
+did, and it goes on working when they leave. What no app does, whoever wrote it
+and whoever is viewing, is manage the pod's members, roles and grants or delete
+the pod (`core/authorization/app_limits.py`, `APP_PERSON_ONLY`).
 
 A stream stays open long after it was let in, so an app's is decided again for
 each thing it sends, and every few seconds while it only reads
@@ -119,12 +120,10 @@ A program already running is not killed: its page can no longer reach it, and it
 does not come back at a restart.
 
 What an app starts is still the app. The process's token is the pod agent's, but
-names the app and whose build started it (`delegation.AppOrigin`), signed with
-the rest and under a version of its own, so an older release that would not
-notice the app refuses the token. So it is held to that publisher, is refused what the page is, and is
-the app again when it starts a process or its service is restarted. The
-publisher is settled when it starts: somebody else publishing the app later does
-not take over what an earlier build left running.
+names the app (`delegation.AppOrigin`), signed with the rest and under a version
+of its own, so an older release that would not notice the app refuses the token.
+So it is refused what the page is, and is the app again when it starts a process
+or its service is restarted.
 
 An app never manages a machine, drives its browser or its logins, or gets a
 GitHub credential for a process. On Desktop with the Linux sandbox off, `me`

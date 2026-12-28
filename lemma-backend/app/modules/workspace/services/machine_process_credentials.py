@@ -18,8 +18,8 @@ authority and never more:
   the pod's own agent would carry for them, whichever machine it is -- on the
   viewer's own too. Never their own session: the page acts for them in its
   pod and nowhere else, and so does what it starts. The token names the app
-  and its publisher (``delegation.AppOrigin``), so what it starts is refused
-  what the page is, and is the app again when it starts something itself;
+  (``delegation.AppOrigin``), so what it starts is refused what the page is,
+  and is the app again when it starts something itself;
 - anything else is refused rather than handed an unscoped token.
 
 Every token minted here is an access token with no refresh token behind it,

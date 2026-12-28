@@ -3,13 +3,11 @@
 An app's page acts as its viewer inside its own pod (``core/app_pin``). A pod
 machine is a pod resource, so the page reaches it when its viewer could, and
 the viewer's own machine (``me``) is open to it as it is to the pod's agents:
-the pod is the boundary, and its members joined it. Three things close it:
+the pod is the boundary, and its members joined it. Two things close it:
 
 - an app open to every Lemma account uses no machine at all -- whoever opens
   it never agreed to trust its pod;
-- a viewer who is not in the pod lends the app nothing;
-- a publisher who may not use the pod's machines cannot do it through a
-  teammate opening their app (``core/authorization/app_author``).
+- a viewer who is not in the pod lends the app nothing.
 
 What the page starts on a machine carries a token of its own, and that token
 says so: it is held to all of this as the page is.
@@ -25,43 +23,28 @@ command on a real one is ``workspace/tests/e2e/test_app_runs_on_machines_e2e``.
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
-from sqlalchemy import text
 from starlette import status
 from websockets.asyncio.client import connect
 from websockets.exceptions import ConnectionClosed
 
 from app.core.api.actor_policy import APP_PERSON_ONLY, APP_ROUTE_NOT_ALLOWED
-from app.core.api.dependencies import get_uow_factory
-from app.core.authorization.app_author import APP_EXCEEDS_AUTHOR
 from app.core.authorization.delegation import DEFAULT_POD_AGENT_NAME, AppOrigin
-from app.core.authorization.tests.e2e import test_app_author_e2e as author
 from app.core.authorization.tests.e2e import test_app_pin_e2e as pin
 from app.core.config import settings
 from app.modules.identity.contracts.delegated_tokens import mint_delegated_token
 from app.modules.test_support.e2e.live_socket import ws_url
 from app.modules.test_support.e2e_authz import signup_user
-from app.modules.workspace.api.controllers.browser_view_session import (
-    remember_principal,
-)
-from app.modules.workspace.api.controllers.machine_dependencies import caller_for
-from app.modules.workspace.api.controllers.machine_socket_auth import (
-    CLOSE_NOT_FOUND,
-    _caller,
-)
-from app.modules.workspace.domain.machine_access import CallerKind, MachineAccess
-from app.modules.workspace.services.machine_resolver import MachineResolver
+from app.modules.workspace.api.controllers.machine_socket_auth import CLOSE_NOT_FOUND
 
 pytestmark = [pytest.mark.e2e, pytest.mark.asyncio]
 
 app_hosts = pin.app_hosts
 backend_server = pin.backend_server
 browser = pin.browser
-small_pool = author.small_pool
 world = pin.world
 
 
@@ -178,26 +161,6 @@ async def test_a_viewer_outside_the_pod_lends_a_private_app_nothing(
     assert pin._code(refused) == "MACHINE_NOT_FOUND", refused.text
     listed = await browser.get("/machines", headers=as_app)
     assert listed.json()["machines"] == [], listed.text
-
-
-async def test_an_app_is_held_to_what_its_publisher_may_use(
-    authenticated_client: AsyncClient, browser: AsyncClient, world
-):
-    """The app's script is its publisher's. Once they may not use the pod's
-    machines, the owner opening their app does not run it anywhere."""
-    pod_id = world["pod_id"]
-    ref = await _pod_machine(authenticated_client, pod_id)
-    as_app = pin._from_app(world["origin"], world["owner"])
-    before = await browser.get(f"/machines/{ref}/previews", headers=as_app)
-    assert before.status_code == status.HTTP_200_OK, before.text
-
-    await _roles(authenticated_client, pod_id, world["editor"], ["POD_USER"])
-
-    own = await browser.get("/machines/me/previews", headers=as_app)
-    assert own.status_code == status.HTTP_403_FORBIDDEN, own.text
-    assert pin._code(own) == APP_EXCEEDS_AUTHOR, own.text
-    shared = await browser.get(f"/machines/{ref}/previews", headers=as_app)
-    assert shared.status_code == status.HTTP_403_FORBIDDEN, shared.text
 
 
 async def test_an_app_uses_a_machine_of_its_own_pod_as_its_viewer(
@@ -331,7 +294,7 @@ async def _token_of_what_the_page_started(client: AsyncClient, world) -> dict[st
         workload_name=DEFAULT_POD_AGENT_NAME,
         scope=None,
         delegated_tokens_enabled=True,
-        app=AppOrigin(app_id=UUID(app["id"]), publisher_id=UUID(world["editor"]["id"])),
+        app=AppOrigin(app_id=UUID(app["id"])),
     )
     return {"Authorization": f"Bearer {token}"}
 
@@ -371,66 +334,3 @@ async def test_what_a_page_started_loses_machines_when_the_app_is_opened_up(
     after = await browser.get("/machines/me/previews", headers=started)
     assert after.status_code == status.HTTP_403_FORBIDDEN, after.text
     assert pin._code(after) == "MACHINE_PRIVATE_APPS_ONLY", after.text
-
-
-async def test_what_a_page_started_writes_no_more_than_its_publisher_could(
-    authenticated_client: AsyncClient, browser: AsyncClient, world
-):
-    """The owner may make a table; the app's publisher, a plain member now, may
-    not. The page is held to that, and its process is no way around it."""
-    pod_id = world["pod_id"]
-    started = await _token_of_what_the_page_started(authenticated_client, world)
-
-    async def make_a_table():
-        return await browser.post(
-            f"/pods/{pod_id}/datastore/tables",
-            headers=started,
-            json={
-                "name": f"t_{uuid4().hex[:8]}",
-                "columns": [{"name": "note", "type": "TEXT"}],
-            },
-        )
-
-    allowed = await make_a_table()
-    assert allowed.status_code == status.HTTP_201_CREATED, allowed.text
-
-    await _roles(authenticated_client, pod_id, world["editor"], ["POD_USER"])
-
-    refused = await make_a_table()
-    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.text
-    assert pin._code(refused) == APP_EXCEEDS_AUTHOR, refused.text
-
-
-@pytest.mark.parametrize("via", ["request", "socket"])
-async def test_a_page_asking_for_a_machine_many_times_at_once_does_not_starve_itself(
-    authenticated_client: AsyncClient, world, small_pool, via: str
-):
-    """Who the page is, and whether it may, are read on the connection the
-    request already holds: on a second one, as many requests at once as the
-    pool has connections would wait on each other, and everybody else on them.
-    """
-    ref = await _pod_machine(authenticated_client, world["pod_id"])
-    owner = UUID(world["owner"]["id"])
-    pages = [
-        await author._page_request(world["origin"]) for _ in range(author._POOL_SIZE)
-    ]
-    for page in pages:
-        page.state.user = SimpleNamespace(id=owner)
-        await remember_principal(page, str(owner), {})
-    all_hold_one = asyncio.Barrier(author._POOL_SIZE)
-
-    async def ask(page) -> MachineAccess:
-        async with get_uow_factory()() as uow:
-            await uow.session.execute(text("SELECT 1"))
-            await all_hold_one.wait()
-            caller = (
-                await caller_for(page, uow)
-                if via == "request"
-                else await _caller(page, owner, uow)
-            )
-            assert caller.kind is CallerKind.APP
-            assert caller.app.publisher_id == UUID(world["editor"]["id"])
-            return (await MachineResolver(uow).resolve(ref, caller)).access
-
-    asked = await asyncio.gather(*map(ask, pages))
-    assert asked == [MachineAccess.USE] * author._POOL_SIZE

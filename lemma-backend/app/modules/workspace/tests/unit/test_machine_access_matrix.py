@@ -52,7 +52,7 @@ POD = uuid4()
 OTHER_POD = uuid4()
 AGENT = uuid4()
 FUNCTION = uuid4()
-APP = AppOrigin(app_id=uuid4(), publisher_id=uuid4())
+APP = AppOrigin(app_id=uuid4())
 
 NONE, STATUS, USE, MANAGE = (
     MachineAccess.NONE,
@@ -142,14 +142,14 @@ def test_default_machine(caller, answers_member, expected):
     )
 
 
-ADMITTED = AppStanding(private=True, viewer_in_pod=True, publisher_may_use=True)
+ADMITTED = AppStanding(private=True, viewer_in_pod=True)
 
 #: What an app's page may do with its viewer's own machine.
 APP_ON_DEFAULT = [
     ("a private app of a pod they are in", app(), ADMITTED, USE),
     ("the same app, open to every account", app(), NO_APP, NONE),
     (
-        "a public app, whoever views and published it",
+        "a public app, whoever views it",
         app(),
         replace(ADMITTED, private=False),
         NONE,
@@ -158,12 +158,6 @@ APP_ON_DEFAULT = [
         "a viewer outside its pod",
         app(),
         replace(ADMITTED, viewer_in_pod=False),
-        NONE,
-    ),
-    (
-        "published by somebody who may not use machines",
-        app(),
-        replace(ADMITTED, publisher_may_use=False),
         NONE,
     ),
     ("somebody else's machine", app(OTHER), ADMITTED, NONE),

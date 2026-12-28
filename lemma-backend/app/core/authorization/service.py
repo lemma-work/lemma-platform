@@ -765,10 +765,10 @@ class AuthorizationDataService:
         )
         if claims.app is None:
             return ctx
-        # Started by an app's page: held to that app's publisher, as the page is.
-        from app.core.authorization.app_author import bind_publisher
+        # Started by an app's page: held to what the page is.
+        from app.core.authorization.app_limits import held_to_an_app
 
-        return await bind_publisher(self.session, ctx, claims.app.publisher_id)
+        return held_to_an_app(ctx)
 
     async def _ensure_role_with_permissions(
         self,

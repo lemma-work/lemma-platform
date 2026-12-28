@@ -118,14 +118,10 @@ class AppStanding:
     private: bool = False
     #: The person viewing it belongs to its pod.
     viewer_in_pod: bool = False
-    #: Whoever published this build may use the pod's machines themselves, or
-    #: is the person viewing it. Its script is theirs, so somebody who may not
-    #: run code here cannot do it through a teammate opening their app.
-    publisher_may_use: bool = False
 
     @property
     def may_use_viewers_own(self) -> bool:
-        return self.private and self.viewer_in_pod and self.publisher_may_use
+        return self.private and self.viewer_in_pod
 
 
 #: For every caller that is not an app's page.

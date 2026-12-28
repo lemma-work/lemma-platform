@@ -35,7 +35,6 @@ CLAIM_SCOPE = "gpy_scope"
 CLAIM_INVOKED_BY_USER_ID = "gpy_invoked_by_user_id"
 CLAIM_DELEGATION_VERSION = "gpy_delegation_version"
 CLAIM_APP_ID = "gpy_app_id"
-CLAIM_APP_PUBLISHER_ID = "gpy_app_publisher_id"
 
 DELEGATION_VERSION = 1
 #: A token with an app behind it (``AppOrigin``). Its own version so that a
@@ -158,26 +157,20 @@ class WorkloadPrincipalType(str, Enum):
 
 
 class AppOrigin(BaseModel):
-    """The pod app whose page started what acts here, and whose build it ran.
+    """The pod app whose page started what acts here.
 
     A process an app's page starts on a machine carries the pod's own agent's
     token. Without this in it, that token is the agent's and nothing says an
-    app is behind it, so what the page is refused -- a git credential, more
-    than its publisher may do -- its process could ask for instead.
+    app is behind it, so what the page is refused -- a git credential, managing
+    the pod's members -- its process could ask for instead.
     """
 
     model_config = ConfigDict(frozen=True)
 
     app_id: UUID
-    #: Who published the build the page ran, settled when it started this.
-    #: None when nobody could be named, which holds it to nobody's authority.
-    publisher_id: UUID | None = None
 
     def as_claims(self) -> dict[str, str]:
-        publisher = self.publisher_id
-        return {CLAIM_APP_ID: str(self.app_id)} | (
-            {CLAIM_APP_PUBLISHER_ID: str(publisher)} if publisher else {}
-        )
+        return {CLAIM_APP_ID: str(self.app_id)}
 
 
 class DelegationClaims(BaseModel):
@@ -229,12 +222,8 @@ def _app_origin(payload: dict[str, Any]) -> AppOrigin | None:
     app_id = payload.get(CLAIM_APP_ID)
     if app_id in (None, ""):
         return None
-    publisher = payload.get(CLAIM_APP_PUBLISHER_ID)
     try:
-        return AppOrigin(
-            app_id=UUID(str(app_id)),
-            publisher_id=UUID(str(publisher)) if publisher else None,
-        )
+        return AppOrigin(app_id=UUID(str(app_id)))
     except ValueError as exc:
         # Never read as "no app": that is the wider standing.
         raise DelegationClaimsError("Invalid app in delegated claims") from exc

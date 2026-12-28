@@ -22,7 +22,6 @@ from fastapi import WebSocket
 from app.core.authorization.delegation import AppOrigin
 from app.core.config import settings
 from app.core.cors import get_allowed_cors_origin_regex
-from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.log.log import get_logger
 from app.modules.workspace.services.ws_bridge import origins_from
 from app.modules.workspace.domain.machine_access import (
@@ -55,7 +54,7 @@ class SocketMachine:
     """The machine a socket was opened on, and whether it may still be used.
 
     A request is decided and over; a stream stays open for hours. An app
-    opened to every account, or whose publisher or viewer lost their place,
+    opened to every account, or whose viewer lost their place in the pod,
     would go on typing into the machine through a stream it opened before, so
     for an app the decision is made again as the stream is used.
     """
@@ -135,7 +134,7 @@ async def authorize_socket(
     user_id = UUID(session_user)
     try:
         async with get_uow_factory()() as uow:
-            caller = await _caller(websocket, user_id, uow)
+            caller = await _caller(websocket, user_id)
             resolved = await MachineResolver(uow).resolve(ref, caller, need=need)
             await uow.commit()
     except MachineNotFound, MachineAccessDenied:
@@ -144,9 +143,7 @@ async def authorize_socket(
     return SocketMachine(resolved, caller, need)
 
 
-async def _caller(
-    websocket: WebSocket, user_id: UUID, uow: SqlAlchemyUnitOfWork
-) -> MachineCaller:
+async def _caller(websocket: WebSocket, user_id: UUID) -> MachineCaller:
     """A socket's caller, built exactly as an HTTP request's is.
 
     The token's delegation was resolved when its session was read
@@ -156,11 +153,7 @@ async def _caller(
     own session from an app's page is the app, recognised the way
     ``core/app_pin`` recognises a request.
     """
-    from app.core.app_pin import (
-        UnknownAppHost,
-        app_of_connection,
-        app_publisher,
-    )
+    from app.core.app_pin import UnknownAppHost, app_of_connection
     from app.modules.workspace.api.controllers.browser_view_session import (
         socket_principal,
     )
@@ -187,10 +180,7 @@ async def _caller(
         CallerKind.APP,
         user_id=user_id,
         pod_id=app.pod_id,
-        app=AppOrigin(
-            app_id=app.app_id,
-            publisher_id=await app_publisher(uow.session, websocket, app),
-        ),
+        app=AppOrigin(app_id=app.app_id),
     )
 
 
@@ -262,7 +252,7 @@ async def machine_for_view(
 
     try:
         async with get_uow_factory()() as uow:
-            caller = await _caller(websocket, user_id, uow)
+            caller = await _caller(websocket, user_id)
             if caller.kind is CallerKind.APP:
                 raise MachineAccessDenied(ref, "use the browser of")
             resolved = await MachineResolver(uow).resolve(ref, caller, need=need)

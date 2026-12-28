@@ -160,18 +160,18 @@ host that names no app is `APP_HOST_UNKNOWN`. A cookie request with
 `Origin: null` is refused on every state-changing method
 (`ORIGIN_NULL_NOT_ALLOWED`). A pod named in a body rather than the path -- the
 deprecated org-level execute's `pod_id` -- is pinned the same way: an app's page
-runs in its own pod whether or not it names one. A page never does more than
-the person who published its live release could (`authorization/app_author`):
-a change the viewer may make but the publisher may not is refused with
-`APP_EXCEEDS_AUTHOR`; reads are the viewer's alone. That is what lets an app
-create and edit connector installations, ask members to connect and open a
-function to contacts. The routes that are the viewer's own consent (sharing
-their account into the pod or sandboxes, answering an agent's approval or
-question, approving a join request) still refuse an app with `APP_PERSON_ONLY`. The
-person's own browser socket, `/machines/{ref}/browser/view`, refuses any app
-host's origin. Bearer tokens are never read as an app. The
-authenticated asset route serves an app's files with
-`Content-Security-Policy: sandbox`, so they never run on the API's own origin.
+runs in its own pod whether or not it names one. Inside the pod a page may do
+what its viewer may, whoever published it, except manage the pod's members,
+roles and grants or delete the pod (`authorization/app_limits`): those are a
+person's own, refused with `APP_PERSON_ONLY`. An app creates connector
+installations and never edits one, which every member's credentials go
+through. The routes that are the viewer's own consent (sharing their account
+into the pod or sandboxes, answering an agent's approval or question,
+approving a join request) refuse an app the same way. The person's own browser
+socket, `/machines/{ref}/browser/view`, refuses any app host's origin. Bearer
+tokens are never read as an app. The authenticated asset route serves an app's
+files with `Content-Security-Policy: sandbox`, so they never run on the API's
+own origin.
 
 ## Tests and operations
 

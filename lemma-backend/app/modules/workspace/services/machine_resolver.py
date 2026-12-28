@@ -41,7 +41,6 @@ from app.modules.workspace.domain.machine_access import (
 )
 from app.modules.workspace.domain.machine_errors import (
     MachineAccessDenied,
-    MachineBeyondPublisher,
     MachineHeldForApproval,
     MachineMoving,
     MachineNotFound,
@@ -114,8 +113,6 @@ class MachineResolver:
         machine = await self._find(parsed, caller)
         if machine is None:
             raise MachineNotFound(str(parsed), hint=_workload_hint(caller))
-        if uses and caller.kind is CallerKind.APP:
-            await self._explain_the_viewers_own(caller, machine)
         access, held = await self._decision(caller, machine)
         if held and access < need:
             raise MachineHeldForApproval(str(parsed))
@@ -126,20 +123,6 @@ class MachineResolver:
             # new disk before the home is back, would be silently lost.
             raise MachineMoving(str(parsed))
         return ResolvedMachine(machine=machine, access=access)
-
-    async def _explain_the_viewers_own(
-        self, caller: MachineCaller, machine: Machine
-    ) -> None:
-        """Why a private app is refused its viewer's own machine, when the
-        reason is one its author or viewer can act on: "not found" is no use
-        to the person whose machine it plainly is."""
-        if machine.kind is not MachineKind.DEFAULT:
-            return
-        if caller.user_id != machine.owner_id:
-            return
-        standing = await self._facts.app_standing(caller)
-        if standing.viewer_in_pod and not standing.publisher_may_use:
-            raise MachineBeyondPublisher()
 
     async def decide(self, caller: MachineCaller, machine: Machine) -> MachineAccess:
         access, _held = await self._decision(caller, machine)
