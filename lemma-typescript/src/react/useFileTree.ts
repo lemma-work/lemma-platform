@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { DirectoryTreeNode, DirectoryTreeResponse } from "../types.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseFileTreeOptions {
@@ -24,13 +25,14 @@ export interface UseFileTreeResult {
 }
 
 export function useFileTree({
-  client,
+  client: givenClient,
   podId,
   enabled = true,
   autoLoad = true,
   rootPath = "/",
   filesPerDirectory = 3,
 }: UseFileTreeOptions): UseFileTreeResult {
+  const client = useSameClient(givenClient);
   const [response, setResponse] = useState<DirectoryTreeResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);

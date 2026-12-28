@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { ListRecordsOptions } from "../types.js";
 import { useAutoLoad, useNextPage } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 
 export interface UseRecordsOptions extends ListRecordsOptions {
@@ -27,7 +28,7 @@ export interface UseRecordsResult<TRecord extends Record<string, unknown> = Reco
 
 
 export function useRecords<TRecord extends Record<string, unknown> = Record<string, unknown>>({
-  client,
+  client: givenClient,
   podId,
   tableName,
   filters,
@@ -38,6 +39,7 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
   enabled = true,
   autoLoad = true,
 }: UseRecordsOptions): UseRecordsResult<TRecord> {
+  const client = useSameClient(givenClient);
   const [records, setRecords] = useState<TRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -103,7 +105,7 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
     trimmedTableName,
   ]);
 
-  const nextPage = useNextPage(podId, trimmedTableName, filtersKey, sortKey, nextPageToken, records.length);
+  const nextPage = useNextPage({ client, podId, enabled: isEnabled }, trimmedTableName, filtersKey, sortKey, offset, nextPageToken, records.length);
   const loadMore = useCallback(async (overrides: Partial<ListRecordsOptions> = {}): Promise<TRecord[]> => {
     const loadedCount = records.length;
     const canLoadWithCursor = Boolean(nextPageToken);

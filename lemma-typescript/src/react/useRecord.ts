@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 /**
@@ -37,13 +38,14 @@ export interface UseRecordResult<TRecord extends Record<string, unknown> = Recor
 
 
 export function useRecord<TRecord extends Record<string, unknown> = Record<string, unknown>>({
-  client,
+  client: givenClient,
   podId,
   tableName,
   recordId = null,
   enabled = true,
   autoLoad = true,
 }: UseRecordOptions): UseRecordResult<TRecord> {
+  const client = useSameClient(givenClient);
   const [record, setRecord] = useState<TRecord | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);

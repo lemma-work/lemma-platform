@@ -3,6 +3,7 @@ import type { LemmaClient } from "../client.js";
 import { parseForeignKeyReference, type ForeignKeyReference } from "../datastore-query.js";
 import type { ColumnSchema, Table } from "../types.js";
 import { useSearchAsTyped } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodId } from "./utils.js";
 
 /**
@@ -111,7 +112,7 @@ function matchesSearch(record: Record<string, unknown>, search: string, fields: 
 }
 
 export function useForeignKeyOptions({
-  client,
+  client: givenClient,
   podId,
   tableName,
   columnName,
@@ -122,6 +123,7 @@ export function useForeignKeyOptions({
   enabled = true,
   autoLoad = true,
 }: UseForeignKeyOptionsOptions): UseForeignKeyOptionsResult {
+  const client = useSameClient(givenClient);
   const [table, setTable] = useState<Table | null>(null);
   const [column, setColumn] = useState<ColumnSchema | null>(null);
   const [reference, setReference] = useState<ForeignKeyReference | null>(null);
@@ -220,10 +222,13 @@ export function useForeignKeyOptions({
   }, [client, columnName, enabled, labelField, limit, podId, search, stableLabelFields, tableName]);
 
   useEffect(() => {
-    if (!enabled) setIsLoading(false);
     if (!enabled || !autoLoad) return;
     setIsLoading(true);
-    return searchAsTyped((signal) => { void refresh(signal); });
+    const callOff = searchAsTyped((signal) => { void refresh(signal); });
+    return () => {
+      callOff();
+      setIsLoading(false);
+    };
   }, [autoLoad, enabled, refresh, searchAsTyped]);
 
   return useMemo(() => ({

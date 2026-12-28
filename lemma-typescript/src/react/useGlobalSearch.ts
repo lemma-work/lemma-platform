@@ -3,6 +3,7 @@ import type { LemmaClient } from "../client.js";
 import type { FileSearchResultSchema, RecordFilter, SearchMethod } from "../types.js";
 import { escapeSqlString, quoteIdentifierPath, renderIdentifierPath, renderRecordFilters } from "./sql-utils.js";
 import { useSearchAsTyped } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 
 export interface GlobalSearchTableSource {
@@ -97,7 +98,7 @@ function readString(value: unknown): string | null {
 }
 
 export function useGlobalSearch({
-  client,
+  client: givenClient,
   podId,
   query = "",
   tables = [],
@@ -106,6 +107,7 @@ export function useGlobalSearch({
   autoLoad = true,
   minQueryLength = 1,
 }: UseGlobalSearchOptions): UseGlobalSearchResult {
+  const client = useSameClient(givenClient);
   const [results, setResults] = useState<GlobalSearchResult[]>([]);
   const [sourceErrors, setSourceErrors] = useState<Record<string, Error>>({});
   const [isLoading, setIsLoading] = useState(false);
@@ -232,7 +234,6 @@ export function useGlobalSearch({
   }, [client, enabled, minQueryLength, podId, reset, stableFiles, stableTables, trimmedQuery]);
 
   useEffect(() => {
-    if (!enabled) setIsLoading(false);
     if (!enabled || !autoLoad) return;
     if (trimmedQuery.length < minQueryLength) {
       reset();
@@ -240,7 +241,11 @@ export function useGlobalSearch({
     }
 
     setIsLoading(true);
-    return searchAsTyped((signal) => { void search({}, signal); });
+    const callOff = searchAsTyped((signal) => { void search({}, signal); });
+    return () => {
+      callOff();
+      setIsLoading(false);
+    };
   }, [autoLoad, enabled, minQueryLength, reset, search, searchAsTyped, trimmedQuery]);
 
   return useMemo(() => {

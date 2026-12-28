@@ -3,6 +3,7 @@ import type { LemmaClient } from "../client.js";
 import type { RecordFilter } from "../types.js";
 import { encodeSqlValue, quoteIdentifierPath, renderIdentifierPath, renderRecordFilters } from "./sql-utils.js";
 import { useAutoLoad } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 
 export interface RecordAggregateMetric {
@@ -102,7 +103,7 @@ function buildRecordAggregatesQuery({
 }
 
 export function useRecordAggregates<TRow extends Record<string, unknown> = Record<string, unknown>>({
-  client,
+  client: givenClient,
   podId,
   tableName,
   metrics,
@@ -114,6 +115,7 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
   enabled = true,
   autoLoad = true,
 }: UseRecordAggregatesOptions): UseRecordAggregatesResult<TRow> {
+  const client = useSameClient(givenClient);
   const [rows, setRows] = useState<TRow[]>([]);
   const [total, setTotal] = useState(0);
   const [sql, setSql] = useState("");

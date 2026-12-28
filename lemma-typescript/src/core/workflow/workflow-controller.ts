@@ -7,8 +7,8 @@
 // form-field derivation, poll heuristics) that apps compose into their own
 // timelines and forms. The React hooks are thin adapters over this.
 import type { LemmaClient } from "../../client.js";
-import { reconnectDelay, refreshFailureKind } from "../../reachability.js";
-import { applyJitter, isTerminalWorkflowStatus, normalizeRunStatus, sleep } from "../../run-utils.js";
+import { refreshFailureKind } from "../../reachability.js";
+import { isTerminalWorkflowStatus, normalizeRunStatus, sleep, unansweredWait } from "../../run-utils.js";
 import {
   buildSchemaFormFields,
   type JsonSchemaLike,
@@ -268,11 +268,11 @@ export class WorkflowController {
         while (!abort.signal.aborted) {
           const id = this.state.runId;
           if (!id) break;
-          const { run: latest, unanswered } = await this.look(id, failures === 0);
+          const { run: latest, unanswered } = await this.look(id, { tell: failures === 0, signal: abort.signal });
           if (!latest) {
             if (!unanswered) break;
             // The server could not be asked. The run goes on without it.
-            const wait = applyJitter(reconnectDelay(failures));
+            const wait = unansweredWait(unanswered.error, failures);
             failures += 1;
             await sleep(wait, abort.signal);
             continue;
@@ -340,25 +340,33 @@ export class WorkflowController {
   refresh = async (explicitRunId?: string | null): Promise<FlowRun | null> => {
     const id = explicitRunId ?? this.state.runId;
     if (!id) return null;
-    return (await this.look(id, true)).run;
+    return (await this.look(id)).run;
   };
 
   /** Reads the run. `unanswered` is the server not having said anything about
-   *  it, as against refusing; `tell` is whether a failure is news. */
-  private look = async (id: string, tell: boolean): Promise<{ run: FlowRun | null; unanswered: boolean }> => {
+   *  it, as against refusing, and `tell` whether that is news: a refusal
+   *  always is. What comes back once `signal` is aborted is not this run's
+   *  state any more, and is dropped. */
+  private look = async (
+    id: string,
+    { tell = true, signal }: { tell?: boolean; signal?: AbortSignal } = {},
+  ): Promise<{ run: FlowRun | null; unanswered: { error: unknown } | null }> => {
     try {
       const resolvedPodId = resolvePodId(this.client, this.scope.podId);
       const nextRun = await this.client.workflows.runs.get(id, resolvedPodId);
+      if (signal?.aborted) return { run: null, unanswered: null };
       this.patch({ run: nextRun, status: normalizeRunStatus(nextRun.status) });
       this.options.onRun?.(nextRun);
-      return { run: nextRun, unanswered: false };
+      return { run: nextRun, unanswered: null };
     } catch (refreshError) {
-      if (tell) {
+      if (signal?.aborted) return { run: null, unanswered: null };
+      const unanswered = refreshFailureKind(refreshError) === "unreachable" ? { error: refreshError } : null;
+      if (tell || !unanswered) {
         const normalized = normalizeError(refreshError, "Failed to fetch flow run.");
         this.patch({ error: normalized });
         this.options.onError?.(refreshError);
       }
-      return { run: null, unanswered: refreshFailureKind(refreshError) === "unreachable" };
+      return { run: null, unanswered };
     }
   };
 

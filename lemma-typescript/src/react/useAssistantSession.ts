@@ -16,6 +16,7 @@ import {
   isConversationRunningStatus,
 } from "./assistant-output.js";
 import { STREAM_RECONNECT_MAX_MS, StreamProgress, conversationIsClosed } from "../core/agent/stream-progress.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError } from "./utils.js";
 
 interface ConversationScope {
@@ -462,7 +463,7 @@ function resolveResumeInput(
 
 export function useAssistantSession(options: UseAssistantSessionOptions): UseAssistantSessionResult {
   const {
-    client,
+    client: givenClient,
     podId: defaultPodId,
     agentName: defaultAgentName,
     assistantName: defaultAssistantName,
@@ -480,6 +481,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
     onError,
     onNotice,
   } = options;
+  const client = useSameClient(givenClient);
 
   const [conversationId, setConversationIdState] = useState<string | null>(externalConversationId);
   const [conversation, setConversation] = useState<Conversation | null>(null);
@@ -1434,6 +1436,12 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       for (let attempt = 0; attempt < attempts; attempt += 1) {
         if (attempt > 0) await delay(delays[attempt - 1]);
         if (!mountedRef.current || replaced()) return false;
+        // The queued ladder runs for minutes, which is long enough for the
+        // reader to have moved on. `refreshConversation` writes the session's
+        // status from whatever it reads, so one that outlived its conversation
+        // would stamp this session with the status of a conversation nobody is
+        // looking at any more. Nor is it what to go back to after signing in.
+        if (conversationIdRef.current !== id) return false;
         if (expectRun && isSignedOut(client)) {
           heldWhileSignedOutRef.current = { conversationId: id, expectRun };
           return false;
@@ -1441,12 +1449,6 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
         // Someone else got there first (a send, or a stream that attached while
         // this was waiting). The ref, not the state: this is inside an await.
         if (abortRef.current !== null) return false;
-        // The queued ladder runs for minutes, which is long enough for the
-        // reader to have moved on. `refreshConversation` writes the session's
-        // status from whatever it reads, so one that outlived its conversation
-        // would stamp this session with the status of a conversation nobody is
-        // looking at any more.
-        if (conversationIdRef.current !== id) return false;
         const { conversation: latestConversation, closed } = await readConversation(id);
         if (closed || replaced()) return false;
         if (latestConversation && isConversationRunningStatus(latestConversation.status)) {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { PodMember } from "../types.js";
 import { useNextPage } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodId } from "./utils.js";
 
 export interface UseMembersOptions {
@@ -25,13 +26,14 @@ export interface UseMembersResult {
 }
 
 export function useMembers({
-  client,
+  client: givenClient,
   podId,
   enabled = true,
   autoLoad = true,
   limit = 100,
   pageToken,
 }: UseMembersOptions): UseMembersResult {
+  const client = useSameClient(givenClient);
   const [members, setMembers] = useState<PodMember[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -68,7 +70,7 @@ export function useMembers({
     }
   }, [client, enabled, limit, pageToken, podId]);
 
-  const nextPage = useNextPage(podId, nextPageToken);
+  const nextPage = useNextPage({ client, podId, enabled }, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<PodMember[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];

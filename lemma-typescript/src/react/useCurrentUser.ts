@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { User } from "../types.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError } from "./utils.js";
 
 export interface UseCurrentUserOptions {
@@ -17,10 +18,11 @@ export interface UseCurrentUserResult {
 }
 
 export function useCurrentUser({
-  client,
+  client: givenClient,
   enabled = true,
   autoLoad = true,
 }: UseCurrentUserOptions): UseCurrentUserResult {
+  const client = useSameClient(givenClient);
   const [user, setUser] = useState<User | null>(() => (enabled && autoLoad ? (client.auth.recentUser() as User | null) : null));
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);

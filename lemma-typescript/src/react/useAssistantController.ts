@@ -45,6 +45,7 @@ import type {
   AssistantMessagePart,
   AssistantRenderableMessage,
 } from "../core/agent/renderable.js";
+import { useSameClient } from "./same-client.js";
 export type {
   AssistantToolInvocation,
   AssistantMessagePart,
@@ -803,7 +804,7 @@ function appendPersonalFileReferences(content: string, files: FileResponse[]): s
 }
 
 export function useAssistantController({
-  client,
+  client: givenClient,
   podId,
   agentName,
   assistantName,
@@ -815,6 +816,7 @@ export function useAssistantController({
   autoLoadMessages = true,
   historyScope = "pod",
 }: UseAssistantControllerOptions): UseAssistantControllerResult {
+  const client = useSameClient(givenClient);
   const [localError, setLocalError] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { DatastoreQueryResponse } from "../types.js";
 import { useAutoLoad } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseDatastoreQueryOptions {
@@ -24,12 +25,13 @@ export interface UseDatastoreQueryResult<TRow extends Record<string, unknown> = 
 }
 
 export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<string, unknown>>({
-  client,
+  client: givenClient,
   podId,
   query = null,
   enabled = true,
   autoLoad = true,
 }: UseDatastoreQueryOptions): UseDatastoreQueryResult<TRow> {
+  const client = useSameClient(givenClient);
   const [response, setResponse] = useState<DatastoreQueryResponse | null>(null);
   const [sql, setSql] = useState("");
   const [isLoading, setIsLoading] = useState(false);

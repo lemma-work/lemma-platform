@@ -52,15 +52,15 @@ function record(fields: Record<string, unknown>): Conversation {
 const onWork = record({ status: "WAITING", waiting_on_work: true, last_run_finished_at: "2026-01-01T00:00:00.000Z" });
 
 async function open(options: {
-  read: () => Conversation;
+  read: (id: string) => Conversation;
   resumeStream?: () => Promise<ReadableStream<Uint8Array>>;
 }) {
   const auth = fakeAuth();
-  const get = vi.fn(async () => {
+  const get = vi.fn(async (id: string) => {
     if (auth.getState().status === "unauthenticated") {
       throw Object.assign(new Error("Unauthorized"), { statusCode: 401 });
     }
-    return options.read();
+    return options.read(id);
   });
   const messagesList = vi.fn(async () => ({ items: [], limit: 100, next_page_token: null }));
   const resumeStream = vi.fn(options.resumeStream ?? (async () => sse({ type: "completed", data: { status: "COMPLETED" } })));
@@ -161,6 +161,32 @@ describe("following a conversation that waits on its agent's own work", () => {
     });
     await harness.advance(1_000);
     expect(harness.resumeStream).toHaveBeenCalledOnce();
+  });
+
+  it("carries on with the conversation on screen, not the one left before the session ended", async () => {
+    let running = false;
+    const harness = await open({
+      read: (id) => record({ ...onWork, id, ...(running ? { status: "RUNNING" } : {}) }),
+    });
+    // A decision queued in one conversation, waited for ever more rarely.
+    await act(async () => {
+      void harness.session.current.resumeIfRunning("conv-1", { expectRun: "queued", force: true });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await harness.advance(20_000);
+    await act(async () => { harness.session.current.setConversationId("conv-2"); });
+    await act(async () => {
+      void harness.session.current.resumeIfRunning("conv-2", { knownConversation: record({ ...onWork, id: "conv-2" }), force: true });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => { harness.auth.become("unauthenticated"); });
+    await harness.advance(5 * 60_000);
+    expect(harness.resumeStream).not.toHaveBeenCalled();
+
+    running = true;
+    await act(async () => { harness.auth.become("authenticated"); });
+    await harness.advance(1_000);
+    expect(harness.resumeStream.mock.calls.map(([id]: unknown[]) => id)).toEqual(["conv-2"]);
   });
 
   it("ends with the view that asked for it", async () => {

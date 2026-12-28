@@ -26,8 +26,8 @@ const MINUTE = 60_000;
 /** How long the fake server takes: a loop is only seen when answers take time. */
 const REPLY_MS = 100;
 const reply = <T,>(value: T) => new Promise<T>((resolve) => { setTimeout(() => resolve(value), REPLY_MS); });
-const refuse = (statusCode: number) => reply(null).then(() => {
-  throw Object.assign(new Error("Refused"), { statusCode });
+const refuse = (statusCode: number, more: Record<string, unknown> = {}) => reply(null).then(() => {
+  throw Object.assign(new Error("Refused"), { statusCode, ...more });
 });
 
 const roots: Root[] = [];
@@ -172,6 +172,43 @@ describe("following a workflow run", () => {
     expect(controller.getState().error).not.toBeNull();
   });
 
+  it("says that the run was refused, though it had already said there was no answer", async () => {
+    const onError = vi.fn();
+    const server = runs();
+    server.get.mockImplementationOnce(() => refuse(503)).mockImplementation(() => refuse(404));
+    const controller = new WorkflowController({ client: server.client, scope: { podId: "pod-1", flowName: "flow" }, onError });
+    controller.setRunId("run-1");
+    await pass(MINUTE);
+    expect(onError.mock.calls.map(([error]) => (error as { statusCode: number }).statusCode)).toEqual([503, 404]);
+    expect(controller.getState().error).toMatchObject({ statusCode: 404 });
+  });
+
+  it("leaves a server that is limiting it alone for as long as it asked", async () => {
+    const server = runs();
+    server.get.mockImplementationOnce(() => refuse(429, { retryAfterMs: 20_000 }));
+    const controller = follow(server.client);
+    controller.setRunId("run-1");
+    await pass(20_000);
+    expect(server.get).toHaveBeenCalledTimes(1);
+    await pass(1_000);
+    expect(server.get).toHaveBeenCalledTimes(2);
+    controller.destroy();
+  });
+
+  it("is not undone by a look that was still out when the form was answered", async () => {
+    const server = runs(onPerson);
+    const controller = follow(server.client);
+    controller.setRunId("run-1");
+    await pass(1_000);
+    // The next look is slow, and says what was true when it was made.
+    server.get.mockImplementationOnce(() => new Promise((resolve) => { setTimeout(() => resolve({ id: "run-1", ...onPerson }), 5_000); }));
+    await pass(15_000);
+    server.become({ status: "COMPLETED" });
+    await act(async () => { void controller.resume({ inputs: { ok: true } }); });
+    await pass(10_000);
+    expect(controller.getState()).toMatchObject({ status: "COMPLETED", isPolling: false });
+  });
+
   it("looks twice a second at most, whatever interval it is given", async () => {
     const server = runs();
     const controller = follow(server.client, 0);
@@ -232,6 +269,60 @@ describe("a machine process's output", () => {
     expect(seen.length).toBeGreaterThan(0);
   });
 
+  it("ends with the reader's signal, whatever is still to come", async () => {
+    // Held by the server, which has nothing to say.
+    const called = new AbortController();
+    const asked: (AbortSignal | undefined)[] = [];
+    const quiet = new MachineExecution(new MachinesNamespace({
+      getBaseUrl: () => "https://api.example.test",
+      request: (_method: string, _path: string, given: { signal?: AbortSignal }) => {
+        asked.push(given.signal);
+        return new Promise((_, reject) => {
+          given.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        });
+      },
+    } as unknown as HttpClient, { WebSocket: null }), "me", { id: "p1" } as never);
+    let ended = false;
+    const reading = (async () => { for await (const event of quiet.events(0, { signal: called.signal })) void event; ended = true; })();
+    await pass(5_000);
+    called.abort();
+    await pass(250);
+    expect(ended).toBe(true);
+    await reading;
+    expect(asked).toHaveLength(1);
+  });
+
+  it.each(["polled", "over a socket"])("says nothing more once called off, with more of it in hand, %s", async (how) => {
+    const said = ["one", "two"].map((data, at) => ({ sequence: at + 1, channel: "stdout", data }));
+    class Socket {
+      readyState = 1;
+      onmessage: ((message: { data: string }) => void) | null = null;
+      constructor() {
+        setTimeout(() => {
+          for (const chunk of said) this.onmessage?.({ data: JSON.stringify({ type: "output", ...chunk }) });
+          this.onmessage?.({ data: JSON.stringify({ type: "exit", state: "succeeded", exit_code: 0 }) });
+        }, REPLY_MS);
+      }
+      close() {}
+    }
+    const machines = new MachinesNamespace({
+      getBaseUrl: () => "https://api.example.test",
+      request: () => reply({ chunks: said, next_sequence: 2, state: "succeeded", exit_code: 0 }),
+    } as unknown as HttpClient, { WebSocket: how === "polled" ? null : Socket as never });
+    const execution = new MachineExecution(machines, "me", { id: "p1" } as never);
+    const calledOff = new AbortController();
+    const seen: string[] = [];
+    const reading = (async () => {
+      for await (const event of execution.events(0, { signal: calledOff.signal })) {
+        seen.push(event.type === "output" ? event.data : "exit");
+        calledOff.abort();
+      }
+    })();
+    await pass(1_000);
+    await reading;
+    expect(seen).toEqual(["one"]);
+  });
+
   it("of a command that is soon over is there as soon as it is", async () => {
     const { output, execution, finish } = machine({ chatty: true });
     let endedAt = 0;
@@ -281,6 +372,24 @@ describe("following a function run", () => {
     expect(now()).toMatchObject({ status: "COMPLETED", isPolling: false, error: null });
   });
 
+  it("says that the run was refused, though it had already said there was no answer", async () => {
+    const get = vi.fn((): Promise<unknown> => refuse(404)).mockImplementationOnce(() => refuse(503));
+    const { now, onError } = await session(get);
+    await pass(MINUTE);
+    expect(onError.mock.calls.map(([error]) => (error as { statusCode: number }).statusCode)).toEqual([503, 404]);
+    expect(now().error).toMatchObject({ statusCode: 404 });
+  });
+
+  it("leaves a server that is limiting it alone for as long as it asked", async () => {
+    const get = vi.fn((): Promise<unknown> => reply({ id: "run-1", status: "RUNNING" }))
+      .mockImplementationOnce(() => refuse(429, { retryAfterMs: 20_000 }));
+    await session(get);
+    await pass(20_000);
+    expect(get).toHaveBeenCalledTimes(1);
+    await pass(1_000);
+    expect(get.mock.calls.length).toBeGreaterThan(1);
+  });
+
   it("stops when the server refuses the run", async () => {
     const get = vi.fn((): Promise<unknown> => refuse(404));
     const { now } = await session(get);
@@ -292,26 +401,44 @@ describe("following a function run", () => {
 });
 
 describe("the token of an app in a frame", () => {
-  it("is asked for once a minute at most on a clock running fast", async () => {
-    let asked = 0;
+  /** A view whose tokens last this long, for as long as `run` takes. */
+  async function framed(lastsMs: number, run: (credentials: EmbeddedCredentials, view: { asked: number; endsAt: number }) => Promise<void>) {
+    const view = { asked: 0, endsAt: 0 };
     const host = { postMessage: (question: { id: string }) => {
-      asked += 1;
-      setTimeout(() => window.dispatchEvent(new MessageEvent("message", { source: host as unknown as Window, data: {
-        id: question.id, type: TOKEN_MESSAGE, token: `token-${asked}`, expiresAt: new Date(Date.now() - 1_000).toISOString(),
-      } })), REPLY_MS);
+      view.asked += 1;
+      setTimeout(() => {
+        view.endsAt = Date.now() + lastsMs;
+        window.dispatchEvent(new MessageEvent("message", { source: host as unknown as Window, data: {
+          id: question.id, type: TOKEN_MESSAGE, token: `token-${view.asked}`, expiresAt: new Date(view.endsAt).toISOString(),
+        } }));
+      }, REPLY_MS);
     } };
     const parent = Object.getOwnPropertyDescriptor(window, "parent");
     Object.defineProperty(window, "parent", { configurable: true, value: host });
     try {
-      void new EmbeddedCredentials().renew();
-      await pass(5 * MINUTE);
-      expect(asked).toBeLessThanOrEqual(6);
-      expect(asked).toBeGreaterThanOrEqual(4);
+      const credentials = new EmbeddedCredentials();
+      void credentials.renew();
+      await run(credentials, view);
     } finally {
       if (parent) Object.defineProperty(window, "parent", parent);
       vi.clearAllTimers();
     }
-  });
+  }
+
+  it("is asked for once a minute at most on a clock running fast", () => framed(-1_000, async (_, view) => {
+    await pass(5 * MINUTE);
+    expect(view.asked).toBeLessThanOrEqual(6);
+    expect(view.asked).toBeGreaterThanOrEqual(4);
+  }));
+
+  it.each([30_000, MINUTE, 90_000])("that lasts %i ms is renewed before it is over", (lastsMs) => framed(lastsMs, async (_, view) => {
+    await pass(1_000);
+    for (let gone = 0; gone < 5 * MINUTE; gone += 1_000) {
+      await pass(1_000);
+      expect(view.endsAt).toBeGreaterThan(Date.now());
+    }
+    expect(view.asked).toBeLessThanOrEqual(Math.ceil((5 * MINUTE) / (lastsMs / 3)));
+  }));
 });
 
 describe("a conversation's stream", () => {

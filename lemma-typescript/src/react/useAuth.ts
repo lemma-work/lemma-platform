@@ -37,9 +37,9 @@ export function useAuth(client: LemmaClient): UseAuthResult {
 
     return unsubscribe;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client]);
+  }, [client.auth]);
 
-  useEffect(() => recheckWhileUnreachable(client.auth), [client]);
+  useEffect(() => recheckWhileUnreachable(client.auth), [client.auth]);
 
   return {
     status: state.status,

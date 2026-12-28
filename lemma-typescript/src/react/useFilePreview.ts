@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 /**
@@ -38,7 +39,7 @@ export interface UseFilePreviewResult {
 }
 
 export function useFilePreview({
-  client,
+  client: givenClient,
   podId,
   path = null,
   enabled = true,
@@ -46,6 +47,7 @@ export function useFilePreview({
   mode = "rendered",
   artifact = "document.md",
 }: UseFilePreviewOptions): UseFilePreviewResult {
+  const client = useSameClient(givenClient);
   const [content, setContent] = useState<string | null>(null);
   const [blob, setBlob] = useState<Blob | null>(null);
   const [isLoading, setIsLoading] = useState(false);

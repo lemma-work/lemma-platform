@@ -202,9 +202,9 @@ export class MachineExecution implements AsyncIterable<MachineProcessEvent> {
 
   /**
    * Every event from after `after`, ending with the exit -- or with no exit,
-   * once `signal` is aborted. Give one to a reader that may lose interest
-   * while the process is quiet: leaving the loop only stops the asking when
-   * the next event comes.
+   * from the moment `signal` is aborted. Give one to a reader that may lose
+   * interest while the process is quiet: leaving the loop only stops the
+   * asking when the next event comes.
    */
   async *events(after = 0, options: { signal?: AbortSignal } = {}): AsyncGenerator<MachineProcessEvent> {
     const { signal } = options;
@@ -221,14 +221,22 @@ export class MachineExecution implements AsyncIterable<MachineProcessEvent> {
     let left = POLL_BURST;
     let at = Date.now();
     while (!signal?.aborted) {
-      const page = await this.machines.processes.output(this.ref, this.id, {
-        after: sequence,
-        waitSeconds: this.machines.pollWaitSeconds,
-      });
-      if (signal?.aborted) return;
+      let page: ProcessOutputResponse;
+      try {
+        page = await this.machines.processes.output(this.ref, this.id, {
+          after: sequence,
+          waitSeconds: this.machines.pollWaitSeconds,
+          signal,
+        });
+      } catch (error) {
+        if (signal?.aborted) return;
+        throw error;
+      }
       for (const chunk of page.chunks) {
+        if (signal?.aborted) return;
         yield { type: "output", sequence: chunk.sequence, channel: chunk.channel, data: chunk.data };
       }
+      if (signal?.aborted) return;
       sequence = Math.max(sequence, page.next_sequence);
       if (page.exit_code != null || STOPPED_STATES.has(page.state)) {
         yield { type: "exit", state: page.state, exit_code: page.exit_code ?? null };
@@ -312,7 +320,7 @@ export class MachineExecution implements AsyncIterable<MachineProcessEvent> {
     };
     signal?.addEventListener("abort", leave);
     try {
-      for (;;) {
+      while (!signal?.aborted) {
         const next = queue.shift();
         if (next) {
           yield next;
@@ -608,14 +616,16 @@ export class MachineProcessesApi {
     return this.machines.call("GET", processPath(ref, processId));
   }
 
-  /** A page of output after `after`, waiting up to `waitSeconds` for some. */
+  /** A page of output after `after`, waiting up to `waitSeconds` for some, or
+   *  until `signal` calls it off. */
   output(
     ref: string,
     processId: string,
-    options: { after?: number; waitSeconds?: number } = {},
+    options: { after?: number; waitSeconds?: number; signal?: AbortSignal } = {},
   ): Promise<ProcessOutputResponse> {
     return this.machines.call("GET", `${processPath(ref, processId)}/output`, {
       params: { after: options.after || undefined, wait_seconds: options.waitSeconds || undefined },
+      signal: options.signal,
     });
   }
 

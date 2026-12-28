@@ -6,6 +6,7 @@ import {
   type JoinedRecordsQueryDefinition,
 } from "../datastore-query.js";
 import { useAutoLoad } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodId, stringifyComparable } from "./utils.js";
 
 /**
@@ -122,7 +123,7 @@ async function buildShorthandQuery(
 }
 
 export function useJoinedRecords<TRecord extends Record<string, unknown> = Record<string, unknown>>({
-  client,
+  client: givenClient,
   podId,
   query,
   baseTable,
@@ -130,6 +131,7 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
   enabled = true,
   autoLoad = true,
 }: UseJoinedRecordsOptions): UseJoinedRecordsResult<TRecord> {
+  const client = useSameClient(givenClient);
   const [records, setRecords] = useState<TRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [sql, setSql] = useState("");

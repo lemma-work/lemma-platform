@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { FunctionRunSummary } from "../types.js";
 import { useNextPage } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseFunctionRunsOptions {
@@ -32,7 +33,7 @@ export interface UseFunctionRunsResult {
 }
 
 export function useFunctionRuns({
-  client,
+  client: givenClient,
   podId,
   functionName,
   enabled = true,
@@ -41,6 +42,7 @@ export function useFunctionRuns({
   pageToken,
   initialRunId = null,
 }: UseFunctionRunsOptions): UseFunctionRunsResult {
+  const client = useSameClient(givenClient);
   const [runs, setRuns] = useState<FunctionRunSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -90,7 +92,7 @@ export function useFunctionRuns({
     }
   }, [client, initialRunId, isEnabled, limit, pageToken, podId, trimmedFunctionName]);
 
-  const nextPage = useNextPage(podId, trimmedFunctionName, nextPageToken);
+  const nextPage = useNextPage({ client, podId, enabled: isEnabled }, trimmedFunctionName, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<FunctionRunSummary[]> => {
     if (!isEnabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];

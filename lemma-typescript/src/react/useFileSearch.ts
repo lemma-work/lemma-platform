@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { FileSearchResponse, FileSearchResultSchema, SearchMethod } from "../types.js";
 import { useSearchAsTyped } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseFileSearchOptions {
@@ -28,7 +29,7 @@ export interface UseFileSearchResult {
 }
 
 export function useFileSearch({
-  client,
+  client: givenClient,
   podId,
   query = "",
   enabled = true,
@@ -39,6 +40,7 @@ export function useFileSearch({
   scopePath,
   scopeMode,
 }: UseFileSearchOptions): UseFileSearchResult {
+  const client = useSameClient(givenClient);
   const [response, setResponse] = useState<FileSearchResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -87,7 +89,6 @@ export function useFileSearch({
   }, [client, enabled, limit, minQueryLength, podId, reset, scopeMode, scopePath, searchMethod, trimmedQuery]);
 
   useEffect(() => {
-    if (!enabled) setIsLoading(false);
     if (!enabled || !autoLoad) return;
     if (trimmedQuery.length < minQueryLength) {
       reset();
@@ -95,7 +96,11 @@ export function useFileSearch({
     }
 
     setIsLoading(true);
-    return searchAsTyped((signal) => { void search({}, signal); });
+    const callOff = searchAsTyped((signal) => { void search({}, signal); });
+    return () => {
+      callOff();
+      setIsLoading(false);
+    };
   }, [autoLoad, enabled, minQueryLength, reset, search, searchAsTyped, trimmedQuery]);
 
   return useMemo(() => ({

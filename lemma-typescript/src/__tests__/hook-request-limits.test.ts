@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode, act, createElement, useEffect, useRef, useState } from "react";
+import { StrictMode, Suspense, act, createElement, startTransition, useEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LemmaClient } from "../client.js";
 import {
   useAgentTask,
   useConversations,
+  useDatastoreQuery,
   useFileSearch,
   useFiles,
   useFlowRunHistory,
@@ -64,6 +65,7 @@ function fakeClient(answer: (path: string, args: unknown[]) => unknown) {
     get: (_, key) => {
       if (path === "" && key === "podId") return "pod-1";
       if (path === "" && key === "withPod") return () => client;
+      if (path === "" && key === "auth") return session;
       if (path === "auth" && key === "getState") return () => ({ status: "authenticated", user: null });
       if (path === "auth" && key === "subscribe") return () => () => undefined;
       return at(path ? `${path}.${String(key)}` : String(key));
@@ -75,6 +77,7 @@ function fakeClient(answer: (path: string, args: unknown[]) => unknown) {
       return answer(path, args);
     },
   });
+  const session = at("auth");
   const client = at("") as LemmaClient;
   const count = (path?: string) => (path ? calls.filter((call) => call === path) : calls).length;
   return { client, calls, count };
@@ -134,22 +137,50 @@ describe("a function a hook returned, used in an effect", () => {
   });
 });
 
+/** The page is drawn with something new, and React gives that up for want of
+ *  data before it is shown: what is on screen is still the page before. */
+async function renderAndGiveUp(use: (value: string) => void, before?: () => Promise<void>): Promise<void> {
+  let next: (value: string) => void = () => undefined;
+  const never = new Promise<never>(() => undefined);
+  const Page = () => {
+    const [value, set] = useState("shown");
+    next = set;
+    use(value);
+    if (value !== "shown") throw never;
+    return null;
+  };
+  await render(() => createElement(Suspense, { fallback: null }, createElement(Page)) as never);
+  await pass(500);
+  await before?.();
+  await act(async () => { startTransition(() => { next("given up"); }); });
+}
+
 describe("options built inline", () => {
-  it("client.withPod answers the same client for the same pod", () => {
+  it("a client scoped to a pod is its holder's own to point elsewhere", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      asked.push(String(url));
+      return new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
     const client = new LemmaClient({ apiUrl: "https://api.example.test", authUrl: "https://auth.example.test", podId: "home", token: "t" });
-    const scoped = client.withPod("a");
-    expect(client.withPod("a")).toBe(scoped);
-    expect(client.withPod("b").withPod("a")).toBe(scoped);
-    expect(client.withPod("b").podId).toBe("b");
-    // One pointed elsewhere is never handed out as the pod it was made for.
-    scoped.setPodId("c");
-    expect(client.withPod("a").podId).toBe("a");
+    const one = client.withPod("a");
+    const other = client.withPod("a");
+    one.setPodId("b");
+    await other.tables.list();
+    expect(asked).toEqual([expect.stringContaining("/pods/a/")]);
     expect(client.podId).toBe("home");
   });
 
   it.each([
     ["useRecords", (client: LemmaClient) => useRecords({ client: client.withPod("p2"), tableName: "t" })],
     ["useConversations", (client: LemmaClient) => useConversations({ client: client.withPod("p2") })],
+    ["useTables", (client: LemmaClient) => useTables({ client: client.withPod("p2") })],
+    ["useFiles", (client: LemmaClient) => useFiles({ client: client.withPod("p2") })],
+    ["useMembers", (client: LemmaClient) => useMembers({ client: client.withPod("p2") })],
+    ["useSchedules", (client: LemmaClient) => useSchedules({ client: client.withPod("p2") })],
+    ["useWorkflowRuns", (client: LemmaClient) => useWorkflowRuns({ client: client.withPod("p2"), workflowName: "w" })],
+    ["useDatastoreQuery", (client: LemmaClient) => useDatastoreQuery({ client: client.withPod("p2"), query: "SELECT 1" })],
+    ["useFileSearch", (client: LemmaClient) => useFileSearch({ client: client.withPod("p2"), query: "refund" })],
   ])("%s given client.withPod(...) loads once", async (_, useHook) => {
     const fetched = vi.fn(async () => new Response(JSON.stringify({ items: [] }), { status: 200, headers: { "Content-Type": "application/json" } }));
     vi.stubGlobal("fetch", fetched);
@@ -182,6 +213,39 @@ describe("options built inline", () => {
     await act(async () => { void form!.refreshRecord(); });
     await pass(200);
     expect(heard).toEqual([7]);
+  });
+
+  it("a form sends what the page on screen makes of it, not one that was never shown", async () => {
+    const sent: unknown[] = [];
+    const { client } = fakeClient((path, args) => {
+      if (path === "tables.get") return { name: "t", columns: [], primary_key_column: "id" };
+      if (path === "functions.runs.create") sent.push((args[1] as { input: unknown }).input);
+      return { id: "1", output_data: { id: "1" } };
+    });
+    let form: ReturnType<typeof useRecordForm> | null = null;
+    await renderAndGiveUp((value) => {
+      const made = useRecordForm({ client, tableName: "t", submitVia: "function", submitFunctionInput: () => ({ from: value }) });
+      if (value === "shown") form = made;
+    });
+    await act(async () => { void form!.submit(); });
+    await pass(500);
+    expect(sent).toEqual([{ from: "shown" }]);
+  });
+
+  it("a task is made the way the page on screen says", async () => {
+    const made: unknown[] = [];
+    const { client } = fakeClient((path, args) => {
+      if (path === "conversations.create") made.push((args[0] as { title: unknown }).title);
+      return { id: "c1", items: [] };
+    });
+    let run: ReturnType<typeof useAgentTask>["run"] | null = null;
+    await renderAndGiveUp((title) => {
+      const task = useAgentTask({ client, title });
+      if (title === "shown") run = task.run;
+    });
+    await act(async () => { void run!("go").catch(() => undefined); });
+    await pass(500);
+    expect(made).toEqual(["shown"]);
   });
 
   it("a filter that is different on every render does not load without end, and is named", async () => {
@@ -300,6 +364,122 @@ describe("a list that reads its next page when its end is in view", () => {
   });
 });
 
+describe("a page waited for when the list becomes another", () => {
+  type Paged = { loadMore: () => Promise<unknown>; isLoadingMore: boolean };
+  /** A page that failed once, asked for again and waiting its turn when
+   *  `change` comes. Answers the pages asked for after that. */
+  async function waiting<T extends Paged>(
+    useList: (value: string) => T,
+    failing: { page: boolean },
+    calls: string[],
+  ): Promise<{ list: () => T; asked: string[] }> {
+    let list: T | null = null;
+    let change: (value: string) => void = () => undefined;
+    await render(() => {
+      const [value, set] = useState("before");
+      change = set;
+      list = useList(value);
+      return null;
+    });
+    await pass(200);
+    failing.page = true;
+    await act(async () => { void list!.loadMore(); });
+    await pass(100);
+    await act(async () => { void list!.loadMore(); });
+    expect(list!.isLoadingMore).toBe(true);
+    failing.page = false;
+    const before = calls.length;
+    await act(async () => { change("after"); });
+    await pass(5_000);
+    expect(list!.isLoadingMore).toBe(false);
+    return { list: () => list!, asked: calls.slice(before) };
+  }
+
+  /** Its pages say which client, pod and page they are, and which comes next
+   *  is the same whatever the list. */
+  function pages(name: string, failing: { page: boolean }, calls: string[], podId = "pod-1"): LemmaClient {
+    const list = (given: { pageToken?: string; offset?: number } = {}) => {
+      const at = given.pageToken ?? given.offset ?? "first";
+      calls.push(`${name}:${at}`);
+      return new Promise((resolve, reject) => { setTimeout(() => {
+        if (failing.page && at !== "first" && at !== 0) reject(new Error("failed"));
+        else resolve({ items: [{ id: `${name}:${at}`, name: `${name}:${at}` }], total: 9, next_page_token: given.offset === undefined ? "2" : null });
+      }, REPLY_MS); });
+    };
+    return {
+      podId,
+      auth: {},
+      withPod: (other: string) => pages(`${name}/${other}`, failing, calls, other),
+      tables: { list },
+      records: { list: (_table: string, given: { offset?: number }) => list(given) },
+      podMembers: { list: (_pod: string, given: { pageToken?: string }) => list(given) },
+    } as unknown as LemmaClient;
+  }
+
+  it("is not added to another client's list", async () => {
+    const failing = { page: false };
+    const calls: string[] = [];
+    const clients = { before: pages("a", failing, calls), after: pages("b", failing, calls) };
+    const { list, asked } = await waiting((value) => useTables({ client: clients[value as "before" | "after"] }), failing, calls);
+    expect(asked).toEqual(["b:first"]);
+    expect(list().tables.map((table) => table.name)).toEqual(["b:first"]);
+  });
+
+  it("is not added to another pod's list, when only the client says which pod", async () => {
+    const failing = { page: false };
+    const calls: string[] = [];
+    const root = pages("root", failing, calls);
+    const scoped = { before: root.withPod("p1"), after: root.withPod("p2") };
+    const { list, asked } = await waiting((value) => useTables({ client: scoped[value as "before" | "after"] }), failing, calls);
+    expect(asked).toEqual(["root/p2:first"]);
+    expect(list().tables).toHaveLength(1);
+  });
+
+  it("is not added to rows read from somewhere else", async () => {
+    const failing = { page: false };
+    const calls: string[] = [];
+    const client = pages("a", failing, calls);
+    const { list, asked } = await waiting(
+      (value) => useRecords({ client, tableName: "t", offset: value === "before" ? 0 : 100 }),
+      failing,
+      calls,
+    );
+    expect(asked).toEqual(["a:100"]);
+    expect(list().records).toEqual([{ id: "a:100", name: "a:100" }].map((row) => expect.objectContaining({ id: row.id })));
+  });
+
+  it("is not asked for once the list is turned off", async () => {
+    const failing = { page: false };
+    const calls: string[] = [];
+    const client = pages("a", failing, calls);
+    const { list, asked } = await waiting((value) => useMembers({ client, enabled: value === "before" }), failing, calls);
+    expect(asked).toEqual([]);
+    expect(list().members).toHaveLength(1);
+  });
+
+  it("still comes when another list was drawn meanwhile and never shown", async () => {
+    let failing = false;
+    const { client } = fakeClient(() => {
+      if (failing) throw new Error("failed");
+      return { items: [{ id: "1" }], total: 9, next_page_token: "2" };
+    });
+    let list: ReturnType<typeof useRecords> | null = null;
+    let more: Promise<unknown[]> = Promise.resolve([]);
+    await renderAndGiveUp((value) => {
+      const drawn = useRecords({ client, tableName: value });
+      if (value === "shown") list = drawn;
+    }, async () => {
+      failing = true;
+      await act(async () => { void list!.loadMore(); });
+      await pass(200);
+      failing = false;
+      await act(async () => { more = list!.loadMore(); });
+    });
+    await pass(2_000);
+    await expect(more).resolves.toHaveLength(1);
+  });
+});
+
 describe("a list that is read again on every change", () => {
   function live() {
     let change: () => void = () => undefined;
@@ -386,6 +566,31 @@ describe("a search taken from an input", () => {
     await pass(500);
     expect(count()).toBe(perSearch * 2);
   });
+
+  const SWITCHED: [string, (client: LemmaClient, query: string, autoLoad: boolean) => { isLoading: boolean }][] = [
+    ["useGlobalSearch", (client, query, autoLoad) => useGlobalSearch({ client, query, autoLoad, tables: [{ tableName: "a", searchFields: ["name"] }] })],
+    ["useFileSearch", (client, query, autoLoad) => useFileSearch({ client, query, autoLoad })],
+    ["useForeignKeyOptions", (client, search, autoLoad) => useForeignKeyOptions({ client, tableName: "t", columnName: "team_id", search, autoLoad })],
+  ];
+
+  it.each(SWITCHED)("%s is not loading once the search it was waiting to make is called off", async (_, useSearch) => {
+    const { client } = fakeClient((path) => (path === "tables.get" ? { name: "t", columns: [] } : { items: [], total: 0 }));
+    let set: (value: { query: string; autoLoad: boolean }) => void = () => undefined;
+    let search: { isLoading: boolean } | null = null;
+    await render(() => {
+      const [given, change] = useState({ query: "re", autoLoad: true });
+      set = change;
+      search = useSearch(client, given.query, given.autoLoad);
+      return null;
+    });
+    await pass(300);
+    await act(async () => { set({ query: "refund", autoLoad: true }); });
+    await pass(100);
+    expect(search!.isLoading).toBe(true);
+    await act(async () => { set({ query: "refund", autoLoad: false }); });
+    await pass(1_000);
+    expect(search!.isLoading).toBe(false);
+  });
 });
 
 describe("the same thing asked for twice", () => {
@@ -409,6 +614,25 @@ describe("the same thing asked for twice", () => {
     await act(async () => { void lists[0].refresh(); });
     await pass(500);
     expect(count("tables.get")).toBe(100);
+  });
+
+  it("a client pointed at another pod is not answered with the tables of the one before", async () => {
+    const pod = { now: "a" };
+    const fake = fakeClient((path, args) => {
+      if (path === "tables.list") return { items: [{ name: "t0" }, { name: `${pod.now}-notes` }] };
+      if (path === "tables.get") {
+        return { name: args[0], columns: args[0] === "t0" ? [] : [{ name: "parent_id", foreign_key: { references: "t0.id" } }] };
+      }
+      return path === "records.get" ? { id: args[1] } : { items: [], total: 0 };
+    });
+    const client = new Proxy(fake.client, { get: (target, key) => (key === "podId" ? pod.now : Reflect.get(target, key)) });
+    const lists: ReturnType<typeof useReverseRelatedRecords>[] = [];
+    for (const at of [0, 1]) {
+      await render(() => { lists[at] = useReverseRelatedRecords({ client, tableName: "t0", recordId: "r" }); return null; });
+      await pass(500);
+      pod.now = "b";
+    }
+    expect(lists.map((list) => list.relations.map((relation) => relation.tableName))).toEqual([["a-notes"], ["b-notes"]]);
   });
 
   it("a run history is listed once when it opens on a run", async () => {
@@ -524,6 +748,38 @@ describe("what the pacing must leave alone", () => {
     }
     expect(list!.records).toEqual([row("80")]);
     expect(list!.isLoading).toBe(false);
+  });
+
+  it("a slow answer to an earlier filter is not shown for a later one", async () => {
+    const seen: unknown[] = [];
+    let slowMs = 0;
+    const { client, count } = fakeClient(async (_, args) => {
+      await new Promise((resolve) => { setTimeout(resolve, slowMs); });
+      return { items: [row((args[1] as { filters: { value: string }[] }).filters[0].value)], total: 1, next_page_token: null };
+    });
+    let type: (value: string) => void = () => undefined;
+    await render(() => {
+      const [value, setValue] = useState("");
+      type = setValue;
+      const list = useRecords({ client, tableName: "t", filters: [{ field: "n", op: "ilike", value }] as never });
+      seen.push((list.records[0] as { id: string } | undefined)?.id);
+      return null;
+    });
+    await pass(200);
+    // A key held down until the reads have to wait their turn.
+    for (let change = 1; change <= 60; change += 1) {
+      await act(async () => { type(String(change)); });
+      await pass(50);
+    }
+    slowMs = 200;
+    // The read for the last of them begins, and is still out when it changes.
+    const before = count();
+    while (count() === before) await pass(50);
+    await act(async () => { type("wanted"); });
+    seen.length = 0;
+    await pass(5_000);
+    expect(new Set(seen).has("60")).toBe(false);
+    expect(seen.at(-1)).toBe("wanted");
   });
 
   it("a workflow started once by an effect is followed to its end in strict mode", async () => {

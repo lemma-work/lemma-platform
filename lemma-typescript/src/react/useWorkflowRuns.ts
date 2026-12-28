@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { WorkflowRunSummary } from "../types.js";
 import { useNextPage } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseWorkflowRunsOptions {
@@ -32,7 +33,7 @@ export interface UseWorkflowRunsResult {
 }
 
 export function useWorkflowRuns({
-  client,
+  client: givenClient,
   podId,
   workflowName,
   enabled = true,
@@ -41,6 +42,7 @@ export function useWorkflowRuns({
   pageToken,
   initialRunId = null,
 }: UseWorkflowRunsOptions): UseWorkflowRunsResult {
+  const client = useSameClient(givenClient);
   const [runs, setRuns] = useState<WorkflowRunSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -90,7 +92,7 @@ export function useWorkflowRuns({
     }
   }, [client, initialRunId, isEnabled, limit, pageToken, podId, trimmedWorkflowName]);
 
-  const nextPage = useNextPage(podId, trimmedWorkflowName, nextPageToken);
+  const nextPage = useNextPage({ client, podId, enabled: isEnabled }, trimmedWorkflowName, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<WorkflowRunSummary[]> => {
     if (!isEnabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];

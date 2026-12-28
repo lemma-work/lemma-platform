@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { TableSummary } from "../types.js";
 import { useNextPage } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseTablesOptions {
@@ -25,13 +26,14 @@ export interface UseTablesResult {
 }
 
 export function useTables({
-  client,
+  client: givenClient,
   podId,
   enabled = true,
   autoLoad = true,
   limit = 100,
   pageToken,
 }: UseTablesOptions): UseTablesResult {
+  const client = useSameClient(givenClient);
   const [tables, setTables] = useState<TableSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -75,7 +77,7 @@ export function useTables({
     }
   }, [client, enabled, limit, pageToken, podId]);
 
-  const nextPage = useNextPage(podId, nextPageToken);
+  const nextPage = useNextPage({ client, podId, enabled }, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<TableSummary[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];

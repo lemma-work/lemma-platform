@@ -3,6 +3,7 @@ import type { LemmaClient } from "../client.js";
 import { buildJoinedRecordsQuery, parseForeignKeyReference } from "../datastore-query.js";
 import type { Table } from "../types.js";
 import { useAutoLoad } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 
 /**
@@ -131,7 +132,7 @@ function readAliasedValue(record: Record<string, unknown>, prefix: string, field
 }
 
 export function useRelatedRecords<TRow extends Record<string, unknown> = Record<string, unknown>>({
-  client,
+  client: givenClient,
   podId,
   tableName,
   baseFields,
@@ -141,6 +142,7 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
   enabled = true,
   autoLoad = true,
 }: UseRelatedRecordsOptions): UseRelatedRecordsResult<TRow> {
+  const client = useSameClient(givenClient);
   const [records, setRecords] = useState<TRow[]>([]);
   const [columns, setColumns] = useState<RelatedRecordsColumn[]>([]);
   const [sql, setSql] = useState("");

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { FileResponse } from "../types.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseFileOptions {
@@ -19,12 +20,13 @@ export interface UseFileResult {
 }
 
 export function useFile({
-  client,
+  client: givenClient,
   podId,
   path = null,
   enabled = true,
   autoLoad = true,
 }: UseFileOptions): UseFileResult {
+  const client = useSameClient(givenClient);
   const [file, setFile] = useState<FileResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);

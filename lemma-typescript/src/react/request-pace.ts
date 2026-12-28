@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { LemmaClient } from "../client.js";
 import { reconnectDelay } from "../reachability.js";
 import { applyJitter, sleep } from "../run-utils.js";
 import { stringifyComparable } from "./utils.js";
@@ -40,8 +41,11 @@ export function useAutoLoad(hook: string, isLoading: boolean): {
   const [waiting, setWaiting] = useState(false);
   const drawn = useRef({ isLoading, waiting });
   const ownRender = useRef(false);
-  ownRender.current = drawn.current.isLoading !== isLoading || drawn.current.waiting !== waiting;
-  useEffect(() => { drawn.current = { isLoading, waiting }; });
+  // Before the hook's own effects, which are what call `load`.
+  useEffect(() => {
+    ownRender.current = drawn.current.isLoading !== isLoading || drawn.current.waiting !== waiting;
+    drawn.current = { isLoading, waiting };
+  });
   const load = useCallback((run: (signal: AbortSignal) => void) => {
     const now = Date.now();
     const state = pace.current;
@@ -71,7 +75,9 @@ export function useAutoLoad(hook: string, isLoading: boolean): {
       );
     }
     // Options that never settle have no answer to wait for: what was loaded
-    // last is what there is to show.
+    // last is what there is to show. Others have been changed for good, and
+    // what is on its way is no answer to them.
+    if (!own) state.running?.abort();
     setWaiting(!own);
     const timer = setTimeout(() => {
       state.left = 0;
@@ -121,6 +127,13 @@ export function useSearchAsTyped(query: string): (search: (signal: AbortSignal) 
   }, [query]);
 }
 
+/** A list, as far as what its next page is depends on it. */
+export interface PagedList {
+  client: LemmaClient;
+  podId?: string;
+  enabled: boolean;
+}
+
 /**
  * Whether to go on and ask for the next page, which `page` identifies along
  * with the list it belongs to.
@@ -129,36 +142,30 @@ export function useSearchAsTyped(query: string): (search: (signal: AbortSignal) 
  * empty with more promised, does not, and a list that loads its next page when
  * its end is in view asks for it again the moment it has: the first ask goes
  * straight through, and each repeat waits longer than the last. False as soon
- * as the page is no longer the one wanted.
+ * as the page is no longer the one wanted: another is, the list is read from
+ * somewhere else, or it is turned off or gone.
  */
-export function useNextPage(...page: unknown[]): () => Promise<boolean> {
-  const wanted = useRef("");
-  const repeats = useRef(0);
-  const waiting = useRef<AbortController | null>(null);
-  const gone = useRef(false);
-  const key = stringifyComparable(page);
-  if (wanted.current !== key) {
-    wanted.current = key;
-    repeats.current = 0;
-  }
-  useEffect(() => () => waiting.current?.abort(), [key]);
+export function useNextPage({ client, podId, enabled }: PagedList, ...page: unknown[]): () => Promise<boolean> {
+  const pod = podId ?? client.podId;
+  const key = stringifyComparable([pod, ...page]);
+  const wanted = useMemo(() => ({ repeats: 0, over: new AbortController() }), [client, enabled, key]);
   useEffect(() => {
-    gone.current = false;
-    return () => { gone.current = true; };
-  }, []);
+    // Shown again after being taken down, as strict mode does to everything.
+    if (wanted.over.signal.aborted) wanted.over = new AbortController();
+    return () => wanted.over.abort();
+  }, [wanted]);
   return useCallback(async () => {
-    const wants = wanted.current;
-    const before = repeats.current;
-    repeats.current += 1;
-    if (before > 0) {
-      const controller = new AbortController();
-      waiting.current = controller;
+    const { signal } = wanted.over;
+    const before = wanted.repeats;
+    wanted.repeats += 1;
+    if (before > 0 && !signal.aborted) {
       try {
-        await sleep(applyJitter(reconnectDelay(before - 1)), controller.signal);
+        await sleep(applyJitter(reconnectDelay(before - 1)), signal);
       } catch {
         return false;
       }
     }
-    return !gone.current && wanted.current === wants;
-  }, []);
+    // The client may have been pointed at another pod with nothing drawn since.
+    return !signal.aborted && (podId ?? client.podId) === pod;
+  }, [client, pod, podId, wanted]);
 }

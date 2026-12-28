@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { OrganizationMember } from "../types.js";
 import { useNextPage } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError } from "./utils.js";
 
 export interface UseOrganizationMembersOptions {
@@ -25,13 +26,14 @@ export interface UseOrganizationMembersResult {
 }
 
 export function useOrganizationMembers({
-  client,
+  client: givenClient,
   organizationId,
   enabled = true,
   autoLoad = true,
   limit = 100,
   pageToken,
 }: UseOrganizationMembersOptions): UseOrganizationMembersResult {
+  const client = useSameClient(givenClient);
   const [members, setMembers] = useState<OrganizationMember[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -76,7 +78,7 @@ export function useOrganizationMembers({
     }
   }, [client, isEnabled, limit, pageToken, trimmedOrganizationId]);
 
-  const nextPage = useNextPage(trimmedOrganizationId, nextPageToken);
+  const nextPage = useNextPage({ client, enabled: isEnabled }, trimmedOrganizationId, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<OrganizationMember[]> => {
     if (!isEnabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];

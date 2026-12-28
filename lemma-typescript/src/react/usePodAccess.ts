@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import { ApiError } from "../http.js";
 import type { PodJoinRequest, PodMember, User } from "../types.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodId } from "./utils.js";
 
 export type PodAccessStatus = "idle" | "checking" | "member" | "missing" | "pending" | "error";
@@ -31,11 +32,12 @@ function isMissingAccessError(error: unknown): boolean {
 }
 
 export function usePodAccess({
-  client,
+  client: givenClient,
   podId,
   enabled = true,
   autoLoad = true,
 }: UsePodAccessOptions): UsePodAccessResult {
+  const client = useSameClient(givenClient);
   const [status, setStatus] = useState<PodAccessStatus>("idle");
   const [user, setUser] = useState<User | null>(null);
   const [member, setMember] = useState<PodMember | null>(null);

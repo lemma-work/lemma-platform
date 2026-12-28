@@ -3,6 +3,7 @@ import type { LemmaClient } from "../client.js";
 import { parseForeignKeyReference } from "../datastore-query.js";
 import type { RecordSort, Table } from "../types.js";
 import { useAutoLoad } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 
 /**
@@ -107,33 +108,35 @@ function pickDefaultFields(table: Table, foreignKey: string): string[] {
 
 /** How long one reading of the tables serves every hook that wants it. */
 const TABLES_FRESH_MS = 60_000;
-const tablesRead = new WeakMap<LemmaClient, Map<number, { at: number; tables: Promise<Table[]> }>>();
+const tablesRead = new WeakMap<object, Map<string, { at: number; tables: Promise<Table[]> }>>();
 
 /**
  * Every table with its columns, to find the foreign keys that point somewhere.
  *
  * The list is lean, so this is a request for each table, and the answer is the
  * same for every record: a page of rows each asking what refers to it shares
- * one reading.
+ * one reading. It is a pod's, as the session sees it, whichever client asks.
  */
 function readTables(client: LemmaClient, limit: number, fresh: boolean): Promise<Table[]> {
-  const read = tablesRead.get(client) ?? new Map<number, { at: number; tables: Promise<Table[]> }>();
-  tablesRead.set(client, read);
-  const known = read.get(limit);
+  const session = client.auth ?? client;
+  const read = tablesRead.get(session) ?? new Map<string, { at: number; tables: Promise<Table[]> }>();
+  tablesRead.set(session, read);
+  const key = stringifyComparable([client.podId, limit]);
+  const known = read.get(key);
   if (known && !fresh && Date.now() - known.at < TABLES_FRESH_MS) return known.tables;
   const tables = client.tables.list({ limit }).then((response) => (
     Promise.all((response.items ?? []).map((entry) => client.tables.get(entry.name)))
   ));
   const reading = { at: Date.now(), tables };
-  read.set(limit, reading);
+  read.set(key, reading);
   tables.catch(() => {
-    if (read.get(limit) === reading) read.delete(limit);
+    if (read.get(key) === reading) read.delete(key);
   });
   return tables;
 }
 
 export function useReverseRelatedRecords<TRow extends Record<string, unknown> = Record<string, unknown>>({
-  client,
+  client: givenClient,
   podId,
   tableName,
   recordId = null,
@@ -146,6 +149,7 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
   enabled = true,
   autoLoad = true,
 }: UseReverseRelatedRecordsOptions): UseReverseRelatedRecordsResult<TRow> {
+  const client = useSameClient(givenClient);
   const [parentTable, setParentTable] = useState<Table | null>(null);
   const [relatedTable, setRelatedTable] = useState<Table | null>(null);
   const [parentRecord, setParentRecord] = useState<Record<string, unknown> | null>(null);

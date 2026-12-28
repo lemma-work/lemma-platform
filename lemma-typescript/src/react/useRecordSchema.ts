@@ -8,6 +8,7 @@ import {
 } from "../record-form.js";
 import type { Table } from "../types.js";
 import { useTableGet } from "./generated/tables.js";
+import { useSameClient } from "./same-client.js";
 
 export interface UseRecordSchemaOptions {
   client: LemmaClient;
@@ -31,12 +32,13 @@ export interface UseRecordSchemaResult {
 // (cache + invalidation come from the generated layer) and derives the record-form schema
 // on top. `enabled`/`autoLoad` map to the query's `enabled` flag.
 export function useRecordSchema({
-  client,
+  client: givenClient,
   podId,
   tableName,
   enabled = true,
   autoLoad = true,
 }: UseRecordSchemaOptions): UseRecordSchemaResult {
+  const client = useSameClient(givenClient);
   const query = useTableGet(client, podId, tableName, {
     enabled: enabled && autoLoad && tableName.trim().length > 0,
   });

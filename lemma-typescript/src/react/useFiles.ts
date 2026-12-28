@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { DatastoreFileSummary } from "../types.js";
 import { useNextPage } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseFilesOptions {
@@ -31,7 +32,7 @@ export interface UseFilesResult {
 }
 
 export function useFiles({
-  client,
+  client: givenClient,
   podId,
   enabled = true,
   autoLoad = true,
@@ -40,6 +41,7 @@ export function useFiles({
   directoryPath = "/",
   parentId,
 }: UseFilesOptions): UseFilesResult {
+  const client = useSameClient(givenClient);
   const [files, setFiles] = useState<DatastoreFileSummary[]>([]);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -83,7 +85,7 @@ export function useFiles({
     }
   }, [client, directoryPath, enabled, limit, pageToken, parentId, podId]);
 
-  const nextPage = useNextPage(podId, directoryPath, parentId, nextPageToken);
+  const nextPage = useNextPage({ client, podId, enabled }, directoryPath, parentId, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<DatastoreFileSummary[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) return [];
 

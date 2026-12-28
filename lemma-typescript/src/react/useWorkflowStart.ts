@@ -9,6 +9,7 @@ import type {
   WorkflowRunInputs,
   WorkflowRunSummary,
 } from "../types.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 import {
   useFlowSession,
@@ -63,7 +64,7 @@ function isWaitingOnForm(run: FlowRun | null | undefined): boolean {
 }
 
 export function useWorkflowStart({
-  client,
+  client: givenClient,
   podId,
   workflowName,
   runId = null,
@@ -74,6 +75,7 @@ export function useWorkflowStart({
   onRun,
   onError,
 }: UseWorkflowStartOptions): UseWorkflowStartResult {
+  const client = useSameClient(givenClient);
   const [workflow, setWorkflow] = useState<Workflow | null>(null);
   const [workflowError, setWorkflowError] = useState<Error | null>(null);
   const [isLoadingWorkflow, setIsLoadingWorkflow] = useState(false);

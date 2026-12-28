@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { RecordSort, Table } from "../types.js";
 import { useAutoLoad } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 
 /**
@@ -101,7 +102,7 @@ function pickDefaultFields(table: Table, foreignKey: string): string[] {
 }
 
 export function useReferencingRecords<TRow extends Record<string, unknown> = Record<string, unknown>>({
-  client,
+  client: givenClient,
   podId,
   table,
   foreignKey,
@@ -113,6 +114,7 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
   enabled = true,
   autoLoad = true,
 }: UseReferencingRecordsOptions): UseReferencingRecordsResult<TRow> {
+  const client = useSameClient(givenClient);
   const [referencedTable, setReferencedTable] = useState<Table | null>(null);
   const [columns, setColumns] = useState<ReferencingRecordsColumn[]>([]);
   const [records, setRecords] = useState<TRow[]>([]);
