@@ -83,6 +83,8 @@ class AppAssetDocument(BaseModel):
     headers: dict[str, str] | None = None
     # Only some people may read this app, so no shared cache may keep it.
     private: bool = False
+    # The file's name changes whenever its content does (``name_has_hash``).
+    name_has_hash: bool = False
 
 
 def public_app_url(public_slug: str) -> str | None:

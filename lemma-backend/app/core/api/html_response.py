@@ -14,6 +14,11 @@ from fastapi.responses import Response
 
 from app.core.runtime_config import inject_runtime_config
 
+#: How long a browser may use its own copy of a private app's hashed file
+#: before asking again, and so how late losing access reaches that copy. The
+#: page that loads the file is asked for every time, and so is all its data.
+PRIVATE_FILE_MAX_AGE_SECONDS = 5 * 60
+
 
 def build_asset_response(
     *,
@@ -24,6 +29,7 @@ def build_asset_response(
     not_modified: bool = False,
     extra_headers: dict[str, str] | None = None,
     private: bool = False,
+    name_has_hash: bool = False,
 ) -> Response:
     """Build a cache-correct response for a served asset.
 
@@ -38,10 +44,17 @@ def build_asset_response(
     - A ``private`` asset is one only some people may read. It is kept out of
       shared caches and revalidated on every use, so each read reaches the
       server's permission check; the ETag still lets an allowed read be a 304.
+      Except a file whose name carries its content's hash (``name_has_hash``),
+      which the browser may reuse for ``PRIVATE_FILE_MAX_AGE_SECONDS``. Only
+      those: a plain ``styles.css`` keeps its name when it is redeployed, and
+      its author would go on seeing the old one.
     """
-    if private:
+    is_page = is_entrypoint or media_type.startswith("text/html")
+    if private and name_has_hash and not is_page:
+        cache_control = f"private, max-age={PRIVATE_FILE_MAX_AGE_SECONDS}"
+    elif private:
         cache_control = "private, no-cache"
-    elif is_entrypoint or media_type.startswith("text/html"):
+    elif is_page:
         cache_control = "public, no-cache"
     else:
         cache_control = "public, max-age=31536000, immutable"

@@ -77,6 +77,38 @@ def test_asset_response_not_modified_returns_304():
     assert resp.headers["etag"] == '"v1"'
 
 
+def test_private_hashed_file_is_reused_for_minutes_by_that_browser_only():
+    for not_modified in (False, True):
+        resp = build_asset_response(
+            content=None if not_modified else b"console.log(1)",
+            media_type="application/javascript",
+            etag='"v1"',
+            is_entrypoint=False,
+            not_modified=not_modified,
+            private=True,
+            name_has_hash=True,
+        )
+        assert resp.headers["cache-control"] == "private, max-age=300"
+        assert resp.headers["x-robots-tag"] == "noindex"
+
+
+def test_private_page_revalidates_whatever_its_name():
+    """The page is what refuses someone who lost access: it is always asked for."""
+    for media_type, is_entrypoint in (
+        ("text/html", False),
+        ("application/octet-stream", True),
+    ):
+        resp = build_asset_response(
+            content=b"<html></html>",
+            media_type=media_type,
+            etag='"v1"',
+            is_entrypoint=is_entrypoint,
+            private=True,
+            name_has_hash=True,
+        )
+        assert resp.headers["cache-control"] == "private, no-cache"
+
+
 def test_private_asset_revalidates_and_keeps_its_etag():
     for not_modified in (False, True):
         resp = build_asset_response(

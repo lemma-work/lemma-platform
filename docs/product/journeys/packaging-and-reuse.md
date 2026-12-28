@@ -211,7 +211,10 @@ The promise for the person exporting: their credentials do not travel with it.
 - When a person opens a private release preview, the system shall additionally
   require permission to edit that app.
 - When a person loses access to a private app, the system shall refuse to load
-  its pages and files even if they opened them before.
+  its pages and data even if they opened them before.
+- When a person loses access to a private app, the system shall refuse its
+  files, except that their browser may reuse its own copy of a script, style or
+  image it already loaded for up to five minutes.
 - When a person opens a private app, the system shall grant no access to other
   apps merely because they opened it.
 - When an app acts on a person's behalf, the system shall allow only actions

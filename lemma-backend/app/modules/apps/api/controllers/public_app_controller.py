@@ -20,6 +20,7 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 from supertokens_python.exceptions import SuperTokensError
 
+from app.core.api.content_encoding import file_if_none_match
 from app.core.config import settings
 from app.modules.apps.api.app_access import (
     PRIVATE_NO_STORE,
@@ -239,11 +240,11 @@ async def _serve_host_asset(
         slug=slug,
         release_ref=release_ref,
         asset_path=asset_path,
-        request_etag=request.headers.get("if-none-match"),
+        request_etag=file_if_none_match(request),
         viewer_app_id=viewer if isinstance(viewer, UUID) else None,
     )
     if asset is not None:
-        response = app_asset_response(asset)
+        response = await app_asset_response(request, asset)
         if _is_navigation(request) and (
             asset.is_entrypoint or _suffix(asset_path) in {".html", ".htm"}
         ):

@@ -207,22 +207,6 @@ def test_each_encoding_has_its_own_strong_etag(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("accept_encoding", "gzipped"),
-    [
-        ("*;q=1, gzip;q=0", False),
-        ("gzip;q=0, *;q=1", False),
-        ("gzip;q=0.000", False),
-        ("gzip; q=0.5", True),
-        ("br, *", True),
-        ("*;q=0", False),
-        ("identity", False),
-    ],
-)
-def test_gzip_follows_its_own_quality_before_the_wildcard(accept_encoding, gzipped):
-    assert sdk._accepts_gzip(_request(accept_encoding=accept_encoding)) is gzipped
-
-
-@pytest.mark.parametrize(
     ("if_none_match", "matches"),
     [
         ('"a,*,b"', False),

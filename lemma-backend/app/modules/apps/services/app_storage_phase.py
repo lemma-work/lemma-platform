@@ -14,6 +14,7 @@ The DB→storage hand-off dataclasses live here (their natural home) so
 from __future__ import annotations
 
 import mimetypes
+import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from uuid import UUID, uuid7
@@ -62,6 +63,27 @@ mimetypes.add_type("image/svg+xml", ".svg")
 def guess_media_type(path: str) -> str:
     media_type, _encoding = mimetypes.guess_type(path)
     return media_type or "application/octet-stream"
+
+
+#: Where bundlers put a hash: last in the name, after ``-`` or ``.``. Eight
+#: characters from Vite, Rollup and esbuild, a longer hex digest from webpack.
+_HASH_IN_NAME = re.compile(
+    r"[-.](?P<hash>[A-Za-z0-9_-]{8}|[0-9a-f]{9,64})(?:\.[a-z0-9]+)+$"
+)
+#: What a word or a date in that place lacks: digits among letters, or capitals
+#: where a word has none.
+_LOOKS_HASHED = re.compile(r"(?=.*[A-Za-z])(?=.*(?:\d|[a-z][A-Z]|[A-Z]{2}))")
+
+
+def name_has_hash(path: str) -> bool:
+    """Whether a bundler named this file after its content.
+
+    Read from the name, since a build does not say. A hash that happens to look
+    like a word is missed, which costs a revalidation; a word that looks like a
+    hash is a file reused for a few minutes after it was redeployed.
+    """
+    match = _HASH_IN_NAME.search(PurePosixPath(path).name)
+    return match is not None and _LOOKS_HASHED.match(match["hash"]) is not None
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +202,7 @@ class AppStoragePhase:
             etag=inputs.quoted_etag,
             is_entrypoint=is_entrypoint,
             private=inputs.private,
+            name_has_hash=name_has_hash(normalized_asset_path),
         )
 
     async def read_archive(self, app_id: UUID, archive_path: str) -> bytes:
