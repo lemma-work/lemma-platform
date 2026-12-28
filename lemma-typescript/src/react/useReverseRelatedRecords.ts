@@ -4,7 +4,7 @@ import { parseForeignKeyReference } from "../datastore-query.js";
 import type { RecordSort, Table } from "../types.js";
 import { useAutoLoad } from "./request-pace.js";
 import { useSameClient } from "./same-client.js";
-import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
+import { normalizeError, pinPodClient, stringifyComparable } from "./utils.js";
 
 /**
  * React hook for finding records in *other* tables that reference a given
@@ -117,9 +117,7 @@ const tablesRead = new WeakMap<object, Map<string, { at: number; tables: Promise
  *
  * The list is lean, so this is a request for each table, and the answer is the
  * same for every record: a page of rows each asking what refers to it shares
- * one reading. It is a pod's, as the session sees it, whichever client asks,
- * and is made with a client of its own: the one given may be pointed at another
- * pod before the last of the tables is asked for.
+ * one reading. It is a pod's, as the session sees it, whichever client asks.
  */
 function readTables(client: LemmaClient, limit: number, fresh: boolean): Promise<Table[]> {
   const session = client.auth?.session ?? client;
@@ -128,9 +126,8 @@ function readTables(client: LemmaClient, limit: number, fresh: boolean): Promise
   const key = stringifyComparable([client.podId, limit]);
   const known = read.get(key);
   if (known && !fresh && Date.now() - known.at < TABLES_FRESH_MS) return known.tables;
-  const reader = client.podId ? client.withPod(client.podId) : client;
-  const tables = reader.tables.list({ limit }).then((response) => (
-    Promise.all((response.items ?? []).map((entry) => reader.tables.get(entry.name)))
+  const tables = client.tables.list({ limit }).then((response) => (
+    Promise.all((response.items ?? []).map((entry) => client.tables.get(entry.name)))
   ));
   const reading = { at: Date.now(), tables };
   read.set(key, reading);
@@ -164,8 +161,8 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
   const [records, setRecords] = useState<TRow[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const { load: autoLoader, isLoading, begin, stop } = useAutoLoad("useReverseRelatedRecords");
 
   const trimmedTableName = tableName.trim();
   const trimmedRecordId = typeof recordId === "string" ? recordId.trim() : "";
@@ -177,7 +174,6 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
   const stableSort = useMemo(() => sort, [sortKey]);
   const isEnabled = enabled && trimmedTableName.length > 0 && trimmedRecordId.length > 0;
 
-  const { load: autoLoader, waiting } = useAutoLoad("useReverseRelatedRecords", isLoading);
 
   const load = useCallback(async (signal?: AbortSignal, fresh = false): Promise<TRow[]> => {
     if (!isEnabled) {
@@ -191,15 +187,15 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
       setTotal(0);
       setNextPageToken(null);
       setError(null);
-      setIsLoading(false);
+      stop();
       return [];
     }
 
-    setIsLoading(true);
+    const over = begin();
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(clientRef.current, podId);
+      const scopedClient = pinPodClient(clientRef.current, podId);
       const [listedTables, parentRecordResponse] = await Promise.all([
         readTables(scopedClient, tablesLimit, fresh),
         scopedClient.records.get(trimmedTableName, trimmedRecordId),
@@ -301,7 +297,7 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
       setError(normalized);
       return [];
     } finally {
-      if (!signal?.aborted) setIsLoading(false);
+      over();
     }
   }, [
     clientRef,
@@ -329,7 +325,7 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
       setTotal(0);
       setNextPageToken(null);
       setError(null);
-      setIsLoading(false);
+      stop();
       return;
     }
 
@@ -349,7 +345,7 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
     records,
     total,
     nextPageToken,
-    isLoading: isLoading || waiting,
+    isLoading,
     error,
     refresh,
   }), [
@@ -365,6 +361,5 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
     relations,
     selectedRelation,
     total,
-    waiting,
   ]);
 }

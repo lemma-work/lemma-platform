@@ -4,7 +4,7 @@ import { parseForeignKeyReference, type ForeignKeyReference } from "../datastore
 import type { ColumnSchema, Table } from "../types.js";
 import { useSearchAsTyped } from "./request-pace.js";
 import { useSameClient } from "./same-client.js";
-import { normalizeError, resolvePodClient, resolvePodId } from "./utils.js";
+import { normalizeError, pinPodClient, resolvePodId } from "./utils.js";
 
 /**
  * React hook that resolves a foreign-key column into dropdown options.
@@ -144,7 +144,7 @@ export function useForeignKeyOptions({
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(clientRef.current, resolvePodId(clientRef.current, podId));
+      const scopedClient = pinPodClient(clientRef.current, resolvePodId(clientRef.current, podId));
       const nextTable = await scopedClient.tables.get(tableName);
       if (signal?.aborted) return [];
       const nextColumn = nextTable.columns.find((entry) => entry.name === columnName) ?? null;

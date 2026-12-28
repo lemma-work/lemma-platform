@@ -3,7 +3,7 @@ import type { LemmaClient } from "../client.js";
 import type { RecordSort, Table } from "../types.js";
 import { useAutoLoad } from "./request-pace.js";
 import { useSameClient } from "./same-client.js";
-import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
+import { normalizeError, pinPodClient, stringifyComparable } from "./utils.js";
 
 /**
  * React hook for fetching records from a referencing table that point back
@@ -120,8 +120,8 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
   const [records, setRecords] = useState<TRow[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const { load: autoLoader, isLoading, begin, stop } = useAutoLoad("useReferencingRecords");
 
   const trimmedTable = table.trim();
   const trimmedRecordId = typeof recordId === "string" ? recordId.trim() : "";
@@ -131,7 +131,6 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
   const stableSort = useMemo(() => sort, [sortKey]);
   const isEnabled = enabled && trimmedTable.length > 0 && trimmedRecordId.length > 0;
 
-  const { load: autoLoader, waiting } = useAutoLoad("useReferencingRecords", isLoading);
 
   const refresh = useCallback(async (signal?: AbortSignal): Promise<TRow[]> => {
     if (!isEnabled) {
@@ -141,15 +140,15 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
       setTotal(0);
       setNextPageToken(null);
       setError(null);
-      setIsLoading(false);
+      stop();
       return [];
     }
 
-    setIsLoading(true);
+    const over = begin();
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(clientRef.current, podId);
+      const scopedClient = pinPodClient(clientRef.current, podId);
 
       const tableResponse = await scopedClient.tables.get(trimmedTable);
       if (signal?.aborted) return [];
@@ -188,7 +187,7 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
       setError(normalized);
       return [];
     } finally {
-      if (!signal?.aborted) setIsLoading(false);
+      over();
     }
   }, [
     clientRef,
@@ -211,7 +210,7 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
       setTotal(0);
       setNextPageToken(null);
       setError(null);
-      setIsLoading(false);
+      stop();
       return;
     }
 
@@ -225,7 +224,7 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
     records,
     total,
     nextPageToken,
-    isLoading: isLoading || waiting,
+    isLoading,
     error,
     refresh,
   }), [
@@ -237,6 +236,5 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
     refresh,
     referencedTable,
     total,
-    waiting,
   ]);
 }

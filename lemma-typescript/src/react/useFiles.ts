@@ -48,6 +48,8 @@ export function useFiles({
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [error, setError] = useState<Error | null>(null);
 
+  const { nextPage, restart } = useNextPage({ clientRef, podId, enabled }, directoryPath, parentId, nextPageToken);
+
   const refresh = useCallback(async (
     overrides: {
       limit?: number;
@@ -59,6 +61,7 @@ export function useFiles({
   ): Promise<DatastoreFileSummary[]> => {
     if (!enabled) return [];
 
+    restart();
     setIsLoading(true);
     setError(null);
 
@@ -83,24 +86,24 @@ export function useFiles({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [clientRef, directoryPath, enabled, limit, pageToken, parentId, podId]);
+  }, [clientRef, directoryPath, enabled, limit, pageToken, parentId, podId, restart]);
 
-  const nextPage = useNextPage({ clientRef, podId, enabled }, directoryPath, parentId, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<DatastoreFileSummary[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) return [];
 
     setIsLoadingMore(true);
 
     try {
-      if (!(await nextPage())) return [];
-      setError(null);
-      const scopedClient = resolvePodClient(clientRef.current, podId);
-      const response = await scopedClient.files.list({
-        limit: overrides.limit ?? limit,
-        pageToken: nextPageToken,
-        directoryPath,
-        parentId,
+      const response = await nextPage((from) => {
+        setError(null);
+        return from.files.list({
+          limit: overrides.limit ?? limit,
+          pageToken: nextPageToken,
+          directoryPath,
+          parentId,
+        });
       });
+      if (!response) return [];
       const moreFiles = response.items ?? [];
       setFiles((previous) => [...previous, ...moreFiles]);
       setNextPageToken(response.next_page_token ?? null);
@@ -111,7 +114,7 @@ export function useFiles({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [clientRef, directoryPath, enabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, parentId, podId]);
+  }, [directoryPath, enabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, parentId]);
 
   useEffect(() => {
     if (!enabled) {

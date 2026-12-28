@@ -41,9 +41,12 @@ export function useMembers({
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [error, setError] = useState<Error | null>(null);
 
+  const { nextPage, restart } = useNextPage({ clientRef, podId, enabled }, nextPageToken);
+
   const refresh = useCallback(async (overrides: { limit?: number; pageToken?: string } = {}, signal?: AbortSignal): Promise<PodMember[]> => {
     if (!enabled) return [];
 
+    restart();
     setIsLoading(true);
     setError(null);
 
@@ -68,9 +71,8 @@ export function useMembers({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [clientRef, enabled, limit, pageToken, podId]);
+  }, [clientRef, enabled, limit, pageToken, podId, restart]);
 
-  const nextPage = useNextPage({ clientRef, podId, enabled }, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<PodMember[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];
@@ -79,13 +81,14 @@ export function useMembers({
     setIsLoadingMore(true);
 
     try {
-      if (!(await nextPage())) return [];
-      setError(null);
-      const resolvedPodId = resolvePodId(clientRef.current, podId);
-      const response = await clientRef.current.podMembers.list(resolvedPodId, {
-        limit: overrides.limit ?? limit,
-        pageToken: nextPageToken,
+      const response = await nextPage((from) => {
+        setError(null);
+        return from.podMembers.list(resolvePodId(from, podId), {
+          limit: overrides.limit ?? limit,
+          pageToken: nextPageToken,
+        });
       });
+      if (!response) return [];
       const moreMembers = response.items ?? [];
       setMembers((previous) => [...previous, ...moreMembers]);
       setTotal(response.total ?? members.length + moreMembers.length);
@@ -98,7 +101,7 @@ export function useMembers({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [clientRef, enabled, isLoading, isLoadingMore, limit, members.length, nextPage, nextPageToken, podId]);
+  }, [enabled, isLoading, isLoadingMore, limit, members.length, nextPage, nextPageToken, podId]);
 
   useEffect(() => {
     if (!enabled || !autoLoad) return;

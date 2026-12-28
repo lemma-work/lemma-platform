@@ -44,6 +44,8 @@ export function useOrganizationMembers({
   const trimmedOrganizationId = organizationId.trim();
   const isEnabled = enabled && trimmedOrganizationId.length > 0;
 
+  const { nextPage, restart } = useNextPage({ clientRef, enabled: isEnabled }, trimmedOrganizationId, nextPageToken);
+
   const refresh = useCallback(async (overrides: { limit?: number; pageToken?: string } = {}, signal?: AbortSignal): Promise<OrganizationMember[]> => {
     if (!isEnabled) {
       setMembers([]);
@@ -54,6 +56,7 @@ export function useOrganizationMembers({
       return [];
     }
 
+    restart();
     setIsLoading(true);
     setError(null);
 
@@ -76,9 +79,8 @@ export function useOrganizationMembers({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [clientRef, isEnabled, limit, pageToken, trimmedOrganizationId]);
+  }, [clientRef, isEnabled, limit, pageToken, restart, trimmedOrganizationId]);
 
-  const nextPage = useNextPage({ clientRef, enabled: isEnabled }, trimmedOrganizationId, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<OrganizationMember[]> => {
     if (!isEnabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];
@@ -87,12 +89,14 @@ export function useOrganizationMembers({
     setIsLoadingMore(true);
 
     try {
-      if (!(await nextPage())) return [];
-      setError(null);
-      const response = await clientRef.current.organizations.members.list(trimmedOrganizationId, {
-        limit: overrides.limit ?? limit,
-        pageToken: nextPageToken,
+      const response = await nextPage((from) => {
+        setError(null);
+        return from.organizations.members.list(trimmedOrganizationId, {
+          limit: overrides.limit ?? limit,
+          pageToken: nextPageToken,
+        });
       });
+      if (!response) return [];
       const moreMembers = response.items ?? [];
       setMembers((previous) => [...previous, ...moreMembers]);
       setTotal((response as { total?: number }).total ?? members.length + moreMembers.length);
@@ -105,7 +109,7 @@ export function useOrganizationMembers({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [clientRef, isEnabled, isLoading, isLoadingMore, limit, members.length, nextPage, nextPageToken, trimmedOrganizationId]);
+  }, [isEnabled, isLoading, isLoadingMore, limit, members.length, nextPage, nextPageToken, trimmedOrganizationId]);
 
   useEffect(() => {
     if (!isEnabled) {

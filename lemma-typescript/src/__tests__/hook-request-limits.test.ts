@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { StrictMode, Suspense, act, createElement, startTransition, useEffect, useRef, useState } from "react";
+import { StrictMode, Suspense, act, createElement, startTransition, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LemmaClient } from "../client.js";
@@ -7,7 +7,9 @@ import {
   useAgentTask,
   useConversations,
   useDatastoreQuery,
+  useFile,
   useFileSearch,
+  useFileTree,
   useFiles,
   useFlowRunHistory,
   useFlowSession,
@@ -15,11 +17,15 @@ import {
   useFunctionRun,
   useFunctionRuns,
   useGlobalSearch,
+  useJoinedRecords,
   useLiveRecords,
   useMembers,
   useOrganizationMembers,
+  useRecordAggregates,
   useRecordForm,
   useRecords,
+  useReferencingRecords,
+  useRelatedRecords,
   useReverseRelatedRecords,
   useSchedules,
   useTables,
@@ -173,7 +179,7 @@ describe("options built inline", () => {
   });
 
   /** A page holding one client, then another for the same pod. */
-  async function replaced<T>(use: (client: LemmaClient) => T, answer: (path: string) => unknown) {
+  async function replaced<T>(use: (client: LemmaClient) => T, answer: (path: string) => unknown, again = 0) {
     const asked: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       const path = new URL(String(url)).pathname;
@@ -196,9 +202,9 @@ describe("options built inline", () => {
     await act(async () => { give(after); });
     await pass(500);
     // The same thing asked of the same session: nothing to read again for.
-    expect(asked).toHaveLength(read);
-    asked.length = 0;
-    return { before, after, asked, held: () => held! };
+    expect(asked).toHaveLength(read + again);
+    const first = asked.splice(0);
+    return { before, after, first, asked, held: () => held! };
   }
 
   it("a hook asks with the client it was given last, not one like it", async () => {
@@ -224,6 +230,66 @@ describe("options built inline", () => {
     await act(async () => { void page.held().submit(); });
     await pass(100);
     expect(page.asked.filter((one) => one.startsWith("POST"))).toEqual([expect.stringContaining("POST /pods/a/")]);
+  });
+
+  it("a client given in place of another is asked from the first layout effect on", async () => {
+    const page = await replaced((client) => {
+      const start = useWorkflowStart({ client, workflowName: "w", autoPoll: false });
+      const shown = useRef(client);
+      useLayoutEffect(() => {
+        if (shown.current === client) return;
+        shown.current.setPodId("b");
+        shown.current = client;
+        void start.refreshWorkflow();
+      });
+      return start;
+    }, () => ({ name: "w" }), 1);
+    expect(page.first.at(-1)).toContain("GET /pods/a/");
+  });
+
+  it("a form tells whoever submitted it how that went", async () => {
+    const { client } = fakeClient((path) => (path === "tables.get"
+      ? { name: "t", primary_key_column: "id", columns: [{ name: "name", type: "TEXT" }] }
+      : { id: "1", name: "x" }));
+    const told: string[] = [];
+    let change: (value: string) => void = () => undefined;
+    let form: ReturnType<typeof useRecordForm> | null = null;
+    await render(() => {
+      const [who, set] = useState("first");
+      change = set;
+      form = useRecordForm({ client, tableName: "t", initialValues: { name: "x" }, onSubmitSuccess: () => { told.push(who); } });
+      return null;
+    });
+    await pass(200);
+    await act(async () => { void form!.submit(); });
+    await act(async () => { change("second"); });
+    await pass(200);
+    expect(told).toEqual(["first"]);
+    await act(async () => { void form!.submit(); });
+    await pass(200);
+    expect(told).toEqual(["first", "second"]);
+  });
+
+  it.each([
+    ["useFile", (client: LemmaClient) => useFile({ client, path: "", enabled: false })],
+    ["useFiles", (client: LemmaClient) => useFiles({ client, enabled: false })],
+    ["useFileTree", (client: LemmaClient) => useFileTree({ client, enabled: false })],
+    ["useTables", (client: LemmaClient) => useTables({ client, enabled: false })],
+  ] as [string, (client: LemmaClient) => object][])("%s can be turned off for want of a client", async (_, use) => {
+    const none = null as unknown as LemmaClient;
+    const given = fakeClient(() => ({ items: [] }));
+    let give: (client: LemmaClient) => void = () => undefined;
+    let held: Partial<ReturnType<typeof useTables>> = {};
+    await render(() => {
+      const [client, set] = useState(none);
+      give = (next) => set(() => next);
+      held = use(client);
+      return null;
+    });
+    await act(async () => { give(given.client); });
+    await act(async () => { give(none); });
+    await act(async () => { await held.loadMore?.(); });
+    expect(given.count()).toBe(0);
   });
 
   it.each([
@@ -380,6 +446,25 @@ describe("a list that reads its next page when its end is in view", () => {
     expect(count()).toBeLessThanOrEqual(12);
   });
 
+  it.each(LISTS.filter(([name]) => name !== "useOrganizationMembers"))("%s asks for it in the pod the list is from", async (_, useList) => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      asked.push(new URL(String(url)).pathname);
+      return new Response(JSON.stringify({ items: [{ id: "1" }], total: 9, next_page_token: "n" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
+    const client = new LemmaClient({ apiUrl: "https://api.example.test", authUrl: "https://auth.example.test", podId: "a", token: "t" });
+    let list: More | null = null;
+    await render(() => { list = useList(client); return null; });
+    await pass(200);
+    await act(async () => {
+      void list!.loadMore();
+      client.setPodId("b");
+    });
+    await pass(200);
+    expect(asked).toHaveLength(2);
+    expect(asked[1]).toBe(asked[0]);
+  });
+
   it("asks again for one that comes back empty with more promised, less and less often", async () => {
     const { Page, count } = endInView(
       (client) => {
@@ -501,6 +586,57 @@ describe("a page waited for when the list becomes another", () => {
     );
     expect(asked).toEqual(["a:100"]);
     expect(list().records).toEqual([{ id: "a:100", name: "a:100" }].map((row) => expect.objectContaining({ id: row.id })));
+  });
+
+  /** The first page read, the next asked for, and the list read again as
+   *  another before that is answered. */
+  async function readAgain<T extends { loadMore: () => Promise<unknown>; isLoadingMore: boolean }>(
+    useList: (client: LemmaClient) => T,
+    again: (list: T) => Promise<unknown>,
+    failing: boolean,
+  ) {
+    let refuse = false;
+    const { client, calls } = fakeClient(async (_path, args) => {
+      const given = args.at(-1) as { pageToken?: string; directoryPath?: string; filters?: { value: string }[] };
+      const of = given.filters?.[0].value ?? given.directoryPath ?? "/";
+      if (refuse && given.pageToken) throw new Error("failed");
+      if (given.pageToken) await new Promise((resolve) => { setTimeout(resolve, 300); });
+      return { items: [{ id: `${of}:${given.pageToken ?? "first"}` }], total: 9, next_page_token: "same" };
+    });
+    let list: T | null = null;
+    await render(() => { list = useList(client); return null; });
+    await pass(200);
+    if (failing) {
+      refuse = true;
+      await act(async () => { void list!.loadMore(); });
+      await pass(100);
+      refuse = false;
+    }
+    await act(async () => { void list!.loadMore(); });
+    const before = calls.length;
+    await act(async () => { void again(list!); });
+    await pass(3_000);
+    expect(list!.isLoadingMore).toBe(false);
+    const asked = calls.length - before;
+    await act(async () => { void list!.loadMore(); });
+    await pass(400);
+    // What is asked for next is the first ask of a new list, not a repeat.
+    expect(calls.length - before).toBe(asked + 1);
+    return { asked, list: () => list! };
+  }
+  const byFilter = (client: LemmaClient) => useRecords({ client, tableName: "t" });
+  const toNew = (list: ReturnType<typeof useRecords>) => list.refresh({ filters: [{ field: "f", op: "eq", value: "new" }] });
+
+  it.each([["waiting its turn", true], ["on its way", false]])("is not added to records read again, %s", async (_, failing) => {
+    const { asked, list } = await readAgain(byFilter, toNew, failing);
+    expect(asked).toBe(1);
+    expect(list().records.map((row) => row.id)).toEqual(["new:first", "/:same"]);
+  });
+
+  it.each([["waiting its turn", true], ["on its way", false]])("is not added to files read again, %s", async (_, failing) => {
+    const { asked, list } = await readAgain((client) => useFiles({ client }), (files) => files.refresh({ directoryPath: "/new" }), failing);
+    expect(asked).toBe(1);
+    expect(list().files.map((file) => file.id)).toEqual(["/new:first", "/:same"]);
   });
 
   it("is not asked for once the list is turned off", async () => {
@@ -756,14 +892,30 @@ describe("the same thing asked for twice", () => {
     expect(lists()).toBe(2);
   });
 
-  it("the tables are all read from the pod they were listed in", async () => {
-    const { asked, client, show } = tablesServer();
+  it("nor when they sign out of a session that had been refused", async () => {
+    const { client, show, lists } = tablesServer();
+    client.auth.markUnauthenticated();
     await show();
+    await pass(500);
+    await act(async () => { await client.auth.signOut(); });
+    await show();
+    await pass(500);
+    expect(lists()).toBe(2);
+  });
+
+  it.each([
+    ["useReverseRelatedRecords", 5, (client: LemmaClient) => useReverseRelatedRecords({ client, tableName: "t0", recordId: "r" })],
+    ["useReferencingRecords", 2, (client: LemmaClient) => useReferencingRecords({ client, table: "notes", foreignKey: "parent_id", recordId: "r" })],
+    ["useRelatedRecords", 2, (client: LemmaClient) => useRelatedRecords({ client, tableName: "notes", include: [{ foreignKey: "parent_id" }] })],
+    ["useJoinedRecords", 2, (client: LemmaClient) => useJoinedRecords({ client, baseTable: "notes", joins: [{ table: "t0", on: "parent_id" }] })],
+    ["useForeignKeyOptions", 2, (client: LemmaClient) => useForeignKeyOptions({ client, tableName: "notes", columnName: "parent_id" })],
+  ] as [string, number, (client: LemmaClient) => unknown][])("%s reads all it needs from the pod it began in", async (_, reads, use) => {
+    const { asked, client } = tablesServer();
+    await render(() => { use(client); return null; });
     client.setPodId("b");
     await pass(500);
-    const tables = asked.filter((path) => path.includes("/tables/") && !path.includes("/records"));
-    expect(tables).toHaveLength(2);
-    expect(tables.every((path) => path.startsWith("/pods/a/"))).toBe(true);
+    expect(asked.length).toBeGreaterThanOrEqual(reads);
+    expect(asked.filter((path) => !path.startsWith("/pods/a/"))).toEqual([]);
   });
 
   it("twenty rows looking for what refers to them read the tables once between them", async () => {
@@ -797,7 +949,10 @@ describe("the same thing asked for twice", () => {
       }
       return path === "records.get" ? { id: args[1] } : { items: [], total: 0 };
     });
-    const client = new Proxy(fake.client, { get: (target, key) => (key === "podId" ? pod.now : Reflect.get(target, key)) });
+    const looking = (at: () => string): LemmaClient => new Proxy(fake.client, {
+      get: (target, key) => (key === "podId" ? at() : key === "withPod" ? (id: string) => looking(() => id) : Reflect.get(target, key)),
+    });
+    const client = looking(() => pod.now);
     const lists: ReturnType<typeof useReverseRelatedRecords>[] = [];
     for (const at of [0, 1]) {
       await render(() => { lists[at] = useReverseRelatedRecords({ client, tableName: "t0", recordId: "r" }); return null; });
@@ -820,6 +975,37 @@ describe("the same thing asked for twice", () => {
 });
 
 describe("what the pacing must leave alone", () => {
+  it.each([
+    ["useRecords", (client, value, autoLoad) => useRecords({ client, tableName: "t", filters: [{ field: "f", op: "eq", value }], autoLoad })],
+    ["useDatastoreQuery", (client, value, autoLoad) => useDatastoreQuery({ client, query: `select ${value}`, autoLoad })],
+    ["useRecordAggregates", (client, value, autoLoad) => useRecordAggregates({ client, tableName: "t", metrics: [{ key: "n", op: "count" }], limit: value + 1, autoLoad })],
+    ["useJoinedRecords", (client, value, autoLoad) => useJoinedRecords({ client, query: { from: `t${value}` }, autoLoad })],
+  ] as [string, (client: LemmaClient, value: number, autoLoad: boolean) => { isLoading: boolean }][])("%s is not left loading when it is told to stop", async (_, use) => {
+    const { client, count } = fakeClient(() => ({ items: [], total: 0 }));
+    let change: (value: number) => void = () => undefined;
+    let auto: (value: boolean) => void = () => undefined;
+    let held = { isLoading: false };
+    await render(() => {
+      const [value, set] = useState(0);
+      const [autoLoad, setAuto] = useState(true);
+      change = set;
+      auto = setAuto;
+      held = use(client, value, autoLoad);
+      return null;
+    });
+    // More changes than are read at once, so that the last one waits.
+    let value = 0;
+    for (; value < 60; value += 1) await act(async () => { change(value); });
+    const read = count();
+    expect(read).toBeLessThan(60);
+    expect(held.isLoading).toBe(true);
+    await act(async () => { auto(false); });
+    await pass(200);
+    expect(held.isLoading).toBe(false);
+    await pass(10_000);
+    expect(count()).toBe(read);
+  });
+
   const row = (id: unknown) => ({ id });
 
   it("the next page comes as fast after a refresh as it did the first time", async () => {

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { reconnectDelay } from "../reachability.js";
 import { applyJitter, sleep } from "../run-utils.js";
+import type { LemmaClient } from "../client.js";
 import type { ClientRef } from "./same-client.js";
-import { stringifyComparable } from "./utils.js";
+import { pinPodClient, stringifyComparable } from "./utils.js";
 
 /** Loads a hook may make back to back, and how long each one after takes to
  *  become available. */
@@ -22,29 +23,52 @@ interface Pace {
   dropped: boolean;
 }
 
+export interface AutoLoad {
+  /** Takes a load, with the signal that says it was superseded, and returns
+   *  what the effect should return. */
+  load: (run: (signal: AbortSignal) => void) => () => void;
+  /** A read is under way, or one is wanted and has not begun: what is shown is
+   *  not yet the answer. */
+  isLoading: boolean;
+  /** Says that a read has begun, automatic or not, and returns what says that
+   *  it is over, however it ended. The one begun last is the one that counts,
+   *  so a read called off ends the loading unless another took its place. */
+  begin: () => () => void;
+  /** There is nothing to read. */
+  stop: () => void;
+}
+
 /**
- * Runs a hook's automatic loads. `load` takes one, with the signal that says
- * it was superseded, and returns what the effect should return; `waiting` says
- * that one is wanted and has not begun, so what is shown is not yet the answer.
+ * Runs a hook's automatic loads.
  *
  * A hook loads again when its options change. Options that differ on every
  * render -- a filter holding `new Date()` -- never stop changing, because
  * loading is itself a render. So the loads have a pace, and when it is
- * exceeded the developer is told which hook and why. `isLoading` is the hook's
- * own: options that change in the render where it did changed because of it.
+ * exceeded the developer is told which hook and why. Options that change in the
+ * render where the loading did changed because of it.
  */
-export function useAutoLoad(hook: string, isLoading: boolean): {
-  load: (run: (signal: AbortSignal) => void) => () => void;
-  waiting: boolean;
-} {
+export function useAutoLoad(hook: string): AutoLoad {
   const pace = useRef<Pace>({ left: BURST, at: 0, told: false, running: null, dropped: false });
+  const [reading, setReading] = useState(false);
   const [waiting, setWaiting] = useState(false);
-  const drawn = useRef({ isLoading, waiting });
+  const reads = useRef(0);
+  const begin = useCallback(() => {
+    const read = (reads.current += 1);
+    setReading(true);
+    return () => {
+      if (reads.current === read) setReading(false);
+    };
+  }, []);
+  const stop = useCallback(() => {
+    reads.current += 1;
+    setReading(false);
+  }, []);
+  const drawn = useRef({ reading, waiting });
   const ownRender = useRef(false);
   // Before the hook's own effects, which are what call `load`.
   useEffect(() => {
-    ownRender.current = drawn.current.isLoading !== isLoading || drawn.current.waiting !== waiting;
-    drawn.current = { isLoading, waiting };
+    ownRender.current = drawn.current.reading !== reading || drawn.current.waiting !== waiting;
+    drawn.current = { reading, waiting };
   });
   const load = useCallback((run: (signal: AbortSignal) => void) => {
     const now = Date.now();
@@ -96,7 +120,7 @@ export function useAutoLoad(hook: string, isLoading: boolean): {
       });
     };
   }, [hook]);
-  return { load, waiting };
+  return { load, isLoading: reading || waiting, begin, stop };
 }
 
 /** How long typing has to stop before it is searched for. */
@@ -151,38 +175,62 @@ export interface PagedList {
   enabled: boolean;
 }
 
+export interface Paging {
+  /** Asks for the next page with `read`, and returns what it answers, or null
+   *  when the page is not the one wanted any more. */
+  nextPage: <T>(read: (client: LemmaClient) => Promise<T>) => Promise<T | null>;
+  /** The list is being read again from its start: a page asked for before that
+   *  is not part of what it will show, and the next one is asked for afresh.
+   *  The same function on every render. */
+  restart: () => void;
+}
+
 /**
- * Whether to go on and ask for the next page, which `page` identifies along
- * with the list it belongs to.
+ * Asks for the next page of a list, which `page` identifies along with the
+ * list it belongs to.
  *
  * A page that arrives changes which one is next. One that fails, or comes back
  * empty with more promised, does not, and a list that loads its next page when
  * its end is in view asks for it again the moment it has: the first ask goes
- * straight through, and each repeat waits longer than the last. False as soon
- * as the page is no longer the one wanted: another is, the list is read from
- * somewhere else, or it is turned off or gone.
+ * straight through, and each repeat waits longer than the last.
+ *
+ * The page is no longer wanted once another is, the list is read from somewhere
+ * else or again, or it is turned off or gone: it is not asked for then, and its
+ * answer is dropped if it had been. It is asked of the pod the list is from.
  */
-export function useNextPage({ clientRef, podId, enabled }: PagedList, ...page: unknown[]): () => Promise<boolean> {
-  const pod = podId ?? clientRef.current.podId;
+export function useNextPage({ clientRef, podId, enabled }: PagedList, ...page: unknown[]): Paging {
+  const pod = podId ?? clientRef.current?.podId;
   const key = stringifyComparable([pod, ...page]);
   const wanted = useMemo(() => ({ repeats: 0, over: new AbortController() }), [clientRef, enabled, key]);
+  const latest = useRef(wanted);
   useEffect(() => {
+    latest.current = wanted;
     // Shown again after being taken down, as strict mode does to everything.
     if (wanted.over.signal.aborted) wanted.over = new AbortController();
     return () => wanted.over.abort();
   }, [wanted]);
-  return useCallback(async () => {
+  const restart = useCallback(() => {
+    const { current } = latest;
+    if (current.over.signal.aborted) return;
+    current.over.abort();
+    current.over = new AbortController();
+    current.repeats = 0;
+  }, []);
+  const nextPage = useCallback<Paging["nextPage"]>(async (read) => {
+    if (!enabled) return null;
     const { signal } = wanted.over;
     const before = wanted.repeats;
     wanted.repeats += 1;
-    if (before > 0 && !signal.aborted) {
-      try {
-        await sleep(applyJitter(reconnectDelay(before - 1)), signal);
-      } catch {
-        return false;
-      }
+    try {
+      if (before > 0) await sleep(applyJitter(reconnectDelay(before - 1)), signal);
+      // The client may have been pointed at another pod with nothing drawn since.
+      if (signal.aborted || (podId ?? clientRef.current.podId) !== pod) return null;
+      const answer = await read(pinPodClient(clientRef.current, pod));
+      return signal.aborted ? null : answer;
+    } catch (error) {
+      if (signal.aborted) return null;
+      throw error;
     }
-    // The client may have been pointed at another pod with nothing drawn since.
-    return !signal.aborted && (podId ?? clientRef.current.podId) === pod;
-  }, [clientRef, pod, podId, wanted]);
+  }, [clientRef, enabled, pod, podId, wanted]);
+  return useMemo(() => ({ nextPage, restart }), [nextPage, restart]);
 }

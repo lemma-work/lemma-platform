@@ -34,8 +34,8 @@ export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<
   const clientRef = useSameClient(client);
   const [response, setResponse] = useState<DatastoreQueryResponse | null>(null);
   const [sql, setSql] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const { load: autoLoader, isLoading, begin, stop } = useAutoLoad("useDatastoreQuery");
   const trimmedQuery = typeof query === "string" ? query.trim() : "";
   const isEnabled = enabled && trimmedQuery.length > 0;
 
@@ -43,10 +43,9 @@ export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<
     setResponse(null);
     setSql("");
     setError(null);
-    setIsLoading(false);
+    stop();
   }, []);
 
-  const { load: autoLoader, waiting } = useAutoLoad("useDatastoreQuery", isLoading);
 
   const refresh = useCallback(async (
     overrides: { query?: string | null } = {},
@@ -61,7 +60,7 @@ export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<
       return [];
     }
 
-    setIsLoading(true);
+    const over = begin();
     setError(null);
     setSql(nextQuery);
 
@@ -77,7 +76,7 @@ export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<
       setResponse(null);
       return [];
     } finally {
-      if (!signal?.aborted) setIsLoading(false);
+      over();
     }
   }, [clientRef, enabled, podId, reset, trimmedQuery]);
 
@@ -94,9 +93,9 @@ export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<
     items: (response?.items ?? []) as TRow[],
     total: response?.total ?? 0,
     sql,
-    isLoading: isLoading || waiting,
+    isLoading,
     error,
     refresh,
     reset,
-  }), [error, isLoading, refresh, reset, response, sql, waiting]);
+  }), [error, isLoading, refresh, reset, response, sql]);
 }

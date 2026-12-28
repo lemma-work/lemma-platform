@@ -54,6 +54,8 @@ export function useFunctionRuns({
   const trimmedFunctionName = functionName.trim();
   const isEnabled = enabled && trimmedFunctionName.length > 0;
 
+  const { nextPage, restart } = useNextPage({ clientRef, podId, enabled: isEnabled }, trimmedFunctionName, nextPageToken);
+
   const refresh = useCallback(async (overrides: { limit?: number; pageToken?: string } = {}, signal?: AbortSignal): Promise<FunctionRunSummary[]> => {
     if (!isEnabled) {
       setRuns([]);
@@ -64,6 +66,7 @@ export function useFunctionRuns({
       return [];
     }
 
+    restart();
     setIsLoading(true);
     setError(null);
 
@@ -90,9 +93,8 @@ export function useFunctionRuns({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [clientRef, initialRunId, isEnabled, limit, pageToken, podId, trimmedFunctionName]);
+  }, [clientRef, initialRunId, isEnabled, limit, pageToken, podId, restart, trimmedFunctionName]);
 
-  const nextPage = useNextPage({ clientRef, podId, enabled: isEnabled }, trimmedFunctionName, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<FunctionRunSummary[]> => {
     if (!isEnabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];
@@ -101,13 +103,14 @@ export function useFunctionRuns({
     setIsLoadingMore(true);
 
     try {
-      if (!(await nextPage())) return [];
-      setError(null);
-      const scopedClient = resolvePodClient(clientRef.current, podId);
-      const response = await scopedClient.functions.runs.list(trimmedFunctionName, {
-        limit: overrides.limit ?? limit,
-        pageToken: nextPageToken,
+      const response = await nextPage((from) => {
+        setError(null);
+        return from.functions.runs.list(trimmedFunctionName, {
+          limit: overrides.limit ?? limit,
+          pageToken: nextPageToken,
+        });
       });
+      if (!response) return [];
       const moreRuns = response.items ?? [];
       setRuns((previous) => [...previous, ...moreRuns]);
       setTotal((response as { total?: number }).total ?? runs.length + moreRuns.length);
@@ -120,7 +123,7 @@ export function useFunctionRuns({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [clientRef, isEnabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, podId, trimmedFunctionName]);
+  }, [isEnabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, trimmedFunctionName]);
 
   useEffect(() => {
     setSelectedRunId(initialRunId);

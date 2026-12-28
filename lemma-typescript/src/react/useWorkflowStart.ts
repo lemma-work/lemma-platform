@@ -93,7 +93,6 @@ export function useWorkflowStart({
     onRun,
     onError,
   });
-  // `session` is a new object on every render; its functions are not.
   const { start: startSession, resume: resumeSession, listHistory: listSessionHistory } = session;
 
   const refreshWorkflow = useCallback(async (): Promise<Workflow | null> => {

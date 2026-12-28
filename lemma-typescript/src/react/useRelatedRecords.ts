@@ -4,7 +4,7 @@ import { buildJoinedRecordsQuery, parseForeignKeyReference } from "../datastore-
 import type { Table } from "../types.js";
 import { useAutoLoad } from "./request-pace.js";
 import { useSameClient } from "./same-client.js";
-import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
+import { normalizeError, pinPodClient, stringifyComparable } from "./utils.js";
 
 /**
  * React hook for fetching base-table rows with their FK-related data
@@ -148,8 +148,8 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
   const [sql, setSql] = useState("");
   const [includes, setIncludes] = useState<RelatedRecordsResolvedInclude[]>([]);
   const [baseTable, setBaseTable] = useState<Table | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const { load: autoLoader, isLoading, begin, stop } = useAutoLoad("useRelatedRecords");
 
   const trimmedTableName = tableName.trim();
   const includeKey = stringifyComparable(include);
@@ -158,7 +158,6 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
   const stableBaseFields = useMemo(() => baseFields, [baseFieldsKey]);
   const isEnabled = enabled && trimmedTableName.length > 0 && stableInclude.length > 0;
 
-  const { load: autoLoader, waiting } = useAutoLoad("useRelatedRecords", isLoading);
 
   const refresh = useCallback(async (signal?: AbortSignal): Promise<TRow[]> => {
     if (!isEnabled) {
@@ -168,15 +167,15 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
       setIncludes([]);
       setBaseTable(null);
       setError(null);
-      setIsLoading(false);
+      stop();
       return [];
     }
 
-    setIsLoading(true);
+    const over = begin();
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(clientRef.current, podId);
+      const scopedClient = pinPodClient(clientRef.current, podId);
       const nextBaseTable = await scopedClient.tables.get(trimmedTableName);
       if (signal?.aborted) return [];
 
@@ -304,7 +303,7 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
       setError(normalized);
       return [];
     } finally {
-      if (!signal?.aborted) setIsLoading(false);
+      over();
     }
   }, [clientRef, isEnabled, limit, offset, podId, stableBaseFields, stableInclude, trimmedTableName]);
 
@@ -316,7 +315,7 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
       setIncludes([]);
       setBaseTable(null);
       setError(null);
-      setIsLoading(false);
+      stop();
       return;
     }
 
@@ -330,8 +329,8 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
     sql,
     includes,
     baseTable,
-    isLoading: isLoading || waiting,
+    isLoading,
     error,
     refresh,
-  }), [baseTable, columns, error, includes, isLoading, records, refresh, sql, waiting]);
+  }), [baseTable, columns, error, includes, isLoading, records, refresh, sql]);
 }

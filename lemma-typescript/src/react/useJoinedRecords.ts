@@ -7,7 +7,7 @@ import {
 } from "../datastore-query.js";
 import { useAutoLoad } from "./request-pace.js";
 import { useSameClient } from "./same-client.js";
-import { normalizeError, resolvePodClient, resolvePodId, stringifyComparable } from "./utils.js";
+import { normalizeError, pinPodClient, resolvePodClient, resolvePodId, stringifyComparable } from "./utils.js";
 
 /**
  * A simplified join descriptor. The hook auto-resolves the join condition
@@ -134,8 +134,8 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
   const [records, setRecords] = useState<TRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [sql, setSql] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const { load: autoLoader, isLoading, begin, stop } = useAutoLoad("useJoinedRecords");
 
   const hasShorthand = !query && !!baseTable && !!shorthandJoins?.length;
   const queryKey = stringifyComparable(query);
@@ -147,7 +147,6 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
   // effect below and turned one mount into a query per render.
   const stableShorthandJoins = useMemo(() => shorthandJoins, [shorthandKey]);
 
-  const { load: autoLoader, waiting } = useAutoLoad("useJoinedRecords", isLoading);
 
   const refresh = useCallback(async (signal?: AbortSignal): Promise<TRecord[]> => {
     if (!enabled) {
@@ -155,27 +154,26 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
       setTotal(0);
       setSql("");
       setError(null);
-      setIsLoading(false);
+      stop();
       return [];
     }
 
-    setIsLoading(true);
+    const over = begin();
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(clientRef.current, resolvePodId(clientRef.current, podId));
+      const scopedClient = pinPodClient(clientRef.current, resolvePodId(clientRef.current, podId));
 
       let resolvedQuery = stableQuery;
 
       if (hasShorthand && baseTable && stableShorthandJoins) {
-        resolvedQuery = await buildShorthandQuery(clientRef.current, podId, baseTable, stableShorthandJoins);
+        resolvedQuery = await buildShorthandQuery(scopedClient, podId, baseTable, stableShorthandJoins);
       }
 
       if (!resolvedQuery) {
         setRecords([]);
         setTotal(0);
         setSql("");
-        setIsLoading(false);
         return [];
       }
 
@@ -196,7 +194,7 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
       setError(normalized);
       return [];
     } finally {
-      if (!signal?.aborted) setIsLoading(false);
+      over();
     }
   }, [clientRef, enabled, hasShorthand, baseTable, podId, stableShorthandJoins, stableQuery]);
 
@@ -206,7 +204,7 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
       setTotal(0);
       setSql("");
       setError(null);
-      setIsLoading(false);
+      stop();
       return;
     }
 
@@ -218,8 +216,8 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
     records,
     total,
     sql,
-    isLoading: isLoading || waiting,
+    isLoading,
     error,
     refresh,
-  }), [error, isLoading, records, refresh, sql, total, waiting]);
+  }), [error, isLoading, records, refresh, sql, total]);
 }

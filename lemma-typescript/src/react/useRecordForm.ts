@@ -112,8 +112,8 @@ export function useRecordForm({
   onError,
 }: UseRecordFormOptions): UseRecordFormResult {
   const clientRef = useSameClient(client);
-  // Read when they are called: a caller writes these inline, and a new one on
-  // every render is not a reason to read the record again.
+  // Read when something is asked for: a caller writes these inline, and a new
+  // one on every render is not a reason to read the record again.
   const callbacks = useRef({ submitFunctionInput, onSubmitSuccess, onError });
   useEffect(() => { callbacks.current = { submitFunctionInput, onSubmitSuccess, onError }; });
 
@@ -174,6 +174,7 @@ export function useRecordForm({
 
     setIsLoadingRecord(true);
     setRecordError(null);
+    const { onError: failed } = callbacks.current;
 
     try {
       const scopedClient = resolvePodClient(clientRef.current, podId);
@@ -184,7 +185,7 @@ export function useRecordForm({
     } catch (refreshError) {
       const normalized = normalizeError(refreshError, "Failed to load record.");
       setRecordError(normalized);
-      callbacks.current.onError?.(refreshError);
+      failed?.(refreshError);
       return null;
     } finally {
       setIsLoadingRecord(false);
@@ -294,15 +295,16 @@ export function useRecordForm({
 
     setIsSubmitting(true);
     setRecordError(null);
+    // Who submitted is who is told how it went: by then the form may be another
+    // record's.
+    const { submitFunctionInput: toInput, onSubmitSuccess: succeeded, onError: failed } = callbacks.current;
 
     try {
       const scopedClient = resolvePodClient(clientRef.current, podId);
 
       if (submitVia === "function") {
         const functionName = submitFunctionName ?? tableName;
-        const functionInput = callbacks.current.submitFunctionInput
-          ? callbacks.current.submitFunctionInput(payload.data)
-          : payload.data;
+        const functionInput = toInput ? toInput(payload.data) : payload.data;
         const run = await scopedClient.functions.runs.create(functionName, { input: functionInput });
         const nextRecord = (run.output_data as Record<string, unknown> | undefined) ?? { id: run.id, ...functionInput };
         setRecord(nextRecord);
@@ -310,7 +312,7 @@ export function useRecordForm({
           ...(nextRecord ?? {}),
           ...stableInitialValues,
         });
-        callbacks.current.onSubmitSuccess?.(nextRecord ?? {}, run);
+        succeeded?.(nextRecord ?? {}, run);
         return nextRecord;
       }
 
@@ -323,12 +325,12 @@ export function useRecordForm({
         ...(nextRecord ?? {}),
         ...stableInitialValues,
       });
-      callbacks.current.onSubmitSuccess?.(nextRecord ?? {}, response);
+      succeeded?.(nextRecord ?? {}, response);
       return nextRecord;
     } catch (submitError) {
       const normalized = normalizeError(submitError, "Failed to save record.");
       setRecordError(normalized);
-      callbacks.current.onError?.(submitError);
+      failed?.(submitError);
       return null;
     } finally {
       setIsSubmitting(false);

@@ -119,8 +119,8 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
   const [rows, setRows] = useState<TRow[]>([]);
   const [total, setTotal] = useState(0);
   const [sql, setSql] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const { load: autoLoader, isLoading, begin, stop } = useAutoLoad("useRecordAggregates");
 
   const metricsKey = stringifyComparable(metrics);
   const filtersKey = stringifyComparable(filters);
@@ -133,7 +133,6 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
   const trimmedTableName = tableName.trim();
   const isEnabled = enabled && trimmedTableName.length > 0 && stableMetrics.length > 0;
 
-  const { load: autoLoader, waiting } = useAutoLoad("useRecordAggregates", isLoading);
 
   const refresh = useCallback(async (signal?: AbortSignal): Promise<TRow[]> => {
     if (!isEnabled) {
@@ -141,11 +140,11 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
       setTotal(0);
       setSql("");
       setError(null);
-      setIsLoading(false);
+      stop();
       return [];
     }
 
-    setIsLoading(true);
+    const over = begin();
     setError(null);
 
     try {
@@ -172,7 +171,7 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
       setError(normalized);
       return [];
     } finally {
-      if (!signal?.aborted) setIsLoading(false);
+      over();
     }
   }, [clientRef, isEnabled, limit, offset, podId, stableFilters, stableGroupBy, stableMetrics, stableOrderBy, trimmedTableName]);
 
@@ -182,7 +181,7 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
       setTotal(0);
       setSql("");
       setError(null);
-      setIsLoading(false);
+      stop();
       return;
     }
 
@@ -195,8 +194,8 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
     row: rows[0] ?? null,
     total,
     sql,
-    isLoading: isLoading || waiting,
+    isLoading,
     error,
     refresh,
-  }), [error, isLoading, refresh, rows, sql, total, waiting]);
+  }), [error, isLoading, refresh, rows, sql, total]);
 }

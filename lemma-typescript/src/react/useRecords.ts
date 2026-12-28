@@ -43,9 +43,9 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
   const [records, setRecords] = useState<TRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const { load: autoLoader, isLoading, begin, stop } = useAutoLoad("useRecords");
 
   const trimmedTableName = tableName.trim();
   const isEnabled = enabled && trimmedTableName.length > 0;
@@ -54,7 +54,8 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
   const stableFilters = useMemo(() => filters, [filtersKey]);
   const stableSort = useMemo(() => sort, [sortKey]);
 
-  const { load: autoLoader, waiting } = useAutoLoad("useRecords", isLoading);
+
+  const { nextPage, restart } = useNextPage({ clientRef, podId, enabled: isEnabled }, trimmedTableName, filtersKey, sortKey, offset, nextPageToken, records.length);
 
   const refresh = useCallback(async (overrides: Partial<ListRecordsOptions> = {}, signal?: AbortSignal): Promise<TRecord[]> => {
     if (!isEnabled) {
@@ -62,11 +63,12 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
       setTotal(0);
       setNextPageToken(null);
       setError(null);
-      setIsLoading(false);
+      stop();
       return [];
     }
 
-    setIsLoading(true);
+    restart();
+    const over = begin();
     setError(null);
 
     try {
@@ -91,7 +93,7 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
       setError(normalized);
       return [];
     } finally {
-      if (!signal?.aborted) setIsLoading(false);
+      over();
     }
   }, [
     clientRef,
@@ -100,12 +102,12 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
     offset,
     pageToken,
     podId,
+    restart,
     stableFilters,
     stableSort,
     trimmedTableName,
   ]);
 
-  const nextPage = useNextPage({ clientRef, podId, enabled: isEnabled }, trimmedTableName, filtersKey, sortKey, offset, nextPageToken, records.length);
   const loadMore = useCallback(async (overrides: Partial<ListRecordsOptions> = {}): Promise<TRecord[]> => {
     const loadedCount = records.length;
     const canLoadWithCursor = Boolean(nextPageToken);
@@ -118,16 +120,17 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
     setIsLoadingMore(true);
 
     try {
-      if (!(await nextPage())) return [];
-      setError(null);
-      const scopedClient = resolvePodClient(clientRef.current, podId);
-      const response = await scopedClient.records.list(trimmedTableName, {
-        filters: stableFilters,
-        sort: stableSort,
-        limit: overrides.limit ?? limit,
-        pageToken: overrides.pageToken ?? nextPageToken ?? undefined,
-        offset: overrides.offset ?? (nextPageToken ? undefined : (offset ?? 0) + loadedCount),
+      const response = await nextPage((from) => {
+        setError(null);
+        return from.records.list(trimmedTableName, {
+          filters: stableFilters,
+          sort: stableSort,
+          limit: overrides.limit ?? limit,
+          pageToken: overrides.pageToken ?? nextPageToken ?? undefined,
+          offset: overrides.offset ?? (nextPageToken ? undefined : (offset ?? 0) + loadedCount),
+        });
       });
+      if (!response) return [];
       const moreRecords = (response.items ?? []) as TRecord[];
       setRecords((previous) => [...previous, ...moreRecords]);
       setTotal((response as { total?: number }).total ?? loadedCount + moreRecords.length);
@@ -140,7 +143,7 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
     } finally {
       setIsLoadingMore(false);
     }
-  }, [clientRef, isEnabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, offset, podId, records.length, stableFilters, stableSort, total, trimmedTableName]);
+  }, [isEnabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, offset, records.length, stableFilters, stableSort, total, trimmedTableName]);
 
   useEffect(() => {
     if (!isEnabled) {
@@ -148,7 +151,7 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
       setTotal(0);
       setNextPageToken(null);
       setError(null);
-      setIsLoading(false);
+      stop();
       setIsLoadingMore(false);
       return;
     }
@@ -161,10 +164,10 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
     records,
     total,
     nextPageToken,
-    isLoading: isLoading || waiting,
+    isLoading,
     isLoadingMore,
     error,
     refresh,
     loadMore,
-  }), [error, isLoading, isLoadingMore, loadMore, nextPageToken, records, refresh, total, waiting]);
+  }), [error, isLoading, isLoadingMore, loadMore, nextPageToken, records, refresh, total]);
 }
