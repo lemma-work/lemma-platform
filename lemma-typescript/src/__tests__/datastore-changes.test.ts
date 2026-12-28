@@ -655,6 +655,27 @@ describe("watchDatastoreChanges", () => {
         handle.close();
     });
 
+    it("a watch added while the session is refreshed waits for the refreshed token", async () => {
+        const auth = makeAuth();
+        let refreshed: (token: string) => void = () => undefined;
+        auth.refreshAccessToken.mockImplementation(
+            () => new Promise<string>((resolve) => { refreshed = resolve; }),
+        );
+        const first = watchDatastoreChanges("https://api.x.test", auth, "POD", { onChange: vi.fn() });
+        await flush();
+        FakeWebSocket.instances[0].onclose?.({ code: 4401 });
+        const second = watchDatastoreChanges("https://api.x.test", auth, "POD", { onChange: vi.fn() });
+        await settle();
+        expect(FakeWebSocket.instances.length).toBe(1);
+
+        refreshed("TOKEN2");
+        await settle();
+        expect(FakeWebSocket.instances.length).toBe(2);
+        expect(FakeWebSocket.instances[1].url).toContain("TOKEN2");
+        first.close();
+        second.close();
+    });
+
     it("allows another refresh once the socket has been ready again", async () => {
         const auth = makeAuth();
         const handle = watchDatastoreChanges(
@@ -790,11 +811,20 @@ describe("watchDatastoreChanges", () => {
         await vi.advanceTimersByTimeAsync(1);
         expect(FakeWebSocket.instances.length).toBe(3);
 
-        /* A connection that got as far as `ready` was a real one. */
+        /* Saying `ready` and then dropping it is no better. */
         last().receive({ type: "ready" });
         last().onclose?.({ code: 1006 });
-        await vi.advanceTimersByTimeAsync(500);
+        await vi.advanceTimersByTimeAsync(1_999);
+        expect(FakeWebSocket.instances.length).toBe(3);
+        await vi.advanceTimersByTimeAsync(1);
         expect(FakeWebSocket.instances.length).toBe(4);
+
+        /* A connection that was usable for a while was a real one. */
+        last().receive({ type: "ready" });
+        await vi.advanceTimersByTimeAsync(10_000);
+        last().onclose?.({ code: 1006 });
+        await vi.advanceTimersByTimeAsync(500);
+        expect(FakeWebSocket.instances.length).toBe(5);
 
         handle.close();
     });

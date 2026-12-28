@@ -11,6 +11,7 @@ import {
     healthAnswered,
     isTransportFailure,
     probeDelay,
+    rereadDelay,
     suspect,
     type Connection,
 } from "./connection";
@@ -62,6 +63,8 @@ export function ReconnectStrip() {
     /* Something may have been missed -- the browser was offline, or the
        server did not answer -- so the recovery reads everything again. */
     const missed = useRef(false);
+    /* When everything on the page was last read again. */
+    const reread = useRef<number | null>(null);
     /* When the next probe goes, for the countdown; null while one is out. */
     const [nextAt, setNextAt] = useState<number | null>(null);
     const [now, setNow] = useState(0);
@@ -119,7 +122,12 @@ export function ReconnectStrip() {
             const { next } = afterProbe(current.current, answered);
             setConnection(next);
             if (!answered || !missed.current) return;
+            const wait = rereadDelay(reread.current, Date.now());
+            if (wait > 0) await new Promise((resolve) => { setTimeout(resolve, wait); });
+            /* Gone again meanwhile: the recovery from that reads everything. */
+            if (current.current.phase !== "up" || !missed.current) return;
             missed.current = false;
+            reread.current = Date.now();
             window.dispatchEvent(new Event(RECONNECTED_EVENT));
             await cache.invalidateQueries();
             if (!stillUnanswered(cache)) setBack(true);

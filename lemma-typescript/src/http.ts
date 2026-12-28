@@ -4,6 +4,7 @@
  */
 
 import type { AuthManager } from "./auth.js";
+import { retryBudgetFor, type RetryBudget } from "./retry-budget.js";
 import { retryDelayForStatus, serverRetryAfterMs, sleep } from "./run-utils.js";
 import {
   APP_HEADER_NAME,
@@ -261,6 +262,7 @@ export class HttpClient {
   private readonly maxRetries: number;
   private readonly clientHeader: string;
   private readonly appId?: string;
+  private readonly budget: RetryBudget;
 
   constructor(
     private readonly apiUrl: string,
@@ -271,6 +273,7 @@ export class HttpClient {
     this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.clientHeader = clientHeaderValue(options.client);
     this.appId = options.appId;
+    this.budget = retryBudgetFor(auth);
   }
 
   getBaseUrl(): string {
@@ -430,6 +433,7 @@ export class HttpClient {
 
     for (let attempt = 0; ; attempt++) {
       const response = await this.fetchWithTimeout(url, init, options.signal);
+      this.budget.saw(response.status);
 
       // A framed app holds a short-lived token from the view around it; when
       // the session is refused, ask that view once for another before giving
@@ -449,14 +453,9 @@ export class HttpClient {
         throw error;
       }
 
-      const retryDelay = retryDelayForStatus(
-        response.status,
-        method,
-        attempt,
-        this.maxRetries,
-        response.headers.get("retry-after"),
-      );
-      if (retryDelay !== null) {
+      const retryAfter = response.headers.get("retry-after");
+      const retryDelay = retryDelayForStatus(response.status, method, attempt, this.maxRetries, retryAfter);
+      if (retryDelay !== null && this.budget.allows(response.status, retryAfter)) {
         await sleep(retryDelay, options.signal);
         continue;
       }

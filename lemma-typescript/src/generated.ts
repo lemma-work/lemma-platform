@@ -3,7 +3,8 @@ import { NetworkError, apiErrorFromStatus, isSessionRejection } from "./http.js"
 import { ApiError as GeneratedApiError } from "./openapi_client/core/ApiError.js";
 import { CancelablePromise } from "./openapi_client/core/CancelablePromise.js";
 import { OpenAPI } from "./openapi_client/core/OpenAPI.js";
-import { retryDelayForStatus, sleep } from "./run-utils.js";
+import { retryBudgetFor, type RetryBudget } from "./retry-budget.js";
+import { retryDelayForStatus, serverRetryAfterMs, sleep } from "./run-utils.js";
 import {
   CLIENT_HEADER_NAME,
   clientHeaderValue,
@@ -39,6 +40,7 @@ export class GeneratedClientAdapter {
   private readonly maxRetries: number;
   private readonly timeoutMs: number;
   private readonly clientHeader: string;
+  private readonly budget: RetryBudget;
 
   constructor(
     private readonly apiUrl: string,
@@ -48,6 +50,7 @@ export class GeneratedClientAdapter {
     this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     this.clientHeader = clientHeaderValue(options.client);
+    this.budget = retryBudgetFor(auth);
   }
 
   private configure(): void {
@@ -70,9 +73,12 @@ export class GeneratedClientAdapter {
 
     for (let attempt = 0; ; attempt++) {
       try {
-        return await this.runWithTimeout(operation);
+        const answer = await this.runWithTimeout(operation);
+        this.budget.saw(200);
+        return answer;
       } catch (error) {
         if (error instanceof GeneratedApiError) {
+          this.budget.saw(error.status);
           if (isSessionRejection(error.status, extractCode(error.body))) {
             // As in `HttpClient.request`: a framed app asks its view once for
             // a fresh token, and the generated client reads it again.
@@ -86,28 +92,29 @@ export class GeneratedClientAdapter {
 
           // Retry transient gateway/rate-limit statuses, and only for a method
           // that can be replayed — the error carries the request it came from.
-          // The generated client doesn't expose response headers, so there's no
-          // Retry-After to honor (retryDelayForStatus falls back to jittered
-          // backoff).
+          const retryAfter = error.headers?.get("retry-after");
           const retryDelay = retryDelayForStatus(
             error.status,
             error.request?.method,
             attempt,
             this.maxRetries,
-            null,
+            retryAfter,
           );
-          if (retryDelay !== null) {
+          if (retryDelay !== null && this.budget.allows(error.status, retryAfter)) {
             await sleep(retryDelay);
             continue;
           }
 
-          throw apiErrorFromStatus(
+          const refused = apiErrorFromStatus(
             error.status,
             extractMessage(error.body, error.message),
             extractCode(error.body),
             extractDetails(error.body),
             error.body,
+            serverRetryAfterMs(retryAfter) ?? undefined,
           );
+          refused.requestId = error.headers?.get("x-request-id") ?? undefined;
+          throw refused;
         }
 
         // Not an HTTP error (timeout/cancellation, programming error, raw

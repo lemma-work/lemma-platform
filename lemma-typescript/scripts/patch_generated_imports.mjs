@@ -38,8 +38,49 @@ function patchImports(source) {
   );
 }
 
+/** Replace what the generator is known to write, and stop if it writes
+ *  something else: a patch that silently misses ships without it. */
+function replaceOnce(source, written, wanted, filePath) {
+  if (source.includes(wanted)) return source;
+  if (source.split(written).length !== 2) {
+    throw new Error(`patch_generated_imports: ${filePath} no longer contains ${JSON.stringify(written)}`);
+  }
+  return source.replace(written, wanted);
+}
+
+/** The generator drops response headers, and with them `Retry-After` and the
+ *  request id. They are carried from the response to the error it becomes. */
+function carryResponseHeaders(source, filePath) {
+  if (filePath.endsWith("core/ApiResult.ts")) {
+    return replaceOnce(source, "    readonly body: any;\n", "    readonly body: any;\n    readonly headers?: Headers;\n", filePath);
+  }
+  if (filePath.endsWith("core/ApiError.ts")) {
+    const declared = replaceOnce(
+      source,
+      "    public readonly request: ApiRequestOptions;\n",
+      "    public readonly request: ApiRequestOptions;\n    public readonly headers?: Headers;\n",
+      filePath,
+    );
+    return replaceOnce(
+      declared,
+      "        this.request = request;\n",
+      "        this.request = request;\n        this.headers = response.headers;\n",
+      filePath,
+    );
+  }
+  if (filePath.endsWith("core/request.ts")) {
+    return replaceOnce(
+      source,
+      "                    body: responseHeader ?? responseBody,\n",
+      "                    body: responseHeader ?? responseBody,\n                    headers: response.headers,\n",
+      filePath,
+    );
+  }
+  return source;
+}
+
 function patchKnownGeneratorIssues(source, filePath) {
-  let patched = source;
+  let patched = carryResponseHeaders(source, filePath);
 
   if (filePath.endsWith("services/OrganizationsService.ts")) {
     patched = patched.replace(
