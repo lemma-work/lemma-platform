@@ -71,11 +71,9 @@ _HASH_IN_NAME = re.compile(
     r"[-.](?P<hash>[A-Za-z0-9_-]{8}|[0-9a-f]{9,64})(?:\.[a-z0-9]+)+$"
 )
 #: What tells one from a name in that place: a digit before a letter, in hex or
-#: beside a capital, or capitals on both sides of a small letter. ``darkMode``,
-#: ``LinkedIn``, ``iPhone15`` and ``1024x768`` have neither.
-_LOOKS_HASHED = re.compile(
-    r"(?=.*\d.*[A-Za-z])(?:(?=.*[A-Z])|[0-9a-f]+$)|(?=.*[A-Z]{2}.*[a-z].*[A-Z])"
-)
+#: beside a capital. ``RTLtoLTR``, ``iPhone15`` and ``1024x768`` have none, and
+#: capitals alone say nothing.
+_LOOKS_HASHED = re.compile(r"(?=.*\d.*[A-Za-z])(?:(?=.*[A-Z])|[0-9a-f]+$)")
 
 
 def name_has_hash(path: str) -> bool:
@@ -83,7 +81,8 @@ def name_has_hash(path: str) -> bool:
 
     Read from the name, since a build does not say. When unsure, no: a hash
     that reads like a name costs a revalidation, but a name taken for a hash is
-    a file its author still sees minutes after replacing it.
+    a file its author still sees minutes after replacing it. A name can never
+    prove it, so ``logo-v2Header.svg`` is still taken for one.
     """
     match = _HASH_IN_NAME.search(PurePosixPath(path).name)
     return match is not None and _LOOKS_HASHED.match(match["hash"]) is not None

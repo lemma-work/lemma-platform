@@ -721,12 +721,12 @@ async def test_a_private_script_is_gzipped_and_reused_for_minutes_by_its_viewer(
     script = f"console.log({CONTENT!r});\n" * 200
     archive = io.BytesIO(build_dist_archive(CONTENT))
     with ZipFile(archive, "a") as bundle:
-        bundle.writestr("assets/index-CNOdmUm4.js", script)
+        bundle.writestr("assets/index-CNOd4Umr.js", script)
     await _upload(
         authenticated_client, hosted_app.pod_id, hosted_app.name, archive.getvalue()
     )
     await establish(browser, authenticated_client, hosted_app.origin)
-    url = hosted_app.origin + "/assets/index-CNOdmUm4.js"
+    url = hosted_app.origin + "/assets/index-CNOd4Umr.js"
 
     opened = await browser.get(url, headers={"Accept-Encoding": "gzip"})
     assert opened.status_code == 200 and opened.text == script

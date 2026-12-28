@@ -121,8 +121,8 @@ async def test_lost_access_reaches_a_private_apps_files(world, run):
     app = await priya.api.post(
         f"/pods/{pod['id']}/apps", json={"name": run.name("app"), "visibility": "POD"}
     )
-    kept = "/assets/index-CNOdmUm4.js"
-    asked_for = ("/", "/assets/styles.css", "/assets/prices-CNOdmUm4.json")
+    kept = "/assets/index-CNOd4Umr.js"
+    asked_for = ("/", "/assets/styles.css", "/assets/prices-CNOd4Umr.json")
     archive = io.BytesIO(_dist_bytes())
     with ZipFile(archive, "a") as bundle:
         for path in (kept, *asked_for[1:]):
