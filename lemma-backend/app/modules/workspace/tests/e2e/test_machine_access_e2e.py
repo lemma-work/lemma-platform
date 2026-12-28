@@ -391,13 +391,10 @@ async def test_an_apps_service_answers_for_whoever_published_what_started_it(pod
 @pytest.mark.parametrize(
     ("kind", "expected"), [(CallerKind.APP, False), (CallerKind.USER, True)]
 )
-async def test_an_open_stream_is_decided_again_for_an_app(
-    pod, monkeypatch, kind, expected
-):
+async def test_an_open_stream_is_decided_again_for_an_app(pod, kind, expected):
     """The machine was the app's to use when the stream opened. Opened to every
-    account since, it is refused what comes next; a person's own terminal is
-    their own either way."""
-    monkeypatch.setattr(machine_socket_auth, "APP_RECHECK_SECONDS", 0.0)
+    account since, it is refused the next thing it sends, however recently it
+    was let through; a person's own terminal is their own either way."""
     owner = pod["people"]["owner"]
     app = await _app_of(pod, "POD_EDITOR")
     caller = MachineCaller(kind, user_id=owner, pod_id=pod["pod_id"], app=app)
@@ -406,9 +403,11 @@ async def test_an_open_stream_is_decided_again_for_an_app(
         resolved = await MachineResolver(uow).resolve("me", caller)
     opened = machine_socket_auth.SocketMachine(resolved, caller, USE)
 
-    assert await opened.still_allowed() is True
+    assert await opened.still_allowed(sending=True) is True
     await _open_to_everyone(app)
 
+    assert await opened.still_allowed(sending=True) is expected
+    # And the reading side ends with it, without waiting out its own interval.
     assert await opened.still_allowed() is expected
     assert (opened.close_code == machine_socket_auth.CLOSE_NOT_FOUND) is not expected
 

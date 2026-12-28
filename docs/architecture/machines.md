@@ -112,10 +112,11 @@ needs, read fresh for each decision:
   code there cannot do it through a teammate opening their app
   (`APP_EXCEEDS_AUTHOR`).
 
-A stream stays open long after it was let in, so an app's is decided again
-every few seconds while it is used (`machine_socket_auth.SocketMachine`) and
-closed as a new one would be refused. A program already running is not killed:
-its page can no longer reach it, and it does not come back at a restart.
+A stream stays open long after it was let in, so an app's is decided again for
+each thing it sends, and every few seconds while it only reads
+(`machine_socket_auth.SocketMachine`), and closed as a new one would be refused.
+A program already running is not killed: its page can no longer reach it, and it
+does not come back at a restart.
 
 What an app starts is still the app. The process's token is the pod agent's, but
 names the app and whose build started it (`delegation.AppOrigin`), signed with

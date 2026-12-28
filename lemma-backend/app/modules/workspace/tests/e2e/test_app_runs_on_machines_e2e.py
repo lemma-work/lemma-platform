@@ -143,11 +143,15 @@ async def test_an_open_terminal_ends_when_the_app_is_opened_to_everyone(
                 seen += json.loads(await socket.recv())["data"]
 
         await access._open_to_everyone(authenticated_client, world["pod_id"])
+        # The very next thing it types, not only what comes some seconds later.
+        await socket.send(json.dumps({"type": "input", "data": "too late\n"}))
 
+        after = ""
         with pytest.raises(websockets.ConnectionClosed) as closed:
             async with asyncio.timeout(30):
                 while True:
-                    await socket.recv()
+                    after += json.loads(await socket.recv()).get("data", "")
+    assert "too late" not in after, "it reached the machine"
     assert closed.value.rcvd is not None
     assert closed.value.rcvd.code == CLOSE_NOT_FOUND
 

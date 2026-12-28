@@ -501,7 +501,7 @@ async def stream_process(
                 with contextlib.suppress(asyncio.CancelledError, WebSocketDisconnect):
                     await receive
                 break
-            if not await opened.still_allowed():
+            if not await opened.still_allowed(sending=True):
                 break
             await _apply_message(
                 processes, machine_id, str(process_id), receive.result()

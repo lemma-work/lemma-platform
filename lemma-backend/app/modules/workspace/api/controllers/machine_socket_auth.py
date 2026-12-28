@@ -45,7 +45,8 @@ CLOSE_UNAUTHENTICATED = 4401
 CLOSE_ORIGIN_REFUSED = 4403
 CLOSE_NOT_FOUND = 4404
 
-#: How long an app goes on using a stream on one decision.
+#: How long an app goes on reading a stream on one decision. What it sends is
+#: decided each time, as each request is.
 APP_RECHECK_SECONDS = 5.0
 
 
@@ -67,10 +68,13 @@ class SocketMachine:
         self._allowed = True
         self._decided_at = monotonic()
 
-    async def still_allowed(self) -> bool:
+    async def still_allowed(self, *, sending: bool = False) -> bool:
+        """``sending`` for something the app asks of the machine -- typing, a
+        new size -- which is decided now, never on an earlier answer."""
         if self._caller.kind is not CallerKind.APP or not self._allowed:
             return self._allowed
-        if monotonic() - self._decided_at < APP_RECHECK_SECONDS:
+        recent = monotonic() - self._decided_at < APP_RECHECK_SECONDS
+        if recent and not sending:
             return True
         from app.core.api.dependencies import get_uow_factory
 
