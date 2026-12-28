@@ -555,14 +555,16 @@ async def _pump_output(
 ) -> None:
     sequence = after
     while True:
-        if not await opened.still_allowed():
-            return
         snapshot = await processes.output(
             opened.machine.id,
             process_id,
             after_sequence=sequence,
             wait_seconds=_READ_WAIT_SECONDS,
         )
+        # Asked once the read is back, not before it: a machine slow to answer
+        # can outlast the permission it was asked with.
+        if not await opened.still_allowed():
+            return
         for chunk in snapshot.chunks:
             await websocket.send_json(
                 {
