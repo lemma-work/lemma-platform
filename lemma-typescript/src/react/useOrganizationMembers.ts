@@ -26,14 +26,14 @@ export interface UseOrganizationMembersResult {
 }
 
 export function useOrganizationMembers({
-  client: givenClient,
+  client,
   organizationId,
   enabled = true,
   autoLoad = true,
   limit = 100,
   pageToken,
 }: UseOrganizationMembersOptions): UseOrganizationMembersResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [members, setMembers] = useState<OrganizationMember[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -58,7 +58,7 @@ export function useOrganizationMembers({
     setError(null);
 
     try {
-      const response = await client.organizations.members.list(trimmedOrganizationId, {
+      const response = await clientRef.current.organizations.members.list(trimmedOrganizationId, {
         limit: overrides.limit ?? limit,
         pageToken: overrides.pageToken ?? pageToken,
       });
@@ -76,9 +76,9 @@ export function useOrganizationMembers({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, isEnabled, limit, pageToken, trimmedOrganizationId]);
+  }, [clientRef, isEnabled, limit, pageToken, trimmedOrganizationId]);
 
-  const nextPage = useNextPage({ client, enabled: isEnabled }, trimmedOrganizationId, nextPageToken);
+  const nextPage = useNextPage({ clientRef, enabled: isEnabled }, trimmedOrganizationId, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<OrganizationMember[]> => {
     if (!isEnabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];
@@ -89,7 +89,7 @@ export function useOrganizationMembers({
     try {
       if (!(await nextPage())) return [];
       setError(null);
-      const response = await client.organizations.members.list(trimmedOrganizationId, {
+      const response = await clientRef.current.organizations.members.list(trimmedOrganizationId, {
         limit: overrides.limit ?? limit,
         pageToken: nextPageToken,
       });
@@ -105,7 +105,7 @@ export function useOrganizationMembers({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, isEnabled, isLoading, isLoadingMore, limit, members.length, nextPage, nextPageToken, trimmedOrganizationId]);
+  }, [clientRef, isEnabled, isLoading, isLoadingMore, limit, members.length, nextPage, nextPageToken, trimmedOrganizationId]);
 
   useEffect(() => {
     if (!isEnabled) {

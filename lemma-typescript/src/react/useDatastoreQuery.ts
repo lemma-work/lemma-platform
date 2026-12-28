@@ -25,13 +25,13 @@ export interface UseDatastoreQueryResult<TRow extends Record<string, unknown> = 
 }
 
 export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<string, unknown>>({
-  client: givenClient,
+  client,
   podId,
   query = null,
   enabled = true,
   autoLoad = true,
 }: UseDatastoreQueryOptions): UseDatastoreQueryResult<TRow> {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [response, setResponse] = useState<DatastoreQueryResponse | null>(null);
   const [sql, setSql] = useState("");
   const [isLoading, setIsLoading] = useState(false);
@@ -66,7 +66,7 @@ export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<
     setSql(nextQuery);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const nextResponse = await scopedClient.datastore.query(nextQuery);
       if (signal?.aborted) return [];
       setResponse(nextResponse);
@@ -79,7 +79,7 @@ export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, enabled, podId, reset, trimmedQuery]);
+  }, [clientRef, enabled, podId, reset, trimmedQuery]);
 
   useEffect(() => {
     if (!isEnabled || !autoLoad) {

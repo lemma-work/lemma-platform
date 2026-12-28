@@ -26,14 +26,14 @@ export interface UseMembersResult {
 }
 
 export function useMembers({
-  client: givenClient,
+  client,
   podId,
   enabled = true,
   autoLoad = true,
   limit = 100,
   pageToken,
 }: UseMembersOptions): UseMembersResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [members, setMembers] = useState<PodMember[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -48,8 +48,8 @@ export function useMembers({
     setError(null);
 
     try {
-      const resolvedPodId = resolvePodId(client, podId);
-      const response = await client.podMembers.list(resolvedPodId, {
+      const resolvedPodId = resolvePodId(clientRef.current, podId);
+      const response = await clientRef.current.podMembers.list(resolvedPodId, {
         limit: overrides.limit ?? limit,
         pageToken: overrides.pageToken ?? pageToken,
       });
@@ -68,9 +68,9 @@ export function useMembers({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, enabled, limit, pageToken, podId]);
+  }, [clientRef, enabled, limit, pageToken, podId]);
 
-  const nextPage = useNextPage({ client, podId, enabled }, nextPageToken);
+  const nextPage = useNextPage({ clientRef, podId, enabled }, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<PodMember[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];
@@ -81,8 +81,8 @@ export function useMembers({
     try {
       if (!(await nextPage())) return [];
       setError(null);
-      const resolvedPodId = resolvePodId(client, podId);
-      const response = await client.podMembers.list(resolvedPodId, {
+      const resolvedPodId = resolvePodId(clientRef.current, podId);
+      const response = await clientRef.current.podMembers.list(resolvedPodId, {
         limit: overrides.limit ?? limit,
         pageToken: nextPageToken,
       });
@@ -98,7 +98,7 @@ export function useMembers({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, enabled, isLoading, isLoadingMore, limit, members.length, nextPage, nextPageToken, podId]);
+  }, [clientRef, enabled, isLoading, isLoadingMore, limit, members.length, nextPage, nextPageToken, podId]);
 
   useEffect(() => {
     if (!enabled || !autoLoad) return;

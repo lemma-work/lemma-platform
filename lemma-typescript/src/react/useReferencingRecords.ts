@@ -102,7 +102,7 @@ function pickDefaultFields(table: Table, foreignKey: string): string[] {
 }
 
 export function useReferencingRecords<TRow extends Record<string, unknown> = Record<string, unknown>>({
-  client: givenClient,
+  client,
   podId,
   table,
   foreignKey,
@@ -114,7 +114,7 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
   enabled = true,
   autoLoad = true,
 }: UseReferencingRecordsOptions): UseReferencingRecordsResult<TRow> {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [referencedTable, setReferencedTable] = useState<Table | null>(null);
   const [columns, setColumns] = useState<ReferencingRecordsColumn[]>([]);
   const [records, setRecords] = useState<TRow[]>([]);
@@ -149,7 +149,7 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
 
       const tableResponse = await scopedClient.tables.get(trimmedTable);
       if (signal?.aborted) return [];
@@ -191,7 +191,7 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
       if (!signal?.aborted) setIsLoading(false);
     }
   }, [
-    client,
+    clientRef,
     foreignKey,
     isEnabled,
     limit,

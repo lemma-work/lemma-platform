@@ -33,7 +33,7 @@ export interface UseWorkflowRunsResult {
 }
 
 export function useWorkflowRuns({
-  client: givenClient,
+  client,
   podId,
   workflowName,
   enabled = true,
@@ -42,7 +42,7 @@ export function useWorkflowRuns({
   pageToken,
   initialRunId = null,
 }: UseWorkflowRunsOptions): UseWorkflowRunsResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [runs, setRuns] = useState<WorkflowRunSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -68,7 +68,7 @@ export function useWorkflowRuns({
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.workflows.runs.list(trimmedWorkflowName, {
         limit: overrides.limit ?? limit,
         pageToken: overrides.pageToken ?? pageToken,
@@ -90,9 +90,9 @@ export function useWorkflowRuns({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, initialRunId, isEnabled, limit, pageToken, podId, trimmedWorkflowName]);
+  }, [clientRef, initialRunId, isEnabled, limit, pageToken, podId, trimmedWorkflowName]);
 
-  const nextPage = useNextPage({ client, podId, enabled: isEnabled }, trimmedWorkflowName, nextPageToken);
+  const nextPage = useNextPage({ clientRef, podId, enabled: isEnabled }, trimmedWorkflowName, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<WorkflowRunSummary[]> => {
     if (!isEnabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];
@@ -103,7 +103,7 @@ export function useWorkflowRuns({
     try {
       if (!(await nextPage())) return [];
       setError(null);
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.workflows.runs.list(trimmedWorkflowName, {
         limit: overrides.limit ?? limit,
         pageToken: nextPageToken,
@@ -120,7 +120,7 @@ export function useWorkflowRuns({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, isEnabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, podId, trimmedWorkflowName]);
+  }, [clientRef, isEnabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, podId, trimmedWorkflowName]);
 
   useEffect(() => {
     setSelectedRunId(initialRunId);

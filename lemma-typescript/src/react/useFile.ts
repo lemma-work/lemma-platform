@@ -20,13 +20,13 @@ export interface UseFileResult {
 }
 
 export function useFile({
-  client: givenClient,
+  client,
   podId,
   path = null,
   enabled = true,
   autoLoad = true,
 }: UseFileOptions): UseFileResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [file, setFile] = useState<FileResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -49,7 +49,7 @@ export function useFile({
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const nextFile = await scopedClient.files.get(nextPath);
       if (signal?.aborted) return null;
       setFile(nextFile);
@@ -62,7 +62,7 @@ export function useFile({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, enabled, podId, trimmedPath]);
+  }, [clientRef, enabled, podId, trimmedPath]);
 
   useEffect(() => {
     if (!isEnabled) {

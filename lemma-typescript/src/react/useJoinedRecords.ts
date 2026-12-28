@@ -7,7 +7,7 @@ import {
 } from "../datastore-query.js";
 import { useAutoLoad } from "./request-pace.js";
 import { useSameClient } from "./same-client.js";
-import { normalizeError, resolvePodId, stringifyComparable } from "./utils.js";
+import { normalizeError, resolvePodClient, resolvePodId, stringifyComparable } from "./utils.js";
 
 /**
  * A simplified join descriptor. The hook auto-resolves the join condition
@@ -88,8 +88,7 @@ async function buildShorthandQuery(
   baseTableName: string,
   shorthandJoins: JoinedRecordsShorthandJoin[],
 ): Promise<JoinedRecordsQueryDefinition> {
-  const resolvedPodId = resolvePodId(client, podId);
-  const scopedClient = resolvedPodId === client.podId ? client : client.withPod(resolvedPodId);
+  const scopedClient = resolvePodClient(client, resolvePodId(client, podId));
   const baseTable = await scopedClient.tables.get(baseTableName.trim());
 
   const joins = await Promise.all(shorthandJoins.map(async (entry) => {
@@ -123,7 +122,7 @@ async function buildShorthandQuery(
 }
 
 export function useJoinedRecords<TRecord extends Record<string, unknown> = Record<string, unknown>>({
-  client: givenClient,
+  client,
   podId,
   query,
   baseTable,
@@ -131,7 +130,7 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
   enabled = true,
   autoLoad = true,
 }: UseJoinedRecordsOptions): UseJoinedRecordsResult<TRecord> {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [records, setRecords] = useState<TRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [sql, setSql] = useState("");
@@ -164,13 +163,12 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
     setError(null);
 
     try {
-      const resolvedPodId = resolvePodId(client, podId);
-      const scopedClient = resolvedPodId === client.podId ? client : client.withPod(resolvedPodId);
+      const scopedClient = resolvePodClient(clientRef.current, resolvePodId(clientRef.current, podId));
 
       let resolvedQuery = stableQuery;
 
       if (hasShorthand && baseTable && stableShorthandJoins) {
-        resolvedQuery = await buildShorthandQuery(client, podId, baseTable, stableShorthandJoins);
+        resolvedQuery = await buildShorthandQuery(clientRef.current, podId, baseTable, stableShorthandJoins);
       }
 
       if (!resolvedQuery) {
@@ -200,7 +198,7 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, enabled, hasShorthand, baseTable, podId, stableShorthandJoins, stableQuery]);
+  }, [clientRef, enabled, hasShorthand, baseTable, podId, stableShorthandJoins, stableQuery]);
 
   useEffect(() => {
     if (!enabled) {

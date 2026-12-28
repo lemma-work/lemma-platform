@@ -15,7 +15,6 @@ import {
   type ResumeAssistantOptions,
   type SendAssistantMessageOptions,
 } from "./useAssistantSession.js";
-import { useSameClient } from "./same-client.js";
 
 export interface UseConversationMessagesOptions {
   client: LemmaClient;
@@ -91,7 +90,7 @@ function isSettledStatus(status: unknown, isStreaming: boolean): boolean {
 }
 
 export function useConversationMessages({
-  client: givenClient,
+  client,
   podId,
   agentName,
   assistantName,
@@ -109,7 +108,6 @@ export function useConversationMessages({
   onMessage,
   onError,
 }: UseConversationMessagesOptions): UseConversationMessagesResult {
-  const client = useSameClient(givenClient);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingOlder, setIsLoadingOlder] = useState(false);

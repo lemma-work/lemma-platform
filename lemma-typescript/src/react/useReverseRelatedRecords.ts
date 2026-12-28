@@ -108,6 +108,8 @@ function pickDefaultFields(table: Table, foreignKey: string): string[] {
 
 /** How long one reading of the tables serves every hook that wants it. */
 const TABLES_FRESH_MS = 60_000;
+/** Kept against the session, so that nobody is answered with what somebody
+ *  signed in before them was allowed to see. */
 const tablesRead = new WeakMap<object, Map<string, { at: number; tables: Promise<Table[]> }>>();
 
 /**
@@ -115,17 +117,20 @@ const tablesRead = new WeakMap<object, Map<string, { at: number; tables: Promise
  *
  * The list is lean, so this is a request for each table, and the answer is the
  * same for every record: a page of rows each asking what refers to it shares
- * one reading. It is a pod's, as the session sees it, whichever client asks.
+ * one reading. It is a pod's, as the session sees it, whichever client asks,
+ * and is made with a client of its own: the one given may be pointed at another
+ * pod before the last of the tables is asked for.
  */
 function readTables(client: LemmaClient, limit: number, fresh: boolean): Promise<Table[]> {
-  const session = client.auth ?? client;
+  const session = client.auth?.session ?? client;
   const read = tablesRead.get(session) ?? new Map<string, { at: number; tables: Promise<Table[]> }>();
   tablesRead.set(session, read);
   const key = stringifyComparable([client.podId, limit]);
   const known = read.get(key);
   if (known && !fresh && Date.now() - known.at < TABLES_FRESH_MS) return known.tables;
-  const tables = client.tables.list({ limit }).then((response) => (
-    Promise.all((response.items ?? []).map((entry) => client.tables.get(entry.name)))
+  const reader = client.podId ? client.withPod(client.podId) : client;
+  const tables = reader.tables.list({ limit }).then((response) => (
+    Promise.all((response.items ?? []).map((entry) => reader.tables.get(entry.name)))
   ));
   const reading = { at: Date.now(), tables };
   read.set(key, reading);
@@ -136,7 +141,7 @@ function readTables(client: LemmaClient, limit: number, fresh: boolean): Promise
 }
 
 export function useReverseRelatedRecords<TRow extends Record<string, unknown> = Record<string, unknown>>({
-  client: givenClient,
+  client,
   podId,
   tableName,
   recordId = null,
@@ -149,7 +154,7 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
   enabled = true,
   autoLoad = true,
 }: UseReverseRelatedRecordsOptions): UseReverseRelatedRecordsResult<TRow> {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [parentTable, setParentTable] = useState<Table | null>(null);
   const [relatedTable, setRelatedTable] = useState<Table | null>(null);
   const [parentRecord, setParentRecord] = useState<Record<string, unknown> | null>(null);
@@ -194,7 +199,7 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const [listedTables, parentRecordResponse] = await Promise.all([
         readTables(scopedClient, tablesLimit, fresh),
         scopedClient.records.get(trimmedTableName, trimmedRecordId),
@@ -299,7 +304,7 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
       if (!signal?.aborted) setIsLoading(false);
     }
   }, [
-    client,
+    clientRef,
     isEnabled,
     limit,
     offset,

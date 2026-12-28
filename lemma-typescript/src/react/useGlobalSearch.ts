@@ -98,7 +98,7 @@ function readString(value: unknown): string | null {
 }
 
 export function useGlobalSearch({
-  client: givenClient,
+  client,
   podId,
   query = "",
   tables = [],
@@ -107,7 +107,7 @@ export function useGlobalSearch({
   autoLoad = true,
   minQueryLength = 1,
 }: UseGlobalSearchOptions): UseGlobalSearchResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [results, setResults] = useState<GlobalSearchResult[]>([]);
   const [sourceErrors, setSourceErrors] = useState<Record<string, Error>>({});
   const [isLoading, setIsLoading] = useState(false);
@@ -119,7 +119,7 @@ export function useGlobalSearch({
   const stableTables = useMemo(() => tables, [tablesKey]);
   const stableFiles = useMemo(() => files, [filesKey]);
 
-  const searchAsTyped = useSearchAsTyped(trimmedQuery);
+  const { typed, supersede } = useSearchAsTyped(trimmedQuery);
 
   const reset = useCallback(() => {
     setResults([]);
@@ -132,6 +132,7 @@ export function useGlobalSearch({
     overrides: { query?: string } = {},
     signal?: AbortSignal,
   ): Promise<GlobalSearchResult[]> => {
+    if (!signal) supersede();
     const nextQuery = (overrides.query ?? trimmedQuery).trim();
     if (!enabled || nextQuery.length < minQueryLength) {
       reset();
@@ -142,7 +143,7 @@ export function useGlobalSearch({
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const searchTasks: Array<Promise<{ key: string; results: GlobalSearchResult[]; error?: Error }>> = [];
 
       stableTables.forEach((source, index) => {
@@ -231,7 +232,7 @@ export function useGlobalSearch({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, enabled, minQueryLength, podId, reset, stableFiles, stableTables, trimmedQuery]);
+  }, [clientRef, enabled, minQueryLength, podId, reset, stableFiles, stableTables, supersede, trimmedQuery]);
 
   useEffect(() => {
     if (!enabled || !autoLoad) return;
@@ -241,12 +242,11 @@ export function useGlobalSearch({
     }
 
     setIsLoading(true);
-    const callOff = searchAsTyped((signal) => { void search({}, signal); });
+    const callOff = typed((signal) => { void search({}, signal); });
     return () => {
-      callOff();
-      setIsLoading(false);
+      if (callOff()) setIsLoading(false);
     };
-  }, [autoLoad, enabled, minQueryLength, reset, search, searchAsTyped, trimmedQuery]);
+  }, [autoLoad, enabled, minQueryLength, reset, search, trimmedQuery, typed]);
 
   return useMemo(() => {
     const recordResults = results.filter((entry): entry is GlobalSearchRecordResult => entry.kind === "record");

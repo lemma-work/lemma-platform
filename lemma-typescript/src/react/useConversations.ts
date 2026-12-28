@@ -5,7 +5,6 @@ import {
   useAssistantSession,
   type CreateConversationInput,
 } from "./useAssistantSession.js";
-import { useSameClient } from "./same-client.js";
 import { normalizeError } from "./utils.js";
 
 export interface UseConversationsOptions {
@@ -65,7 +64,7 @@ function sortConversationsByUpdatedAt(conversations: Conversation[]): Conversati
 }
 
 export function useConversations({
-  client: givenClient,
+  client,
   podId,
   agentName,
   assistantName,
@@ -77,7 +76,6 @@ export function useConversations({
   pageToken,
   initialConversationId = null,
 }: UseConversationsOptions): UseConversationsResult {
-  const client = useSameClient(givenClient);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);

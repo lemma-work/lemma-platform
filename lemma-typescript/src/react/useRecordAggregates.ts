@@ -103,7 +103,7 @@ function buildRecordAggregatesQuery({
 }
 
 export function useRecordAggregates<TRow extends Record<string, unknown> = Record<string, unknown>>({
-  client: givenClient,
+  client,
   podId,
   tableName,
   metrics,
@@ -115,7 +115,7 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
   enabled = true,
   autoLoad = true,
 }: UseRecordAggregatesOptions): UseRecordAggregatesResult<TRow> {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [rows, setRows] = useState<TRow[]>([]);
   const [total, setTotal] = useState(0);
   const [sql, setSql] = useState("");
@@ -149,7 +149,7 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const nextSql = buildRecordAggregatesQuery({
         tableName: trimmedTableName,
         metrics: stableMetrics,
@@ -174,7 +174,7 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, isEnabled, limit, offset, podId, stableFilters, stableGroupBy, stableMetrics, stableOrderBy, trimmedTableName]);
+  }, [clientRef, isEnabled, limit, offset, podId, stableFilters, stableGroupBy, stableMetrics, stableOrderBy, trimmedTableName]);
 
   useEffect(() => {
     if (!isEnabled) {

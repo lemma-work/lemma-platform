@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { LemmaClient } from "../client.js";
 import { reconnectDelay } from "../reachability.js";
 import { applyJitter, sleep } from "../run-utils.js";
+import type { ClientRef } from "./same-client.js";
 import { stringifyComparable } from "./utils.js";
 
 /** Loads a hook may make back to back, and how long each one after takes to
@@ -102,34 +102,51 @@ export function useAutoLoad(hook: string, isLoading: boolean): {
 /** How long typing has to stop before it is searched for. */
 const TYPING_MS = 250;
 
+/** A search made for a query as it is typed. */
+export interface SearchAsTyped {
+  /** Runs `search` for the query, and returns how to call it off, which says
+   *  whether that was still to be done. */
+  typed: (search: (signal: AbortSignal) => void) => () => boolean;
+  /** Something was searched for outright: what was typed before it is not to
+   *  be searched for after it, nor its answer shown over the one asked for. */
+  supersede: () => void;
+}
+
 /**
- * Runs `search` for a query taken from an input: at once for the one the page
+ * Searches for a query taken from an input: at once for the one the page
  * opened with, and after that once it stops changing, rather than once for
  * every letter.
  */
-export function useSearchAsTyped(query: string): (search: (signal: AbortSignal) => void) => () => void {
+export function useSearchAsTyped(query: string): SearchAsTyped {
   const searched = useRef<string | null>(null);
-  return useCallback((search) => {
+  const pending = useRef<AbortController | null>(null);
+  const typed = useCallback<SearchAsTyped["typed"]>((search) => {
     const controller = new AbortController();
+    const { signal } = controller;
+    pending.current = controller;
     const run = () => {
       searched.current = query;
-      search(controller.signal);
+      search(signal);
     };
     if (searched.current === null || searched.current === query) {
       run();
-      return () => controller.abort();
+    } else {
+      const timer = setTimeout(run, TYPING_MS);
+      signal.addEventListener("abort", () => clearTimeout(timer));
     }
-    const timer = setTimeout(run, TYPING_MS);
     return () => {
-      clearTimeout(timer);
+      if (signal.aborted) return false;
       controller.abort();
+      return true;
     };
   }, [query]);
+  const supersede = useCallback(() => pending.current?.abort(), []);
+  return useMemo(() => ({ typed, supersede }), [supersede, typed]);
 }
 
 /** A list, as far as what its next page is depends on it. */
 export interface PagedList {
-  client: LemmaClient;
+  clientRef: ClientRef;
   podId?: string;
   enabled: boolean;
 }
@@ -145,10 +162,10 @@ export interface PagedList {
  * as the page is no longer the one wanted: another is, the list is read from
  * somewhere else, or it is turned off or gone.
  */
-export function useNextPage({ client, podId, enabled }: PagedList, ...page: unknown[]): () => Promise<boolean> {
-  const pod = podId ?? client.podId;
+export function useNextPage({ clientRef, podId, enabled }: PagedList, ...page: unknown[]): () => Promise<boolean> {
+  const pod = podId ?? clientRef.current.podId;
   const key = stringifyComparable([pod, ...page]);
-  const wanted = useMemo(() => ({ repeats: 0, over: new AbortController() }), [client, enabled, key]);
+  const wanted = useMemo(() => ({ repeats: 0, over: new AbortController() }), [clientRef, enabled, key]);
   useEffect(() => {
     // Shown again after being taken down, as strict mode does to everything.
     if (wanted.over.signal.aborted) wanted.over = new AbortController();
@@ -166,6 +183,6 @@ export function useNextPage({ client, podId, enabled }: PagedList, ...page: unkn
       }
     }
     // The client may have been pointed at another pod with nothing drawn since.
-    return !signal.aborted && (podId ?? client.podId) === pod;
-  }, [client, pod, podId, wanted]);
+    return !signal.aborted && (podId ?? clientRef.current.podId) === pod;
+  }, [clientRef, pod, podId, wanted]);
 }

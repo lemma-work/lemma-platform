@@ -26,14 +26,14 @@ export interface UseWorkflowRunWaitAssignmentsResult {
 }
 
 export function useWorkflowRunWaitAssignments({
-  client: givenClient,
+  client,
   podId,
   enabled = true,
   autoLoad = true,
   limit = 100,
   pageToken = null,
 }: UseWorkflowRunWaitAssignmentsOptions): UseWorkflowRunWaitAssignmentsResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [assignments, setAssignments] = useState<WorkflowRunWait[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -58,7 +58,7 @@ export function useWorkflowRunWaitAssignments({
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.workflows.runs.waitingAssignedToMe({
         limit: overrides.limit ?? limit,
         pageToken: overrides.pageToken ?? pageToken ?? undefined,
@@ -77,9 +77,9 @@ export function useWorkflowRunWaitAssignments({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, enabled, limit, pageToken, podId]);
+  }, [clientRef, enabled, limit, pageToken, podId]);
 
-  const nextPage = useNextPage({ client, podId, enabled }, nextPageToken);
+  const nextPage = useNextPage({ clientRef, podId, enabled }, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<WorkflowRunWait[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];
@@ -90,7 +90,7 @@ export function useWorkflowRunWaitAssignments({
     try {
       if (!(await nextPage())) return [];
       setError(null);
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.workflows.runs.waitingAssignedToMe({
         limit: overrides.limit ?? limit,
         pageToken: nextPageToken,
@@ -107,7 +107,7 @@ export function useWorkflowRunWaitAssignments({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [assignments.length, client, enabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, podId]);
+  }, [assignments.length, clientRef, enabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, podId]);
 
   useEffect(() => {
     if (!enabled) {

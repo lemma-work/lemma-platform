@@ -33,7 +33,7 @@ export interface UseFunctionRunsResult {
 }
 
 export function useFunctionRuns({
-  client: givenClient,
+  client,
   podId,
   functionName,
   enabled = true,
@@ -42,7 +42,7 @@ export function useFunctionRuns({
   pageToken,
   initialRunId = null,
 }: UseFunctionRunsOptions): UseFunctionRunsResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [runs, setRuns] = useState<FunctionRunSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -68,7 +68,7 @@ export function useFunctionRuns({
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.functions.runs.list(trimmedFunctionName, {
         limit: overrides.limit ?? limit,
         pageToken: overrides.pageToken ?? pageToken,
@@ -90,9 +90,9 @@ export function useFunctionRuns({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, initialRunId, isEnabled, limit, pageToken, podId, trimmedFunctionName]);
+  }, [clientRef, initialRunId, isEnabled, limit, pageToken, podId, trimmedFunctionName]);
 
-  const nextPage = useNextPage({ client, podId, enabled: isEnabled }, trimmedFunctionName, nextPageToken);
+  const nextPage = useNextPage({ clientRef, podId, enabled: isEnabled }, trimmedFunctionName, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<FunctionRunSummary[]> => {
     if (!isEnabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];
@@ -103,7 +103,7 @@ export function useFunctionRuns({
     try {
       if (!(await nextPage())) return [];
       setError(null);
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.functions.runs.list(trimmedFunctionName, {
         limit: overrides.limit ?? limit,
         pageToken: nextPageToken,
@@ -120,7 +120,7 @@ export function useFunctionRuns({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, isEnabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, podId, trimmedFunctionName]);
+  }, [clientRef, isEnabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, podId, trimmedFunctionName]);
 
   useEffect(() => {
     setSelectedRunId(initialRunId);

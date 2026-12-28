@@ -132,7 +132,7 @@ function readAliasedValue(record: Record<string, unknown>, prefix: string, field
 }
 
 export function useRelatedRecords<TRow extends Record<string, unknown> = Record<string, unknown>>({
-  client: givenClient,
+  client,
   podId,
   tableName,
   baseFields,
@@ -142,7 +142,7 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
   enabled = true,
   autoLoad = true,
 }: UseRelatedRecordsOptions): UseRelatedRecordsResult<TRow> {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [records, setRecords] = useState<TRow[]>([]);
   const [columns, setColumns] = useState<RelatedRecordsColumn[]>([]);
   const [sql, setSql] = useState("");
@@ -176,7 +176,7 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const nextBaseTable = await scopedClient.tables.get(trimmedTableName);
       if (signal?.aborted) return [];
 
@@ -306,7 +306,7 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, isEnabled, limit, offset, podId, stableBaseFields, stableInclude, trimmedTableName]);
+  }, [clientRef, isEnabled, limit, offset, podId, stableBaseFields, stableInclude, trimmedTableName]);
 
   useEffect(() => {
     if (!isEnabled) {

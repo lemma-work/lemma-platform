@@ -95,7 +95,7 @@ export interface UseRecordFormResult {
 
 
 export function useRecordForm({
-  client: givenClient,
+  client,
   podId,
   tableName,
   recordId = null,
@@ -111,7 +111,7 @@ export function useRecordForm({
   onSubmitSuccess,
   onError,
 }: UseRecordFormOptions): UseRecordFormResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   // Read when they are called: a caller writes these inline, and a new one on
   // every render is not a reason to read the record again.
   const callbacks = useRef({ submitFunctionInput, onSubmitSuccess, onError });
@@ -176,7 +176,7 @@ export function useRecordForm({
     setRecordError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.records.get(tableName, recordId);
       const nextRecord = response ?? null;
       setRecord(nextRecord);
@@ -189,7 +189,7 @@ export function useRecordForm({
     } finally {
       setIsLoadingRecord(false);
     }
-  }, [client, enabled, podId, recordId, tableName]);
+  }, [clientRef, enabled, podId, recordId, tableName]);
 
   useEffect(() => {
     if (!enabled) {
@@ -296,7 +296,7 @@ export function useRecordForm({
     setRecordError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
 
       if (submitVia === "function") {
         const functionName = submitFunctionName ?? tableName;
@@ -333,7 +333,7 @@ export function useRecordForm({
     } finally {
       setIsSubmitting(false);
     }
-  }, [client, hydrateValues, mode, podId, recordId, schemaTable, stableInitialValues, submitFunctionName, submitVia, tableName, values]);
+  }, [clientRef, hydrateValues, mode, podId, recordId, schemaTable, stableInitialValues, submitFunctionName, submitVia, tableName, values]);
 
   const isDirty = useMemo(() => {
     return stringifyComparable(values) !== stringifyComparable(baselineValues);

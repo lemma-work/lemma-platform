@@ -23,13 +23,13 @@ export interface UseAgentInputSchemaResult {
 }
 
 export function useAgentInputSchema({
-  client: givenClient,
+  client,
   podId,
   agentName,
   enabled = true,
   autoLoad = true,
 }: UseAgentInputSchemaOptions): UseAgentInputSchemaResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [agent, setAgent] = useState<Agent | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -49,7 +49,7 @@ export function useAgentInputSchema({
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const nextAgent = await scopedClient.agents.get(trimmedAgentName);
       if (signal?.aborted) return null;
       setAgent(nextAgent);
@@ -63,7 +63,7 @@ export function useAgentInputSchema({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, isEnabled, podId, trimmedAgentName]);
+  }, [clientRef, isEnabled, podId, trimmedAgentName]);
 
   useEffect(() => {
     if (!isEnabled) {

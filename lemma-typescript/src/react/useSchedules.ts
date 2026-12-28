@@ -30,7 +30,7 @@ export interface UseSchedulesResult {
 }
 
 export function useSchedules({
-  client: givenClient,
+  client,
   podId,
   enabled = true,
   autoLoad = true,
@@ -41,7 +41,7 @@ export function useSchedules({
   limit = 100,
   pageToken = null,
 }: UseSchedulesOptions): UseSchedulesResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -66,7 +66,7 @@ export function useSchedules({
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.schedules.list({
         scheduleType,
         isActive,
@@ -89,9 +89,9 @@ export function useSchedules({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [agentName, client, enabled, isActive, limit, pageToken, podId, scheduleType, workflowName]);
+  }, [agentName, clientRef, enabled, isActive, limit, pageToken, podId, scheduleType, workflowName]);
 
-  const nextPage = useNextPage({ client, podId, enabled }, scheduleType, isActive, agentName, workflowName, nextPageToken);
+  const nextPage = useNextPage({ clientRef, podId, enabled }, scheduleType, isActive, agentName, workflowName, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<Schedule[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];
@@ -102,7 +102,7 @@ export function useSchedules({
     try {
       if (!(await nextPage())) return [];
       setError(null);
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.schedules.list({
         scheduleType,
         isActive,
@@ -125,7 +125,7 @@ export function useSchedules({
     }
   }, [
     agentName,
-    client,
+    clientRef,
     enabled,
     isActive,
     isLoading,

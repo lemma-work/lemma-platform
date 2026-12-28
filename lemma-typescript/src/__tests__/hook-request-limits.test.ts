@@ -66,6 +66,7 @@ function fakeClient(answer: (path: string, args: unknown[]) => unknown) {
       if (path === "" && key === "podId") return "pod-1";
       if (path === "" && key === "withPod") return () => client;
       if (path === "" && key === "auth") return session;
+      if (path === "auth" && key === "session") return session;
       if (path === "auth" && key === "getState") return () => ({ status: "authenticated", user: null });
       if (path === "auth" && key === "subscribe") return () => () => undefined;
       return at(path ? `${path}.${String(key)}` : String(key));
@@ -169,6 +170,60 @@ describe("options built inline", () => {
     await other.tables.list();
     expect(asked).toEqual([expect.stringContaining("/pods/a/")]);
     expect(client.podId).toBe("home");
+  });
+
+  /** A page holding one client, then another for the same pod. */
+  async function replaced<T>(use: (client: LemmaClient) => T, answer: (path: string) => unknown) {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      asked.push(`${init?.method ?? "GET"} ${path}`);
+      return new Response(JSON.stringify(answer(path)), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
+    const root = new LemmaClient({ apiUrl: "https://api.example.test", authUrl: "https://auth.example.test", token: "t" });
+    const before = root.withPod("a");
+    const after = root.withPod("a");
+    let give: (client: LemmaClient) => void = () => undefined;
+    let held: T | null = null;
+    await render(() => {
+      const [client, set] = useState(before);
+      give = set;
+      held = use(client);
+      return null;
+    });
+    await pass(500);
+    const read = asked.length;
+    await act(async () => { give(after); });
+    await pass(500);
+    // The same thing asked of the same session: nothing to read again for.
+    expect(asked).toHaveLength(read);
+    asked.length = 0;
+    return { before, after, asked, held: () => held! };
+  }
+
+  it("a hook asks with the client it was given last, not one like it", async () => {
+    const page = await replaced((client) => useTables({ client }), () => ({ items: [] }));
+    page.before.setPodId("b");
+    await act(async () => { void page.held().refresh(); });
+    await pass(100);
+    expect(page.asked).toEqual([expect.stringContaining("GET /pods/a/")]);
+    page.after.setPodId("c");
+    await act(async () => { void page.held().refresh(); });
+    await pass(100);
+    expect(page.asked[1]).toContain("GET /pods/c/");
+  });
+
+  it("a form saves with the client it was given last, not one like it", async () => {
+    const page = await replaced(
+      (client) => useRecordForm({ client, tableName: "t", initialValues: { name: "x" } }),
+      (path) => (path.endsWith("/tables/t")
+        ? { name: "t", primary_key_column: "id", columns: [{ name: "name", type: "TEXT" }] }
+        : { id: "1" }),
+    );
+    page.before.setPodId("b");
+    await act(async () => { void page.held().submit(); });
+    await pass(100);
+    expect(page.asked.filter((one) => one.startsWith("POST"))).toEqual([expect.stringContaining("POST /pods/a/")]);
   });
 
   it.each([
@@ -593,7 +648,124 @@ describe("a search taken from an input", () => {
   });
 });
 
+describe("a search asked for outright", () => {
+  type Searching = { isLoading: boolean };
+  /** Opened on "re", then "refund" is typed and `outright` called before it
+   *  is searched for. */
+  async function overTyping<T extends Searching>(
+    use: (client: LemmaClient, query: string) => T,
+    outright: (search: T) => Promise<unknown>,
+    afterMs: number,
+    takesMs: (query: string) => number = () => 0,
+  ) {
+    const searched: string[] = [];
+    const { client } = fakeClient(async (path, args) => {
+      if (path === "tables.get") return { name: "t", columns: [{ name: "team_id", foreign_key: { references: "teams.id" } }] };
+      const query = path === "records.list" ? "options" : String(args[0]).match(/re(?!f)|refund|policy/)![0];
+      searched.push(query);
+      await new Promise((resolve) => { setTimeout(resolve, takesMs(query)); });
+      return { items: [{ id: query, path: query }], total: 1 };
+    });
+    let held: T | null = null;
+    let type: (value: string) => void = () => undefined;
+    await render(() => {
+      const [query, set] = useState("re");
+      type = set;
+      held = use(client, query);
+      return null;
+    });
+    await pass(200);
+    searched.length = 0;
+    await act(async () => { type("refund"); });
+    await pass(afterMs);
+    await act(async () => { void outright(held!); });
+    await pass(2_000);
+    expect(held!.isLoading).toBe(false);
+    return { searched, held: held! as T };
+  }
+  const files = (client: LemmaClient, query: string) => useFileSearch({ client, query });
+  const everything = (client: LemmaClient, query: string) => useGlobalSearch({
+    client, query, files: false, tables: [{ tableName: "a", searchFields: ["name"] }],
+  });
+
+  it("is the last one made, whatever had been typed: useFileSearch", async () => {
+    const { searched, held } = await overTyping(files, (list) => list.search({ query: "policy" }), 100);
+    expect(searched).toEqual(["policy"]);
+    expect(held.results).toEqual([expect.objectContaining({ path: "policy" })]);
+  });
+
+  it("is the last one made, whatever had been typed: useGlobalSearch", async () => {
+    const { searched, held } = await overTyping(everything, (list) => list.search({ query: "policy" }), 100);
+    expect(searched).toEqual(["policy"]);
+    expect(held.results).toEqual([expect.objectContaining({ id: "policy" })]);
+  });
+
+  it("is the last one made, whatever had been typed: useForeignKeyOptions", async () => {
+    const { searched } = await overTyping(
+      (client, search) => useForeignKeyOptions({ client, tableName: "t", columnName: "team_id", search }),
+      (list) => list.refresh(),
+      100,
+    );
+    expect(searched).toEqual(["options"]);
+  });
+
+  it("is what is shown, though the one for what was typed is answered later", async () => {
+    const { searched, held } = await overTyping(
+      files,
+      (list) => list.search({ query: "policy" }),
+      350,
+      (query) => (query === "refund" ? 1_000 : 0),
+    );
+    expect(searched).toEqual(["refund", "policy"]);
+    expect(held.results).toEqual([expect.objectContaining({ path: "policy" })]);
+  });
+});
+
 describe("the same thing asked for twice", () => {
+  /** Every path asked of a server whose tables refer to one another, each
+   *  answer taking a moment. */
+  function tablesServer() {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      const path = new URL(String(url)).pathname;
+      asked.push(path);
+      await new Promise((resolve) => { setTimeout(resolve, REPLY_MS); });
+      const name = path.split("/tables/")[1];
+      const body = path.endsWith("/tables") ? { items: [{ name: "t0" }, { name: "notes" }] }
+        : name === "notes" ? { name, columns: [{ name: "parent_id", foreign_key: { references: "t0.id" } }] }
+          : name === "t0" ? { name, columns: [] }
+            : path.includes("/records/") ? { id: "r" } : { items: [], total: 0 };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    }));
+    const client = new LemmaClient({ apiUrl: "https://api.example.test", authUrl: "https://auth.example.test", podId: "a", token: "t" });
+    const show = () => render(() => { useReverseRelatedRecords({ client, tableName: "t0", recordId: "r" }); return null; });
+    const lists = () => asked.filter((path) => path.endsWith("/tables")).length;
+    return { asked, client, show, lists };
+  }
+
+  it("the tables one person was shown are not what the next is answered with", async () => {
+    const { client, show, lists } = tablesServer();
+    await show();
+    await pass(500);
+    await show();
+    await pass(500);
+    expect(lists()).toBe(1);
+    await act(async () => { await client.auth.signOut(); });
+    await show();
+    await pass(500);
+    expect(lists()).toBe(2);
+  });
+
+  it("the tables are all read from the pod they were listed in", async () => {
+    const { asked, client, show } = tablesServer();
+    await show();
+    client.setPodId("b");
+    await pass(500);
+    const tables = asked.filter((path) => path.includes("/tables/") && !path.includes("/records"));
+    expect(tables).toHaveLength(2);
+    expect(tables.every((path) => path.startsWith("/pods/a/"))).toBe(true);
+  });
+
   it("twenty rows looking for what refers to them read the tables once between them", async () => {
     const { client, count } = fakeClient((path, args) => {
       if (path === "tables.list") return { items: Array.from({ length: 50 }, (_, at) => ({ name: `t${at}` })) };

@@ -463,7 +463,7 @@ function resolveResumeInput(
 
 export function useAssistantSession(options: UseAssistantSessionOptions): UseAssistantSessionResult {
   const {
-    client: givenClient,
+    client,
     podId: defaultPodId,
     agentName: defaultAgentName,
     assistantName: defaultAssistantName,
@@ -481,7 +481,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
     onError,
     onNotice,
   } = options;
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
 
   const [conversationId, setConversationIdState] = useState<string | null>(externalConversationId);
   const [conversation, setConversation] = useState<Conversation | null>(null);
@@ -730,8 +730,8 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
   } = {}): Promise<CursorPage<Conversation>> => {
     setError(null);
     try {
-      const scope = normalizeScope(client, defaultScope, input.scope);
-      const scopedClient = applyPodScope(client, scope.podId);
+      const scope = normalizeScope(clientRef.current, defaultScope, input.scope);
+      const scopedClient = applyPodScope(clientRef.current, scope.podId);
 
       const response = await scopedClient.conversations.list({
         pod_id: scope.podId ?? undefined,
@@ -756,12 +756,12 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
         next_page_token: null,
       };
     }
-  }, [client, defaultScope]);
+  }, [clientRef, defaultScope]);
 
   const createConversation = useCallback(async (input: CreateConversationInput = {}): Promise<Conversation> => {
     setError(null);
     try {
-      const scopedClient = applyPodScope(client, input.podId ?? defaultPodId ?? null);
+      const scopedClient = applyPodScope(clientRef.current, input.podId ?? defaultPodId ?? null);
 
       const payload = {
         title: input.title ?? undefined,
@@ -812,7 +812,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
   }, [
     clearStreamingThinking,
     clearStreamingText,
-    client,
+    clientRef,
     defaultAgentName,
     defaultAssistantId,
     defaultAssistantName,
@@ -828,8 +828,8 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
   ): Promise<{ conversation: Conversation | null; closed: boolean }> => {
     setError(null);
     try {
-      const scope = normalizeScope(client, defaultScope);
-      const scopedClient = applyPodScope(client, scope.podId);
+      const scope = normalizeScope(clientRef.current, defaultScope);
+      const scopedClient = applyPodScope(clientRef.current, scope.podId);
 
       const nextConversation = await scopedClient.conversations.get(id, {
         pod_id: scope.podId ?? undefined,
@@ -848,7 +848,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       onErrorRef.current?.(refreshError);
       return { conversation: null, closed: conversationIsClosed(refreshError) };
     }
-  }, [client, defaultScope, rememberConversation, setConversationStatus]);
+  }, [clientRef, defaultScope, rememberConversation, setConversationStatus]);
 
   const refreshConversation = useCallback(async (explicitConversationId?: string | null): Promise<Conversation | null> => {
     const id = explicitConversationId ?? conversationId;
@@ -868,7 +868,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
 
     setError(null);
     try {
-      const response = await client.conversations.messages.list(id, {
+      const response = await clientRef.current.conversations.messages.list(id, {
         limit: input.limit,
         page_token: input.pageToken,
       });
@@ -902,7 +902,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
         next_page_token: null,
       };
     }
-  }, [clearStreamingText, client, conversationId, defaultScope, setConversationStatus]);
+  }, [clearStreamingText, clientRef, conversationId, defaultScope, setConversationStatus]);
 
   const consume = useCallback(async ({
     stream,
@@ -1060,7 +1060,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
             // A 401 anywhere marks the shared session signed out. Nothing this
             // loop does can succeed after that, and it would otherwise go on
             // asking every ten seconds for as long as the view stayed open.
-            if (isSignedOut(client)) {
+            if (isSignedOut(clientRef.current)) {
               heldWhileSignedOutRef.current = { conversationId: syncConversationId, expectRun: true };
               break;
             }
@@ -1090,8 +1090,8 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
             if (!shouldReconnect) break;
 
             try {
-              const scope = normalizeScope(client, defaultScope);
-              const scopedClient = applyPodScope(client, scope.podId);
+              const scope = normalizeScope(clientRef.current, defaultScope);
+              const scopedClient = applyPodScope(clientRef.current, scope.podId);
               const newStream = await scopedClient.conversations.resumeStream(syncConversationId, {
                 pod_id: scope.podId ?? undefined,
                 signal: controller.signal,
@@ -1154,7 +1154,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
     clearStreamingThinking,
     clearStreamingTool,
     clearStreamingText,
-    client,
+    clientRef,
     conversationId,
     defaultScope,
     loadMessages,
@@ -1218,8 +1218,8 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       opening = controller;
       abortRef.current = controller;
 
-      const scope = normalizeScope(client, defaultScope);
-      const scopedClient = applyPodScope(client, scope.podId);
+      const scope = normalizeScope(clientRef.current, defaultScope);
+      const scopedClient = applyPodScope(clientRef.current, scope.podId);
 
       const stream = await scopedClient.conversations.sendMessageStream(
         resolvedConversationId,
@@ -1245,7 +1245,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       onErrorRef.current?.(sendError);
       throw normalized;
     }
-  }, [cancel, client, consume, defaultScope, ensureConversation, release, setConversationStatus]);
+  }, [cancel, clientRef, consume, defaultScope, ensureConversation, release, setConversationStatus]);
 
   const retryFailedRun = useCallback(async (
     explicitConversationId?: string | null,
@@ -1261,8 +1261,8 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       opening = controller;
       abortRef.current = controller;
 
-      const scope = normalizeScope(client, defaultScope);
-      const scopedClient = applyPodScope(client, scope.podId);
+      const scope = normalizeScope(clientRef.current, defaultScope);
+      const scopedClient = applyPodScope(clientRef.current, scope.podId);
       const start = await scopedClient.conversations.retryFailedRun(
         resolvedConversationId,
         {
@@ -1309,7 +1309,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       onErrorRef.current?.(retryError);
       throw normalized;
     }
-  }, [cancel, client, consume, defaultScope, ensureConversation, refreshConversation, release, setConversationStatus, syncOnTurnEnd]);
+  }, [cancel, clientRef, consume, defaultScope, ensureConversation, refreshConversation, release, setConversationStatus, syncOnTurnEnd]);
 
   const resume = useCallback(async (input?: string | null | ResumeAssistantOptions): Promise<void> => {
     setError(null);
@@ -1327,8 +1327,8 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       opening = controller;
       abortRef.current = controller;
 
-      const scope = normalizeScope(client, defaultScope);
-      const scopedClient = applyPodScope(client, scope.podId);
+      const scope = normalizeScope(clientRef.current, defaultScope);
+      const scopedClient = applyPodScope(clientRef.current, scope.podId);
 
       const stream = await scopedClient.conversations.resumeStream(id, {
         pod_id: scope.podId ?? undefined,
@@ -1351,7 +1351,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       onErrorRef.current?.(resumeError);
       throw normalized;
     }
-  }, [cancel, client, consume, conversationId, defaultScope, release, setConversationStatus]);
+  }, [cancel, clientRef, consume, conversationId, defaultScope, release, setConversationStatus]);
 
   const resumeIfRunning = useCallback(async (
     explicitConversationId?: string | null,
@@ -1442,7 +1442,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
         // would stamp this session with the status of a conversation nobody is
         // looking at any more. Nor is it what to go back to after signing in.
         if (conversationIdRef.current !== id) return false;
-        if (expectRun && isSignedOut(client)) {
+        if (expectRun && isSignedOut(clientRef.current)) {
           heldWhileSignedOutRef.current = { conversationId: id, expectRun };
           return false;
         }
@@ -1514,29 +1514,29 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       }
       throw error;
     }
-  }, [client, conversationId, isStreaming, loadMessages, readConversation, resume, setConversationStatus]);
+  }, [clientRef, conversationId, isStreaming, loadMessages, readConversation, resume, setConversationStatus]);
 
   const resumeIfRunningRef = useRef(resumeIfRunning);
   useEffect(() => {
     resumeIfRunningRef.current = resumeIfRunning;
   }, [resumeIfRunning]);
 
-  useEffect(() => client.auth?.subscribe?.((session) => {
+  useEffect(() => clientRef.current.auth?.subscribe?.((session) => {
     if (session.status !== "authenticated") return;
     const held = heldWhileSignedOutRef.current;
     heldWhileSignedOutRef.current = null;
     if (!held || held.conversationId !== conversationIdRef.current || abortRef.current !== null) return;
     void resumeIfRunningRef.current(held.conversationId, { expectRun: held.expectRun, force: true })
       .catch(() => undefined);
-  }), [client]);
+  }), [clientRef]);
 
   const stop = useCallback(async (explicitConversationId?: string | null): Promise<void> => {
     setError(null);
     try {
       const id = requireConversationId(explicitConversationId ?? conversationId);
 
-      const scope = normalizeScope(client, defaultScope);
-      const scopedClient = applyPodScope(client, scope.podId);
+      const scope = normalizeScope(clientRef.current, defaultScope);
+      const scopedClient = applyPodScope(clientRef.current, scope.podId);
 
       const stopped = await scopedClient.conversations.stopRun(id, {
         pod_id: scope.podId ?? undefined,
@@ -1548,7 +1548,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       onErrorRef.current?.(stopError);
       throw normalized;
     }
-  }, [client, conversationId, defaultScope, setConversationStatus]);
+  }, [clientRef, conversationId, defaultScope, setConversationStatus]);
 
   const clearMessages = useCallback(() => {
     setMessages([]);

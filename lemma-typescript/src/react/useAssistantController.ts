@@ -804,7 +804,7 @@ function appendPersonalFileReferences(content: string, files: FileResponse[]): s
 }
 
 export function useAssistantController({
-  client: givenClient,
+  client,
   podId,
   agentName,
   assistantName,
@@ -816,7 +816,7 @@ export function useAssistantController({
   autoLoadMessages = true,
   historyScope = "pod",
 }: UseAssistantControllerOptions): UseAssistantControllerResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [localError, setLocalError] = useState<string | null>(null);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
@@ -1042,7 +1042,7 @@ export function useAssistantController({
     const knownConversation = conversationsRef.current.find(
       (conversation) => conversation.id === conversationId,
     );
-    const request = client.conversations.get(conversationId, {
+    const request = clientRef.current.conversations.get(conversationId, {
       pod_id: knownConversation?.pod_id ?? scope.podId ?? undefined,
     });
     conversationDetailsRef.current.set(conversationId, request.catch(() => null));
@@ -1052,7 +1052,7 @@ export function useAssistantController({
       ...previous.filter((conversation) => conversation.id !== detail.id),
     ]));
     return detail;
-  }, [client, scope.podId]);
+  }, [clientRef, scope.podId]);
 
   // Resuming is only ever about a conversation that is still running, and the
   // open path has just fetched the record that says whether it is. Waiting on
@@ -1083,7 +1083,7 @@ export function useAssistantController({
       agent_runtime: nextRuntime,
     });
     try {
-      const updatedConversation = await client.conversations.update(
+      const updatedConversation = await clientRef.current.conversations.update(
         conversationId,
         model
           ? { model: model as never, agent_runtime: nextRuntime }
@@ -1106,15 +1106,13 @@ export function useAssistantController({
       setConversationRuntimeState(previousRuntime);
       throw error;
     }
-  }, [availableModels, client, scope.podId, touchConversation]);
+  }, [availableModels, clientRef, scope.podId, touchConversation]);
 
   const listConversationHistory = useCallback(async (input: {
     limit?: number;
     pageToken?: string;
   } = {}) => {
-    const scopedClient = scope.podId && scope.podId !== client.podId
-      ? client.withPod(scope.podId)
-      : client;
+    const scopedClient = resolveScopedClient(clientRef.current, scope.podId);
     return scopedClient.conversations.list({
       pod_id: scope.podId ?? scopedClient.podId ?? undefined,
       // Left off the request under pod scope: the parameter is what narrows the
@@ -1123,7 +1121,7 @@ export function useAssistantController({
       limit: input.limit,
       page_token: input.pageToken,
     });
-  }, [client, historyAgentName, scope.podId]);
+  }, [clientRef, historyAgentName, scope.podId]);
 
   // Reports whether the list actually landed, so the caller's "already loaded
   // this scope" key can be released after a failure instead of caching it.
@@ -1185,11 +1183,11 @@ export function useAssistantController({
   // catalog we could not reach look identical to the caller otherwise, and the
   // caller now has to tell them apart to know whether asking again is worth it.
   const loadAvailableModels = useCallback(async (): Promise<AvailableModelInfo[]> => {
-    const response = await client.conversations.listModels({
+    const response = await clientRef.current.conversations.listModels({
       orgId: scope.organizationId ?? undefined,
     });
     return response.items ?? [];
-  }, [client, scope.organizationId]);
+  }, [clientRef, scope.organizationId]);
 
   const loadConversationMessages = useCallback(async (
     conversationId: string,
@@ -1827,7 +1825,7 @@ export function useAssistantController({
     if (uploads.length === 0) return { content, files: [] };
     setIsUploadingFiles(true);
     try {
-      const fileClient = resolveScopedClient(client, scope.podId);
+      const fileClient = resolveScopedClient(clientRef.current, scope.podId);
       const directoryPath = await resolveConversationUploadDirectory(
         fileClient,
         conversationId,
@@ -1846,7 +1844,7 @@ export function useAssistantController({
     } finally {
       setIsUploadingFiles(false);
     }
-  }, [client, scope.podId, touchConversation, updatePendingFileUpload]);
+  }, [clientRef, scope.podId, touchConversation, updatePendingFileUpload]);
 
   const sendMessage = useCallback(async (content: string, options: SendAssistantControllerMessageOptions = {}) => {
     const trimmed = content.trim();
@@ -2022,7 +2020,7 @@ export function useAssistantController({
     if (queue.length === 0) return;
     const known = conversationsRef.current.find((conversation) => conversation.id === conversationId);
     for (const item of queue) {
-      await client.conversations.appendMessage(
+      await clientRef.current.conversations.appendMessage(
         conversationId,
         { content: item.content },
         { pod_id: known?.pod_id ?? scope.podId ?? undefined },
@@ -2037,7 +2035,7 @@ export function useAssistantController({
       // The messages are sent; a stream that will not attach is reported by the
       // ordinary resume path rather than as a failure of the queue.
     });
-  }, [appendOptimisticUserMessage, client, scope.podId, sessionResumeIfRunning, touchConversation]);
+  }, [appendOptimisticUserMessage, clientRef, scope.podId, sessionResumeIfRunning, touchConversation]);
 
   const steerMessage = useCallback(async (
     content: string,
@@ -2120,7 +2118,7 @@ export function useAssistantController({
       if (!hasEagerOptimisticTurn) {
         appendOptimisticUserMessage(attached.content, { conversationId });
       }
-      await client.conversations.appendMessage(
+      await clientRef.current.conversations.appendMessage(
         conversationId,
         { content: attached.content, metadata: options.metadata ?? undefined },
         { pod_id: resolvedPodId ?? undefined },
@@ -2151,7 +2149,7 @@ export function useAssistantController({
   }, [
     appendOptimisticUserMessage,
     attachPendingFiles,
-    client,
+    clientRef,
     enabled,
     loadAvailableModels,
     pendingFileUploads,
@@ -2222,7 +2220,7 @@ export function useAssistantController({
     const resolvedPodId = knownConversation?.pod_id ?? scope.podId;
     setLocalError(null);
     try {
-      const resolution = await client.conversations.approvals.resolve(
+      const resolution = await clientRef.current.conversations.approvals.resolve(
         conversationId,
         approvalId,
         { decision, response: response ?? {} },
@@ -2275,7 +2273,7 @@ export function useAssistantController({
       setLocalError(err instanceof Error ? err.message : "Failed to resolve approval");
       throw err;
     }
-  }, [client, enabled, loadConversationMessages, scope.podId, sessionResumeIfRunning]);
+  }, [clientRef, enabled, loadConversationMessages, scope.podId, sessionResumeIfRunning]);
 
   const { pendingActions, completedActions } = useMemo(() => {
     const pending: AssistantAction[] = [];

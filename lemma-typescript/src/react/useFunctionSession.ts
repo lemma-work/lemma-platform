@@ -66,7 +66,7 @@ function resolveFunctionName(base?: string, override?: string): string {
 }
 
 export function useFunctionSession({
-  client: givenClient,
+  client,
   podId,
   functionName,
   runId: externalRunId = null,
@@ -75,7 +75,7 @@ export function useFunctionSession({
   onRun,
   onError,
 }: UseFunctionSessionOptions): UseFunctionSessionResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [runId, setRunIdState] = useState<string | null>(externalRunId);
   const [run, setRun] = useState<FunctionRun | null>(null);
   const [status, setStatus] = useState<string | undefined>(undefined);
@@ -126,7 +126,7 @@ export function useFunctionSession({
     { tell = true, signal }: { tell?: boolean; signal?: AbortSignal } = {},
   ): Promise<{ run: FunctionRun | null; unanswered: { error: unknown } | null }> => {
     try {
-      const scopedClient = resolvePodClient(client, resolvePodId(client, podId));
+      const scopedClient = resolvePodClient(clientRef.current, resolvePodId(clientRef.current, podId));
       const name = resolveFunctionName(functionName);
       const nextRun = await scopedClient.functions.runs.get(name, id);
       if (signal?.aborted) return { run: null, unanswered: null };
@@ -150,7 +150,7 @@ export function useFunctionSession({
       }
       return { run: null, unanswered };
     }
-  }, [client, functionName, podId]);
+  }, [clientRef, functionName, podId]);
 
   const refresh = useCallback(async (explicitRunId?: string | null): Promise<FunctionRun | null> => {
     const id = explicitRunId ?? runId;
@@ -163,7 +163,7 @@ export function useFunctionSession({
     pageToken?: string;
   } = {}): Promise<FunctionRunSummary[]> => {
     try {
-      const scopedClient = resolvePodClient(client, resolvePodId(client, podId));
+      const scopedClient = resolvePodClient(clientRef.current, resolvePodId(clientRef.current, podId));
       const name = resolveFunctionName(functionName, options.functionName);
       const response = await scopedClient.functions.runs.list(name, {
         limit: options.limit,
@@ -177,7 +177,7 @@ export function useFunctionSession({
       onErrorRef.current?.(listError);
       return [];
     }
-  }, [client, functionName, podId]);
+  }, [clientRef, functionName, podId]);
 
   const start = useCallback(async (options: {
     functionName?: string;
@@ -192,7 +192,7 @@ export function useFunctionSession({
 
     setError(null);
 
-    const scopedClient = resolvePodClient(client, resolvePodId(client, podId));
+    const scopedClient = resolvePodClient(clientRef.current, resolvePodId(clientRef.current, podId));
     const name = resolveFunctionName(functionName, options.functionName);
 
     // Queued, not run inside this request: a run longer than the client's
@@ -260,7 +260,7 @@ export function useFunctionSession({
         startControllerRef.current = null;
       }
     }
-  }, [client, functionName, podId, pollIntervalMs]);
+  }, [clientRef, functionName, podId, pollIntervalMs]);
 
   useEffect(() => {
     // With polling on, the poll's first look is this fetch; doing both read

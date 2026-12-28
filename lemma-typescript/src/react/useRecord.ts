@@ -38,14 +38,14 @@ export interface UseRecordResult<TRecord extends Record<string, unknown> = Recor
 
 
 export function useRecord<TRecord extends Record<string, unknown> = Record<string, unknown>>({
-  client: givenClient,
+  client,
   podId,
   tableName,
   recordId = null,
   enabled = true,
   autoLoad = true,
 }: UseRecordOptions): UseRecordResult<TRecord> {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [record, setRecord] = useState<TRecord | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -73,7 +73,7 @@ export function useRecord<TRecord extends Record<string, unknown> = Record<strin
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.records.get(trimmedTableName, nextRecordId);
       if (signal?.aborted) return null;
       const nextRecord = (response ?? null) as TRecord | null;
@@ -87,7 +87,7 @@ export function useRecord<TRecord extends Record<string, unknown> = Record<strin
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, enabled, podId, trimmedRecordId, trimmedTableName]);
+  }, [clientRef, enabled, podId, trimmedRecordId, trimmedTableName]);
 
   useEffect(() => {
     if (!isEnabled) {

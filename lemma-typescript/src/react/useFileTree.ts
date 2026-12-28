@@ -25,14 +25,14 @@ export interface UseFileTreeResult {
 }
 
 export function useFileTree({
-  client: givenClient,
+  client,
   podId,
   enabled = true,
   autoLoad = true,
   rootPath = "/",
   filesPerDirectory = 3,
 }: UseFileTreeOptions): UseFileTreeResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [response, setResponse] = useState<DirectoryTreeResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -55,7 +55,7 @@ export function useFileTree({
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const nextResponse = await scopedClient.files.tree({
         rootPath: overrides.rootPath ?? rootPath,
         filesPerDirectory: overrides.filesPerDirectory ?? filesPerDirectory,
@@ -71,7 +71,7 @@ export function useFileTree({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, enabled, filesPerDirectory, podId, rootPath]);
+  }, [clientRef, enabled, filesPerDirectory, podId, rootPath]);
 
   useEffect(() => {
     if (!enabled) {

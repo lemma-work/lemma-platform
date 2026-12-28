@@ -26,14 +26,14 @@ export interface UseTablesResult {
 }
 
 export function useTables({
-  client: givenClient,
+  client,
   podId,
   enabled = true,
   autoLoad = true,
   limit = 100,
   pageToken,
 }: UseTablesOptions): UseTablesResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [tables, setTables] = useState<TableSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -55,7 +55,7 @@ export function useTables({
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.tables.list({
         limit: overrides.limit ?? limit,
         pageToken: overrides.pageToken ?? pageToken,
@@ -75,9 +75,9 @@ export function useTables({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, enabled, limit, pageToken, podId]);
+  }, [clientRef, enabled, limit, pageToken, podId]);
 
-  const nextPage = useNextPage({ client, podId, enabled }, nextPageToken);
+  const nextPage = useNextPage({ clientRef, podId, enabled }, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<TableSummary[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) {
       return [];
@@ -88,7 +88,7 @@ export function useTables({
     try {
       if (!(await nextPage())) return [];
       setError(null);
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.tables.list({
         limit: overrides.limit ?? limit,
         pageToken: nextPageToken,
@@ -105,7 +105,7 @@ export function useTables({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, enabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, podId, tables.length]);
+  }, [clientRef, enabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, podId, tables.length]);
 
   useEffect(() => {
     if (!enabled) {

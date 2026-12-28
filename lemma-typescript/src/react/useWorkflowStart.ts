@@ -64,7 +64,7 @@ function isWaitingOnForm(run: FlowRun | null | undefined): boolean {
 }
 
 export function useWorkflowStart({
-  client: givenClient,
+  client,
   podId,
   workflowName,
   runId = null,
@@ -75,7 +75,7 @@ export function useWorkflowStart({
   onRun,
   onError,
 }: UseWorkflowStartOptions): UseWorkflowStartResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [workflow, setWorkflow] = useState<Workflow | null>(null);
   const [workflowError, setWorkflowError] = useState<Error | null>(null);
   const [isLoadingWorkflow, setIsLoadingWorkflow] = useState(false);
@@ -108,7 +108,7 @@ export function useWorkflowStart({
     setWorkflowError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const nextWorkflow = await scopedClient.workflows.get(workflowName);
       setWorkflow(nextWorkflow);
       return nextWorkflow;
@@ -119,7 +119,7 @@ export function useWorkflowStart({
     } finally {
       setIsLoadingWorkflow(false);
     }
-  }, [client, isEnabled, podId, workflowName]);
+  }, [clientRef, isEnabled, podId, workflowName]);
 
   useEffect(() => {
     if (!isEnabled) {

@@ -32,7 +32,7 @@ export interface UseFilesResult {
 }
 
 export function useFiles({
-  client: givenClient,
+  client,
   podId,
   enabled = true,
   autoLoad = true,
@@ -41,7 +41,7 @@ export function useFiles({
   directoryPath = "/",
   parentId,
 }: UseFilesOptions): UseFilesResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [files, setFiles] = useState<DatastoreFileSummary[]>([]);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -63,7 +63,7 @@ export function useFiles({
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.files.list({
         limit: overrides.limit ?? limit,
         pageToken: overrides.pageToken ?? pageToken,
@@ -83,9 +83,9 @@ export function useFiles({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, directoryPath, enabled, limit, pageToken, parentId, podId]);
+  }, [clientRef, directoryPath, enabled, limit, pageToken, parentId, podId]);
 
-  const nextPage = useNextPage({ client, podId, enabled }, directoryPath, parentId, nextPageToken);
+  const nextPage = useNextPage({ clientRef, podId, enabled }, directoryPath, parentId, nextPageToken);
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<DatastoreFileSummary[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) return [];
 
@@ -94,7 +94,7 @@ export function useFiles({
     try {
       if (!(await nextPage())) return [];
       setError(null);
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.files.list({
         limit: overrides.limit ?? limit,
         pageToken: nextPageToken,
@@ -111,7 +111,7 @@ export function useFiles({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, directoryPath, enabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, parentId, podId]);
+  }, [clientRef, directoryPath, enabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, parentId, podId]);
 
   useEffect(() => {
     if (!enabled) {

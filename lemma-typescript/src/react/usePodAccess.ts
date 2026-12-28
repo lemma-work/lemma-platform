@@ -32,12 +32,12 @@ function isMissingAccessError(error: unknown): boolean {
 }
 
 export function usePodAccess({
-  client: givenClient,
+  client,
   podId,
   enabled = true,
   autoLoad = true,
 }: UsePodAccessOptions): UsePodAccessResult {
-  const client = useSameClient(givenClient);
+  const clientRef = useSameClient(client);
   const [status, setStatus] = useState<PodAccessStatus>("idle");
   const [user, setUser] = useState<User | null>(null);
   const [member, setMember] = useState<PodMember | null>(null);
@@ -62,14 +62,14 @@ export function usePodAccess({
     setError(null);
 
     try {
-      const resolvedPodId = resolvePodId(client, podId);
+      const resolvedPodId = resolvePodId(clientRef.current, podId);
       // The auth check that enabled this hook read the user moments ago;
       // asking again only delayed the membership lookup by a round trip.
-      const currentUser = (client.auth.recentUser() as User | null) ?? await client.users.current();
+      const currentUser = (clientRef.current.auth.recentUser() as User | null) ?? await clientRef.current.users.current();
       setUser(currentUser);
 
       try {
-        const nextMember = await client.podMembers.lookupByUserId(resolvedPodId, currentUser.id);
+        const nextMember = await clientRef.current.podMembers.lookupByUserId(resolvedPodId, currentUser.id);
         setMember(nextMember);
         setJoinRequest(null);
         setStatus("member");
@@ -83,7 +83,7 @@ export function usePodAccess({
       setMember(null);
 
       try {
-        const request = await client.podJoinRequests.me(resolvedPodId);
+        const request = await clientRef.current.podJoinRequests.me(resolvedPodId);
         setJoinRequest(request);
         const nextStatus = request?.status === "PENDING" ? "pending" : "missing";
         setStatus(nextStatus);
@@ -105,15 +105,15 @@ export function usePodAccess({
     } finally {
       setIsLoading(false);
     }
-  }, [client, enabled, podId]);
+  }, [clientRef, enabled, podId]);
 
   const requestAccess = useCallback(async (): Promise<PodJoinRequest> => {
     setIsRequestingAccess(true);
     setError(null);
 
     try {
-      const resolvedPodId = resolvePodId(client, podId);
-      const request = await client.podJoinRequests.create(resolvedPodId);
+      const resolvedPodId = resolvePodId(clientRef.current, podId);
+      const request = await clientRef.current.podJoinRequests.create(resolvedPodId);
       setJoinRequest(request);
       setMember(null);
       setStatus(request.status === "PENDING" ? "pending" : "missing");
@@ -126,7 +126,7 @@ export function usePodAccess({
     } finally {
       setIsRequestingAccess(false);
     }
-  }, [client, podId]);
+  }, [clientRef, podId]);
 
   useEffect(() => {
     if (!enabled) {
