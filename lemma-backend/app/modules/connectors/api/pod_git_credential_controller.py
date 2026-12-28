@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field
 
 from app.core.api.actor_policy import refuse_app_for_person
 from app.core.api.dependencies import CurrentUser, get_uow_factory
-from app.core.app_pin import app_request_of
+from app.core.app_pin import acts_for_an_app
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 
 router = APIRouter(prefix="/pods/{pod_id}", tags=["Connectors"])
@@ -75,9 +75,10 @@ async def create_git_credential(
     request: Request,
     user: CurrentUser,
 ) -> GitCredentialResponse:
-    if app_request_of(request) is not None:
+    if acts_for_an_app(request):
         # A page's script has no git to sign in; a token in it is one an
-        # app author's code could send anywhere.
+        # app author's code could send anywhere. What the page started on a
+        # machine is the same: the page reads whatever it prints.
         raise refuse_app_for_person("get a git token")
     from app.core.authorization.dependencies import resolve_pod_context
     from app.modules.connectors.services.app_git_credential import (

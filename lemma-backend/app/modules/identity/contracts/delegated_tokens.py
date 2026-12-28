@@ -29,6 +29,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
+from app.core.authorization.delegation import AppOrigin
 from app.core.config import settings
 from app.modules.identity.infrastructure.supertokens_auth.helpers import (
     create_delegated_session,
@@ -58,6 +59,7 @@ def _delegation_claims(
     workload_name: str | None,
     scope: list[str] | None,
     delegated_tokens_enabled: bool,
+    app: AppOrigin | None = None,
 ) -> dict[str, object] | None:
     """The workload's claims, or ``None`` when this token cannot carry any.
 
@@ -81,6 +83,7 @@ def _delegation_claims(
         invoked_by_user_id=user_id,
         workload_name=workload_name,
         scope=scope,
+        app=app,
     )
 
 
@@ -94,8 +97,10 @@ async def mint_delegated_token(
     workload_name: str | None,
     scope: list[str] | None,
     delegated_tokens_enabled: bool,
+    app: AppOrigin | None = None,
 ) -> str:
-    """A token for this workload, for a caller that spends it straight away."""
+    """A token for this workload, for a caller that spends it straight away.
+    ``app`` is the pod app whose page asked for it, when one did."""
     return await get_user_token(
         user_id,
         delegation_claims=_delegation_claims(
@@ -107,6 +112,7 @@ async def mint_delegated_token(
             workload_name=workload_name,
             scope=scope,
             delegated_tokens_enabled=delegated_tokens_enabled,
+            app=app,
         ),
     )
 

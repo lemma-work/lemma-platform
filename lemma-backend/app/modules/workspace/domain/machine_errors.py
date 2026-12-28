@@ -52,6 +52,20 @@ class MachineHeldForApproval(MachineAccessDenied):
         )
 
 
+class MachinePrivateAppsOnly(MachineAccessDenied):
+    """An app every Lemma account can open asked to use a machine."""
+
+    def __init__(self) -> None:
+        DomainError.__init__(
+            self,
+            "This app is open to every Lemma account, so it cannot use "
+            "machines: whoever opens it would be running its code. Share it "
+            "with the pod or with chosen people instead and it can.",
+            code="MACHINE_PRIVATE_APPS_ONLY",
+            status_code=403,
+        )
+
+
 class MachineNotConnected(DomainError):
     """A connected machine whose link is down. Never answered by another one."""
 
@@ -96,6 +110,19 @@ class MachineMoving(DomainError):
 class MachineConflict(DomainError):
     def __init__(self, message: str, *, code: str = "MACHINE_CONFLICT") -> None:
         super().__init__(message, code=code, status_code=409)
+
+
+class MachineProcessPodRefused(DomainError):
+    """A process was asked to work in a pod its person is not in. The same
+    answer for one that does not exist."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "You aren't in the pod this process was asked to work in. Choose "
+            "one of yours, or none to start it without a Lemma sign-in.",
+            code="MACHINE_PROCESS_POD_REFUSED",
+            status_code=403,
+        )
 
 
 class MachineGitCredentialsRefused(DomainError):

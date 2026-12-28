@@ -31,6 +31,13 @@ but for whoever calls them and under a stricter profile, started by the
 backend rather than the Agent Host: see
 [Functions on the host on Desktop](desktop-host-functions.md).
 
+A private pod app's page reaches the Mac too. With the Linux sandbox off, `me`
+is this Mac, and what the app starts on `me` runs through the same Agent Host,
+under the same switch and the same profile ([§6](#6-the-seatbelt-profile)) as an
+agent's command. The rules in [§2](#2-who-gets-it) are an agent run's: an app
+has no triggering message, and is let in because its viewer opened it and is in
+its pod ([Machines](machines.md)).
+
 ## 2. Who gets it
 
 There is no installation owner and no privileged account. A run is routed by

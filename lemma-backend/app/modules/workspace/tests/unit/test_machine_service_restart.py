@@ -4,10 +4,14 @@ variables were never stored in the clear."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from uuid import UUID, uuid4
 
+import pytest
 from pydantic import SecretStr
 
+from app.core.authorization.delegation import AppOrigin
+from app.core.config import settings
 from app.modules.workspace.services.local_sandbox_client import LocalProcessRef
 from app.modules.workspace.services.machine_processes import (
     MachineProcesses,
@@ -18,6 +22,7 @@ from app.modules.workspace.services.machine_services import (
     TokenClaims,
     _open,
     _seal,
+    mint_env,
 )
 from sandbox_runtime.protocol import ProcessState
 
@@ -92,12 +97,15 @@ class _Services:
     async def record(self, machine_id, **values) -> None:
         self.recorded.append(values)
 
+    async def require_kept(self, definition: ServiceDefinition) -> None:
+        return None
+
     async def others_kept(self, machine_id, name) -> int:
         return 0
 
-    async def forget(self, machine_id, name) -> None:
-        self.forgotten.append(name)
-        self.definitions = [d for d in self.definitions if d.name != name]
+    async def forget(self, definition) -> None:
+        self.forgotten.append(definition.name)
+        self.definitions = [d for d in self.definitions if d is not definition]
 
     async def forget_all(self, machine_id) -> None:
         self.forgotten.extend(d.name for d in self.definitions)
@@ -162,6 +170,26 @@ async def test_a_restarted_service_gets_a_fresh_token_for_its_own_claims() -> No
     assert services.recorded[0]["claims"] == claims
 
 
+async def test_a_service_kept_with_its_persons_session_comes_back_without_one(
+    monkeypatch,
+) -> None:
+    """Kept before a person's processes were pinned to a pod: which pod it was
+    for is not known, and the token it had was everything they can reach."""
+
+    async def minted(**kwargs) -> str:
+        raise AssertionError(f"a token was minted: {kwargs}")
+
+    monkeypatch.setattr(
+        "app.modules.identity.contracts.delegated_tokens.mint_delegated_token", minted
+    )
+    owner = uuid4()
+
+    env = await mint_env(TokenClaims.from_json({"user_id": str(owner)}))
+
+    assert "LEMMA_TOKEN" not in env
+    assert env["LEMMA_USER_ID"] == str(owner)
+
+
 async def test_a_running_service_is_not_started_twice() -> None:
     process = uuid4()
     services = _Services(
@@ -199,8 +227,6 @@ def test_an_agent_can_start_a_service() -> None:
 
 
 async def test_an_agent_service_outside_the_home_is_refused() -> None:
-    import pytest
-
     from app.modules.workspace.contracts.machine_services import (
         AgentService,
         start_agent_service,
@@ -312,6 +338,31 @@ async def test_a_service_whose_starter_lost_the_machine_is_forgotten_not_restart
     assert [record.service for record in restarted] == ["web"]
     assert minted == [kept]
     assert services.forgotten == ["old"]
+
+
+@pytest.mark.parametrize("app", [AppOrigin(app_id=uuid4()), None], ids=["app", "agent"])
+async def test_a_service_waits_while_delegated_tokens_are_off(monkeypatch, app) -> None:
+    """There is no narrowed token to give it then, and an unnarrowed one is
+    its person's whole session. Kept, so it is back once they are on."""
+    monkeypatch.setattr(settings, "authz_delegated_tokens_enabled", False)
+    pod = uuid4()
+    pinned = replace(
+        _web(uuid4()),
+        claims=TokenClaims(
+            user_id=uuid4(),
+            pod_id=pod,
+            workload_type="AGENT",
+            workload_id=pod,
+            app=app,
+        ),
+    )
+    services = _Services([pinned])
+    processes = _Processes(services)
+
+    assert await processes.restart_services(MACHINE, may_restart=_anyone) == []
+
+    assert processes.runtime.started == [], "nothing ran"
+    assert services.forgotten == [] and services.definitions == [pinned]
 
 
 async def test_one_service_that_fails_to_restart_does_not_stop_the_rest() -> None:

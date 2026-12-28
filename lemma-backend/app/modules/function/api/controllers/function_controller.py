@@ -341,8 +341,9 @@ async def replace_function_permissions(
         "`contact_id`, which its input schema must declare. Takes pod settings "
         "permission and either owning the function or administering the pod."
     ),
-    # Checked through the authorizer (``require_contacts_opener``), so an app's
-    # page is held to its publisher too; an agent once its person approves.
+    # Checked through the authorizer (``require_contacts_opener``): an app's page
+    # opens its viewer's own function, never one only a pod admin could
+    # (``app_limits``); an agent once its person approves.
     dependencies=[
         require_person_or_approval(
             Permissions.POD_UPDATE, "open a function to contacts", open_to_apps=True

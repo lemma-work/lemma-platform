@@ -33,7 +33,9 @@ function codeFace(host: HTMLElement): string {
  *
  *  `session` is bumped by the caller to start a fresh shell after one exits.
  */
-export function Terminal({ machineRef, session, onRestart }: {
+export function Terminal({ podId, machineRef, session, onRestart }: {
+    /** The pod it was opened from, and all its `lemma` reaches. */
+    podId: string;
     machineRef: string;
     session: number;
     onRestart: () => void;
@@ -84,7 +86,7 @@ export function Terminal({ machineRef, session, onRestart }: {
             let started: MachineProcess;
             try {
                 started = await lemma().request<MachineProcess>("POST", `/machines/${pathRef(machineRef)}/processes`, {
-                    body: { command: "bash -l", tty: { cols: Math.max(1, term.cols), rows: Math.max(1, term.rows) } },
+                    body: { command: "bash -l", pod_id: podId, tty: { cols: Math.max(1, term.cols), rows: Math.max(1, term.rows) } },
                 });
             } catch (problem) {
                 if (cancelled) return;
@@ -126,7 +128,7 @@ export function Terminal({ machineRef, session, onRestart }: {
             term?.dispose();
             if (processId && !finished) void killProcess(machineRef, processId).catch(() => undefined);
         };
-    }, [machineRef, session]);
+    }, [podId, machineRef, session]);
 
     return (
         <div className="envterm">

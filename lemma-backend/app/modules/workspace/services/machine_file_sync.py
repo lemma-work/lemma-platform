@@ -13,9 +13,12 @@ file cannot be pulled whole into the API's memory.
 from __future__ import annotations
 
 import posixpath
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
+from app.core.authorization.context import Context
+from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.modules.workspace.domain.machine_errors import MachineConflict
 from app.modules.workspace.providers.runtime_errors import (
@@ -46,7 +49,11 @@ def _client():
     return build_local_client()
 
 
-async def _pod_context(uow, user_id: UUID, pod_id: UUID):
+#: Who a sync acts for in the pod's files, when that is not simply a person.
+PodContext = Callable[[SqlAlchemyUnitOfWork], Awaitable[Context]]
+
+
+async def _pod_context(uow, user_id: UUID, pod_id: UUID) -> Context:
     from app.core.authorization.service import AuthorizationDataService
 
     return await AuthorizationDataService(uow.session).build_user_context(
@@ -63,6 +70,7 @@ async def sync_from_pod(
     pod_path: str,
     machine_path: str,
     max_bytes: int = MAX_FROM_POD_BYTES,
+    context_for: PodContext | None = None,
 ) -> tuple[list[str], int]:
     from app.modules.datastore.contracts.pod_files import (
         read_pod_file,
@@ -70,7 +78,11 @@ async def sync_from_pod(
     )
 
     async with uow_factory() as uow:
-        ctx = await _pod_context(uow, user_id, pod_id)
+        ctx = (
+            await context_for(uow)
+            if context_for
+            else await _pod_context(uow, user_id, pod_id)
+        )
         facts = await readable_pod_file(uow, pod_id=pod_id, path=pod_path, ctx=ctx)
         if facts is not None and facts.size_bytes > max_bytes:
             raise _too_large(max_bytes)
@@ -107,8 +119,11 @@ async def sync_to_pod(
     max_files: int,
     max_bytes: int,
     client=None,
+    context_for: PodContext | None = None,
 ) -> tuple[list[str], int]:
-    """``client`` is the machine's runtime client; built here when not given."""
+    """``client`` is the machine's runtime client; built here when not given.
+    ``context_for`` is who the pod's files are read and written as, for an
+    app's page; the person themselves when not given."""
     from app.modules.datastore.contracts.pod_files import write_pod_file
 
     client = client or _client()
@@ -129,7 +144,11 @@ async def sync_to_pod(
         relative_dir = posixpath.dirname(posixpath.relpath(path, base))
         directory = posixpath.normpath(posixpath.join(pod_folder, relative_dir))
         async with uow_factory() as uow:
-            ctx = await _pod_context(uow, user_id, pod_id)
+            ctx = (
+                await context_for(uow)
+                if context_for
+                else await _pod_context(uow, user_id, pod_id)
+            )
             stored = await write_pod_file(
                 uow,
                 pod_id=pod_id,

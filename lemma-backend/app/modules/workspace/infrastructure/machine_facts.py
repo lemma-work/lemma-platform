@@ -2,10 +2,11 @@
 
 A pod machine is a pod resource, so whether a caller may see, use or manage
 one is asked of the core authorizer with the caller's own context -- built
-the way every request builds it: a person's for a person and an app's
-viewer, the delegated workload's (grant intersected with its person) for an
-agent or a function, the person's own for the pod's default agent, the
-function's grants alone for a function run with nobody behind it.
+the way every request builds it: a person's for a person and an app's viewer
+(held to ``core/authorization/app_limits``), the delegated workload's (grant
+intersected with its person) for an agent or a function, the person's own for
+the pod's default agent, the function's grants alone for a function run with
+nobody behind it.
 
 The ref handed to the authorizer is already hydrated from the machine row
 the resolver read, so the core needs nothing of this module's tables.
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
+from app.core.authorization.app_limits import held_to_an_app
 from app.core.authorization.context import (
     Context,
     ResourceRef,
@@ -29,6 +31,8 @@ from app.core.authorization.session_approvals import approve_for_this_context
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.workspace.domain.machine import Machine
 from app.modules.workspace.domain.machine_access import (
+    NO_APP,
+    AppStanding,
     CallerKind,
     MachineCaller,
     PodAccess,
@@ -51,6 +55,44 @@ def machine_resource(machine: Machine, pod_id: UUID) -> ResourceRef:
 class DatabaseMachineFacts:
     def __init__(self, uow: SqlAlchemyUnitOfWork) -> None:
         self._uow = uow
+        self._apps: dict[MachineCaller, AppStanding] = {}
+
+    async def app_standing(self, caller: MachineCaller) -> AppStanding:
+        """What this app's page may do with machines (:class:`AppStanding`).
+
+        Read with the machine, never cached past this decision: an app opened
+        to every account, a viewer removed from the pod and one who may no
+        longer open a restricted app each count from the next call.
+        """
+        if caller.app is None or caller.pod_id is None:
+            return NO_APP
+        known = self._apps.get(caller)
+        if known is None:
+            known = self._apps[caller] = await self._read_standing(
+                caller, app_id=caller.app.app_id, pod_id=caller.pod_id
+            )
+        return known
+
+    async def _read_standing(
+        self, caller: MachineCaller, *, app_id: UUID, pod_id: UUID
+    ) -> AppStanding:
+        from app.core.app_pin import app_is_private
+
+        if not await app_is_private(self._uow.session, app_id):
+            return NO_APP
+        ctx = await self.context(caller, pod_id)
+        if ctx is None or ctx.pod_is_deleted:
+            return AppStanding(private=True)
+        return AppStanding(
+            private=True,
+            viewer_may_open=ctx.belongs_to_its_pod()
+            and await ctx.can(Permissions.APP_READ, ResourceRef.app(pod_id, app_id)),
+        )
+
+    async def belongs_to(self, caller: MachineCaller, pod_id: UUID) -> bool:
+        """Whether the caller's person is in this pod, and it is still there."""
+        ctx = await self.context(caller, pod_id)
+        return ctx is not None and not ctx.pod_is_deleted and ctx.belongs_to_its_pod()
 
     async def answers_member(self, caller: MachineCaller) -> bool:
         """Whether the agent run's conversation answers a member, not a contact
@@ -134,9 +176,15 @@ class DatabaseMachineFacts:
         if caller.kind in (CallerKind.USER, CallerKind.APP):
             if caller.user_id is None:
                 return None
-            return await service.build_user_context(
+            ctx = await service.build_user_context(
                 user_id=caller.user_id, pod_id=pod_id
             )
+            if caller.kind is CallerKind.USER:
+                return ctx
+            if caller.app is None:
+                # A page whose app nobody could name keeps nothing.
+                return None
+            return held_to_an_app(ctx)
         if caller.workload_id is None or caller.pod_id != pod_id:
             # A workload acts only in its own pod.
             return None

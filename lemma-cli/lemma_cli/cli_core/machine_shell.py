@@ -31,12 +31,17 @@ def _terminal_size() -> tuple[int, int]:
     return size.columns, size.lines
 
 
-def run_shell(client: Lemma, ref: str, command: str) -> int:
-    """Run ``command`` in a terminal on ``ref`` until it exits; its exit code."""
+def run_shell(
+    client: Lemma, ref: str, command: str, *, pod_id: str | None = None
+) -> int:
+    """Run ``command`` in a terminal on ``ref`` until it exits; its exit code.
+    ``pod_id`` is the pod its ``lemma`` works in, on a machine of one's own."""
     import termios
     import tty
 
-    stream = client.machines.exec(ref, command, tty=_terminal_size(), via="socket")
+    stream = client.machines.exec(
+        ref, command, tty=_terminal_size(), via="socket", pod_id=pod_id
+    )
     stdin_fd = sys.stdin.fileno()
     stdout_fd = sys.stdout.fileno()
     saved = termios.tcgetattr(stdin_fd)

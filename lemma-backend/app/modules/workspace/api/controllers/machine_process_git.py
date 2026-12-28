@@ -24,10 +24,7 @@ from app.modules.connectors.contracts.git_app_permissions import (
 from app.modules.connectors.contracts.git_credentials import GitCredential
 from app.modules.workspace.domain.machine import Machine, MachineVisibility
 from app.modules.workspace.domain.machine_access import CallerKind
-from app.modules.workspace.domain.machine_errors import (
-    MachineAccessDenied,
-    MachineGitCredentialsRefused,
-)
+from app.modules.workspace.domain.machine_errors import MachineGitCredentialsRefused
 from app.modules.workspace.services.machine_git_credentials import (
     GitCredentialsSpec,
     GitPrincipal,
@@ -102,16 +99,19 @@ async def git_credential_for(
     machine of a person's)."""
     caller = request.state.machine_caller
     if caller.kind is CallerKind.APP:
-        # As ``process_env_for`` refuses its process: an app's page starts
-        # nothing on a machine, so it is given no credential to start with.
-        raise MachineAccessDenied(
-            "this machine", "start a process from an app's page on"
+        # Its page reads what the process prints, so a credential here is one
+        # handed to the page -- which ``pod_git_credential_controller`` refuses.
+        raise MachineGitCredentialsRefused(
+            "an app's page cannot be given one. Run git from an agent or a "
+            "function of the pod.",
+            code="GIT_CREDENTIALS_NOT_FOR_APPS",
+            status_code=403,
         )
     pod_id = machine.pod_id or caller.pod_id
     if pod_id is None:
         raise MachineGitCredentialsRefused(
-            "a pod connector is named in a pod, and this call has none. Start "
-            "it on a pod machine, or from a run in the pod.",
+            "a pod connector's is given on a pod machine, or to a run in the "
+            "pod, and this is neither.",
             code="GIT_CREDENTIALS_POD_REQUIRED",
             status_code=422,
         )

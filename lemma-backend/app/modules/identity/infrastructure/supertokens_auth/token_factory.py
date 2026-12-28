@@ -5,6 +5,7 @@ from __future__ import annotations
 from uuid import UUID
 
 from app.core.authorization.delegation import (
+    APP_DELEGATION_VERSION,
     CLAIM_ACTOR_ID,
     CLAIM_ACTOR_NAME,
     CLAIM_ACTOR_TYPE,
@@ -14,6 +15,7 @@ from app.core.authorization.delegation import (
     CLAIM_SCOPE,
     CLAIM_SESSION_ID,
     DELEGATION_VERSION,
+    AppOrigin,
     parse_delegation_claims,
 )
 
@@ -27,6 +29,7 @@ def build_delegation_claims(
     invoked_by_user_id: UUID,
     workload_name: str | None = None,
     scope: list[str] | None = None,
+    app: AppOrigin | None = None,
 ) -> dict:
     claims = {
         CLAIM_ACTOR_TYPE: workload_type,
@@ -39,6 +42,9 @@ def build_delegation_claims(
     }
     if workload_name:
         claims[CLAIM_ACTOR_NAME] = workload_name
+    if app is not None:
+        claims.update(app.as_claims())
+        claims[CLAIM_DELEGATION_VERSION] = APP_DELEGATION_VERSION
     return claims
 
 
@@ -56,4 +62,5 @@ def validate_delegation_claims_payload(claims: dict) -> dict:
         CLAIM_SCOPE: parsed.scope,
         CLAIM_INVOKED_BY_USER_ID: str(parsed.invoked_by_user_id),
         CLAIM_DELEGATION_VERSION: parsed.delegation_version,
+        **(parsed.app.as_claims() if parsed.app is not None else {}),
     }

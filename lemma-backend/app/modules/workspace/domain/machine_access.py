@@ -4,16 +4,19 @@ A **pod machine** is a pod resource and is decided by the core authorizer
 like any other (``services/machine_resolver``): members by their pod role,
 agents and functions by a ``machine.use`` grant intersected with the person
 they act for, the pod's default agent as its person, an app's page as its
-viewer in its own pod. Nothing about it is decided here except the two limits
+viewer in its own pod. Nothing about it is decided here except the limits
 that hold whatever the authorizer says: an app's page never manages a
-machine, and acts only in its own pod.
+machine, acts only in its own pod, and uses one only from a private app.
 
 What is left here is pure, so every cell is a table row in a unit test:
 
-- **a person's default machine** (``me``) is theirs and every run they own
-  that answers a member -- chat, schedule, workflow, a channel message, a
-  call, a sub-agent. A run answering a contact or another pod never reaches
-  it, and neither does a function, an app or anybody else;
+- **a person's default machine** (``me``) is theirs, every run they own that
+  answers a member -- chat, schedule, workflow, a channel message, a call, a
+  sub-agent -- and a private app of a pod they are in, open in front of them.
+  The pod is the boundary: its members joined it, and its agents already work
+  on their machines (:class:`AppStanding`). A run answering a contact or
+  another pod never reaches it, and neither does a function, a public app or
+  anybody else;
 - **a connected machine** is its owner's; shared into a pod, it is that pod's
   resource as far as the authorizer goes, but never more than usable by
   anybody but its owner, and never by an app.
@@ -31,6 +34,7 @@ from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from uuid import UUID
 
+from app.core.authorization.delegation import AppOrigin
 from app.modules.workspace.domain.machine import (
     Machine,
     MachineKind,
@@ -66,7 +70,9 @@ class MachineCaller:
     pod_id: UUID | None = None
     #: The agent or function id, for grant lookups.
     workload_id: UUID | None = None
-    app_id: UUID | None = None
+    #: For an app: which, and whose build of it. None is an app nobody could
+    #: name, which uses nothing.
+    app: AppOrigin | None = None
     #: The run's conversation, for an agent: whom it answers decides whether
     #: it may use its person's own machine, and whether it is reading what
     #: people outside the pod wrote (``outside_text``).
@@ -99,11 +105,40 @@ class PodAccess:
         return MachineAccess.NONE
 
 
+@dataclass(frozen=True, slots=True)
+class AppStanding:
+    """What an app's page is, for a machine: read fresh, with the machine.
+
+    The default is an app nobody vouches for, which uses nothing.
+    """
+
+    #: Only people the pod let in can open it. An app open to every Lemma
+    #: account runs nothing on anybody's machine: whoever opens it never
+    #: agreed to trust its pod.
+    private: bool = False
+    #: The person viewing it is in its pod and may open it. One whose access
+    #: to a restricted app was taken away lends it nothing.
+    viewer_may_open: bool = False
+
+    @property
+    def may_use_viewers_own(self) -> bool:
+        return self.private and self.viewer_may_open
+
+
+#: For every caller that is not an app's page.
+NO_APP = AppStanding()
+
+
 def default_machine_access(
-    caller: MachineCaller, machine: Machine, *, answers_member: bool
+    caller: MachineCaller,
+    machine: Machine,
+    *,
+    answers_member: bool,
+    app: AppStanding = NO_APP,
 ) -> MachineAccess:
     """A person's own machine: theirs to manage, and usable by every run they
-    own that answers a member -- whatever started it.
+    own that answers a member -- whatever started it -- and by a private app
+    of a pod they are in, while they have it open.
 
     ``answers_member`` is whom the agent run's conversation answers. A run
     answering a contact or another pod is the pod's, acting toward somebody
@@ -118,22 +153,32 @@ def default_machine_access(
         return MachineAccess.MANAGE
     if caller.kind is CallerKind.AGENT and answers_member:
         return MachineAccess.USE
+    if caller.kind is CallerKind.APP and app.may_use_viewers_own:
+        return MachineAccess.USE
     return MachineAccess.NONE
 
 
 def pod_machine_access(
-    caller: MachineCaller, machine: Machine, pod: PodAccess
+    caller: MachineCaller,
+    machine: Machine,
+    pod: PodAccess,
+    *,
+    app: AppStanding = NO_APP,
 ) -> MachineAccess:
-    """The authorizer's answer, with the two limits an app's page is held to.
+    """The authorizer's answer, with the limits an app's page is held to.
 
-    An app's page acts as its viewer only inside its own pod, and never
-    manages a machine: creating, resizing, resetting and deleting are a
-    person's own acts, not something an app's script does for them.
+    An app's page acts as its viewer only inside its own pod, uses a machine
+    only from a private app, and never manages one: creating, resizing,
+    resetting and deleting are a person's own acts, not something an app's
+    script does for them.
     """
     if caller.kind is CallerKind.APP:
         if caller.pod_id is None or caller.pod_id != machine.pod_id:
             return MachineAccess.NONE
-        return min(pod.level, MachineAccess.USE)
+        if app.private and not app.viewer_may_open:
+            return MachineAccess.NONE
+        most = MachineAccess.USE if app.private else MachineAccess.STATUS
+        return min(pod.level, most)
     return pod.level
 
 
@@ -142,8 +187,7 @@ def connected_machine_access(
 ) -> MachineAccess:
     """A laptop or VM: its owner's; shared into a pod, the pod's resource --
     but only ever usable, never managed, by anyone but its owner. Never an
-    app's: a page running code on somebody's own computer is not something
-    an app's script should be able to do."""
+    app's, which has its viewer's own machine and its pod's."""
     if machine.kind is not MachineKind.CONNECTED:
         raise ValueError("connected_machine_access is for a connected machine")
     if caller.kind is CallerKind.APP:
@@ -163,6 +207,8 @@ def is_shared(machine: Machine) -> bool:
 
 
 __all__ = [
+    "NO_APP",
+    "AppStanding",
     "CallerKind",
     "MachineAccess",
     "MachineCaller",

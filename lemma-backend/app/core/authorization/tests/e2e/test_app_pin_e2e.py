@@ -425,9 +425,9 @@ def _org_route_path(template: str, org_id: str) -> str:
         "profile_id": str(uuid4()),
         "trigger_name": "missing",
         "member_id": str(uuid4()),
-        # The viewer's own machine: not a pod resource, so the machine
-        # resolver refuses the app -- the handler deciding, not the pin.
-        "ref": "me",
+        # A machine this pod does not have: the resolver answers, and no
+        # real machine is started to answer it.
+        "ref": "pod:missing",
         "process_id": str(uuid4()),
         "preview_id": str(uuid4()),
     }
