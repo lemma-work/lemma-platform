@@ -9826,6 +9826,9 @@ var LemmaClient = (() => {
       __publicField(this, "userGeneration", 0);
       /** Stands for the person signed in: see `session`. */
       __publicField(this, "currentSession", {});
+      /** Stands for whoever is signed in, and who that was last seen to be: see `person`. */
+      __publicField(this, "currentPerson", {});
+      __publicField(this, "personId", null);
       /** The `/users/me` read callers are sharing, across every client on this auth. */
       __publicField(this, "sharedUserRead", null);
       __publicField(this, "onUnauthorised", () => this.markUnauthenticated());
@@ -9928,6 +9931,17 @@ var LemmaClient = (() => {
     get session() {
       return this.currentSession;
     }
+    /**
+     * An object that stands for the person signed in, and gives way to another
+     * once they sign out, or somebody else is found to be signed in.
+     *
+     * Unlike `session` it outlasts a refused request and a server that cannot
+     * be asked: a request that waits to be sent again still may be, as long as
+     * it would be sent in the same person's name.
+     */
+    get person() {
+      return this.currentPerson;
+    }
     /** True if currently authenticated (status === "authenticated"). */
     isAuthenticated() {
       return this.state.status === "authenticated";
@@ -9941,10 +9955,15 @@ var LemmaClient = (() => {
       this.listeners.forEach((l) => l(this.state));
     }
     setState(state) {
-      var _a2, _b;
+      var _a2, _b, _c;
       if (state.status !== this.state.status || ((_a2 = state.user) == null ? void 0 : _a2.id) !== ((_b = this.state.user) == null ? void 0 : _b.id)) {
         this.sharedUserRead = null;
         this.currentSession = {};
+      }
+      const who = (_c = state.user) == null ? void 0 : _c.id;
+      if (who && who !== this.personId) {
+        if (this.personId !== null) this.currentPerson = {};
+        this.personId = who;
       }
       this.state = state;
       this.notify();
@@ -10242,6 +10261,13 @@ var LemmaClient = (() => {
         over.removeEventListener("abort", giveUp);
       }
     }
+    /** Whoever was signed in is leaving, whatever the state said of them. */
+    endSession() {
+      this.sharedUserRead = null;
+      this.currentSession = {};
+      this.currentPerson = {};
+      this.personId = null;
+    }
     /** What the check under way finds out is no longer wanted. */
     endCheck() {
       this.authRevision += 1;
@@ -10313,6 +10339,7 @@ var LemmaClient = (() => {
      */
     async signOut() {
       this.endCheck();
+      this.endSession();
       this.userGeneration += 1;
       if (this.injectedToken) {
         this.clearInjectedToken();
@@ -10338,6 +10365,7 @@ var LemmaClient = (() => {
       this.clearFrontendSessionMarkers();
       const isAuthenticated = await this.isAuthenticatedViaCookie();
       if (!isAuthenticated) {
+        this.endSession();
         this.markUnauthenticated();
       }
       return !isAuthenticated;
@@ -10865,6 +10893,7 @@ var LemmaClient = (() => {
       var _a2;
       const url = this.buildUrl(path, options.params);
       await this.auth.ready();
+      const { person } = this.auth;
       let init = this.buildRequestInit(method, options);
       let renewed = false;
       const repeats = this.budget.forRequest();
@@ -10888,7 +10917,7 @@ var LemmaClient = (() => {
         const retryDelay = retryDelayForStatus(response.status, method, attempt, this.maxRetries, retryAfter);
         if (retryDelay !== null && repeats.take(response.status, retryAfter)) {
           await sleep(retryDelay, options.signal);
-          continue;
+          if (this.auth.person === person) continue;
         }
         if (!response.ok) {
           throw await this.failure(response);
@@ -11416,6 +11445,7 @@ var LemmaClient = (() => {
     async request(operation) {
       var _a2, _b, _c, _d, _e;
       await this.auth.ready();
+      const { person } = this.auth;
       let renewed = false;
       let send = operation;
       const repeats = this.budget.forRequest();
@@ -11429,7 +11459,7 @@ var LemmaClient = (() => {
         } catch (error) {
           if (error instanceof ApiError2) {
             repeats.saw(error.status);
-            if (sent instanceof CancelablePromise) send = () => request(OpenAPI, error.request);
+            if (sent instanceof CancelablePromise) send = () => request({ ...OpenAPI }, error.request);
             if (isSessionRejection(error.status, extractCode(error.body))) {
               if (!renewed && await this.auth.renewEmbeddedToken()) {
                 renewed = true;
@@ -11447,7 +11477,7 @@ var LemmaClient = (() => {
             );
             if (retryDelay !== null && repeats.take(error.status, retryAfter)) {
               await sleep(retryDelay);
-              continue;
+              if (this.auth.person === person) continue;
             }
             const refused = apiErrorFromStatus(
               error.status,
