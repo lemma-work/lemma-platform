@@ -112,6 +112,18 @@ needs, read fresh for each decision:
   code there cannot do it through a teammate opening their app
   (`APP_EXCEEDS_AUTHOR`).
 
+A stream stays open long after it was let in, so an app's is decided again
+every few seconds while it is used (`machine_socket_auth.SocketMachine`) and
+closed as a new one would be refused. A program already running is not killed:
+its page can no longer reach it, and it does not come back at a restart.
+
+What an app starts is still the app. The process's token is the pod agent's, but
+names the app and whose build started it (`delegation.AppOrigin`), signed with
+the rest. So it is held to that publisher, is refused what the page is, and is
+the app again when it starts a process or its service is restarted. The
+publisher is settled when it starts: somebody else publishing the app later does
+not take over what an earlier build left running.
+
 An app never manages a machine, drives its browser or its logins, or gets a
 GitHub credential for a process. On Desktop with the Linux sandbox off, `me`
 is the person's own Mac, and the same rule holds there: what a private app runs

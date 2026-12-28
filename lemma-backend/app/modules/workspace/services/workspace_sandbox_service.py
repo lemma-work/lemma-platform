@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 from opentelemetry import trace
 
 from sandbox_runtime.paths import WORKSPACE_ROOT
+from app.core.authorization.delegation import AppOrigin
 from app.core.bounded import BoundedDict
 from app.core.config import settings
 from app.core.log.log import get_logger
@@ -322,6 +323,7 @@ class WorkspaceSandboxService(
         scope: list[str] | None = None,
         session_id: str | None = None,
         conversation_id: UUID | None = None,
+        app: AppOrigin | None = None,
         with_token: bool = True,
     ) -> dict[str, str]:
         """The environment a process on a machine runs with.
@@ -354,6 +356,7 @@ class WorkspaceSandboxService(
                 workload_name=workload_name,
                 scope=scope,
                 delegated_tokens_enabled=settings.authz_delegated_tokens_enabled,
+                app=app,
             )
         api_url = self._resolve_workspace_api_url()
         auth_url = (

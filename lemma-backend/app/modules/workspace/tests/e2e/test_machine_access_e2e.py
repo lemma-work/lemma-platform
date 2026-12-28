@@ -20,12 +20,14 @@ from sqlalchemy import insert, update
 
 from app.core.api.dependencies import get_uow_factory
 from app.core.authorization.context import ResourceType
+from app.core.authorization.delegation import AppOrigin
 from app.core.authorization.models import ResourcePermissionGrantModel
 from app.core.authorization.permissions import Permissions
 from app.modules.agent.infrastructure.models.conversation import ConversationModel
 from app.modules.apps.infrastructure.models import AppModel
 from app.modules.channels.infrastructure.models import ChannelModel
 from app.modules.contacts.contracts import IdentityKind, IdentityStrength, open_contact
+from app.modules.workspace.api.controllers import machine_socket_auth
 from app.modules.workspace.domain.machine import Machine
 from app.modules.workspace.domain.machine_access import (
     CallerKind,
@@ -37,6 +39,7 @@ from app.modules.workspace.infrastructure.machine_repository import MachineRepos
 from app.modules.workspace.services.machine_resolver import MachineResolver
 from app.modules.workspace.services.machine_service_starter import starter_may_restart
 from app.modules.workspace.services.machine_services import (
+    MachineServices,
     ServiceDefinition,
     TokenClaims,
 )
@@ -165,7 +168,7 @@ async def test_a_function_by_its_grant(pod):
     assert await _decide(caller, pod["machine_id"]) is USE
 
 
-async def _app_of(pod, publisher: str, *, visibility: str = "POD") -> UUID:
+async def _app_of(pod, publisher: str, *, visibility: str = "POD") -> AppOrigin:
     """An app in the pod, published by ``publisher``."""
     app = AppModel(
         id=uuid7(),
@@ -178,15 +181,15 @@ async def _app_of(pod, publisher: str, *, visibility: str = "POD") -> UUID:
     async with get_uow_factory()() as uow:
         uow.session.add(app)
         await uow.commit()
-    return app.id
+    return AppOrigin(app_id=app.id, publisher_id=app.user_id)
 
 
 async def test_an_app_uses_its_own_pods_machine_as_its_viewer(pod):
-    app_id = await _app_of(pod, "POD_EDITOR")
+    origin = await _app_of(pod, "POD_EDITOR")
 
     def app(person: str, pod_id: UUID) -> MachineCaller:
         return MachineCaller(
-            CallerKind.APP, user_id=pod["people"][person], pod_id=pod_id, app_id=app_id
+            CallerKind.APP, user_id=pod["people"][person], pod_id=pod_id, app=origin
         )
 
     assert await _decide(app("owner", pod["pod_id"]), pod["machine_id"]) is USE
@@ -206,7 +209,7 @@ async def test_an_app_that_may_not_use_machines_only_sees_them(
         CallerKind.APP,
         user_id=pod["people"]["owner"],
         pod_id=pod["pod_id"],
-        app_id=await _app_of(pod, publisher, visibility=visibility),
+        app=await _app_of(pod, publisher, visibility=visibility),
     )
     machine = await _own_machine(pod["people"]["owner"])
 
@@ -295,7 +298,7 @@ async def test_a_run_answering_a_contact_gets_no_machine(pod):
 
 async def test_a_private_app_uses_the_own_machine_of_whoever_opens_it(pod):
     """Any member, whatever their role in the pod -- and only their own."""
-    app_id = await _app_of(pod, "POD_EDITOR")
+    app = await _app_of(pod, "POD_EDITOR")
 
     async def access(viewer: str, whose: str) -> MachineAccess:
         machine = await _own_machine(pod["people"][whose])
@@ -304,7 +307,7 @@ async def test_a_private_app_uses_the_own_machine_of_whoever_opens_it(pod):
                 CallerKind.APP,
                 user_id=pod["people"][viewer],
                 pod_id=pod["pod_id"],
-                app_id=app_id,
+                app=app,
             ),
             machine.id,
         )
@@ -320,7 +323,7 @@ async def test_an_apps_service_comes_back_only_while_the_app_may_use_it(pod):
     as the pod's agent whose token it carries, which has no conversation and
     would never be given a person's own machine."""
     owner = pod["people"]["owner"]
-    app_id = await _app_of(pod, "POD_EDITOR")
+    app = await _app_of(pod, "POD_EDITOR")
     machine = await _own_machine(owner)
     service = ServiceDefinition(
         machine_id=machine.id,
@@ -332,7 +335,7 @@ async def test_an_apps_service_comes_back_only_while_the_app_may_use_it(pod):
             pod_id=pod["pod_id"],
             workload_type="AGENT",
             workload_id=pod["pod_id"],
-            app_id=app_id,
+            app=app,
         ),
         started_by=owner,
         restart_on_resume=True,
@@ -341,13 +344,105 @@ async def test_an_apps_service_comes_back_only_while_the_app_may_use_it(pod):
 
     assert await starter_may_restart(get_uow_factory(), service) is True
 
+    await _open_to_everyone(app)
+
+    assert await starter_may_restart(get_uow_factory(), service) is False
+
+
+async def _open_to_everyone(app: AppOrigin) -> None:
     async with get_uow_factory()() as uow:
         await uow.session.execute(
-            update(AppModel).where(AppModel.id == app_id).values(visibility="PUBLIC")
+            update(AppModel)
+            .where(AppModel.id == app.app_id)
+            .values(visibility="PUBLIC")
         )
         await uow.commit()
 
-    assert await starter_may_restart(get_uow_factory(), service) is False
+
+async def test_an_apps_service_answers_for_whoever_published_what_started_it(pod):
+    """Somebody else publishing the app since does not take over what an
+    earlier build left running: its publisher is settled when it starts."""
+    owner = pod["people"]["owner"]
+    app = await _app_of(pod, "POD_EDITOR")
+    machine = await _own_machine(owner)
+
+    async def comes_back(publisher: str) -> bool:
+        claims = TokenClaims(
+            user_id=owner,
+            pod_id=pod["pod_id"],
+            app=app.model_copy(update={"publisher_id": pod["people"][publisher]}),
+        )
+        service = ServiceDefinition(
+            machine_id=machine.id,
+            name="lab",
+            command="serve",
+            cwd="/home/user/lemma",
+            claims=claims,
+            started_by=owner,
+            restart_on_resume=True,
+            process_id=None,
+        )
+        return await starter_may_restart(get_uow_factory(), service)
+
+    assert await comes_back("POD_EDITOR") is True
+    assert await comes_back("POD_USER") is False
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected"), [(CallerKind.APP, False), (CallerKind.USER, True)]
+)
+async def test_an_open_stream_is_decided_again_for_an_app(
+    pod, monkeypatch, kind, expected
+):
+    """The machine was the app's to use when the stream opened. Opened to every
+    account since, it is refused what comes next; a person's own terminal is
+    their own either way."""
+    monkeypatch.setattr(machine_socket_auth, "APP_RECHECK_SECONDS", 0.0)
+    owner = pod["people"]["owner"]
+    app = await _app_of(pod, "POD_EDITOR")
+    caller = MachineCaller(kind, user_id=owner, pod_id=pod["pod_id"], app=app)
+    await _own_machine(owner)
+    async with get_uow_factory()() as uow:
+        resolved = await MachineResolver(uow).resolve("me", caller)
+    opened = machine_socket_auth.SocketMachine(resolved, caller, USE)
+
+    assert await opened.still_allowed() is True
+    await _open_to_everyone(app)
+
+    assert await opened.still_allowed() is expected
+    assert (opened.close_code == machine_socket_auth.CLOSE_NOT_FOUND) is not expected
+
+
+async def test_forgetting_a_service_spares_one_started_under_its_name_since(pod):
+    """The restart that refuses a service read it a moment ago. Somebody who
+    has started their own by that name since keeps it."""
+    owner = pod["people"]["owner"]
+    machine = await _own_machine(owner)
+    services = MachineServices(get_uow_factory())
+
+    async def record(process_id: str) -> None:
+        await services.record(
+            machine.id,
+            name="web",
+            command="serve",
+            cwd="/home/user/lemma",
+            env={},
+            claims=TokenClaims(user_id=owner),
+            started_by=owner,
+            restart_on_resume=True,
+            process_id=process_id,
+        )
+
+    await record("before")
+    (refused,) = await services.running(machine.id)
+    await record("since")
+
+    await services.forget(refused)
+    (kept,) = await services.running(machine.id)
+    assert kept.process_id == "since"
+
+    await services.forget(kept)
+    assert await services.running(machine.id) == []
 
 
 async def test_a_conversations_folder_on_the_mac_is_not_a_machine(pod):

@@ -16,8 +16,10 @@ import pytest
 from fastapi import status
 from httpx import AsyncClient
 
+from app.core.authorization.tests.e2e import test_app_machine_access_e2e as access
 from app.core.authorization.tests.e2e import test_app_pin_e2e as pin
 from app.modules.test_support.e2e.waiters import eventually
+from app.modules.workspace.api.controllers.machine_socket_auth import CLOSE_NOT_FOUND
 
 pytestmark = [pytest.mark.e2e, pytest.mark.workspace, pytest.mark.timeout(900)]
 
@@ -114,6 +116,38 @@ async def test_an_app_keeps_a_program_open_and_types_into_it(page, browser) -> N
         f"/machines/me/processes/{started.json()['id']}", headers=page["headers"]
     )
     assert stopped.status_code == status.HTTP_204_NO_CONTENT, stopped.text
+
+
+async def test_an_open_terminal_ends_when_the_app_is_opened_to_everyone(
+    page, browser, world, authenticated_client
+) -> None:
+    """Opened while the app was private. Left alone it would go on typing into
+    the viewer's machine for as long as the page stayed open."""
+    import websockets
+
+    started = await browser.post(
+        "/machines/me/processes",
+        headers=page["headers"],
+        json={"command": "exec cat", "tty": {"cols": 80, "rows": 24}},
+    )
+    assert started.status_code == status.HTTP_201_CREATED, started.text
+    url = (
+        page["server"]["host_base_url"].replace("http://", "ws://")
+        + f"/machines/me/processes/{started.json()['id']}/stream"
+    )
+    async with websockets.connect(url, additional_headers=page["headers"]) as socket:
+        await socket.send(json.dumps({"type": "input", "data": "hello\n"}))
+        async with asyncio.timeout(30):
+            assert "hello" in json.loads(await socket.recv())["data"]
+
+        await access._open_to_everyone(authenticated_client, world["pod_id"])
+
+        with pytest.raises(websockets.ConnectionClosed) as closed:
+            async with asyncio.timeout(30):
+                while True:
+                    await socket.recv()
+    assert closed.value.rcvd is not None
+    assert closed.value.rcvd.code == CLOSE_NOT_FOUND
 
 
 async def test_what_an_app_starts_reaches_the_apps_pod_and_no_other(

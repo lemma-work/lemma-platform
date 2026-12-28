@@ -11,6 +11,9 @@ the pod is the boundary, and its members joined it. Three things close it:
 - a publisher who may not use the pod's machines cannot do it through a
   teammate opening their app (``core/authorization/app_author``).
 
+What the page starts on a machine carries a token of its own, and that token
+says so: it is held to all of this as the page is.
+
 Managing a machine -- creating, changing, deleting, granting, resetting, the
 browser and its logins -- stays the person's own.
 
@@ -22,7 +25,7 @@ command on a real one is ``workspace/tests/e2e/test_app_runs_on_machines_e2e``.
 from __future__ import annotations
 
 import asyncio
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
@@ -32,7 +35,9 @@ from websockets.exceptions import ConnectionClosed
 
 from app.core.api.actor_policy import APP_PERSON_ONLY, APP_ROUTE_NOT_ALLOWED
 from app.core.authorization.app_author import APP_EXCEEDS_AUTHOR
+from app.core.authorization.delegation import DEFAULT_POD_AGENT_NAME, AppOrigin
 from app.core.authorization.tests.e2e import test_app_pin_e2e as pin
+from app.modules.identity.contracts.delegated_tokens import mint_delegated_token
 from app.modules.test_support.e2e.live_socket import ws_url
 from app.modules.test_support.e2e_authz import signup_user
 from app.modules.workspace.api.controllers.machine_socket_auth import CLOSE_NOT_FOUND
@@ -270,3 +275,90 @@ async def test_the_browser_logins_and_reset_stay_the_persons(
             f"{method} {path}: {response.text}"
         )
         assert pin._code(response) == APP_ROUTE_NOT_ALLOWED, f"{method} {path}"
+
+
+# --- what the page started -----------------------------------------------------
+
+
+async def _token_of_what_the_page_started(client: AsyncClient, world) -> dict[str, str]:
+    """The token a process gets when the owner opens the editor's app and its
+    page starts one: the pod's own agent acting for the owner, for that app."""
+    listed = await client.get(f"/pods/{world['pod_id']}/apps")
+    (app,) = listed.json()["items"]
+    token = await mint_delegated_token(
+        user_id=UUID(world["owner"]["id"]),
+        workload_type="AGENT",
+        workload_id=UUID(world["pod_id"]),
+        pod_id=UUID(world["pod_id"]),
+        session_id=str(uuid4()),
+        workload_name=DEFAULT_POD_AGENT_NAME,
+        scope=None,
+        delegated_tokens_enabled=True,
+        app=AppOrigin(app_id=UUID(app["id"]), publisher_id=UUID(world["editor"]["id"])),
+    )
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def test_what_a_page_started_gets_no_git_credential(
+    authenticated_client: AsyncClient, browser: AsyncClient, world
+):
+    """The page is refused one and reads whatever its process prints, so the
+    process is refused one too -- asking itself, or starting another with it."""
+    started = await _token_of_what_the_page_started(authenticated_client, world)
+    pod_id = world["pod_id"]
+
+    asked = await browser.post(
+        f"/pods/{pod_id}/connectors/github/git-credential",
+        headers=started,
+        json={"repository": "octo/site"},
+    )
+    assert asked.status_code == status.HTTP_403_FORBIDDEN, asked.text
+    assert pin._code(asked) == APP_PERSON_ONLY, asked.text
+
+    # Nor may it empty the machine it runs on, which the pod's agent may.
+    reset = await browser.post(
+        "/machines/me:reset", headers=started, json={"scopes": ["processes"]}
+    )
+    assert reset.status_code == status.HTTP_403_FORBIDDEN, reset.text
+
+
+async def test_what_a_page_started_loses_machines_when_the_app_is_opened_up(
+    authenticated_client: AsyncClient, browser: AsyncClient, world
+):
+    started = await _token_of_what_the_page_started(authenticated_client, world)
+    before = await browser.get("/machines/me/previews", headers=started)
+    assert before.status_code == status.HTTP_200_OK, before.text
+
+    await _open_to_everyone(authenticated_client, world["pod_id"])
+
+    after = await browser.get("/machines/me/previews", headers=started)
+    assert after.status_code == status.HTTP_403_FORBIDDEN, after.text
+    assert pin._code(after) == "MACHINE_PRIVATE_APPS_ONLY", after.text
+
+
+async def test_what_a_page_started_writes_no_more_than_its_publisher_could(
+    authenticated_client: AsyncClient, browser: AsyncClient, world
+):
+    """The owner may make a table; the app's publisher, a plain member now, may
+    not. The page is held to that, and its process is no way around it."""
+    pod_id = world["pod_id"]
+    started = await _token_of_what_the_page_started(authenticated_client, world)
+
+    async def make_a_table():
+        return await browser.post(
+            f"/pods/{pod_id}/datastore/tables",
+            headers=started,
+            json={
+                "name": f"t_{uuid4().hex[:8]}",
+                "columns": [{"name": "note", "type": "TEXT"}],
+            },
+        )
+
+    allowed = await make_a_table()
+    assert allowed.status_code == status.HTTP_201_CREATED, allowed.text
+
+    await _roles(authenticated_client, pod_id, world["editor"], ["POD_USER"])
+
+    refused = await make_a_table()
+    assert refused.status_code == status.HTTP_403_FORBIDDEN, refused.text
+    assert pin._code(refused) == APP_EXCEEDS_AUTHOR, refused.text

@@ -41,13 +41,12 @@ def starter_of(
         if started_by is None:
             return None
         return MachineCaller(CallerKind.USER, user_id=started_by)
-    if claims.app_id is not None:
+    if claims.app is not None:
         return MachineCaller(
             CallerKind.APP,
             user_id=claims.user_id,
             pod_id=claims.pod_id,
-            app_id=claims.app_id,
-            app_release=claims.app_release,
+            app=claims.app,
         )
     if claims.workload_type is None:
         return MachineCaller(CallerKind.USER, user_id=claims.user_id)

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from app.core.authorization.app_author import bind_publisher_of
+from app.core.authorization.app_author import bind_publisher
 from app.core.authorization.context import (
     Context,
     ResourceRef,
@@ -64,12 +64,12 @@ class DatabaseMachineFacts:
         to every account, a viewer removed from the pod and a publisher who
         lost their role each count from the next call.
         """
-        if caller.app_id is None or caller.pod_id is None:
+        if caller.app is None or caller.pod_id is None:
             return NO_APP
         known = self._apps.get(caller)
         if known is None:
             known = self._apps[caller] = await self._read_standing(
-                caller, app_id=caller.app_id, pod_id=caller.pod_id
+                caller, app_id=caller.app.app_id, pod_id=caller.pod_id
             )
         return known
 
@@ -179,12 +179,10 @@ class DatabaseMachineFacts:
             )
             if caller.kind is CallerKind.USER:
                 return ctx
-            if caller.app_id is None:
+            if caller.app is None:
                 # A page whose app nobody could name keeps nothing.
                 return None
-            return await bind_publisher_of(
-                self._uow.session, ctx, app_id=caller.app_id, release=caller.app_release
-            )
+            return await bind_publisher(self._uow.session, ctx, caller.app.publisher_id)
         if caller.workload_id is None or caller.pod_id != pod_id:
             # A workload acts only in its own pod.
             return None

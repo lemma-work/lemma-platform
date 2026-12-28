@@ -34,6 +34,7 @@ from dataclasses import dataclass
 from enum import IntEnum, StrEnum
 from uuid import UUID
 
+from app.core.authorization.delegation import AppOrigin
 from app.modules.workspace.domain.machine import (
     Machine,
     MachineKind,
@@ -69,10 +70,9 @@ class MachineCaller:
     pod_id: UUID | None = None
     #: The agent or function id, for grant lookups.
     workload_id: UUID | None = None
-    app_id: UUID | None = None
-    #: The release an app's preview host named (``r7`` of ``orders--r7``),
-    #: None for its live one: whose build the page is depends on it.
-    app_release: str | None = None
+    #: For an app: which, and whose build of it. None is an app nobody could
+    #: name, which uses nothing.
+    app: AppOrigin | None = None
     #: The run's conversation, for an agent: whom it answers decides whether
     #: it may use its person's own machine, and whether it is reading what
     #: people outside the pod wrote (``outside_text``).

@@ -95,9 +95,9 @@ class _Services:
     async def others_kept(self, machine_id, name) -> int:
         return 0
 
-    async def forget(self, machine_id, name) -> None:
-        self.forgotten.append(name)
-        self.definitions = [d for d in self.definitions if d.name != name]
+    async def forget(self, definition) -> None:
+        self.forgotten.append(definition.name)
+        self.definitions = [d for d in self.definitions if d is not definition]
 
     async def forget_all(self, machine_id) -> None:
         self.forgotten.extend(d.name for d in self.definitions)

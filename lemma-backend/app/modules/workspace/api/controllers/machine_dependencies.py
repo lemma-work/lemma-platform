@@ -17,7 +17,7 @@ from uuid import UUID
 
 from fastapi import Depends, Path, Request
 
-from app.core.authorization.delegation import DelegationClaims
+from app.core.authorization.delegation import AppOrigin, DelegationClaims
 from app.core.authorization.function_run import FunctionRunClaims
 
 from app.core.api.dependencies import get_uow_factory
@@ -80,6 +80,12 @@ def caller_from_principal(
     if user_id is None:
         raise MachineNotFound("me")
     claims = delegation_claims
+    if claims is not None and claims.app is not None:
+        # What an app's page started is that app here, not the pod's agent
+        # whose token it carries: the page's rule, and the page's refusals.
+        return MachineCaller(
+            CallerKind.APP, user_id=user_id, pod_id=claims.pod_id, app=claims.app
+        )
     if claims is not None:
         kind = (
             CallerKind.FUNCTION
@@ -96,13 +102,13 @@ def caller_from_principal(
     return MachineCaller(CallerKind.USER, user_id=user_id, pod_id=pod_id)
 
 
-def _as_app(caller: MachineCaller, request: Request) -> MachineCaller:
+async def _as_app(caller: MachineCaller, request: Request) -> MachineCaller:
     """The same person, held to the app's rule when an app's page sent this.
 
     Which app, if any, is ``core/app_pin``'s: it reads the host the browser
     says the request came from, which the page's script cannot choose.
     """
-    from app.core.app_pin import app_host_release, app_request_of
+    from app.core.app_pin import app_publisher, app_request_of
 
     app = app_request_of(request)
     if app is None or caller.kind is not CallerKind.USER:
@@ -111,8 +117,9 @@ def _as_app(caller: MachineCaller, request: Request) -> MachineCaller:
         CallerKind.APP,
         user_id=caller.user_id,
         pod_id=app.pod_id,
-        app_id=app.app_id,
-        app_release=app_host_release(request),
+        app=AppOrigin(
+            app_id=app.app_id, publisher_id=await app_publisher(request, app)
+        ),
     )
 
 
@@ -120,7 +127,7 @@ async def caller_for(
     request: Request, uow=None, *, pod_id: UUID | None = None
 ) -> MachineCaller:
     del uow
-    return _as_app(caller_from_request(request, pod_id=pod_id), request)
+    return await _as_app(caller_from_request(request, pod_id=pod_id), request)
 
 
 async def resolve_for_request(
@@ -191,12 +198,13 @@ def acting_user(request: Request, resolved: ResolvedMachine) -> UUID:
 def app_pod_context(
     request: Request, *, user_id: UUID, pod_id: UUID
 ) -> PodContext | None:
-    """For an app's page, its viewer held to the app's publisher -- as any
-    other write to the pod's files from it is. None for everybody else."""
-    from app.core.app_pin import app_request_of
+    """For an app, its viewer held to the app's publisher and to its own pod
+    -- as any other write to the pod's files from it is, whether its page asks
+    or something the page started. None for everybody else."""
+    from app.core.app_pin import acts_for_an_app
     from app.core.authorization.dependencies import resolve_pod_context
 
-    if app_request_of(request) is None:
+    if not acts_for_an_app(request):
         return None
 
     async def context(uow: SqlAlchemyUnitOfWork) -> Context:

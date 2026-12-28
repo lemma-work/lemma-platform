@@ -13,7 +13,7 @@ import asyncio
 import base64
 import contextlib
 import json
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 from uuid import UUID
 
 from fastapi import (
@@ -52,6 +52,9 @@ from app.modules.workspace.services.machine_processes import (
 from app.modules.workspace.services.machine_services import TokenClaims
 from app.modules.workspace.services.machine_roots import MachineRoots, roots_of
 from sandbox_runtime.protocol import ProcessState, TerminalSize
+
+if TYPE_CHECKING:
+    from app.modules.workspace.api.controllers.machine_socket_auth import SocketMachine
 
 logger = get_logger(__name__)
 
@@ -476,13 +479,13 @@ async def stream_process(
         authorize_socket,
     )
 
-    resolved = await authorize_socket(websocket, ref)
-    if resolved is None:
+    opened = await authorize_socket(websocket, ref)
+    if opened is None:
         return
-    machine_id = resolved.machine.id
+    machine_id = opened.machine.id
     await websocket.accept()
     reader = create_inherited_task(
-        _pump_output(websocket, processes, machine_id, str(process_id), after),
+        _pump_output(websocket, processes, opened, str(process_id), after),
         name="workspace.machine_process.stream_out",
     )
     try:
@@ -498,6 +501,8 @@ async def stream_process(
                 with contextlib.suppress(asyncio.CancelledError, WebSocketDisconnect):
                     await receive
                 break
+            if not await opened.still_allowed():
+                break
             await _apply_message(
                 processes, machine_id, str(process_id), receive.result()
             )
@@ -508,7 +513,7 @@ async def stream_process(
         with contextlib.suppress(asyncio.CancelledError):
             await reader
         with contextlib.suppress(RuntimeError, WebSocketDisconnect):
-            await websocket.close()
+            await websocket.close(code=opened.close_code)
 
 
 def _message(raw: str) -> bytes | TerminalSize | None:
@@ -544,14 +549,16 @@ async def _apply_message(
 async def _pump_output(
     websocket: WebSocket,
     processes: MachineProcesses,
-    machine_id: UUID,
+    opened: SocketMachine,
     process_id: str,
     after: int,
 ) -> None:
     sequence = after
     while True:
+        if not await opened.still_allowed():
+            return
         snapshot = await processes.output(
-            machine_id,
+            opened.machine.id,
             process_id,
             after_sequence=sequence,
             wait_seconds=_READ_WAIT_SECONDS,

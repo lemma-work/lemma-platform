@@ -569,7 +569,7 @@ class MachineProcesses:
         if definition.process_id:
             await self._registry.drop(machine_id, [definition.process_id])
         if not await may_restart(definition):
-            await self.services.forget(machine_id, definition.name)
+            await self.services.forget(definition)
             logger.info(
                 "workspace.machine_processes.service_forgotten_starter_lost_access.observed",
                 sandbox_id=str(machine_id),

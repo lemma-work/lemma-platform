@@ -20,6 +20,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from app.core.authorization.delegation import AppOrigin
 from app.modules.connectors.contracts.git_credentials import (
     AppGitGrant,
     GitCredential,
@@ -435,7 +436,10 @@ async def test_an_apps_page_is_given_no_credential():
     request = SimpleNamespace(
         state=SimpleNamespace(
             machine_caller=MachineCaller(
-                CallerKind.APP, user_id=uuid4(), pod_id=POD, app_id=uuid4()
+                CallerKind.APP,
+                user_id=uuid4(),
+                pod_id=POD,
+                app=AppOrigin(app_id=uuid4()),
             )
         )
     )

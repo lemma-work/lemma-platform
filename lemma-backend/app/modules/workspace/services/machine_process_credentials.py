@@ -17,7 +17,9 @@ authority and never more:
 - an app's page, as its viewer, gets the token pinned to the app's pod that
   the pod's own agent would carry for them, whichever machine it is -- on the
   viewer's own too. Never their own session: the page acts for them in its
-  pod and nowhere else, and so does what it starts;
+  pod and nowhere else, and so does what it starts. The token names the app
+  and its publisher (``delegation.AppOrigin``), so what it starts is refused
+  what the page is, and is the app again when it starts something itself;
 - anything else is refused rather than handed an unscoped token.
 
 Every token minted here is an access token with no refresh token behind it,
@@ -34,7 +36,6 @@ the machine creator's.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import replace
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
@@ -43,7 +44,7 @@ from app.modules.workspace.domain.machine_errors import MachineAccessDenied
 from app.modules.workspace.services.machine_services import TokenClaims
 
 if TYPE_CHECKING:
-    from app.core.authorization.delegation import DelegationClaims
+    from app.core.authorization.delegation import AppOrigin, DelegationClaims
     from app.core.authorization.function_run import FunctionRunClaims
 
 EnvMinter = Callable[..., Awaitable[dict[str, str]]]
@@ -67,12 +68,14 @@ async def process_env_for(
     ``machine_pod_id`` is the pod whose machine this is, None for a person's
     own: whether anybody else runs anything there."""
     if caller.kind is CallerKind.APP:
-        if delegation_claims is not None:
+        if caller.user_id is None or caller.pod_id is None or caller.app is None:
             raise _refused()
-        return await _for_an_app(
-            caller,
+        return await _pinned_to_the_pod(
+            caller.user_id,
+            caller.pod_id,
             get_env_vars=get_env_vars,
             delegated_tokens_enabled=delegated_tokens_enabled,
+            app=caller.app,
         )
 
     if caller.kind is CallerKind.USER:
@@ -132,28 +135,13 @@ async def process_env_for(
     return env, claims
 
 
-async def _for_an_app(
-    caller: MachineCaller, *, get_env_vars: EnvMinter, delegated_tokens_enabled: bool
-) -> tuple[dict[str, str], TokenClaims]:
-    """An app's page: pinned to the app's pod whichever machine it is on, and
-    remembering which app, so a service it left is asked about as that app's."""
-    if caller.user_id is None or caller.pod_id is None or caller.app_id is None:
-        raise _refused()
-    env, claims = await _pinned_to_the_pod(
-        caller.user_id,
-        caller.pod_id,
-        get_env_vars=get_env_vars,
-        delegated_tokens_enabled=delegated_tokens_enabled,
-    )
-    return env, replace(claims, app_id=caller.app_id, app_release=caller.app_release)
-
-
 async def _pinned_to_the_pod(
     user_id: UUID,
     pod_id: UUID,
     *,
     get_env_vars: EnvMinter,
     delegated_tokens_enabled: bool,
+    app: AppOrigin | None = None,
 ) -> tuple[dict[str, str], TokenClaims]:
     """A person's token on a pod machine, or an app's anywhere: the pod's own
     agent acting for them.
@@ -185,6 +173,7 @@ async def _pinned_to_the_pod(
         # Its own delegation session, kept with a service so a restart's
         # token is the same principal.
         session_id=str(uuid4()),
+        app=app,
     )
     env = await get_env_vars(
         user_id,
@@ -193,6 +182,7 @@ async def _pinned_to_the_pod(
         workload_id=claims.workload_id,
         workload_name=claims.workload_name,
         session_id=claims.session_id,
+        app=app,
     )
     return env, claims
 

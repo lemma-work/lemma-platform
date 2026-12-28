@@ -154,18 +154,15 @@ async def _context_of_publisher(
     )
 
 
-async def bind_publisher_of(
-    session: AsyncSession, ctx: Context, *, app_id: UUID, release: str | None
+async def bind_publisher(
+    session: AsyncSession, ctx: Context, publisher: UUID | None
 ) -> Context:
-    """:func:`bind_app_author` for a decision made away from the request: a
-    machine's, which a service restarted hours later asks again. ``ctx`` is
-    the viewer's, in the app's own pod; ``release`` is the one a preview host
-    named, None for the live one."""
-    from app.core.app_pin import published_by
-
+    """:func:`bind_app_author` for a decision made away from the page's own
+    request: a machine's, or one asked with the token of a process the page
+    started. ``ctx`` is the viewer's, in the app's own pod; ``publisher`` is
+    whose build the page ran, None for nobody (``delegation.AppOrigin``)."""
     if ctx.pod_id is None:
         raise ValueError("an app's viewer is held to its publisher in a pod")
-    publisher = await published_by(session, app_id, release)
     if publisher is None or publisher != ctx.user_id:
         ctx.app_author = await _context_of_publisher(
             session,
@@ -269,7 +266,7 @@ __all__ = [
     "APP_EXCEEDS_AUTHOR",
     "app_author_must_hold",
     "bind_app_author",
-    "bind_publisher_of",
+    "bind_publisher",
     "bounded_by_app_author",
     "refuse_beyond_app_author",
 ]

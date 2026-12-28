@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 
+from app.core.authorization.delegation import AppOrigin
 from app.modules.workspace.config import workspace_settings
 from app.modules.workspace.domain.machine import (
     Capabilities,
@@ -51,7 +52,7 @@ POD = uuid4()
 OTHER_POD = uuid4()
 AGENT = uuid4()
 FUNCTION = uuid4()
-APP = uuid4()
+APP = AppOrigin(app_id=uuid4(), publisher_id=uuid4())
 
 NONE, STATUS, USE, MANAGE = (
     MachineAccess.NONE,
@@ -96,7 +97,7 @@ def user(who=OWNER, pod=None):
 
 
 def app(who=OWNER, pod=POD):
-    return MachineCaller(CallerKind.APP, user_id=who, pod_id=pod, app_id=APP)
+    return MachineCaller(CallerKind.APP, user_id=who, pod_id=pod, app=APP)
 
 
 def agent(who=OWNER, pod=POD):

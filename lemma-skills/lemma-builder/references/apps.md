@@ -238,10 +238,12 @@ for await (const event of run) { /* output events, then the exit */ }
   may use it (editors and admins) can, and anyone else is told it does not exist.
 - **Private apps only.** An app whose visibility is `PUBLIC` uses no machine
   (`MACHINE_PRIVATE_APPS_ONLY`); keep one that runs code at `POD` or `RESTRICTED`.
-  Its publisher must be able to use the pod's machines too, so an editor or
-  admin publishes it (`APP_EXCEEDS_AUTHOR` otherwise).
+  When anyone but its publisher opens it, the publisher must be able to use the
+  pod's machines too, so have an editor or admin publish it
+  (`APP_EXCEEDS_AUTHOR` otherwise).
 - **What it runs acts for the viewer in this pod only**: `LEMMA_TOKEN` in the
-  process reaches this pod, not their other pods or organization.
+  process reaches this pod, not their other pods or organization, and is refused
+  what the app's page is, a git credential included.
 - **A viewer's machine may be asleep.** The first command after a while takes
   longer; show that it is starting. For many short runs, keep one process open
   and send it work with `run.input(...)`.

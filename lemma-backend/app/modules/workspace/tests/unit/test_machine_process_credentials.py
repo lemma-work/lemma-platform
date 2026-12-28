@@ -16,8 +16,18 @@ import pytest
 
 from app.core.authorization.delegation import (
     DEFAULT_POD_AGENT_NAME,
+    AppOrigin,
     DelegationClaims,
+    DelegationClaimsError,
     WorkloadPrincipalType,
+    parse_delegation_claims,
+)
+from app.modules.identity.infrastructure.supertokens_auth.token_factory import (
+    build_delegation_claims,
+    validate_delegation_claims_payload,
+)
+from app.modules.workspace.api.controllers.machine_dependencies import (
+    caller_from_principal,
 )
 from app.modules.workspace.domain.machine_access import CallerKind, MachineCaller
 from app.modules.workspace.domain.machine_errors import MachineAccessDenied
@@ -103,8 +113,7 @@ async def test_an_apps_process_is_pinned_to_the_apps_pod(machine_pod_id) -> None
         CallerKind.APP,
         user_id=PERSON,
         pod_id=POD,
-        app_id=uuid4(),
-        app_release="r7",
+        app=AppOrigin(app_id=uuid4(), publisher_id=uuid4()),
     )
 
     env = await _env(app, minter, machine_pod_id=machine_pod_id)
@@ -114,16 +123,83 @@ async def test_an_apps_process_is_pinned_to_the_apps_pod(machine_pod_id) -> None
     (user_id, pod_id), kwargs = minter.calls[0]
     assert (user_id, pod_id) == (PERSON, POD)
     assert kwargs["workload_id"] == POD, "the pod's own agent"
+    assert kwargs["app"] == app.app, "and the app behind it"
     # And a service it leaves is asked about, at a restart, as that app's.
     assert claims is not None
     kept = TokenClaims.from_json(claims.to_json())
     assert starter_of(kept, PERSON) == app
 
 
-@pytest.mark.parametrize("missing", ["user_id", "pod_id", "app_id"])
+@pytest.mark.parametrize("publisher", [uuid4(), None], ids=["known", "nobody"])
+async def test_what_an_app_started_is_that_app_when_its_token_is_used(
+    publisher,
+) -> None:
+    """The token is the pod agent's. Read as only that, it could ask for the
+    git credential, or the browser, that the page itself is refused."""
+    app = AppOrigin(app_id=uuid4(), publisher_id=publisher)
+    minted = build_delegation_claims(
+        workload_type="AGENT",
+        workload_id=POD,
+        pod_id=POD,
+        session_id=str(uuid4()),
+        invoked_by_user_id=PERSON,
+        workload_name=DEFAULT_POD_AGENT_NAME,
+        app=app,
+    )
+
+    # Through the same normalising a session's payload goes through.
+    claims = parse_delegation_claims(validate_delegation_claims_payload(minted))
+    caller = caller_from_principal(user_id=PERSON, delegation_claims=claims)
+
+    assert caller == MachineCaller(CallerKind.APP, user_id=PERSON, pod_id=POD, app=app)
+    # And what it starts in turn is still the app's.
+    again = await _claims_for(caller, _Minter(), delegation_claims=claims)
+    assert again is not None and again.app == app
+
+
+async def test_a_token_naming_an_app_badly_is_refused_not_read_as_no_app() -> None:
+    minted = build_delegation_claims(
+        workload_type="AGENT",
+        workload_id=POD,
+        pod_id=POD,
+        session_id=str(uuid4()),
+        invoked_by_user_id=PERSON,
+        app=AppOrigin(app_id=uuid4()),
+    )
+
+    with pytest.raises(DelegationClaimsError):
+        parse_delegation_claims(minted | {"gpy_app_id": "not-an-id"})
+
+
+async def test_an_older_release_can_mint_nothing_for_an_apps_service() -> None:
+    """After a rollback the row is still there, and older code reads it without
+    its ``app``: it must not bring the app's command back as the pod's agent."""
+    kept = TokenClaims(
+        user_id=PERSON,
+        pod_id=POD,
+        workload_type="AGENT",
+        workload_id=POD,
+        app=AppOrigin(app_id=uuid4()),
+    ).to_json()
+
+    with pytest.raises(DelegationClaimsError):
+        parse_delegation_claims(
+            build_delegation_claims(
+                workload_type=str(kept["workload_type"]),
+                workload_id=POD,
+                pod_id=POD,
+                session_id=str(uuid4()),
+                invoked_by_user_id=PERSON,
+            )
+        )
+    assert TokenClaims.from_json(kept).workload_type == "AGENT"
+
+
+@pytest.mark.parametrize("missing", ["user_id", "pod_id", "app"])
 async def test_an_app_nobody_could_place_starts_nothing(missing) -> None:
     minter = _Minter()
-    known = {"user_id": PERSON, "pod_id": POD, "app_id": uuid4()} | {missing: None}
+    app = AppOrigin(app_id=uuid4())
+    known = {"user_id": PERSON, "pod_id": POD, "app": app} | {missing: None}
 
     with pytest.raises(MachineAccessDenied):
         await _env(MachineCaller(CallerKind.APP, **known), minter, machine_pod_id=POD)

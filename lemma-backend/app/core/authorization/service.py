@@ -752,7 +752,7 @@ class AuthorizationDataService:
                 code="DELEGATION_USER_MISMATCH",
                 status_code=403,
             )
-        return await self.build_delegated_workload_context(
+        ctx = await self.build_delegated_workload_context(
             user_id=user_id,
             principal_type=claims.actor_type.value,
             principal_id=claims.actor_id,
@@ -763,6 +763,12 @@ class AuthorizationDataService:
             delegation_session_id=claims.session_id,
             delegation_actor_name=claims.actor_name,
         )
+        if claims.app is None:
+            return ctx
+        # Started by an app's page: held to that app's publisher, as the page is.
+        from app.core.authorization.app_author import bind_publisher
+
+        return await bind_publisher(self.session, ctx, claims.app.publisher_id)
 
     async def _ensure_role_with_permissions(
         self,

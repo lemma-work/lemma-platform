@@ -239,44 +239,37 @@ async def app_publisher(connection: HTTPConnection, app: AppOnHost) -> UUID | No
     matching releases by different people -- and the caller then holds the page
     to nobody's authority rather than guess.
     """
+    release_ref = app_host_release(connection)
     async with async_session_maker() as session:
-        return await published_by(session, app.app_id, app_host_release(connection))
-
-
-async def published_by(
-    session: AsyncSession, app_id: UUID, release_ref: str | None
-) -> UUID | None:
-    """:func:`app_publisher`, for a caller that kept which app and release
-    rather than the request: the live release when ``release_ref`` is None."""
-    if release_ref is None:
-        return (
-            await session.execute(
-                text(
-                    "SELECT COALESCE(app_releases.created_by, apps.user_id) "
-                    "FROM apps LEFT JOIN app_releases "
-                    "ON app_releases.id = apps.current_release_id "
-                    "WHERE apps.id = :app_id"
-                ),
-                {"app_id": app_id},
+        if release_ref is None:
+            return (
+                await session.execute(
+                    text(
+                        "SELECT COALESCE(app_releases.created_by, apps.user_id) "
+                        "FROM apps LEFT JOIN app_releases "
+                        "ON app_releases.id = apps.current_release_id "
+                        "WHERE apps.id = :app_id"
+                    ),
+                    {"app_id": app.app_id},
+                )
+            ).scalar_one_or_none()
+        number, prefix = _release_candidates(release_ref)
+        publishers = (
+            (
+                await session.execute(
+                    text(
+                        "SELECT DISTINCT COALESCE(app_releases.created_by, apps.user_id) "
+                        "FROM app_releases JOIN apps ON apps.id = app_releases.app_id "
+                        "WHERE app_releases.app_id = :app_id AND ("
+                        "app_releases.release_number = :number "
+                        "OR app_releases.version LIKE :prefix ESCAPE '\\')"
+                    ),
+                    {"app_id": app.app_id, "number": number, "prefix": prefix},
+                )
             )
-        ).scalar_one_or_none()
-    number, prefix = _release_candidates(release_ref)
-    publishers = (
-        (
-            await session.execute(
-                text(
-                    "SELECT DISTINCT COALESCE(app_releases.created_by, apps.user_id) "
-                    "FROM app_releases JOIN apps ON apps.id = app_releases.app_id "
-                    "WHERE app_releases.app_id = :app_id AND ("
-                    "app_releases.release_number = :number "
-                    "OR app_releases.version LIKE :prefix ESCAPE '\\')"
-                ),
-                {"app_id": app_id, "number": number, "prefix": prefix},
-            )
+            .scalars()
+            .all()
         )
-        .scalars()
-        .all()
-    )
     return publishers[0] if len(publishers) == 1 else None
 
 
@@ -318,6 +311,15 @@ def app_request_of(connection: HTTPConnection) -> AppOnHost | None:
     """The app a request was recognised as coming from, once ``verify_auth``
     has run; None for the person themselves."""
     return getattr(connection.state, "app_request", None)
+
+
+def acts_for_an_app(connection: HTTPConnection) -> bool:
+    """Whether an app is behind this request: its page, or -- with the token
+    that says so -- something its page started on a machine."""
+    claims = getattr(connection.state, "delegation_claims", None)
+    return app_request_of(connection) is not None or (
+        claims is not None and claims.app is not None
+    )
 
 
 def refuse_other_pod(
@@ -468,6 +470,7 @@ __all__ = [
     "ORIGIN_NULL_NOT_ALLOWED",
     "AppOnHost",
     "UnknownAppHost",
+    "acts_for_an_app",
     "app_host_slug",
     "app_is_private",
     "app_of_connection",
@@ -478,6 +481,5 @@ __all__ = [
     "app_request_of",
     "is_null_origin",
     "pin_app_request",
-    "published_by",
     "refuse_other_pod",
 ]
