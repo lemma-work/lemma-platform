@@ -64,16 +64,6 @@ async def _open_to_everyone(client: AsyncClient, pod_id: str) -> None:
         assert changed.status_code == status.HTTP_200_OK, changed.text
 
 
-async def _roles(owner: AsyncClient, pod_id: str, user: dict, roles: list[str]):
-    found = await owner.get(f"/pods/{pod_id}/members/lookup/by-user-id/{user['id']}")
-    assert found.status_code == status.HTTP_200_OK, found.text
-    changed = await owner.patch(
-        f"/pods/{pod_id}/members/{found.json()['pod_member_id']}/roles",
-        json={"roles": roles},
-    )
-    assert changed.status_code == status.HTTP_200_OK, changed.text
-
-
 @pytest.mark.parametrize("role", ["owner", "POD_USER", "POD_VIEWER"])
 async def test_a_private_app_uses_its_viewers_own_machine(
     authenticated_client: AsyncClient,
