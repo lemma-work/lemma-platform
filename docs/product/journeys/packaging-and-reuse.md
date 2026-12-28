@@ -212,9 +212,10 @@ The promise for the person exporting: their credentials do not travel with it.
   require permission to edit that app.
 - When a person loses access to a private app, the system shall refuse to load
   its pages and data even if they opened them before.
-- When a person loses access to a private app, the system shall refuse its
-  files, except that their browser may reuse its own copy of a script, style,
-  image or font it already loaded for up to five minutes.
+- When a person loses access to a private app in any of these ways, the system
+  shall refuse its files too, within the same minute. The one exception is a
+  script, style, image or font their browser already loaded: that browser may
+  reuse its own copy, whoever is using it, for up to five minutes.
 - When a person opens a private app, the system shall grant no access to other
   apps merely because they opened it.
 - When an app acts on a person's behalf, the system shall allow only actions
