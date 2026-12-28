@@ -293,10 +293,9 @@ export class AgentController {
   private readonly listeners = new Set<() => void>();
 
   private abort: AbortController | null = null;
-  /** Moves on when the owner goes, so that what was being read then does not
-   *  open a stream afterwards. A count and not a flag: React runs the same
-   *  controller again after a remount. */
-  private owner = 0;
+  /** The owner has gone, so what was being read then is not to open a stream.
+   *  Until it is back: React runs the same controller again after a remount. */
+  private gone = false;
   private streamingBuffer = "";
   private streamingThinkingBuffer = "";
   private streamingToolToken = "";
@@ -324,6 +323,7 @@ export class AgentController {
   // -- store ------------------------------------------------------------------
 
   subscribe = (listener: () => void): (() => void) => {
+    this.gone = false;
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
@@ -439,7 +439,7 @@ export class AgentController {
 
   /** Abort any active stream and clear timers. Call when the owner unmounts. */
   destroy = (): void => {
-    this.owner += 1;
+    this.gone = true;
     this.abort?.abort();
     this.abort = null;
     if (this.pendingFlush) {
@@ -454,6 +454,7 @@ export class AgentController {
   };
 
   setConversationId = (nextConversationId: string | null): void => {
+    this.gone = false;
     this.abort?.abort();
     this.abort = null;
     if (this.state.conversationId === nextConversationId) {
@@ -884,7 +885,6 @@ export class AgentController {
     input: SendAssistantMessageOptions = {},
   ): Promise<Conversation> => {
     this.patch({ error: null });
-    const owner = this.owner;
     let opening: AbortController | null = null;
     try {
       const resolvedConversation = await this.ensureConversation(input.conversationId);
@@ -903,9 +903,9 @@ export class AgentController {
         { content, metadata: input.metadata ?? undefined },
         { pod_id: scope.podId ?? undefined, signal: controller.signal },
       );
-      if (owner !== this.owner) {
-        // The owner went while the conversation was being found. The message is
-        // sent, and nobody is left to follow the run it started.
+      if (this.gone) {
+        // The owner went while the conversation was being made or found. The
+        // message is sent, and nobody is left to follow the run it started.
         controller.abort();
         this.release(controller);
         void stream.cancel().catch(() => undefined);
@@ -1002,6 +1002,8 @@ export class AgentController {
     } catch (resumeError) {
       if (opening) this.release(opening);
       const normalized = normalizeError(resumeError, "Failed to resume conversation.");
+      // Called off, by a newer stream or by leaving: nothing went wrong.
+      if (opening?.signal.aborted) throw normalized;
       this.patch({ error: normalized });
       this.options.onError?.(resumeError);
       throw normalized;
@@ -1021,9 +1023,8 @@ export class AgentController {
 
     const knownRunning = isConversationRunningStatus(this.state.status);
     if (!knownRunning) {
-      const owner = this.owner;
       const latestConversation = await this.refreshConversation(id);
-      if (owner !== this.owner) return false;
+      if (this.gone) return false;
       if (!latestConversation || !isConversationRunningStatus(latestConversation.status)) {
         return false;
       }

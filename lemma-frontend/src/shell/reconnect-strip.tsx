@@ -55,8 +55,6 @@ function stillUnanswered(cache: QueryClient): boolean {
 export function ReconnectStrip() {
     const cache = useQueryClient();
     const [connection, setConnection] = useState<Connection>(CONNECTED);
-    const current = useRef(connection);
-    current.current = connection;
     const enabled = source.label !== "sample" && hasApiUrl();
     /* The browser's own word on its network. */
     const [offline, setOffline] = useState(false);
@@ -119,24 +117,28 @@ export function ReconnectStrip() {
             setNextAt(null);
             const answered = await probe();
             if (cancelled) return;
-            const { next } = afterProbe(current.current, answered);
-            setConnection(next);
-            if (!answered || !missed.current) return;
-            const wait = rereadDelay(reread.current, Date.now());
-            if (wait > 0) await new Promise((resolve) => { setTimeout(resolve, wait); });
-            /* Gone again meanwhile: the recovery from that reads everything. */
-            if (current.current.phase !== "up" || !missed.current) return;
-            missed.current = false;
-            reread.current = Date.now();
-            window.dispatchEvent(new Event(RECONNECTED_EVENT));
-            await cache.invalidateQueries();
-            if (!stillUnanswered(cache)) setBack(true);
+            setConnection((was) => afterProbe(was, answered).next);
         }, delay);
         return () => {
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [cache, connection, enabled, offline, asked]);
+    }, [connection, enabled, offline, asked]);
+
+    /* The server is there, and something was missed while it was not: read
+       everything again. Gone again before that, and the recovery from that
+       does it instead. */
+    useEffect(() => {
+        if (!enabled || offline || connection.phase !== "up" || !missed.current) return;
+        const timer = setTimeout(async () => {
+            missed.current = false;
+            reread.current = Date.now();
+            window.dispatchEvent(new Event(RECONNECTED_EVENT));
+            await cache.invalidateQueries();
+            if (!stillUnanswered(cache)) setBack(true);
+        }, rereadDelay(reread.current, Date.now()));
+        return () => clearTimeout(timer);
+    }, [cache, connection, enabled, offline]);
 
     /* The countdown, a second at a time, only while it is shown. */
     useEffect(() => {

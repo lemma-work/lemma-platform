@@ -7,7 +7,8 @@
 // form-field derivation, poll heuristics) that apps compose into their own
 // timelines and forms. The React hooks are thin adapters over this.
 import type { LemmaClient } from "../../client.js";
-import { isTerminalWorkflowStatus, normalizeRunStatus, sleep } from "../../run-utils.js";
+import { reconnectDelay, refreshFailureKind } from "../../reachability.js";
+import { applyJitter, isTerminalWorkflowStatus, normalizeRunStatus, sleep } from "../../run-utils.js";
 import {
   buildSchemaFormFields,
   type JsonSchemaLike,
@@ -196,10 +197,10 @@ export class WorkflowController {
   private state: WorkflowSessionState;
   private readonly listeners = new Set<() => void>();
   private pollAbort: AbortController | null = null;
-  /** Moves on when the owner goes, so that what was still being asked for then
-   *  does not start polling afterwards. A count and not a flag: React runs the
-   *  same controller again after a remount. */
-  private owner = 0;
+  /** The owner has gone, so what was still being asked for then is not to
+   *  start polling. Until it is back: React runs the same controller again
+   *  after a remount. */
+  private gone = false;
 
   constructor(options: WorkflowControllerOptions) {
     this.options = options;
@@ -215,6 +216,7 @@ export class WorkflowController {
   // -- store ------------------------------------------------------------------
 
   subscribe = (listener: () => void): (() => void) => {
+    this.gone = false;
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
@@ -247,7 +249,7 @@ export class WorkflowController {
   // -- polling ----------------------------------------------------------------
 
   private ensurePolling(): void {
-    if (this.options.autoPoll === false) return;
+    if (this.gone || this.options.autoPoll === false) return;
     if (!this.state.runId) return;
     if (this.pollAbort) return; // already polling
     this.startPolling();
@@ -260,26 +262,32 @@ export class WorkflowController {
 
     void (async () => {
       let quiet = 0;
+      let failures = 0;
       let seen: string | null = null;
       try {
         while (!abort.signal.aborted) {
           const id = this.state.runId;
           if (!id) break;
-          const latest = await this.refresh(id);
-          if (!latest) break;
+          const { run: latest, unanswered } = await this.look(id, failures === 0);
+          if (!latest) {
+            if (!unanswered) break;
+            // The server could not be asked. The run goes on without it.
+            const wait = applyJitter(reconnectDelay(failures));
+            failures += 1;
+            await sleep(wait, abort.signal);
+            continue;
+          }
+          if (failures > 0) this.patch({ error: null });
+          failures = 0;
           const latestStatus = normalizeRunStatus(latest.status);
           if (latestStatus && isTerminalWorkflowStatus(latestStatus)) break;
           const progress = progressOf(latest);
           quiet = progress === seen ? quiet + 1 : 0;
           seen = progress;
-          try {
-            await sleep(pollWait(this.options.pollIntervalMs, latest, quiet), abort.signal);
-          } catch (sleepError) {
-            if (sleepError instanceof Error && sleepError.name === "AbortError") break;
-            throw sleepError;
-          }
+          await sleep(pollWait(this.options.pollIntervalMs, latest, quiet), abort.signal);
         }
       } catch (pollError) {
+        if (abort.signal.aborted) return;
         const normalized = normalizeError(pollError, "Failed while polling flow run.");
         this.patch({ error: normalized });
         this.options.onError?.(pollError);
@@ -287,6 +295,13 @@ export class WorkflowController {
         if (this.pollAbort === abort) this.stopPolling();
       }
     })();
+  }
+
+  /** For a run that has just been set going: the next look may have been put
+   *  some way off, by a run that was waiting on a person. */
+  private pollAnew(): void {
+    this.stopPolling();
+    this.ensurePolling();
   }
 
   private stopPolling(): void {
@@ -299,6 +314,7 @@ export class WorkflowController {
   // -- lifecycle --------------------------------------------------------------
 
   setRunId = (nextRunId: string | null): void => {
+    this.gone = false;
     this.stopPolling();
     if (!nextRunId) {
       this.patch({ runId: null, run: null, status: undefined });
@@ -314,7 +330,7 @@ export class WorkflowController {
 
   /** Abort polling and drop listeners. Call when the owner unmounts. */
   destroy = (): void => {
-    this.owner += 1;
+    this.gone = true;
     this.listeners.clear();
     this.stopPolling();
   };
@@ -324,17 +340,25 @@ export class WorkflowController {
   refresh = async (explicitRunId?: string | null): Promise<FlowRun | null> => {
     const id = explicitRunId ?? this.state.runId;
     if (!id) return null;
+    return (await this.look(id, true)).run;
+  };
+
+  /** Reads the run. `unanswered` is the server not having said anything about
+   *  it, as against refusing; `tell` is whether a failure is news. */
+  private look = async (id: string, tell: boolean): Promise<{ run: FlowRun | null; unanswered: boolean }> => {
     try {
       const resolvedPodId = resolvePodId(this.client, this.scope.podId);
       const nextRun = await this.client.workflows.runs.get(id, resolvedPodId);
       this.patch({ run: nextRun, status: normalizeRunStatus(nextRun.status) });
       this.options.onRun?.(nextRun);
-      return nextRun;
+      return { run: nextRun, unanswered: false };
     } catch (refreshError) {
-      const normalized = normalizeError(refreshError, "Failed to fetch flow run.");
-      this.patch({ error: normalized });
-      this.options.onError?.(refreshError);
-      return null;
+      if (tell) {
+        const normalized = normalizeError(refreshError, "Failed to fetch flow run.");
+        this.patch({ error: normalized });
+        this.options.onError?.(refreshError);
+      }
+      return { run: null, unanswered: refreshFailureKind(refreshError) === "unreachable" };
     }
   };
 
@@ -360,7 +384,6 @@ export class WorkflowController {
   };
 
   start = async (options: WorkflowStartOptions = {}): Promise<FlowRun> => {
-    const owner = this.owner;
     this.patch({ error: null });
 
     const scopedClient = resolvePodClient(this.client, resolvePodId(this.client, this.scope.podId));
@@ -385,15 +408,14 @@ export class WorkflowController {
     this.patch({ run: created, runId: created.id ?? null, status: normalizeRunStatus(created.status) });
     this.options.onRun?.(created);
 
-    if (options.connect !== false && created.id && owner === this.owner) {
+    if (options.connect !== false && created.id && !this.gone) {
       await this.refresh(created.id);
     }
-    if (owner === this.owner) this.ensurePolling();
+    this.pollAnew();
     return created;
   };
 
   resume = async (options: WorkflowResumeOptions): Promise<FlowRun> => {
-    const owner = this.owner;
     this.patch({ error: null });
 
     const resolvedPodId = resolvePodId(this.client, this.scope.podId);
@@ -418,15 +440,10 @@ export class WorkflowController {
     this.patch({ run: resumed, runId: resumed.id ?? id, status: normalizeRunStatus(resumed.status) });
     this.options.onRun?.(resumed);
 
-    if (options.connect !== false && owner === this.owner) {
+    if (options.connect !== false && !this.gone) {
       await this.refresh(resumed.id ?? id);
     }
-    if (owner === this.owner) {
-      // The run is moving again, and the look a waiting one was given may be
-      // some way off.
-      this.stopPolling();
-      this.ensurePolling();
-    }
+    this.pollAnew();
     return resumed;
   };
 

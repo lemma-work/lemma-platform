@@ -397,7 +397,10 @@ function useLiveEngine(podId: string, routeId: string, enabled: boolean, lastTur
         hasMore: Boolean(olderToken),
         loadingOlder,
         loadOlder,
-        retryLoad: () => setLoadAttempt((attempt) => attempt + 1),
+        retryLoad: () => {
+            chatReads.again();
+            setLoadAttempt((attempt) => attempt + 1);
+        },
         reload: () => transportReload.now(),
         markCreated: (id) => { createdHere.current = id; },
         create: async (choice, repository) => {

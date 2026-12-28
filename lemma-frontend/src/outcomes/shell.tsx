@@ -35,7 +35,7 @@ import {
     type AskWith, type ContactWaiting, type Fill, type Go, type Handoff, type KeptApp, type View,
 } from "./model";
 import { useNeedsYou, usePodActivity, usePodDetails, useRecents } from "./data";
-import { standInEvery } from "./stand-in";
+import { standInEvery, useOverviewFailure } from "./stand-in";
 import { named, readNamed, type Names } from "./named-address";
 import { FrameArrival } from "./arrival";
 import { firstLemma } from "./first-lemma";
@@ -405,13 +405,13 @@ export function OutcomesShell() {
        is working in stays exact. If the overview fails or is too slow, each
        Lemma is read on its own, as before it existed. */
     const recents = useRecents(sampled ? null : orgId);
-    const overviewDown = !sampled && recents.isError && recents.data === undefined;
+    const { down: overviewDown, problem: overviewProblem } = useOverviewFailure(recents, sampled);
     const inView = podOfView(view);
     const readAlone = useMemo(
         () => (sampled || overviewDown ? list : list.filter((one) => one.id === inView)),
         [sampled, overviewDown, list, inView],
     );
-    const alone = usePodActivity(readAlone, (podId) => standInEvery(recents.error, sampled || podId === inView));
+    const alone = usePodActivity(readAlone, (podId) => standInEvery(overviewProblem, sampled || podId === inView));
     const activity = useMemo(() => {
         if (sampled || overviewDown) return alone.byPod;
         const all = activityOfRecents(recents.data?.pods ?? [], (iso) => listStamp(iso));
