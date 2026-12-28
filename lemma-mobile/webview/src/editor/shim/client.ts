@@ -10,6 +10,8 @@ const refuse = (name: string) => () => Promise.reject(new CallError(name + " is 
 export function lemma(_podId?: string) {
     void _podId;
     return {
+        /* The app holds the session, and shows this page only inside one. */
+        auth: { getState: () => ({ status: "authenticated" as const }) },
         files: {
             get: (path: string) => call("fileDetail", path),
             getUrl: (path: string) => call<{ url?: string; app_url?: string }>("fileUrl", path),

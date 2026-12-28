@@ -8,6 +8,7 @@ import {
   type AgentTaskStatus,
   type CreateConversationInput,
 } from "../core/agent/index.js";
+import { stringifyComparable } from "./utils.js";
 
 // The inline agent-task preset: fire a one-shot run, watch the activity, render
 // the (optionally schema-parsed) output. A thin React adapter over AgentController
@@ -72,17 +73,22 @@ export function useAgentTask<T = unknown>(options: UseAgentTaskOptions): UseAgen
 
   useEffect(() => () => controller.destroy(), [controller]);
 
+  // `run` is one function while what it is given says the same, however the
+  // caller builds it.
+  const metadataKey = stringifyComparable(metadata ?? null);
+  const stableMetadata = useMemo(() => metadata ?? null, [metadataKey]);
+
   const run = useCallback(async (input: string | Record<string, unknown>): Promise<void> => {
     const createInput: CreateConversationInput = {
       title: title ?? null,
       instructions: instructions ?? undefined,
-      metadata: metadata ?? null,
+      metadata: stableMetadata,
       setActive: true,
     };
     await controller.createConversation(createInput);
     const content = typeof input === "string" ? input : JSON.stringify(input);
     await controller.sendMessage(content);
-  }, [controller, title, instructions, metadata]);
+  }, [controller, instructions, stableMetadata, title]);
 
   const stop = useCallback(() => {
     controller.cancel();

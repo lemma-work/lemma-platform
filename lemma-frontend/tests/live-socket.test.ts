@@ -210,6 +210,16 @@ test("4403 and 4404 are final; 4429 waits out other tabs rather than retrying at
     crowded.clock.advance(1_000);
     await settle();
     assert.equal(crowded.sockets.length, 2);
+    for (let refused = 0; refused < 5; refused += 1) {
+        crowded.last().drop(4429);
+        crowded.clock.advance(60_000);
+        await settle();
+    }
+    crowded.last().drop(4429);
+    const dialled = crowded.sockets.length;
+    crowded.clock.advance(59_000);
+    await settle();
+    assert.equal(crowded.sockets.length, dialled, "a minute apart at most often, once it has been refused for a while");
 });
 
 test("calls are answered on their own id; with no open socket they are refused at once", async () => {
@@ -320,4 +330,40 @@ test("back online or back to the tab: a socket waiting to reconnect dials now, a
     assert.equal(sockets.length, 2, "coming back dials now, not after the backoff");
     live.close();
     assert.equal(wake, null, "a closed socket stops listening");
+});
+
+test("a socket the server takes and at once drops is dialled less and less often", async () => {
+    const { live, sockets, clock, last } = harness();
+    live.subscribe("inbox", {}, recorder().handlers);
+    const dropFor = async (ms: number) => {
+        const from = sockets.length;
+        for (let gone = 0; gone < ms; gone += 250) {
+            await settle();
+            const socket = last();
+            if (socket.onclose && socket.closed === null) {
+                socket.hear({ type: "ready" });
+                socket.drop(1011);
+                socket.closed = 1011;
+            }
+            clock.advance(250);
+        }
+        return sockets.length - from;
+    };
+    await dropFor(120_000);
+    assert.ok(await dropFor(60_000) <= 3);
+});
+
+test("a socket that had been open a while is dialled again at once", async () => {
+    const { live, sockets, clock, last } = harness();
+    live.subscribe("inbox", {}, recorder().handlers);
+    await settle();
+    for (let dropped = 0; dropped < 6; dropped += 1) {
+        last().hear({ type: "ready" });
+        clock.advance(11_000);
+        const before = sockets.length;
+        last().drop(1006);
+        clock.advance(500);
+        await settle();
+        assert.equal(sockets.length, before + 1);
+    }
 });

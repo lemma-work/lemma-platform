@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { RecordFilter } from "../types.js";
 import { encodeSqlValue, quoteIdentifierPath, renderIdentifierPath, renderRecordFilters } from "./sql-utils.js";
+import { useAutoLoad } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 
 export interface RecordAggregateMetric {
@@ -113,11 +115,12 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
   enabled = true,
   autoLoad = true,
 }: UseRecordAggregatesOptions): UseRecordAggregatesResult<TRow> {
+  const clientRef = useSameClient(client);
   const [rows, setRows] = useState<TRow[]>([]);
   const [total, setTotal] = useState(0);
   const [sql, setSql] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const { load: autoLoader, isLoading, begin, stop } = useAutoLoad("useRecordAggregates");
 
   const metricsKey = stringifyComparable(metrics);
   const filtersKey = stringifyComparable(filters);
@@ -130,21 +133,22 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
   const trimmedTableName = tableName.trim();
   const isEnabled = enabled && trimmedTableName.length > 0 && stableMetrics.length > 0;
 
+
   const refresh = useCallback(async (signal?: AbortSignal): Promise<TRow[]> => {
     if (!isEnabled) {
       setRows([]);
       setTotal(0);
       setSql("");
       setError(null);
-      setIsLoading(false);
+      stop();
       return [];
     }
 
-    setIsLoading(true);
+    const over = begin();
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const nextSql = buildRecordAggregatesQuery({
         tableName: trimmedTableName,
         metrics: stableMetrics,
@@ -167,9 +171,9 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
       setError(normalized);
       return [];
     } finally {
-      if (!signal?.aborted) setIsLoading(false);
+      over();
     }
-  }, [client, isEnabled, limit, offset, podId, stableFilters, stableGroupBy, stableMetrics, stableOrderBy, trimmedTableName]);
+  }, [clientRef, isEnabled, limit, offset, podId, stableFilters, stableGroupBy, stableMetrics, stableOrderBy, trimmedTableName]);
 
   useEffect(() => {
     if (!isEnabled) {
@@ -177,15 +181,13 @@ export function useRecordAggregates<TRow extends Record<string, unknown> = Recor
       setTotal(0);
       setSql("");
       setError(null);
-      setIsLoading(false);
+      stop();
       return;
     }
 
     if (!autoLoad) return;
-    const controller = new AbortController();
-    void refresh(controller.signal);
-    return () => controller.abort();
-  }, [autoLoad, isEnabled, refresh]);
+    return autoLoader((signal) => { void refresh(signal); });
+  }, [autoLoad, autoLoader, isEnabled, refresh]);
 
   return useMemo(() => ({
     rows,

@@ -11,6 +11,7 @@ import {
     healthAnswered,
     isTransportFailure,
     probeDelay,
+    rereadDelay,
     suspect,
     type Connection,
 } from "./connection";
@@ -54,27 +55,33 @@ function stillUnanswered(cache: QueryClient): boolean {
 export function ReconnectStrip() {
     const cache = useQueryClient();
     const [connection, setConnection] = useState<Connection>(CONNECTED);
-    const current = useRef(connection);
-    current.current = connection;
     const enabled = source.label !== "sample" && hasApiUrl();
     /* The browser's own word on its network. */
     const [offline, setOffline] = useState(false);
     /* Something may have been missed -- the browser was offline, or the
        server did not answer -- so the recovery reads everything again. */
     const missed = useRef(false);
+    /* When everything on the page was last read again. */
+    const reread = useRef<number | null>(null);
     /* When the next probe goes, for the countdown; null while one is out. */
     const [nextAt, setNextAt] = useState<number | null>(null);
     const [now, setNow] = useState(0);
     /* A Try now press: the next probe goes at once. */
     const [asked, setAsked] = useState(0);
     const hurry = useRef(false);
+    /* The server is being looked for because somebody asked: if it is there,
+       the page is read again without the wait a recovery may have. */
+    const pressed = useRef(false);
     const [back, setBack] = useState(false);
 
     /* Start looking only when something failed in transport, or the browser
        went offline and back. */
     useEffect(() => {
         if (!enabled) return;
-        const look = () => setConnection((was) => suspect(was));
+        const look = () => {
+            setBack(false);
+            setConnection((was) => suspect(was));
+        };
         const unsubscribe = cache.getQueryCache().subscribe((event) => {
             if (event.type !== "updated") return;
             const { state } = event.query;
@@ -106,7 +113,10 @@ export function ReconnectStrip() {
             setNextAt(null);
             return;
         }
-        if (connection.phase === "down") missed.current = true;
+        if (connection.phase === "down") {
+            missed.current = true;
+            setBack(false);
+        }
         let cancelled = false;
         const delay = hurry.current ? 0 : probeDelay(connection);
         hurry.current = false;
@@ -116,19 +126,31 @@ export function ReconnectStrip() {
             setNextAt(null);
             const answered = await probe();
             if (cancelled) return;
-            const { next } = afterProbe(current.current, answered);
-            setConnection(next);
-            if (!answered || !missed.current) return;
-            missed.current = false;
-            window.dispatchEvent(new Event(RECONNECTED_EVENT));
-            await cache.invalidateQueries();
-            if (!stillUnanswered(cache)) setBack(true);
+            if (!answered) pressed.current = false;
+            setConnection((was) => afterProbe(was, answered).next);
         }, delay);
         return () => {
             cancelled = true;
             clearTimeout(timer);
         };
-    }, [cache, connection, enabled, offline, asked]);
+    }, [connection, enabled, offline, asked]);
+
+    /* The server is there, and something was missed while it was not: read
+       everything again. Gone again before that, and the recovery from that
+       does it instead. */
+    useEffect(() => {
+        if (!enabled || offline || connection.phase !== "up" || !missed.current) return;
+        const timer = setTimeout(async () => {
+            missed.current = false;
+            pressed.current = false;
+            reread.current = Date.now();
+            window.dispatchEvent(new Event(RECONNECTED_EVENT));
+            await cache.invalidateQueries();
+            /* Gone again while it was being read: the next recovery says so. */
+            if (!missed.current && !stillUnanswered(cache)) setBack(true);
+        }, pressed.current ? 0 : rereadDelay(reread.current, Date.now()));
+        return () => clearTimeout(timer);
+    }, [cache, connection, enabled, offline]);
 
     /* The countdown, a second at a time, only while it is shown. */
     useEffect(() => {
@@ -167,6 +189,7 @@ export function ReconnectStrip() {
                     disabled={nextAt === null}
                     onClick={() => {
                         hurry.current = true;
+                        pressed.current = true;
                         setAsked((n) => n + 1);
                     }}
                 >

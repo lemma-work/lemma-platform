@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import { FunctionRunFailedError } from "../http.js";
+import { refreshFailureKind } from "../reachability.js";
 import {
   functionRunPollDelay,
   isTerminalFunctionStatus,
   normalizeRunStatus,
   sleep,
+  unansweredWait,
 } from "../run-utils.js";
 import type { FunctionRun, FunctionRunSummary } from "../types.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient, resolvePodId } from "./utils.js";
 
 export interface UseFunctionSessionOptions {
@@ -72,6 +75,7 @@ export function useFunctionSession({
   onRun,
   onError,
 }: UseFunctionSessionOptions): UseFunctionSessionResult {
+  const clientRef = useSameClient(client);
   const [runId, setRunIdState] = useState<string | null>(externalRunId);
   const [run, setRun] = useState<FunctionRun | null>(null);
   const [status, setStatus] = useState<string | undefined>(undefined);
@@ -89,6 +93,8 @@ export function useFunctionSession({
   // The latest `start`'s wait. A second `start` aborts the first one's, and
   // so does unmounting: only the latest start's run reaches the state.
   const startControllerRef = useRef<AbortController | null>(null);
+  /** The error shown for a read the server did not answer, until it does. */
+  const unansweredRef = useRef<Error | null>(null);
 
   useEffect(() => { onRunRef.current = onRun; }, [onRun]);
   useEffect(() => () => {
@@ -113,14 +119,21 @@ export function useFunctionSession({
     }
   }, [externalRunId]);
 
-  const refresh = useCallback(async (explicitRunId?: string | null): Promise<FunctionRun | null> => {
-    const id = explicitRunId ?? runId;
-    if (!id) return null;
-
+  /** Reads the run. `unanswered` is the server not having said anything about
+   *  it, as against refusing, and `tell` whether that is news: a refusal
+   *  always is. What comes back once `signal` is aborted is not the state of
+   *  the run being followed, and is dropped. */
+  const look = useCallback(async (
+    id: string,
+    { tell = true, signal }: { tell?: boolean; signal?: AbortSignal } = {},
+  ): Promise<{ run: FunctionRun | null; unanswered: { error: unknown } | null }> => {
+    let read = false;
     try {
-      const scopedClient = resolvePodClient(client, resolvePodId(client, podId));
+      const scopedClient = resolvePodClient(clientRef.current, resolvePodId(clientRef.current, podId));
       const name = resolveFunctionName(functionName);
       const nextRun = await scopedClient.functions.runs.get(name, id);
+      if (signal?.aborted) return { run: null, unanswered: null };
+      read = true;
 
       setRun(nextRun);
       const nextStatus = normalizeRunStatus(nextRun.status);
@@ -130,14 +143,25 @@ export function useFunctionSession({
       setStatus(nextStatus);
       onRunRef.current?.(nextRun);
 
-      return nextRun;
+      return { run: nextRun, unanswered: null };
     } catch (refreshError) {
-      const normalized = normalizeError(refreshError, "Failed to fetch function run.");
-      setError(normalized);
-      onErrorRef.current?.(refreshError);
-      return null;
+      if (signal?.aborted) return { run: null, unanswered: null };
+      // Once the run has been read, what failed is the caller's own `onRun`.
+      const unanswered = !read && refreshFailureKind(refreshError) === "unreachable" ? { error: refreshError } : null;
+      if (tell || !unanswered) {
+        const normalized = normalizeError(refreshError, "Failed to fetch function run.");
+        if (unanswered) unansweredRef.current = normalized;
+        setError(normalized);
+        onErrorRef.current?.(refreshError);
+      }
+      return { run: null, unanswered };
     }
-  }, [client, functionName, podId, runId]);
+  }, [clientRef, functionName, podId]);
+
+  const refresh = useCallback(async (explicitRunId?: string | null): Promise<FunctionRun | null> => {
+    const id = explicitRunId ?? runId;
+    return id ? (await look(id)).run : null;
+  }, [look, runId]);
 
   const listHistory = useCallback(async (options: {
     functionName?: string;
@@ -145,7 +169,7 @@ export function useFunctionSession({
     pageToken?: string;
   } = {}): Promise<FunctionRunSummary[]> => {
     try {
-      const scopedClient = resolvePodClient(client, resolvePodId(client, podId));
+      const scopedClient = resolvePodClient(clientRef.current, resolvePodId(clientRef.current, podId));
       const name = resolveFunctionName(functionName, options.functionName);
       const response = await scopedClient.functions.runs.list(name, {
         limit: options.limit,
@@ -159,7 +183,7 @@ export function useFunctionSession({
       onErrorRef.current?.(listError);
       return [];
     }
-  }, [client, functionName, podId]);
+  }, [clientRef, functionName, podId]);
 
   const start = useCallback(async (options: {
     functionName?: string;
@@ -174,7 +198,7 @@ export function useFunctionSession({
 
     setError(null);
 
-    const scopedClient = resolvePodClient(client, resolvePodId(client, podId));
+    const scopedClient = resolvePodClient(clientRef.current, resolvePodId(clientRef.current, podId));
     const name = resolveFunctionName(functionName, options.functionName);
 
     // Queued, not run inside this request: a run longer than the client's
@@ -242,7 +266,7 @@ export function useFunctionSession({
         startControllerRef.current = null;
       }
     }
-  }, [client, functionName, podId, pollIntervalMs]);
+  }, [clientRef, functionName, podId, pollIntervalMs]);
 
   useEffect(() => {
     // With polling on, the poll's first look is this fetch; doing both read
@@ -279,11 +303,14 @@ export function useFunctionSession({
     const loop = async () => {
       setIsPolling(true);
       let attempt = 0;
+      let failures = 0;
 
       while (active) {
-        const latest = await refresh(runId);
-        if (!latest) {
-          break;
+        const { run: latest, unanswered } = await look(runId, { tell: failures === 0, signal: abortController.signal });
+        if (!latest && !unanswered) break;
+        if (latest && failures > 0) {
+          setError((shown) => (shown === unansweredRef.current ? null : shown));
+          failures = 0;
         }
         const latestStatus = normalizeRunStatus(latest?.status);
 
@@ -292,8 +319,15 @@ export function useFunctionSession({
         }
 
         try {
-          await sleep(functionRunPollDelay(attempt, pollIntervalMs), abortController.signal);
-          attempt += 1;
+          if (!unanswered) {
+            await sleep(functionRunPollDelay(attempt, pollIntervalMs), abortController.signal);
+            attempt += 1;
+          } else {
+            // The server could not be asked. The run goes on without it.
+            const wait = unansweredWait(unanswered.error, failures);
+            failures += 1;
+            await sleep(wait, abortController.signal);
+          }
         } catch (sleepError) {
           if (sleepError instanceof Error && sleepError.name === "AbortError") {
             break;
@@ -316,7 +350,7 @@ export function useFunctionSession({
       active = false;
       abortController.abort();
     };
-  }, [autoPoll, pollIntervalMs, refresh, runId]);
+  }, [autoPoll, look, pollIntervalMs, runId]);
 
   return {
     runId,

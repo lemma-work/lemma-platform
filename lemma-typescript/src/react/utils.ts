@@ -11,6 +11,13 @@ export function resolvePodClient(client: LemmaClient, podId?: string): LemmaClie
   return client.withPod(podId);
 }
 
+/** As `resolvePodClient`, for more than one request: a client of its own, which
+ *  stays in that pod when the one given is pointed at another between them. */
+export function pinPodClient(client: LemmaClient, podId?: string): LemmaClient {
+  const pod = podId ?? client.podId;
+  return pod ? client.withPod(pod) : client;
+}
+
 export function resolvePodId(client: LemmaClient, podId?: string): string {
   const resolved = podId ?? client.podId;
   if (!resolved) {

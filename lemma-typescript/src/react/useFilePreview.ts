@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 /**
@@ -46,6 +47,7 @@ export function useFilePreview({
   mode = "rendered",
   artifact = "document.md",
 }: UseFilePreviewOptions): UseFilePreviewResult {
+  const clientRef = useSameClient(client);
   const [content, setContent] = useState<string | null>(null);
   const [blob, setBlob] = useState<Blob | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -76,7 +78,7 @@ export function useFilePreview({
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       if (nextMode === "artifact") {
         const childPath = nextArtifact ? `${nextPath}/${nextArtifact}` : nextPath;
         const nextBlob = await scopedClient.files.children.content(childPath);
@@ -102,7 +104,7 @@ export function useFilePreview({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [artifact, client, enabled, mode, podId, trimmedPath]);
+  }, [artifact, clientRef, enabled, mode, podId, trimmedPath]);
 
   useEffect(() => {
     if (!isEnabled) {

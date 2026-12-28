@@ -16,6 +16,7 @@ import { configuredApiUrl } from "@/session/origins";
 import { CONVERSATION_ASKS, ASKS_REFETCH_MS } from "@/thread/waiting-on-you";
 import { joinWire, type JoinPolicy } from "@/data/joining";
 import { broughtSaid, type NeedsItem, type ShelfCard } from "./model";
+import { ACTIVITY_EVERY_MS } from "./stand-in";
 
 const live = () => source.label === "live";
 
@@ -23,7 +24,7 @@ const live = () => source.label === "live";
  *  them: the first page, newest first, which is what "lately" means here.
  *  Kept under the workspace's `["conversations", podId]`, so a message sent
  *  from a thread in this frame reads the list again, as it does there. */
-export function usePodActivity(pods: readonly Pod[]): { byPod: Map<string, ConversationRef[]>; pending: boolean } {
+export function usePodActivity(pods: readonly Pod[], every: (podId: string) => number = () => ACTIVITY_EVERY_MS): { byPod: Map<string, ConversationRef[]>; pending: boolean } {
     /* Stable, so the map keeps its identity until a result changes: an
        inline combine runs, and makes a new map, on every render. */
     const combine = useCallback((results: UseQueryResult<ConversationRef[]>[]) => ({
@@ -35,7 +36,8 @@ export function usePodActivity(pods: readonly Pod[]): { byPod: Map<string, Conve
             queryKey: ["conversations", pod.id, "outcome-activity"],
             queryFn: async () => (await source.listConversationsPage(pod.id, null, undefined, true)).items,
             staleTime: 30_000,
-            refetchInterval: 60_000,
+            refetchInterval: every(pod.id),
+            ...(every(pod.id) > ACTIVITY_EVERY_MS ? { retry: false } : {}),
         })),
         combine,
     });

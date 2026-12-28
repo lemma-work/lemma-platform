@@ -46,11 +46,24 @@ export function afterProbe(connection: Connection, answered: boolean): { next: C
 }
 
 /** How long to wait before the next probe: at once when first suspecting,
- *  then 1 s, 2 s, 4 s, capped at 5 s -- a restart takes a few seconds and the
- *  strip should go away soon after the server is back. */
-export function probeDelay(connection: Connection): number {
+ *  then up to 1 s, 2 s, 4 s, capped at 5 s -- a restart takes a few seconds
+ *  and the strip should go away soon after the server is back. Between half
+ *  the wait and all of it: every page reads itself again on the probe that
+ *  finds the server, and they should not all find it in the same instant. */
+export function probeDelay(connection: Connection, random: () => number = Math.random): number {
     if (connection.phase === "checking") return 0;
-    return Math.min(1_000 * 2 ** Math.max(0, connection.failures - 1), 5_000);
+    const wait = Math.min(1_000 * 2 ** Math.max(0, connection.failures - 1), 5_000);
+    return wait / 2 + random() * wait / 2;
+}
+
+/** The least time between two readings of everything on the page. */
+const REREAD_EVERY_MS = 30_000;
+
+/** How long a recovery waits before the page is read again: not at all, unless
+ *  the last one just did it. A server that keeps going down and coming back is
+ *  not helped by every page reading itself whole each time it does. */
+export function rereadDelay(lastAt: number | null, now: number): number {
+    return lastAt === null ? 0 : Math.max(0, lastAt + REREAD_EVERY_MS - now);
 }
 
 /** The event the strip announces a recovery with, for views that hold state
