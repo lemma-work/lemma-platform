@@ -13,10 +13,10 @@ only a promise marked `covered` with no test is.
 | --- | ---: |
 | `covered` | 181 |
 | `gap` | 7 |
-| `manual` | 37 |
+| `manual` | 38 |
 | `planned` | 38 |
 | `withdrawn` | 2 |
-| **total** | **265** |
+| **total** | **266** |
 
 Scenario tests declaring a promise: 463.
 
@@ -248,6 +248,7 @@ working one. It is listed because `covered` otherwise reads as
 | `PS-PACK-034` A Lemma with apps opens on its apps | `manual` | — |
 | `PS-PACK-035` Where a person is in an app is an address they can share | `manual` | — |
 | `PS-PACK-036` One app opens another app of the same Lemma | `manual` | — |
+| `PS-PACK-037` A private app runs work on a machine for the person using it | `manual` | — |
 
 ## [Scheduling and triggers](journeys/scheduling-and-triggers.md)
 

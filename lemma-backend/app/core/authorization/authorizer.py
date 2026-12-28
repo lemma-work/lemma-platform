@@ -34,7 +34,7 @@ from app.core.authorization.delegation import (
     DESTRUCTIVE_ACTIONS,
     WorkloadPrincipalType,
 )
-from app.core.authorization.app_author import bounded_by_app_author
+from app.core.authorization.app_limits import refused_to_an_app
 from app.core.authorization.outside_text_gate import outside_text_hold
 from app.core.authorization.session_approvals import has_session_approval
 
@@ -143,9 +143,10 @@ class Authorizer(ResourceHydrationMixin, GrantResolutionMixin):
         permission_id: str,
         resource: ResourceRef | None = None,
     ) -> AuthorizationDecision:
-        decision = await self._authorize_actor(ctx, permission_id, resource)
-        # From a pod app's page, only what its publisher could do (app_author).
-        return await bounded_by_app_author(self, ctx, permission_id, resource, decision)
+        refused = refused_to_an_app(ctx, permission_id, resource)
+        if refused is not None:
+            return refused
+        return await self._authorize_actor(ctx, permission_id, resource)
 
     async def _authorize_actor(
         self,

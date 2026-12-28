@@ -175,11 +175,14 @@ artifact.
   make a test pass unless the user asked for a fix.
 - Verify negative cases server-side. Hiding a button is useful UX, but it is not
   authorization enforcement.
-- For an app that runs code (`client.machines`), check it uses a machine of its
-  own pod, as its viewer: a viewer who may use the pod's machine gets the
-  result, one who may not gets "not found". `"me"` from an app must always be
-  refused -- an app never reaches its viewer's own machine -- and so must the
-  browser, logins, `home` resets and creating, changing or granting machines.
+- For an app that runs code (`client.machines`), check it deployed, not only
+  under `vite dev`, which signs in as you and skips every app rule. On `"me"` a
+  plain member must get the result, from their own machine; on a pod machine a
+  viewer who may use it gets the result and one who may not gets "not found".
+  An app that runs code must not be `PUBLIC`: check the refusal
+  (`MACHINE_PRIVATE_APPS_ONLY`) reads as something a person can act on. The
+  browser, logins, resets and creating, changing or granting machines must
+  always be refused.
 
 ## Cover product states and surfaces
 

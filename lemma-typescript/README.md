@@ -89,7 +89,7 @@ for await (const run of client.workflows.runs.watch(runId)) console.log(run.stat
 
 ### Machines
 
-`client.machines` reaches the computers commands, files and a browser run on. A machine is named by a ref: `"me"` (the person's own default machine), `"pod:<pod>:<name>"` (one a pod keeps, the pod by id or name), `"mine:<name>"` (one they connected), or its id.
+`client.machines` reaches the computers commands, files and a browser run on. A machine is named by a ref: `"me"` (the person's own default machine), `"pod:<pod>:<name>"` (one a pod keeps, the pod by id or name), `"mine:<name>"` (one they connected), or its id. What you start on `"me"` is signed in to one pod, the client's unless you pass `podId`, and to nothing when there is neither.
 
 ```ts
 const run = await client.machines.exec("me", { command: "npm test", cwd: "~/app" });
@@ -107,7 +107,7 @@ const preview = await client.machines.previews.create("me", { port: 3000, visibi
 
 - **Output** comes over the process's WebSocket where there is one and from polling `/output` where there is not (or the socket drops), resuming from the last sequence either way. `run.input(...)`, `run.resize(...)` and `run.kill()` steer it.
 - **Namespaces.** `processes`, `files` (`list`/`stat`/`read`/`readWhole`/`write`/`delete`/`move`/`sync`), `previews`, `browser`, plus `run`, `startup`, `release`, `restart`, `reset` and `policy`. A pod's machines are managed flat, as in the Python SDK: `create({ name, ... })`, `update(name, changes)`, `delete(name)`, `grants(name)` and `setGrants(name, grants)`, in the client's pod unless `{ podId }` names another.
-- **Apps.** An app's page reaches the machines of its own pod, as its viewer, and never anybody's own `"me"`: that is not the pod's to offer. Creating, changing, deleting and granting machines stay the person's own.
+- **Apps.** A private app's page uses its viewer's own `"me"`, which every member has, and the machines of its own pod that its viewer may use. An app open to every Lemma account (`PUBLIC`) uses none. The browser, and creating, changing, deleting and granting machines, stay the person's own.
 
 ## Browser bundle (no-build HTML)
 

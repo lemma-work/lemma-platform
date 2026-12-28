@@ -122,6 +122,33 @@ def _pod_option() -> Any:
     )
 
 
+def _process_pod_option() -> Any:
+    return typer.Option(
+        None,
+        "--pod",
+        help=(
+            "The pod: a pod machine's, when the ref does not name one, or on "
+            "your own machine the one the command's `lemma` works in (id or "
+            "name). Default: the selected pod."
+        ),
+    )
+
+
+def _process_pod(
+    client: Lemma, cli_state: CliState, ref: str, pod: str | None
+) -> dict[str, str]:
+    """``pod_id`` for a process on a machine of the caller's own, whose Lemma
+    sign-in reaches that pod and nothing else: --pod's, then the selected
+    pod's. Empty on a pod's machine, which has its own, and with none selected:
+    the process then starts signed in to nothing."""
+    from ..context import selected_pod
+    from .pods import resolve_pod_id
+
+    if ref.startswith("pod:") or selected_pod(cli_state, pod, required=False) is None:
+        return {}
+    return {"pod_id": resolve_pod_id(client, cli_state, pod)}
+
+
 def _resolved(
     client: Lemma, cli_state: CliState, ref: str, pod: str | None
 ) -> tuple[str, str]:
@@ -481,6 +508,7 @@ def _exit_code_of(stream: Any) -> int:
         "  lemma machine exec me ls -la\n"
         "  lemma machine exec pod:builder 'npm ci && npm test'\n"
         "  lemma machine exec --cwd /home/user/src me make\n"
+        "  lemma machine exec --pod research me 'lemma tables list'\n"
         "  lemma machine exec --pod research pod:qa make test\n"
         "  lemma machine exec --git-credentials github --repo acme/api pod:builder \\\n"
         "      git clone https://github.com/acme/api\n"
@@ -504,7 +532,7 @@ def exec_command(
     timeout: int | None = typer.Option(
         None, "--time-limit", help="Stop the command after this many seconds."
     ),
-    pod: str | None = _pod_option(),
+    pod: str | None = _process_pod_option(),
     git_credentials: str | None = typer.Option(
         None,
         "--git-credentials",
@@ -533,7 +561,6 @@ def exec_command(
     ),
 ) -> None:
     """Run a command on a machine, stream its output, and exit with its code."""
-    _check_pod_flag(ref, pod)
     state = state_from_ctx(ctx)
     line = _command_line(_exec_command_words(ctx, ref, command))
     environment = _parse_env(env)
@@ -547,6 +574,7 @@ def exec_command(
             cwd=cwd,
             env=environment or None,
             timeout_seconds=timeout,
+            **_process_pod(client, _state, ref, pod),
             **({"git_credentials": git} if git is not None else {}),
         )
         stdout: list[str] = []
@@ -587,10 +615,9 @@ def shell(
     command: str = typer.Option(
         "bash -l", "--command", "-c", help="What to run in the terminal."
     ),
-    pod: str | None = _pod_option(),
+    pod: str | None = _process_pod_option(),
 ) -> None:
     """Open an interactive terminal on a machine."""
-    _check_pod_flag(ref, pod)
     if not sys.stdin.isatty() or not sys.stdout.isatty():
         fail(
             "`lemma machine shell` needs a terminal. To run one command, use "
@@ -604,7 +631,14 @@ def shell(
     def call(client: Lemma, _state: CliState) -> int:
         from ..machine_shell import run_shell
 
-        return run_shell(client, _wire_ref(_state, ref, pod), command)
+        in_pod = _process_pod(client, _state, ref, pod)
+        if not in_pod and not ref.startswith("pod:"):
+            typer.echo(
+                "No pod selected, so `lemma` in this terminal is not signed "
+                "in. Pass --pod to choose one.",
+                err=True,
+            )
+        return run_shell(client, _wire_ref(_state, ref, pod), command, **in_pod)
 
     code = run_with_client(ctx, call)
     raise typer.Exit(code=code if isinstance(code, int) else 1)

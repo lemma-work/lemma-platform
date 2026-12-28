@@ -14,12 +14,15 @@ browser reports only as 1006.
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from time import monotonic
 from uuid import UUID
 
 from fastapi import WebSocket
 
+from app.core.authorization.delegation import AppOrigin
 from app.core.config import settings
 from app.core.cors import get_allowed_cors_origin_regex
+from app.core.live.sessions import LiveSession, SessionWatch
 from app.core.log.log import get_logger
 from app.modules.workspace.services.ws_bridge import origins_from
 from app.modules.workspace.domain.machine_access import (
@@ -38,9 +41,70 @@ from app.modules.workspace.services.machine_resolver import (
 
 logger = get_logger(__name__)
 
+CLOSE_ENDED = 1000
 CLOSE_UNAUTHENTICATED = 4401
 CLOSE_ORIGIN_REFUSED = 4403
 CLOSE_NOT_FOUND = 4404
+
+#: How long an app goes on reading a stream on one decision. What it sends is
+#: decided each time, as each request is.
+APP_RECHECK_SECONDS = 5.0
+
+#: How often an app's stream asks whether its viewer is still signed in. A
+#: private app is closed to somebody signed out within a minute, streams too.
+APP_SIGN_IN_RECHECK_SECONDS = 30.0
+
+
+class SocketMachine:
+    """The machine a socket was opened on, and whether it may still be used.
+
+    A request is decided and over; a stream stays open for hours. An app
+    opened to every account, or whose viewer lost their place in the pod or
+    signed out, would go on typing into the machine through a stream it opened
+    before, so for an app the decision is made again as the stream is used.
+    """
+
+    def __init__(
+        self,
+        resolved: ResolvedMachine,
+        caller: MachineCaller,
+        need: MachineAccess,
+        *,
+        sign_in: SessionWatch | None = None,
+    ) -> None:
+        self.machine = resolved.machine
+        self._caller = caller
+        self._need = need
+        self._sign_in = sign_in
+        #: The code it is closed with once refused; None while it is not.
+        self._refused_with: int | None = None
+        self._decided_at = monotonic()
+
+    async def still_allowed(self, *, sending: bool = False) -> bool:
+        """``sending`` for something the app asks of the machine -- typing, a
+        new size -- which is decided now, never on an earlier answer."""
+        if self._caller.kind is not CallerKind.APP or self._refused_with:
+            return self._refused_with is None
+        if self._sign_in is not None and not await self._sign_in.still_valid():
+            self._refused_with = CLOSE_UNAUTHENTICATED
+            return False
+        recent = monotonic() - self._decided_at < APP_RECHECK_SECONDS
+        if recent and not sending:
+            return True
+        from app.core.api.dependencies import get_uow_factory
+
+        async with get_uow_factory()() as uow:
+            access = await MachineResolver(uow).decide(self._caller, self.machine)
+        self._decided_at = monotonic()
+        if access < self._need:
+            self._refused_with = CLOSE_NOT_FOUND
+        return self._refused_with is None
+
+    @property
+    def close_code(self) -> int:
+        """What an ended stream is closed with: refused, as a new one would
+        be, or simply over."""
+        return self._refused_with or CLOSE_ENDED
 
 
 async def _hang_up(websocket: WebSocket, code: int) -> None:
@@ -60,7 +124,7 @@ async def authorize_socket(
     ref: str,
     *,
     need: MachineAccess = MachineAccess.USE,
-) -> ResolvedMachine | None:
+) -> SocketMachine | None:
     """The machine, or None after closing the socket with the reason."""
     from app.core.api.dependencies import get_uow_factory
     from app.modules.workspace.api.controllers.browser_view_session import (
@@ -87,16 +151,37 @@ async def authorize_socket(
     try:
         async with get_uow_factory()() as uow:
             caller = await _caller(websocket, user_id)
-            if caller.kind is CallerKind.APP:
-                # A terminal, typed into as whoever started it: never an app's
-                # page, whose script is its author's (``APP_ROUTES``).
-                raise MachineAccessDenied(ref, "open a terminal from an app's page on")
             resolved = await MachineResolver(uow).resolve(ref, caller, need=need)
             await uow.commit()
     except MachineNotFound, MachineAccessDenied:
         await _hang_up(websocket, CLOSE_NOT_FOUND)
         return None
-    return resolved
+    return SocketMachine(
+        resolved, caller, need, sign_in=_sign_in_of(websocket, user_id)
+    )
+
+
+def _sign_in_of(websocket: WebSocket, user_id: UUID) -> SessionWatch | None:
+    """The session this socket was opened with, to ask about as it goes on.
+
+    The session and not the token it came with, which runs out by itself while
+    the person is still signed in and their page has long since had another.
+    For a stream opened by something an app started, that is the process's own
+    session: it goes on running when its viewer signs out, as an agent's does.
+    """
+    from app.modules.identity.contracts.app_sessions import session_is_live_for
+    from app.modules.workspace.api.controllers.browser_view_session import (
+        socket_principal,
+    )
+
+    principal = socket_principal(websocket, user_id)
+    if principal is None or principal.session_handle is None:
+        return None
+    return SessionWatch(
+        LiveSession(user_id=user_id, handle=principal.session_handle),
+        lookup=lambda handle: session_is_live_for(handle, user_id),
+        every=APP_SIGN_IN_RECHECK_SECONDS,
+    )
 
 
 async def _caller(websocket: WebSocket, user_id: UUID) -> MachineCaller:
@@ -136,7 +221,7 @@ async def _caller(websocket: WebSocket, user_id: UUID) -> MachineCaller:
         CallerKind.APP,
         user_id=user_id,
         pod_id=app.pod_id,
-        app_id=app.app_id,
+        app=AppOrigin(app_id=app.app_id),
     )
 
 
@@ -201,12 +286,16 @@ async def machine_for_view(
 
     Driving needs use of the machine; watching, only sight of it -- a pod
     viewer may watch a pod machine's agent work and may not take the wheel.
+    Never an app: the browser and its logins are the person's own, also from
+    what the app's page started.
     """
     from app.core.api.dependencies import get_uow_factory
 
     try:
         async with get_uow_factory()() as uow:
             caller = await _caller(websocket, user_id)
+            if caller.kind is CallerKind.APP:
+                raise MachineAccessDenied(ref, "use the browser of")
             resolved = await MachineResolver(uow).resolve(ref, caller, need=need)
             await uow.commit()
     except MachineNotFound, MachineAccessDenied:

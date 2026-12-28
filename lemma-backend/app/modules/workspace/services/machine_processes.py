@@ -42,6 +42,8 @@ from app.modules.workspace.domain.machine_errors import (
     MachineConflict,
 )
 from app.modules.workspace.process_output import has_stopped
+from app.modules.workspace.services.host_environment import with_host_addresses
+from app.modules.workspace.services.my_machine import my_machine_is_this_mac
 from app.modules.workspace.services.machine_process_registry import (
     MachineProcessRegistry,
     ProcessRecord,
@@ -110,6 +112,8 @@ class StartProcess:
     #: What the process's token was minted for. Kept with a service, so a
     #: restart mints the same reach afresh.
     claims: TokenClaims | None = None
+    #: The kept service this brings back, started only if it still is.
+    restarts: ServiceDefinition | None = None
     #: Written into a directory of the process's own; never kept.
     git_credential: GitCredential | None = field(default=None, repr=False)
 
@@ -186,6 +190,8 @@ class MachineProcesses:
                 code="MACHINE_SERVICE_RUNNING",
             )
         try:
+            if request.restarts is not None:
+                await self.services.require_kept(request.restarts)
             await self._refuse_a_second(machine_id, request.service)
             await self._refuse_past_the_limit(machine_id, request.service)
             return await self._start(machine_id, request, base_env=base_env)
@@ -215,6 +221,10 @@ class MachineProcesses:
         shell_command, git_env = await place_git_credential(
             client, machine_id, str(operation_id), request
         )
+        if my_machine_is_this_mac():
+            # Only My machine runs with the VM off, and it is the Mac: the
+            # callback addresses are ones only the VM's containers resolve.
+            base_env = with_host_addresses(base_env)
         environment = tuple(
             EnvironmentVariable(name=name, value=value)
             for name, value in {**base_env, **request.env, **git_env}.items()
@@ -243,6 +253,7 @@ class MachineProcesses:
             cwd=request.cwd,
             started_at=now.isoformat(),
             started_by=str(request.started_by) if request.started_by else None,
+            app_id=request.claims.app_id if request.claims else None,
             tty=request.tty is not None,
             run_id=request.run_id,
             service=request.service,
@@ -503,6 +514,7 @@ class MachineProcesses:
                 started_by=str(definition.started_by)
                 if definition.started_by
                 else None,
+                app_id=definition.claims.app_id if definition.claims else None,
                 service=definition.name,
                 restart_on_resume=True,
             )
@@ -563,7 +575,7 @@ class MachineProcesses:
         if definition.process_id:
             await self._registry.drop(machine_id, [definition.process_id])
         if not await may_restart(definition):
-            await self.services.forget(machine_id, definition.name)
+            await self.services.forget(definition)
             logger.info(
                 "workspace.machine_processes.service_forgotten_starter_lost_access.observed",
                 sandbox_id=str(machine_id),
@@ -582,6 +594,7 @@ class MachineProcesses:
                 started_by=definition.started_by,
                 claims=definition.claims,
                 git_credential=await git(machine_id, definition),
+                restarts=definition,
             ),
             base_env=base_env,
         )

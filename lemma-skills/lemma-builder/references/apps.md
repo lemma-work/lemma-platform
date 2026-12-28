@@ -224,20 +224,38 @@ declarations are in the app project's **`node_modules/lemma-sdk/dist/`** — rea
 them for exact signatures (`cat node_modules/lemma-sdk/dist/react/useRecords.d.ts`).
 
 **Running code from an app: `client.machines`.** An app that runs a command,
-reads a file or opens a preview does it on a machine of **its own pod**, named
-by a ref: `"pod:<name>"` (or `"pod:<pod-id>:<name>"`).
+reads a file or opens a preview does it on a machine, named by a ref: `"me"` is
+the viewer's own, `"pod:<name>"` one of the app's pod.
 
 ```ts
-const run = await client.machines.exec("pod:report", { command: "python report.py", cwd: "~/lemma/report" });
+const run = await client.machines.exec("me", { command: "python report.py", cwd: "~/lemma/report" });
 for await (const event of run) { /* output events, then the exit */ }
 ```
 
-The app acts as its viewer, as it does for every pod resource: a viewer whose
-pod role lets them use the machine (editors and admins) gets processes, files
-and previews; anyone else is told the machine does not exist. An app never
-reaches its viewer's own machine (`"me"`) -- that is not the pod's to offer --
-and the browser, its logins, a `home` reset, and creating, changing or granting
-machines stay the person's own.
+- **Use `"me"` by default.** Every member has one, whatever their role, so a
+  plain member's button works, and each viewer's runs stay on their own machine.
+  Pick a pod machine for files or a service everyone shares: only viewers who
+  may use it (editors and admins) can, and anyone else is told it does not exist.
+- **Private apps only.** An app whose visibility is `PUBLIC` uses no machine
+  (`MACHINE_PRIVATE_APPS_ONLY`); keep one that runs code at `POD` or `RESTRICTED`.
+- **What it runs acts for the viewer in this pod only**: `LEMMA_TOKEN` in the
+  process reaches this pod, not their other pods or organization, and is refused
+  what the app's page is, a git credential included.
+- **Never put anyone else's words in the page as HTML**: a form answer, a
+  contact's message, an imported row, a fetched page. Show them as text
+  (`textContent`, or as a React child), never through `innerHTML` or
+  `dangerouslySetInnerHTML`. A script hidden in one runs as the app, and so can
+  run commands on the viewer's machine.
+- **A viewer's machine may be asleep.** The first command after a while takes
+  longer; show that it is starting. For many short runs, keep one process open
+  and send it work with `run.input(...)`.
+- The browser, its logins, git credentials, resets, and creating, changing or
+  granting machines stay the person's own.
+- **`"me"` can be the person's own Mac**, on Lemma Desktop with the Linux sandbox
+  off. Commands then run on macOS, in `~/lemma`: use relative paths, don't assume
+  Linux tools or `apt`, and never touch files the person did not ask about.
+- **Test it deployed.** `vite dev` signs in with your own token and is not an
+  app to the API, so none of these refusals show up there.
 
 ## Addresses — a record's page, and other apps
 

@@ -89,8 +89,19 @@ def test_every_app_route_exists():
             "DELETE",
             "/organizations/{organization_id}/connectors/auth-configs/{auth_config_name}",
         ),
-        # A role or a seat (review of #1059): bounded by level, which the
-        # publisher's permission set cannot express. And a member's account.
+        # Where every member's credentials go: the organization's, not the pod's.
+        (
+            "PATCH",
+            "/organizations/{organization_id}/connectors/auth-configs/{auth_config_name}",
+        ),
+        (
+            "POST",
+            (
+                "/organizations/{organization_id}/connectors/auth-configs"
+                "/{auth_config_name}/operations/refresh"
+            ),
+        ),
+        # A role or a seat (review of #1059). And a member's account.
         (
             "DELETE",
             "/organizations/{organization_id}/connectors/accounts/{account_id}",
@@ -122,20 +133,6 @@ def test_an_app_may_call_its_pod_and_connector_setup():
     assert not app_may_call("POST", "/pods/bundle/download")
 
 
-def test_an_app_edits_an_installation_its_publisher_could():
-    """Editing and refreshing an installation are open to an app's page because
-    the route holds it to its publisher's ``org.installation.manage`` as well
-    as the viewer's (``app_author_must_hold``); deleting one is not."""
-    from app.core.api.actor_policy import app_may_call
-
-    install = (
-        "/organizations/{organization_id}/connectors/auth-configs/{auth_config_name}"
-    )
-    assert app_may_call("PATCH", install)
-    assert app_may_call("POST", f"{install}/operations/refresh")
-    assert not app_may_call("DELETE", install)
-
-
 def test_an_agent_reads_its_organization_people_and_its_person_usage():
     from app.core.api.actor_policy import workload_may_call
 
@@ -157,16 +154,33 @@ def test_an_agent_reads_its_organization_people_and_its_person_usage():
         ("DELETE", "/machines/{ref}/processes/{process_id}"),
     ],
 )
-def test_an_app_may_not_run_or_drive_a_terminal_on_a_machine(
-    method: str, template: str
-):
-    """A pod machine is one trust domain, and an app's script is its author's:
-    a process it started, or typing into a member's terminal, is that author
-    acting as the viewer beside everybody else on the machine."""
+def test_an_app_runs_and_drives_processes_as_an_agent_does(method: str, template: str):
+    """The route is open; which app, on which machine, is the machine
+    resolver's (``workspace/domain/machine_access.AppStanding``)."""
     from app.core.api.actor_policy import app_may_call, workload_may_call
 
+    assert app_may_call(method, template)
+    assert workload_may_call(method, template)
+
+
+@pytest.mark.parametrize(
+    ("method", "template"),
+    [
+        ("POST", "/machines/{ref}:reset"),
+        ("POST", "/machines/{ref}:restart"),
+        ("POST", "/machines/{ref}:release"),
+        ("GET", "/machines/{ref}/browser"),
+        ("POST", "/machines/{ref}/browser:navigate"),
+        ("GET", "/machines/{ref}/browser/logins"),
+    ],
+)
+def test_an_app_neither_manages_a_machine_nor_drives_its_browser(
+    method: str, template: str
+):
+    from app.core.api.actor_policy import app_may_call
+
+    assert (method, template) in _app_routes(), "names a route that exists"
     assert not app_may_call(method, template)
-    assert workload_may_call(method, template), "agents keep their terminals"
 
 
 def test_an_app_reads_what_a_conversation_cost_but_not_its_viewers_whole_usage():
