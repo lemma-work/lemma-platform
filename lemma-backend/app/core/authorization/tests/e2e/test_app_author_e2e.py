@@ -9,15 +9,25 @@ must hold ``org.installation.manage`` as well as the viewer.
 
 from __future__ import annotations
 
-from uuid import uuid4
+import asyncio
+from collections.abc import AsyncIterator
+from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import text
 from starlette import status
+from starlette.requests import Request
 
 from app.core.api.actor_policy import APP_ROUTE_NOT_ALLOWED
+from app.core.api.dependencies import get_uow_factory
+from app.core.app_pin import app_of_connection
 from app.core.authorization.app_author import APP_EXCEEDS_AUTHOR
+from app.core.authorization.permissions import Permissions
+from app.core.authorization.scope import pod_context_scope
 from app.core.authorization.tests.e2e import test_app_pin_e2e as pin
+from app.core.config import settings
+from app.core.infrastructure.db.session import close_engine, get_engine
 
 pytestmark = [pytest.mark.e2e, pytest.mark.asyncio]
 
@@ -163,6 +173,69 @@ async def test_a_preview_of_a_release_nobody_published_changes_nothing(
 
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
     assert pin._code(response) == APP_EXCEEDS_AUTHOR, response.text
+
+
+_POOL_SIZE = 2
+
+
+@pytest.fixture
+async def small_pool(monkeypatch, world) -> AsyncIterator[None]:
+    """A real pool of two, as a deployment has a real pool of a few.
+
+    After ``world``, which needs no such limit. Tests run unpooled otherwise,
+    and an unpooled engine cannot run out.
+    """
+    monkeypatch.setattr(settings, "db_pool_in_testing", True)
+    monkeypatch.setattr(settings, "db_pool_size", _POOL_SIZE)
+    monkeypatch.setattr(settings, "db_pool_timeout_seconds", 2.0)
+    await close_engine()
+    assert get_engine().pool.size() == _POOL_SIZE
+    yield
+    await close_engine()
+
+
+async def _page_request(origin: str) -> Request:
+    """A request from the app's page, as ``pin_app_request`` leaves it."""
+    request = Request(
+        {
+            "type": "http",
+            "method": "POST",
+            "path": "/",
+            "query_string": b"",
+            "headers": [(b"origin", origin.encode()), (b"host", b"testserver")],
+            "state": {},
+        }
+    )
+    request.state.app_request = await app_of_connection(request)
+    return request
+
+
+async def test_a_page_asking_for_many_changes_at_once_does_not_starve_itself(
+    world, small_pool
+):
+    """The publisher is looked up while the change's own transaction is open.
+
+    On a second connection, a page making as many changes at once as the pool
+    has connections stopped everything: each held one and waited for another,
+    until every one of them, and everybody else's request, timed out.
+    """
+    owner = UUID(world["owner"]["id"])
+    pod_id = UUID(world["pod_id"])
+    requests = [await _page_request(world["origin"]) for _ in range(_POOL_SIZE)]
+    all_hold_one = asyncio.Barrier(_POOL_SIZE)
+
+    async def change(request: Request) -> bool:
+        async with pod_context_scope(
+            get_uow_factory(), request=request, user_id=owner, pod_id=pod_id
+        ) as scope:
+            await scope.uow.session.execute(text("SELECT 1"))
+            await all_hold_one.wait()
+            allowed = await scope.ctx.can(Permissions.DATASTORE_TABLE_CREATE)
+            assert scope.ctx.app_author is not None
+            assert scope.ctx.app_author.user_id == UUID(world["editor"]["id"])
+            return allowed
+
+    assert await asyncio.gather(*map(change, requests)) == [True] * _POOL_SIZE
 
 
 async def _releases(db_session, origin: str, by: list[str]) -> None:

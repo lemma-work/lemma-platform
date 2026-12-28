@@ -580,9 +580,17 @@ Each private read rechecks that the session behind the cookie is still live,
 the account in good standing and the app permission unchanged, at most every
 `APP_ACCESS_CACHE_TTL_SECONDS` (default and maximum 60; `0` checks every
 request). That is how late a sign-out, a deactivation or a removed share reaches
-an app's files.
+what the API serves for an app.
 Private files are `Cache-Control: private, no-cache` with an ETag, so browsers
-revalidate every use and shared caches keep nothing.
+revalidate every use and shared caches keep nothing. The exception is a script,
+style, image or font whose name carries its content's hash, as a bundler's do:
+`private, max-age=240`. A browser that already loaded it may reuse its own copy
+for four minutes. With the minute above, that copy can outlast lost access by up
+to five. The page around it and every API call are still refused.
+
+The API gzips the app files it serves, public and private, for callers that
+accept it. A proxy in front has nothing left to compress there, and must keep
+`Accept-Encoding` and `Vary` as they are.
 
 This needs only what serving apps already needs: the wildcard app host routed to
 the API, credentialed CORS for the app origins, and a sign-in page that honours

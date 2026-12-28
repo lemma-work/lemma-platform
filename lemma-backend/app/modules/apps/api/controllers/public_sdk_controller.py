@@ -11,7 +11,6 @@ stays lean for apps that don't need the components.
 
 from __future__ import annotations
 
-import gzip
 import hashlib
 import re
 from dataclasses import dataclass
@@ -20,6 +19,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import Response
 
+from app.core.api.content_encoding import accepts_gzip, gzip_body, gzip_etag
 from app.core.config import settings
 
 router = APIRouter(
@@ -57,48 +57,20 @@ def _load_bundle(bundle_path: Path | None, *, label: str) -> _Bundle:
         return cached
 
     data = bundle_path.read_bytes()
-    # Compressed once per file version, here rather than per request or by a
-    # middleware: the load balancer in front of the API passes bodies through
-    # as they are, and the client bundle is about a megabyte uncompressed.
-    # Level 6, not 9: 12 ms on the event loop instead of 38, for 2 KB more.
-    # mtime=0 keeps the bytes the same on every replica. Each encoding has
-    # its own strong tag: the two are different bytes (RFC 9110 8.8.3).
-    digest = hashlib.sha256(data).hexdigest()[:32]
+    # Compressed once per file version rather than per request: one fixed file,
+    # about a megabyte uncompressed, that every no-build app loads.
+    etag = f'"{hashlib.sha256(data).hexdigest()[:32]}"'
     bundle = _Bundle(
         body=data,
-        gzipped=gzip.compress(data, compresslevel=6, mtime=0),
-        etag=f'"{digest}"',
-        gzipped_etag=f'"{digest}-gzip"',
+        gzipped=gzip_body(data),
+        etag=etag,
+        gzipped_etag=gzip_etag(etag),
     )
     # Drop stale entries for THIS path (older mtimes); keep other bundles cached.
     for existing in [k for k in _bundle_cache if k[0] == str(bundle_path)]:
         del _bundle_cache[existing]
     _bundle_cache[key] = bundle
     return bundle
-
-
-def _quality(params: str) -> float:
-    for param in params.split(";"):
-        key, _, value = param.strip().partition("=")
-        if key.strip().lower() == "q":
-            try:
-                return float(value.strip())
-            except ValueError:
-                return 0.0
-    return 1.0
-
-
-def _accepts_gzip(request: Request) -> bool:
-    """Whether gzip is acceptable: its own entry decides, `*` only without one."""
-    wildcard: float | None = None
-    for part in request.headers.get("accept-encoding", "").split(","):
-        name, _, params = part.strip().partition(";")
-        name = name.strip().lower()
-        if name in {"gzip", "x-gzip"}:
-            return _quality(params) > 0
-        if name == "*":
-            wildcard = _quality(params)
-    return wildcard is not None and wildcard > 0
 
 
 # One entity tag in an If-None-Match list: commas may sit inside the quotes.
@@ -120,7 +92,7 @@ def _bundle_response(
     request: Request, bundle_path: Path | None, *, label: str
 ) -> Response:
     bundle = _load_bundle(bundle_path, label=label)
-    gzipped = _accepts_gzip(request)
+    gzipped = accepts_gzip(request)
     etag = bundle.gzipped_etag if gzipped else bundle.etag
     headers = {"Cache-Control": _CACHE_CONTROL, "ETag": etag, "Vary": "Accept-Encoding"}
     if gzipped:
