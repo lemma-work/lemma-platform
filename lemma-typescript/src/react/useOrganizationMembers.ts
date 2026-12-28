@@ -44,7 +44,7 @@ export function useOrganizationMembers({
   const trimmedOrganizationId = organizationId.trim();
   const isEnabled = enabled && trimmedOrganizationId.length > 0;
 
-  const { nextPage, restart } = useNextPage({ clientRef, enabled: isEnabled }, trimmedOrganizationId, nextPageToken);
+  const { nextPage, restart } = useNextPage({ clientRef, podless: true, enabled: isEnabled }, trimmedOrganizationId, nextPageToken);
 
   const refresh = useCallback(async (overrides: { limit?: number; pageToken?: string } = {}, signal?: AbortSignal): Promise<OrganizationMember[]> => {
     if (!isEnabled) {

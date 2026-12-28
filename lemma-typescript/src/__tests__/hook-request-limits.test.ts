@@ -270,6 +270,38 @@ describe("options built inline", () => {
     expect(told).toEqual(["first", "second"]);
   });
 
+  it("a form submitted from a layout effect is the one on screen's", async () => {
+    const sent: unknown[] = [];
+    const { client } = fakeClient((path, args) => {
+      if (path === "tables.get") return { name: "t", primary_key_column: "id", columns: [{ name: "name", type: "TEXT" }] };
+      sent.push((args[1] as { input: unknown }).input);
+      return { id: "run", output_data: { id: "1", name: "x" } };
+    });
+    const told: string[] = [];
+    let change: (value: string) => void = () => undefined;
+    await render(() => {
+      const [who, set] = useState("first");
+      change = set;
+      const { submit } = useRecordForm({
+        client,
+        tableName: "t",
+        initialValues: { name: "x" },
+        submitVia: "function",
+        submitFunctionInput: (data) => ({ ...data, who }),
+        onSubmitSuccess: () => { told.push(who); },
+      });
+      useLayoutEffect(() => {
+        if (who !== "first") void submit();
+      }, [who]);
+      return null;
+    });
+    await pass(200);
+    await act(async () => { change("second"); });
+    await pass(200);
+    expect(sent).toEqual([{ name: "x", who: "second" }]);
+    expect(told).toEqual(["second"]);
+  });
+
   it.each([
     ["useFile", (client: LemmaClient) => useFile({ client, path: "", enabled: false })],
     ["useFiles", (client: LemmaClient) => useFiles({ client, enabled: false })],
@@ -446,13 +478,30 @@ describe("a list that reads its next page when its end is in view", () => {
     expect(count()).toBeLessThanOrEqual(12);
   });
 
-  it.each(LISTS.filter(([name]) => name !== "useOrganizationMembers"))("%s asks for it in the pod the list is from", async (_, useList) => {
+  function podServer() {
     const asked: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       asked.push(new URL(String(url)).pathname);
       return new Response(JSON.stringify({ items: [{ id: "1" }], total: 9, next_page_token: "n" }), { status: 200, headers: { "Content-Type": "application/json" } });
     }));
     const client = new LemmaClient({ apiUrl: "https://api.example.test", authUrl: "https://auth.example.test", podId: "a", token: "t" });
+    return { asked, client };
+  }
+
+  it("of an organization's members is not a pod's", async () => {
+    const { asked, client } = podServer();
+    let list: More | null = null;
+    await render(() => { list = useOrganizationMembers({ client, organizationId: "o" }); return null; });
+    await pass(200);
+    client.setPodId("b");
+    let more: unknown;
+    await act(async () => { more = await list!.loadMore(); });
+    expect(more).toHaveLength(1);
+    expect(asked).toHaveLength(2);
+  });
+
+  it.each(LISTS.filter(([name]) => name !== "useOrganizationMembers"))("%s asks for it in the pod the list is from", async (_, useList) => {
+    const { asked, client } = podServer();
     let list: More | null = null;
     await render(() => { list = useList(client); return null; });
     await pass(200);
@@ -975,16 +1024,20 @@ describe("the same thing asked for twice", () => {
 });
 
 describe("what the pacing must leave alone", () => {
-  it.each([
+  type Paced = { isLoading: boolean; refresh: () => Promise<unknown> };
+  const PACED: [string, (client: LemmaClient, value: number, autoLoad: boolean) => Paced][] = [
     ["useRecords", (client, value, autoLoad) => useRecords({ client, tableName: "t", filters: [{ field: "f", op: "eq", value }], autoLoad })],
     ["useDatastoreQuery", (client, value, autoLoad) => useDatastoreQuery({ client, query: `select ${value}`, autoLoad })],
     ["useRecordAggregates", (client, value, autoLoad) => useRecordAggregates({ client, tableName: "t", metrics: [{ key: "n", op: "count" }], limit: value + 1, autoLoad })],
     ["useJoinedRecords", (client, value, autoLoad) => useJoinedRecords({ client, query: { from: `t${value}` }, autoLoad })],
-  ] as [string, (client: LemmaClient, value: number, autoLoad: boolean) => { isLoading: boolean }][])("%s is not left loading when it is told to stop", async (_, use) => {
-    const { client, count } = fakeClient(() => ({ items: [], total: 0 }));
+  ];
+
+  /** More changes of options than are read at once, so that the last one waits. */
+  async function waiting<T extends Paced>(use: (client: LemmaClient, value: number, autoLoad: boolean) => T) {
+    const { client, calls, count } = fakeClient((_path, args) => ({ items: [{ id: args[0] }], total: 1 }));
     let change: (value: number) => void = () => undefined;
     let auto: (value: boolean) => void = () => undefined;
-    let held = { isLoading: false };
+    let held: T | null = null;
     await render(() => {
       const [value, set] = useState(0);
       const [autoLoad, setAuto] = useState(true);
@@ -993,17 +1046,42 @@ describe("what the pacing must leave alone", () => {
       held = use(client, value, autoLoad);
       return null;
     });
-    // More changes than are read at once, so that the last one waits.
-    let value = 0;
-    for (; value < 60; value += 1) await act(async () => { change(value); });
+    for (let value = 0; value < 60; value += 1) await act(async () => { change(value); });
+    expect(count()).toBeLessThan(60);
+    expect(held!.isLoading).toBe(true);
+    return { calls, count, stop: () => act(async () => { auto(false); }), held: () => held! };
+  }
+
+  it.each(PACED)("%s is not left loading when it is told to stop", async (_, use) => {
+    const { count, stop, held } = await waiting(use);
     const read = count();
-    expect(read).toBeLessThan(60);
-    expect(held.isLoading).toBe(true);
-    await act(async () => { auto(false); });
+    await stop();
     await pass(200);
-    expect(held.isLoading).toBe(false);
+    expect(held().isLoading).toBe(false);
     await pass(10_000);
     expect(count()).toBe(read);
+  });
+
+  it.each(PACED)("%s does not read by itself what was waiting once it is told to read", async (_, use) => {
+    const { count, held } = await waiting(use);
+    const read = count();
+    await act(async () => { void held().refresh(); });
+    await pass(10_000);
+    expect(count()).toBe(read + 1);
+    expect(held().isLoading).toBe(false);
+  });
+
+  it.each([["another query", "select other", 1], ["none", " ", 0]])("what was asked for outright stays on screen: %s", async (_, query, reads) => {
+    const { count, held } = await waiting((client, value) => useDatastoreQuery({ client, query: `select ${value}` }));
+    const read = count();
+    await act(async () => { void held().refresh({ query }); });
+    await pass(200);
+    const shown = held().items;
+    await pass(10_000);
+    expect(count()).toBe(read + reads);
+    expect(held().items).toBe(shown);
+    expect(shown).toHaveLength(reads);
+    expect(held().isLoading).toBe(false);
   });
 
   const row = (id: unknown) => ({ id });

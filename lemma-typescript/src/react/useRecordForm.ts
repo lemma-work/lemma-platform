@@ -6,7 +6,7 @@ import {
   type RecordSchemaField,
 } from "../record-form.js";
 import type { FunctionRun } from "../types.js";
-import { useSameClient } from "./same-client.js";
+import { useBeforeLayout, useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 import {
   useRecordSchema,
@@ -115,7 +115,7 @@ export function useRecordForm({
   // Read when something is asked for: a caller writes these inline, and a new
   // one on every render is not a reason to read the record again.
   const callbacks = useRef({ submitFunctionInput, onSubmitSuccess, onError });
-  useEffect(() => { callbacks.current = { submitFunctionInput, onSubmitSuccess, onError }; });
+  useBeforeLayout(() => { callbacks.current = { submitFunctionInput, onSubmitSuccess, onError }; });
 
   const schema = useRecordSchema({
     client,

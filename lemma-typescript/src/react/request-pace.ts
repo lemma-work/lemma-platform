@@ -21,6 +21,8 @@ interface Pace {
   /** The load in flight, and whether nothing has asked for it since. */
   running: AbortController | null;
   dropped: boolean;
+  /** The load that waits for its turn. */
+  queued: ReturnType<typeof setTimeout> | null;
 }
 
 export interface AutoLoad {
@@ -31,8 +33,9 @@ export interface AutoLoad {
    *  not yet the answer. */
   isLoading: boolean;
   /** Says that a read has begun, automatic or not, and returns what says that
-   *  it is over, however it ended. The one begun last is the one that counts,
-   *  so a read called off ends the loading unless another took its place. */
+   *  it is over, however it ended. The one begun last is the one that counts:
+   *  a read called off ends the loading unless another took its place, and an
+   *  automatic one still waiting for its turn is not made after it. */
   begin: () => () => void;
   /** There is nothing to read. */
   stop: () => void;
@@ -48,21 +51,29 @@ export interface AutoLoad {
  * render where the loading did changed because of it.
  */
 export function useAutoLoad(hook: string): AutoLoad {
-  const pace = useRef<Pace>({ left: BURST, at: 0, told: false, running: null, dropped: false });
+  const pace = useRef<Pace>({ left: BURST, at: 0, told: false, running: null, dropped: false, queued: null });
   const [reading, setReading] = useState(false);
   const [waiting, setWaiting] = useState(false);
   const reads = useRef(0);
+  const leaveQueue = useCallback(() => {
+    if (pace.current.queued === null) return;
+    clearTimeout(pace.current.queued);
+    pace.current.queued = null;
+    setWaiting(false);
+  }, []);
   const begin = useCallback(() => {
+    leaveQueue();
     const read = (reads.current += 1);
     setReading(true);
     return () => {
       if (reads.current === read) setReading(false);
     };
-  }, []);
+  }, [leaveQueue]);
   const stop = useCallback(() => {
+    leaveQueue();
     reads.current += 1;
     setReading(false);
-  }, []);
+  }, [leaveQueue]);
   const drawn = useRef({ reading, waiting });
   const ownRender = useRef(false);
   // Before the hook's own effects, which are what call `load`.
@@ -103,13 +114,15 @@ export function useAutoLoad(hook: string): AutoLoad {
     // what is on its way is no answer to them.
     if (!own) state.running?.abort();
     setWaiting(!own);
-    const timer = setTimeout(() => {
+    state.queued = setTimeout(() => {
+      state.queued = null;
       state.left = 0;
       state.at = Date.now();
       start();
     }, (cost - state.left) * REFILL_MS);
     return () => {
-      clearTimeout(timer);
+      if (state.queued !== null) clearTimeout(state.queued);
+      state.queued = null;
       // Its own render is what superseded it, so it is let finish: called off,
       // no load would ever show. Unless nothing is loading here any more.
       state.dropped = true;
@@ -172,6 +185,8 @@ export function useSearchAsTyped(query: string): SearchAsTyped {
 export interface PagedList {
   clientRef: ClientRef;
   podId?: string;
+  /** The list is not a pod's: which one its client looks at is nothing to it. */
+  podless?: boolean;
   enabled: boolean;
 }
 
@@ -196,10 +211,11 @@ export interface Paging {
  *
  * The page is no longer wanted once another is, the list is read from somewhere
  * else or again, or it is turned off or gone: it is not asked for then, and its
- * answer is dropped if it had been. It is asked of the pod the list is from.
+ * answer is dropped if it had been. It is asked of the pod the list is from,
+ * if it is from one.
  */
-export function useNextPage({ clientRef, podId, enabled }: PagedList, ...page: unknown[]): Paging {
-  const pod = podId ?? clientRef.current?.podId;
+export function useNextPage({ clientRef, podId, podless = false, enabled }: PagedList, ...page: unknown[]): Paging {
+  const pod = podless ? undefined : podId ?? clientRef.current?.podId;
   const key = stringifyComparable([pod, ...page]);
   const wanted = useMemo(() => ({ repeats: 0, over: new AbortController() }), [clientRef, enabled, key]);
   const latest = useRef(wanted);
@@ -224,13 +240,13 @@ export function useNextPage({ clientRef, podId, enabled }: PagedList, ...page: u
     try {
       if (before > 0) await sleep(applyJitter(reconnectDelay(before - 1)), signal);
       // The client may have been pointed at another pod with nothing drawn since.
-      if (signal.aborted || (podId ?? clientRef.current.podId) !== pod) return null;
-      const answer = await read(pinPodClient(clientRef.current, pod));
+      if (signal.aborted || (!podless && (podId ?? clientRef.current.podId) !== pod)) return null;
+      const answer = await read(podless ? clientRef.current : pinPodClient(clientRef.current, pod));
       return signal.aborted ? null : answer;
     } catch (error) {
       if (signal.aborted) return null;
       throw error;
     }
-  }, [clientRef, enabled, pod, podId, wanted]);
+  }, [clientRef, enabled, pod, podId, podless, wanted]);
   return useMemo(() => ({ nextPage, restart }), [nextPage, restart]);
 }

@@ -16,7 +16,7 @@ function sameMeaning(one: LemmaClient | null, other: LemmaClient | null): boolea
 
 /** Before the caller's own layout effects, which may already ask for something.
  *  React warns about a layout effect where nothing is laid out. */
-const useBeforeLayout = typeof window === "undefined" ? useEffect : useLayoutEffect;
+export const useBeforeLayout = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 /**
  * What a hook lists in its dependencies in place of the client it was given,
