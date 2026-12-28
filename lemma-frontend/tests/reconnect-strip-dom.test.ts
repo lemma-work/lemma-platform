@@ -168,3 +168,27 @@ test("a try that finds nobody there leaves the wait to the recovery after it", (
     await advance(30_000);
     assert.equal(server.reconnected, 2);
 }));
+
+test("a page is not said to be up to date from the recovery before", () => page(async ({ server, text, advance, ask }) => {
+    server.up = false;
+    await ask();
+    await advance(200);
+    server.up = true;
+    for (let gone = 0; gone < 3_000 && !/Back/.test(text()); gone += 100) await advance(100);
+    await advance(100);
+    assert.match(text(), /Back.*success$/);
+    server.up = false;
+    await ask();
+    await advance(100);
+    server.up = true;
+    /* The server is there again before the message would have gone by itself,
+       and the page is still to be read again. */
+    for (let gone = 0; gone < 5_000; gone += 100) {
+        assert.doesNotMatch(text(), /Back.*error$/);
+        await advance(100);
+    }
+    assert.match(text(), /^error$/);
+    for (let gone = 0; gone < 31_000 && !/Back/.test(text()); gone += 100) await advance(100);
+    await advance(100);
+    assert.match(text(), /Back.*success$/);
+}));

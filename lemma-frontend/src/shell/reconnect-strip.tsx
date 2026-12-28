@@ -78,7 +78,10 @@ export function ReconnectStrip() {
        went offline and back. */
     useEffect(() => {
         if (!enabled) return;
-        const look = () => setConnection((was) => suspect(was));
+        const look = () => {
+            setBack(false);
+            setConnection((was) => suspect(was));
+        };
         const unsubscribe = cache.getQueryCache().subscribe((event) => {
             if (event.type !== "updated") return;
             const { state } = event.query;
@@ -110,7 +113,10 @@ export function ReconnectStrip() {
             setNextAt(null);
             return;
         }
-        if (connection.phase === "down") missed.current = true;
+        if (connection.phase === "down") {
+            missed.current = true;
+            setBack(false);
+        }
         let cancelled = false;
         const delay = hurry.current ? 0 : probeDelay(connection);
         hurry.current = false;
@@ -140,7 +146,8 @@ export function ReconnectStrip() {
             reread.current = Date.now();
             window.dispatchEvent(new Event(RECONNECTED_EVENT));
             await cache.invalidateQueries();
-            if (!stillUnanswered(cache)) setBack(true);
+            /* Gone again while it was being read: the next recovery says so. */
+            if (!missed.current && !stillUnanswered(cache)) setBack(true);
         }, pressed.current ? 0 : rereadDelay(reread.current, Date.now()));
         return () => clearTimeout(timer);
     }, [cache, connection, enabled, offline]);
