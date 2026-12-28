@@ -84,6 +84,29 @@ async def test_a_session_is_looked_up_only_after_its_token_expired() -> None:
     assert not await watch.still_valid()
 
 
+async def test_a_socket_nothing_else_closes_is_looked_up_from_the_start() -> None:
+    """Not first when its token expires, up to an hour after a sign-out."""
+    clock = _Clock(100.0)
+    alive = {"h": True}
+
+    async def lookup(handle: str) -> bool:
+        return alive[handle]
+
+    watch = SessionWatch(
+        LiveSession(user_id=uuid4(), handle="h", access_expires_at=9_000.0),
+        lookup=lookup,
+        clock=clock,
+        every=30.0,
+    )
+    clock.now += 30.0
+    assert await watch.still_valid()
+    alive["h"] = False
+    clock.now += 29.0
+    assert await watch.still_valid(), "asked less than 30 seconds ago"
+    clock.now += 1.0
+    assert not await watch.still_valid()
+
+
 async def test_a_lookup_that_fails_keeps_the_socket() -> None:
     async def lookup(_handle: str) -> bool:
         raise GeneralError("the session core is away")

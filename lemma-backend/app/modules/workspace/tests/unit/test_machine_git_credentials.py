@@ -20,6 +20,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from app.core.authorization.delegation import AppOrigin
 from app.modules.connectors.contracts.git_credentials import (
     AppGitGrant,
     GitCredential,
@@ -32,7 +33,6 @@ from app.modules.workspace.api.controllers.machine_process_git import (
 )
 from app.modules.workspace.domain.machine_access import CallerKind, MachineCaller
 from app.modules.workspace.domain.machine_errors import (
-    MachineAccessDenied,
     MachineGitCredentialsRefused,
 )
 from app.modules.workspace.services.machine_credential_placement import (
@@ -333,6 +333,9 @@ class _Services:
     async def record(self, machine_id: UUID, *, name: str, **values: object) -> None:
         self.recorded[name] = values
 
+    async def require_kept(self, definition: ServiceDefinition) -> None:
+        return None
+
     async def others_kept(self, machine_id: UUID, name: str) -> int:
         return 0
 
@@ -436,18 +439,22 @@ async def test_an_apps_page_is_given_no_credential():
     request = SimpleNamespace(
         state=SimpleNamespace(
             machine_caller=MachineCaller(
-                CallerKind.APP, user_id=uuid4(), pod_id=POD, app_id=uuid4()
+                CallerKind.APP,
+                user_id=uuid4(),
+                pod_id=POD,
+                app=AppOrigin(app_id=uuid4()),
             )
         )
     )
 
-    with pytest.raises(MachineAccessDenied):
+    with pytest.raises(MachineGitCredentialsRefused) as refused:
         await git_credential_for(
             request,  # type: ignore[arg-type]
             lambda: _Uow([]),
             SimpleNamespace(id=MACHINE, pod_id=POD),  # type: ignore[arg-type]
             GitCredentialsRequest(connector="github"),
         )
+    assert refused.value.code == "GIT_CREDENTIALS_NOT_FOR_APPS"
 
 
 # -- where an account's token may go -------------------------------------------

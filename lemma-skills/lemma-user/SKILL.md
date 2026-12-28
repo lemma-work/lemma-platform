@@ -377,6 +377,7 @@ lemma machine exec me 'ls ~/lemma'              # options go before the ref
 lemma machine exec --git-credentials github --repo acme/api pod:builder \
   git clone https://github.com/acme/api         # git/gh through the pod's GitHub connector
 lemma machine shell me                          # an interactive terminal
+lemma machine exec --pod research me 'lemma tables list'  # `lemma` there works in one pod
 lemma machine ps me                             # processes; `kill <ref> <id>` stops one
 lemma machine cp ./data.csv me:/home/user/lemma/data.csv
 lemma machine preview create me --port 5173     # a URL for a server on the machine
@@ -391,6 +392,10 @@ lemma machine delete pod:ci -y                  # deletes its disk too
 
 - Keep one interactive session for long-running processes; one-shot commands
   for everything else.
+- A process on `me` is signed in to one pod: `--pod`'s, else the selected one.
+  With neither it is not signed in. In it `lemma` is refused other pods, the
+  organization, deletes, members and roles, and `me` itself. Do those in the
+  app, or with the `lemma` on your own computer.
 - To let someone open a server on the machine, make a preview (`expose_port`
   as an agent, `lemma machine preview create` from the CLI): `private` asks
   them to sign in, `link` works for anyone for at most 24 hours. To ship an

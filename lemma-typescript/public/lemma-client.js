@@ -23757,6 +23757,12 @@ var LemmaClient = (() => {
       }
       return `/pods/${encodeURIComponent(chosen)}/machines`;
     }
+    /** @internal The pod a process on `ref` is asked to work in. A pod's
+     *  machine has its own, so none is named for one. */
+    processPod(ref, podId) {
+      var _a2, _b;
+      return ref.startsWith("pod:") ? void 0 : podId != null ? podId : (_b = (_a2 = this.options).podId) == null ? void 0 : _b.call(_a2);
+    }
     /** @internal A request. */
     call(method, path, options = {}) {
       return this.http.request(method, path, options);
@@ -23924,6 +23930,7 @@ var LemmaClient = (() => {
           service: options.service,
           restart_on_resume: options.restartOnResume,
           run_id: options.runId,
+          pod_id: this.machines.processPod(ref, options.podId),
           git_credentials: options.gitCredentials
         }
       });

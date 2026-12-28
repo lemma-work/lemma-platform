@@ -17,10 +17,12 @@ from uuid import UUID
 
 from fastapi import Depends, Path, Request
 
-from app.core.authorization.delegation import DelegationClaims
+from app.core.authorization.delegation import AppOrigin, DelegationClaims
 from app.core.authorization.function_run import FunctionRunClaims
 
 from app.core.api.dependencies import get_uow_factory
+from app.core.authorization.context import Context
+from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.modules.workspace.domain.machine_access import (
     CallerKind,
@@ -31,6 +33,7 @@ from app.modules.workspace.domain.machine_errors import (
     MachineAccessDenied,
     MachineNotFound,
 )
+from app.modules.workspace.services.machine_file_sync import PodContext
 from app.modules.workspace.services.machine_resolver import (
     MachineResolver,
     ResolvedMachine,
@@ -77,6 +80,12 @@ def caller_from_principal(
     if user_id is None:
         raise MachineNotFound("me")
     claims = delegation_claims
+    if claims is not None and claims.app is not None:
+        # What an app's page started is that app here, not the pod's agent
+        # whose token it carries: the page's rule, and the page's refusals.
+        return MachineCaller(
+            CallerKind.APP, user_id=user_id, pod_id=claims.pod_id, app=claims.app
+        )
     if claims is not None:
         kind = (
             CallerKind.FUNCTION
@@ -108,7 +117,7 @@ def _as_app(caller: MachineCaller, request: Request) -> MachineCaller:
         CallerKind.APP,
         user_id=caller.user_id,
         pod_id=app.pod_id,
-        app_id=app.app_id,
+        app=AppOrigin(app_id=app.app_id),
     )
 
 
@@ -182,3 +191,23 @@ def acting_user(request: Request, resolved: ResolvedMachine) -> UUID:
     if caller is not None and caller.user_id is not None:
         return caller.user_id
     raise MachineAccessDenied(str(resolved.machine.id), "act for a person on")
+
+
+def app_pod_context(
+    request: Request, *, user_id: UUID, pod_id: UUID
+) -> PodContext | None:
+    """For an app, its viewer held to the app's limits and to its own pod --
+    as any other write to the pod's files from it is, whether its page asks or
+    something the page started. None for everybody else."""
+    from app.core.app_pin import acts_for_an_app
+    from app.core.authorization.dependencies import resolve_pod_context
+
+    if not acts_for_an_app(request):
+        return None
+
+    async def context(uow: SqlAlchemyUnitOfWork) -> Context:
+        return await resolve_pod_context(
+            session=uow.session, request=request, user_id=user_id, pod_id=pod_id
+        )
+
+    return context

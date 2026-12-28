@@ -10,7 +10,7 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.api.dependencies import CurrentUser, UoWDep, get_uow_factory
-from app.core.authorization.app_author import bind_app_author
+from app.core.authorization.app_limits import held_to_an_app
 from app.core.authorization.pod_liveness import (
     _assert_pod_is_live,
     _refuse_a_deleted_pod,
@@ -64,7 +64,14 @@ async def resolve_current_context(
         user_id=user_id,
         request_id=request.headers.get("x-request-id"),
     )
-    return await bind_app_author(session, request, ctx)
+    return _held_if_from_an_app(request, ctx)
+
+
+def _held_if_from_an_app(request: Request, ctx: Context) -> Context:
+    """A viewer's own context, held to an app's limits when its page asked."""
+    from app.core.app_pin import app_request_of
+
+    return ctx if app_request_of(request) is None else held_to_an_app(ctx)
 
 
 def _function_run_claims(request: Request) -> FunctionRunClaims | None:
@@ -156,7 +163,7 @@ async def get_org_context(
         organization_id=org_id,
         request_id=request.headers.get("x-request-id"),
     )
-    ctx = await bind_app_author(uow.session, request, ctx)
+    ctx = _held_if_from_an_app(request, ctx)
     request.state.ctx = ctx
     set_current_context(ctx)
     await _release_after_authorization(uow)
@@ -202,7 +209,7 @@ async def resolve_pod_context(
         pod_id=pod_id,
         request_id=request.headers.get("x-request-id"),
     )
-    return await bind_app_author(session, request, ctx)
+    return _held_if_from_an_app(request, ctx)
 
 
 async def get_pod_context(

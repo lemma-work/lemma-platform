@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 from opentelemetry import trace
 
 from sandbox_runtime.paths import WORKSPACE_ROOT
+from app.core.authorization.delegation import AppOrigin
 from app.core.bounded import BoundedDict
 from app.core.config import settings
 from app.core.log.log import get_logger
@@ -322,13 +323,13 @@ class WorkspaceSandboxService(
         scope: list[str] | None = None,
         session_id: str | None = None,
         conversation_id: UUID | None = None,
+        app: AppOrigin | None = None,
         with_token: bool = True,
     ) -> dict[str, str]:
         """The environment a process on a machine runs with.
 
         ``with_token=False`` leaves ``LEMMA_TOKEN`` out without minting one --
-        for a caller whose process must not carry a Lemma credential (an app's
-        page, which has the SDK) or that brings its own (a function run).
+        for a caller that brings its own (a function run).
         """
         from app.modules.identity.contracts.delegated_tokens import (
             mint_delegated_token,
@@ -355,6 +356,7 @@ class WorkspaceSandboxService(
                 workload_name=workload_name,
                 scope=scope,
                 delegated_tokens_enabled=settings.authz_delegated_tokens_enabled,
+                app=app,
             )
         api_url = self._resolve_workspace_api_url()
         auth_url = (
