@@ -256,9 +256,13 @@ class AgentHostOpsMixin:
             )
         exit_code = _exit_code(result)
         truncated = result.get("truncated_before_sequence")
+        # The host answers with the chunk to go on from; readers pass this back
+        # as `after_sequence`, which reads strictly after it. Taken as is, every
+        # poll skips one chunk (``runtime_client`` translates the same way).
+        read = _int(result.get("next_sequence"), after_sequence + 1) - 1
         return ProcessOutputSnapshot(
             chunks=tuple(chunks),
-            next_sequence=_int(result.get("next_sequence"), after_sequence),
+            next_sequence=max(after_sequence, read),
             truncated_before_sequence=(
                 truncated if isinstance(truncated, int) and truncated else None
             ),

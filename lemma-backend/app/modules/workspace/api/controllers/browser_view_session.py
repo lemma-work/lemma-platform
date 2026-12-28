@@ -73,7 +73,12 @@ async def resolve_user_id(websocket: WebSocket) -> str:
         # wrong answer would be an unauthenticated socket that got accepted.
         raise PermissionError("the session could not be read")
     user_id = session.get_user_id()
-    await remember_principal(websocket, user_id, session.get_access_token_payload())
+    await remember_principal(
+        websocket,
+        user_id,
+        session.get_access_token_payload(),
+        session_handle=session.get_handle(),
+    )
     return user_id
 
 
@@ -88,6 +93,8 @@ class SocketPrincipal:
 
     user_id: UUID
     delegation_claims: DelegationClaims | None
+    #: The session itself, for a socket that asks later whether it still lives.
+    session_handle: str | None = None
 
 
 async def remember_principal(
@@ -96,6 +103,7 @@ async def remember_principal(
     payload: Mapping[str, object] | None,
     *,
     lookups: PrincipalLookups | None = None,
+    session_handle: str | None = None,
 ) -> None:
     """Resolve the token's delegation exactly as HTTP does, or refuse it."""
     from app.core.security import PrincipalRefused, resolve_delegated_principal
@@ -107,7 +115,7 @@ async def remember_principal(
         )
     except PrincipalRefused as refused:
         raise PermissionError(refused.code) from refused
-    websocket.state.socket_principal = SocketPrincipal(parsed, claims)
+    websocket.state.socket_principal = SocketPrincipal(parsed, claims, session_handle)
 
 
 def socket_principal(websocket: WebSocket, user_id: UUID) -> SocketPrincipal | None:

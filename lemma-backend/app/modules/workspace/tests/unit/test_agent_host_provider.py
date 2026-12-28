@@ -446,7 +446,9 @@ async def test_read_process_output_decodes_chunks_and_state(
         (4, ProcessOutputChannel.STDOUT, b"hi"),
         (5, ProcessOutputChannel.STDERR, b"!"),
     ]
-    assert snapshot.next_sequence == 6
+    # The last one read, not the host's "next": it comes back as
+    # `after_sequence`, and reading after 6 would skip the sixth.
+    assert snapshot.next_sequence == 5
     assert snapshot.truncated_before_sequence == 2
     assert snapshot.state is expected
     assert snapshot.exit_code == exit_code
