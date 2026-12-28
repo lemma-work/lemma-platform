@@ -166,6 +166,8 @@ def _sign_in_of(websocket: WebSocket, user_id: UUID) -> SessionWatch | None:
 
     The session and not the token it came with, which runs out by itself while
     the person is still signed in and their page has long since had another.
+    For a stream opened by something an app started, that is the process's own
+    session: it goes on running when its viewer signs out, as an agent's does.
     """
     from app.modules.identity.contracts.app_sessions import session_is_live_for
     from app.modules.workspace.api.controllers.browser_view_session import (

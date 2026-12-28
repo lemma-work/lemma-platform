@@ -351,7 +351,8 @@ The promise for the person exporting: their credentials do not travel with it.
 - When a private app is opened to everyone, the system shall end, within
   seconds, any stream it has open to a program on a machine.
 - When a person signs out, or may no longer open a private app, the system shall
-  end within a minute any stream that app has open to a program on a machine.
+  end within a minute any stream the app's page has open to a program on a
+  machine.
 - If a program an app started asks Lemma for something the app is refused, then
   the system shall refuse the program too.
 - When the person who published an app leaves the Lemma, the system shall keep

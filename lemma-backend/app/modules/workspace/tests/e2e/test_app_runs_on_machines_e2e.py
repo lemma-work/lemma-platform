@@ -11,13 +11,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+from uuid import UUID
 
+import jwt
 import pytest
 from fastapi import status
 from httpx import AsyncClient
 
 from app.core.authorization.tests.e2e import test_app_machine_access_e2e as access
 from app.core.authorization.tests.e2e import test_app_pin_e2e as pin
+from app.modules.identity.contracts.app_sessions import session_is_live_for
 from app.modules.test_support.e2e.waiters import eventually
 from app.modules.workspace.api.controllers import machine_socket_auth
 from app.modules.workspace.api.controllers.machine_socket_auth import CLOSE_NOT_FOUND
@@ -158,13 +161,16 @@ async def test_an_open_terminal_ends_when_the_app_is_opened_to_everyone(
 
 
 async def test_an_open_terminal_ends_when_its_viewer_signs_out(
-    page, browser, monkeypatch
+    page, browser, world, monkeypatch
 ) -> None:
     """Every request of theirs is refused from then on. Nothing on an open
     socket presents the session again, so it has to be asked about."""
     import websockets
 
     monkeypatch.setattr(machine_socket_auth, "APP_SIGN_IN_RECHECK_SECONDS", 0.5)
+    viewer = world["owner"]
+    session = jwt.decode(viewer["token"], options={"verify_signature": False})
+    handle, who = session["sessionHandle"], UUID(viewer["id"])
     started = await browser.post(
         "/machines/me/processes",
         headers=page["headers"],
@@ -176,15 +182,19 @@ async def test_an_open_terminal_ends_when_its_viewer_signs_out(
         + f"/machines/me/processes/{started.json()['id']}/stream"
     )
     async with websockets.connect(url, additional_headers=page["headers"]) as socket:
-        # Signed in, it outlives several checks.
-        with pytest.raises(TimeoutError):
-            async with asyncio.timeout(4):
-                while True:
-                    await socket.recv()
+        # What the stream asks, of the session it was opened with. That a yes
+        # keeps it open is ``core/tests/unit/test_live_sessions``.
+        assert await session_is_live_for(handle, who)
+        await socket.send(json.dumps({"type": "input", "data": "hello\n"}))
+        seen = ""
+        async with asyncio.timeout(30):
+            while "hello" not in seen:
+                seen += json.loads(await socket.recv())["data"]
 
         cookie = {k: v for k, v in page["headers"].items() if k != "Origin"}
         left = await browser.post("/st/auth/signout", headers=cookie)
         assert left.status_code == status.HTTP_200_OK, left.text
+        assert not await session_is_live_for(handle, who)
 
         with pytest.raises(websockets.ConnectionClosed) as closed:
             async with asyncio.timeout(30):

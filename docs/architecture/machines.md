@@ -118,11 +118,14 @@ the pod (`core/authorization/app_limits.py`, `APP_PERSON_ONLY`).
 A stream stays open long after it was let in, so an app's is decided again for
 each thing it sends, and every few seconds while it only reads
 (`machine_socket_auth.SocketMachine`), and closed as a new one would be refused.
-Whether its viewer is still signed in is asked of the session itself every
-30 seconds, not of the token the stream was opened with, which runs out by
-itself while they are.
-A program already running is not killed: its page can no longer reach it, and it
-does not come back at a restart.
+Whether the page's viewer is still signed in is asked of the session itself
+every 30 seconds, not of the token the stream was opened with, which runs out by
+itself while they are. An answer the session service cannot give is not a no, as
+on every live socket: it is asked again.
+A program already running is not killed, by any of this or by a sign-out: its
+page can no longer reach it, and once the app may not use the machine it does
+not come back at a restart. What it holds open itself lasts as long as the app
+may use the machine.
 
 What an app starts is still the app. The process's token is the pod agent's, but
 names the app (`delegation.AppOrigin`), signed with the rest and under a version

@@ -294,7 +294,8 @@ class MachineServices:
     async def require_kept(self, definition: ServiceDefinition) -> None:
         """Refuse to bring back what is no longer kept under its name: somebody
         may have started their own by it, or stopped it, since it was read.
-        Asked under the name's start lock, so it cannot be replaced after."""
+        Asked under the name's start lock, so it cannot be replaced after. A
+        reset of the machine takes no such lock."""
         async with self._uow_factory() as uow:
             found = await uow.session.scalar(
                 select(MachineServiceModel.id).where(
