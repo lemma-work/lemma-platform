@@ -87,8 +87,13 @@ export class RateLimitError extends ApiError {
     super(429, message, code, details, rawResponse);
   }
 }
-/** 5xx — server-side error. */
-export class ServerError extends ApiError { override name = "ServerError"; }
+/** 5xx — server-side error; `retryAfterMs` is the server-advised wait if provided. */
+export class ServerError extends ApiError {
+  override name = "ServerError";
+  constructor(statusCode: number, message: string, code?: string, details?: unknown, rawResponse?: unknown, public readonly retryAfterMs?: number) {
+    super(statusCode, message, code, details, rawResponse);
+  }
+}
 
 /** What `FunctionRunFailedError` reads from a run. */
 export interface FailedFunctionRun {
@@ -236,7 +241,7 @@ export function apiErrorFromStatus(
     case 429: return new RateLimitError(message, code, details, rawResponse, retryAfterMsValue);
     default:
       return status >= 500
-        ? new ServerError(status, message, code, details, rawResponse)
+        ? new ServerError(status, message, code, details, rawResponse, retryAfterMsValue)
         : new ApiError(status, message, code, details, rawResponse);
   }
 }
@@ -368,10 +373,7 @@ export class HttpClient {
       // non-JSON error body
     }
 
-    const retryMs =
-      response.status === 429
-        ? serverRetryAfterMs(response.headers.get("retry-after")) ?? undefined
-        : undefined;
+    const retryMs = serverRetryAfterMs(response.headers.get("retry-after")) ?? undefined;
     const error = apiErrorFromStatus(response.status, message, code, details, raw, retryMs);
     error.requestId = response.headers.get("x-request-id") ?? undefined;
     return error;

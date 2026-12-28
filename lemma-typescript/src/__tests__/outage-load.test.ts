@@ -2,10 +2,10 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthManager } from "../auth.js";
-import type { LemmaClient } from "../client.js";
+import { LemmaClient } from "../client.js";
 import { watchDatastoreChanges } from "../datastore-changes.js";
 import { GeneratedClientAdapter } from "../generated.js";
-import { HttpClient, RateLimitError } from "../http.js";
+import { HttpClient, RateLimitError, ServerError } from "../http.js";
 import { OpenAPI } from "../openapi_client/core/OpenAPI.js";
 import { request as generatedRequest } from "../openapi_client/core/request.js";
 import { useAuth } from "../react/index.js";
@@ -110,6 +110,50 @@ describe("looking for a server that is up but cannot say who is signed in", () =
       : new Response(JSON.stringify({ id: "u1", email: "a@example.test" }), { status: 200 }))));
     await render(() => { useAuth(client); return null; });
     await pass(45_000);
+    expect(auth.getState().status).toBe("authenticated");
+  });
+
+  /** A server that never answers who is signed in while `hanging`. */
+  function silent() {
+    const server = { hanging: false, me: 200 };
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/health/live")) return Promise.resolve(reply(200));
+      if (server.hanging) {
+        return new Promise((_, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        });
+      }
+      return Promise.resolve(new Response(JSON.stringify({ id: "u1", email: "a@example.test" }), { status: server.me }));
+    }));
+    const auth = new AuthManager(API, "https://auth.example.test", "token");
+    return { server, auth, client: { auth } as unknown as LemmaClient };
+  }
+
+  it("is not held up by a check of the session that is never answered", async () => {
+    const { server, auth, client } = silent();
+    server.hanging = true;
+    await render(() => { useAuth(client); return null; });
+    await pass(30_300);
+    expect(auth.getState().status).toBe("unreachable");
+    server.hanging = false;
+    await pass(5_000);
+    expect(auth.getState().status).toBe("authenticated");
+  });
+
+  it("goes on looking when the check it waited for no longer matters", async () => {
+    const { server, auth, client } = silent();
+    server.me = 503;
+    await render(() => { useAuth(client); return null; });
+    server.hanging = true;
+    await pass(3_000);
+    expect(auth.getState().status).toBe("loading");
+    // Another request is refused, and the page asks once more.
+    server.hanging = false;
+    await act(async () => { auth.markUnauthenticated(); });
+    await act(async () => { await auth.checkAuth(); });
+    expect(auth.getState().status).toBe("unreachable");
+    server.me = 200;
+    await pass(5_000);
     expect(auth.getState().status).toBe("authenticated");
   });
 
@@ -267,6 +311,39 @@ describe("retrying a request the server could not answer", () => {
     expect(refused).toBeInstanceOf(RateLimitError);
     expect((refused as RateLimitError).retryAfterMs).toBe(7_000);
     expect((refused as RateLimitError).requestId).toBe("req-1");
+  });
+
+  it("says how long a server that is failing asked for", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => reply(503, { "Retry-After": "30" })));
+    const refused = await Promise.all([
+      new HttpClient(API, auth(), { maxRetries: 0 }).request("GET", "/x"),
+      new GeneratedClientAdapter(API, auth(), { maxRetries: 0 })
+        .request(() => generatedRequest(OpenAPI, { method: "GET", url: "/x" })),
+    ].map((one) => one.catch((error: unknown) => error)));
+    for (const error of refused) {
+      expect(error).toBeInstanceOf(ServerError);
+      expect((error as ServerError).retryAfterMs).toBe(30_000);
+    }
+  });
+
+  it("repeats what was refused, wherever the clients have been pointed since", async () => {
+    const sent: { url: string; as: string | null; body: unknown }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      sent.push({ url: String(url), as: new Headers(init.headers).get("Authorization"), body: init.body });
+      return sent.length === 1 ? reply(429, { "Retry-After": "20" }) : reply(200);
+    }));
+    const one = new LemmaClient({ apiUrl: API, authUrl: "https://auth.example.test", podId: "first", token: "one" });
+    const other = new LemmaClient({ apiUrl: "https://other.example.test", authUrl: "https://auth.example.test", podId: "elsewhere", token: "other" });
+    const created = one.records.create("notes", { title: "mine" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    one.setPodId("second");
+    await other.tables.list();
+    await vi.advanceTimersByTimeAsync(20_000);
+    await created;
+    expect(sent).toHaveLength(3);
+    expect(sent[0].url).toContain(`${API}/pods/first/`);
+    expect(sent[2]).toEqual(sent[0]);
+    expect(sent[2].as).toBe("Bearer one");
   });
 });
 

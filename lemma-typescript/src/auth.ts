@@ -439,6 +439,10 @@ function cameFromThisSite(authUrl: string): boolean {
   }
 }
 
+/** How long a session check waits for each answer it needs, as long as any
+ *  other request does. */
+const CHECK_TIMEOUT_MS = 30_000;
+
 /** Set once a half-cleared session recovery has been tried in this page. */
 let markerRecoveryTried = false;
 
@@ -458,11 +462,15 @@ export class AuthManager {
   private state: AuthState = { status: "loading", user: null };
   private listeners: Set<AuthListener> = new Set();
   private authCheckPromise: Promise<AuthState> | null = null;
+  /** Ends the check under way, once what it finds out no longer matters. */
+  private checkOver = new AbortController();
   private authRevision = 0;
   /** When `state.user` was read from `/users/me`, for `recentUser`. */
   private userReadAt = 0;
   /** Bumped by every write to the user: a read begun before it is stale. */
   private userGeneration = 0;
+  /** Stands for the person signed in: see `session`. */
+  private currentSession: object = {};
   /** The `/users/me` read callers are sharing, across every client on this auth. */
   private sharedUserRead: { generation: number; who: string; promise: Promise<unknown> } | null = null;
   private readonly onUnauthorised = () => this.markUnauthenticated();
@@ -576,6 +584,18 @@ export class AuthManager {
     return promise;
   }
 
+  /**
+   * An object that stands for the session as it is now, and gives way to
+   * another whenever somebody signs in, out, or is found to be someone else.
+   *
+   * What is kept from an answer is kept against this, never against the
+   * manager: one outlives a sign-out, and the next person to sign in would be
+   * shown what the last one was allowed to see.
+   */
+  get session(): object {
+    return this.currentSession;
+  }
+
   /** True if currently authenticated (status === "authenticated"). */
   isAuthenticated(): boolean {
     return this.state.status === "authenticated";
@@ -594,7 +614,10 @@ export class AuthManager {
   private setState(state: AuthState): void {
     // A read begun under another state (signed out, checking, someone else)
     // is not the answer for this one, even if the state comes back.
-    if (state.status !== this.state.status || state.user?.id !== this.state.user?.id) this.sharedUserRead = null;
+    if (state.status !== this.state.status || state.user?.id !== this.state.user?.id) {
+      this.sharedUserRead = null;
+      this.currentSession = {};
+    }
     this.state = state;
     this.notify();
   }
@@ -914,6 +937,37 @@ export class AuthManager {
     return "absent";
   }
 
+  /**
+   * The answer to `ask`, or the failure of a server that did not answer: none
+   * came in time, or the session changed under the check and nobody waits for
+   * it any more. A check left out on a dead connection would otherwise hold up
+   * every one after it, since only one goes at a time.
+   */
+  private async answered<T>(ask: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const over = this.checkOver.signal;
+    const asking = new AbortController();
+    const unanswered = new Promise<never>((_, reject) => {
+      asking.signal.addEventListener("abort", () => reject(new TypeError("The session check was not answered")));
+    });
+    const giveUp = () => asking.abort();
+    const timer = setTimeout(giveUp, CHECK_TIMEOUT_MS);
+    over.addEventListener("abort", giveUp);
+    try {
+      return await Promise.race([ask(asking.signal), unanswered]);
+    } finally {
+      clearTimeout(timer);
+      over.removeEventListener("abort", giveUp);
+    }
+  }
+
+  /** What the check under way finds out is no longer wanted. */
+  private endCheck(): void {
+    this.authRevision += 1;
+    this.authCheckPromise = null;
+    this.checkOver.abort();
+    this.checkOver = new AbortController();
+  }
+
   private async performAuthCheck(revision: number): Promise<AuthState> {
     const generation = this.userGeneration;
     const unauthenticated = (): AuthState => revision === this.authRevision
@@ -937,7 +991,8 @@ export class AuthManager {
     // returns false when there's nothing to refresh, ending the loop at the source.
     if (!this.isTokenMode && typeof window !== "undefined") {
       ensureCookieSessionSupport(this.apiUrl, this.onUnauthorised);
-      const local = await this.localSession();
+      const local = await this.answered(() => this.localSession())
+        .catch((error: unknown) => refreshFailureKind(error));
       if (local === "unreachable") return unreachable();
       if (local === "absent") return unauthenticated();
     }
@@ -952,10 +1007,13 @@ export class AuthManager {
     if (revision !== this.authRevision) return this.state;
 
     try {
-      const response = await fetch(
-        `${this.apiUrl}/users/me`,
-        this.getRequestInit({ method: "GET" }),
-      );
+      const { response, user } = await this.answered(async (signal) => {
+        const given = await fetch(
+          `${this.apiUrl}/users/me`,
+          this.getRequestInit({ method: "GET", signal }),
+        );
+        return { response: given, user: given.ok ? (await given.json()) as UserInfo : null };
+      });
 
       // Only 401 means not authenticated — 403 means authenticated but forbidden
       if (response.status === 401) {
@@ -968,12 +1026,11 @@ export class AuthManager {
         return unreachable();
       }
 
-      if (!response.ok) {
+      if (!user) {
         // For other non-401 errors on /users/me, treat as unauthenticated (conservative)
         return unauthenticated();
       }
 
-      const user = (await response.json()) as UserInfo;
       if (revision !== this.authRevision) return this.state;
       // A user write landed while this read was out: its answer still says
       // who is signed in, but not what their profile now holds.
@@ -992,8 +1049,7 @@ export class AuthManager {
    * Does NOT redirect — call redirectToAuth() explicitly if desired.
    */
   markUnauthenticated(): void {
-    this.authRevision += 1;
-    this.authCheckPromise = null;
+    this.endCheck();
     this.applyUnauthenticatedState();
   }
 
@@ -1003,9 +1059,8 @@ export class AuthManager {
    */
   async signOut(): Promise<boolean> {
     // A response started before logout must never restore the departing user.
-    this.authRevision += 1;
+    this.endCheck();
     this.userGeneration += 1;
-    this.authCheckPromise = null;
     if (this.injectedToken) {
       this.clearInjectedToken();
       this.markUnauthenticated();

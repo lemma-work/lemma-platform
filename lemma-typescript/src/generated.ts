@@ -3,6 +3,7 @@ import { NetworkError, apiErrorFromStatus, isSessionRejection } from "./http.js"
 import { ApiError as GeneratedApiError } from "./openapi_client/core/ApiError.js";
 import { CancelablePromise } from "./openapi_client/core/CancelablePromise.js";
 import { OpenAPI } from "./openapi_client/core/OpenAPI.js";
+import { request as sendAgain } from "./openapi_client/core/request.js";
 import { retryBudgetFor, type RetryBudget } from "./retry-budget.js";
 import { retryDelayForStatus, serverRetryAfterMs, sleep } from "./run-utils.js";
 import {
@@ -68,24 +69,30 @@ export class GeneratedClientAdapter {
 
   async request<T>(operation: () => PromiseLike<T>): Promise<T> {
     await this.auth.ready();
-    this.configure();
     let renewed = false;
+    let send = operation;
     const repeats = this.budget.forRequest();
 
     for (let attempt = 0; ; attempt++) {
+      // Every client shares the generated client's settings, and another may
+      // have written its own there while this request waited to be repeated.
+      this.configure();
+      const sent = send();
       try {
-        const answer = await this.runWithTimeout(operation);
+        const answer = await this.withTimeout(sent);
         repeats.saw(200);
         return answer;
       } catch (error) {
         if (error instanceof GeneratedApiError) {
           repeats.saw(error.status);
+          // A repeat is of the request that was refused. Asking the operation
+          // for it anew would send it to the pod the client looks at by then.
+          if (sent instanceof CancelablePromise) send = () => sendAgain<T>(OpenAPI, error.request);
           if (isSessionRejection(error.status, extractCode(error.body))) {
             // As in `HttpClient.request`: a framed app asks its view once for
             // a fresh token, and the generated client reads it again.
             if (!renewed && (await this.auth.renewEmbeddedToken())) {
               renewed = true;
-              this.configure();
               continue;
             }
             this.auth.markUnauthenticated();
@@ -132,8 +139,7 @@ export class GeneratedClientAdapter {
    * NetworkError, matching HttpClient.fetchWithTimeout. Non-cancelable or
    * disabled-timeout cases fall through untouched.
    */
-  private async runWithTimeout<T>(operation: () => PromiseLike<T>): Promise<T> {
-    const op = operation();
+  private async withTimeout<T>(op: PromiseLike<T>): Promise<T> {
     if (this.timeoutMs <= 0 || !(op instanceof CancelablePromise)) {
       return op as Promise<T>;
     }
