@@ -430,6 +430,7 @@ export class HttpClient {
   ): Promise<T> {
     const url = this.buildUrl(path, options.params);
     await this.auth.ready();
+    const { person } = this.auth;
     let init = this.buildRequestInit(method, options);
     let renewed = false;
     const repeats = this.budget.forRequest();
@@ -460,7 +461,8 @@ export class HttpClient {
       const retryDelay = retryDelayForStatus(response.status, method, attempt, this.maxRetries, retryAfter);
       if (retryDelay !== null && repeats.take(response.status, retryAfter)) {
         await sleep(retryDelay, options.signal);
-        continue;
+        // Not in the name of whoever is signed in after them.
+        if (this.auth.person === person) continue;
       }
 
       if (!response.ok) {

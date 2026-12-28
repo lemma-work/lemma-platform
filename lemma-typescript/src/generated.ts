@@ -69,6 +69,7 @@ export class GeneratedClientAdapter {
 
   async request<T>(operation: () => PromiseLike<T>): Promise<T> {
     await this.auth.ready();
+    const { person } = this.auth;
     let renewed = false;
     let send = operation;
     const repeats = this.budget.forRequest();
@@ -87,7 +88,8 @@ export class GeneratedClientAdapter {
           repeats.saw(error.status);
           // A repeat is of the request that was refused. Asking the operation
           // for it anew would send it to the pod the client looks at by then.
-          if (sent instanceof CancelablePromise) send = () => sendAgain<T>(OpenAPI, error.request);
+          // With settings of its own: part of them is read a moment later.
+          if (sent instanceof CancelablePromise) send = () => sendAgain<T>({ ...OpenAPI }, error.request);
           if (isSessionRejection(error.status, extractCode(error.body))) {
             // As in `HttpClient.request`: a framed app asks its view once for
             // a fresh token, and the generated client reads it again.
@@ -110,7 +112,8 @@ export class GeneratedClientAdapter {
           );
           if (retryDelay !== null && repeats.take(error.status, retryAfter)) {
             await sleep(retryDelay);
-            continue;
+            // Not in the name of whoever is signed in after them.
+            if (this.auth.person === person) continue;
           }
 
           const refused = apiErrorFromStatus(

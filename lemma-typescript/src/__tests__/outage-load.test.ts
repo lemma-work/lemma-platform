@@ -345,6 +345,72 @@ describe("retrying a request the server could not answer", () => {
     expect(sent[2]).toEqual(sent[0]);
     expect(sent[2].as).toBe("Bearer one");
   });
+
+  /** Two writes put off by the server, and what the session does meanwhile. */
+  async function putOff(meanwhile: (client: LemmaClient, signedIn: { id: string }) => unknown) {
+    const signedIn = { id: "u1" };
+    const sent: { as: string | null; cookies: unknown }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      if (String(url).endsWith("/users/me")) return new Response(JSON.stringify({ ...signedIn, email: "a@example.test" }), { status: 200 });
+      sent.push({ as: new Headers(init.headers).get("Authorization"), cookies: init.credentials });
+      return sent.length <= 2 ? reply(429, { "Retry-After": "20" }) : reply(200);
+    }));
+    const client = new LemmaClient({ apiUrl: API, authUrl: "https://auth.example.test", podId: "p", token: "one" });
+    await client.auth.checkAuth();
+    const writes = [
+      client.records.create("notes", { title: "mine" }),
+      new HttpClient(API, client.auth).request("POST", "/x", { body: { title: "mine" } }),
+    ].map((one) => one.then(() => "sent", (error: unknown) => error));
+    await vi.advanceTimersByTimeAsync(1_000);
+    await meanwhile(client, signedIn);
+    await vi.advanceTimersByTimeAsync(20_000);
+    return { sent, ended: await Promise.all(writes) };
+  }
+
+  it.each([
+    ["whoever asked has signed out", (client: LemmaClient) => client.auth.signOut()],
+    ["somebody else is signed in", (client: LemmaClient, signedIn: { id: string }) => {
+      signedIn.id = "u2";
+      return client.auth.checkAuth();
+    }],
+  ])("does not repeat it once %s", async (_, meanwhile) => {
+    const { sent, ended } = await putOff(meanwhile);
+    expect(sent).toHaveLength(2);
+    for (const error of ended) expect(error).toBeInstanceOf(RateLimitError);
+  });
+
+  it("does when their session only had to be looked at again", async () => {
+    const { sent, ended } = await putOff((client) => {
+      client.auth.markUnauthenticated();
+      return client.auth.checkAuth();
+    });
+    expect(ended).toEqual(["sent", "sent"]);
+    expect(sent.every((one) => one.as === "Bearer one")).toBe(true);
+  });
+
+  it("repeats it with its own cookie policy, whoever else is asking at that moment", async () => {
+    const sent: { url: string; cookies: unknown }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      sent.push({ url: String(url), cookies: init.credentials });
+      return sent.length === 1 ? reply(429, { "Retry-After": "20" }) : reply(200);
+    }));
+    const session = (isTokenMode: boolean, token: () => string | null) =>
+      ({ isTokenMode, getBearerToken: token, ready: async () => undefined }) as unknown as AuthManager;
+    const ask = (adapter: GeneratedClientAdapter, url: string) =>
+      adapter.request(() => generatedRequest(OpenAPI, { method: "GET", url }));
+    const other = new GeneratedClientAdapter(API, session(false, () => null));
+    let reads = 0;
+    const one = new GeneratedClientAdapter(API, session(true, () => {
+      reads += 1;
+      if (reads === 2) void ask(other, "/theirs");
+      return "t";
+    }));
+    const answered = ask(one, "/mine");
+    await vi.advanceTimersByTimeAsync(21_000);
+    await answered;
+    expect(sent.filter((each) => each.url.endsWith("/mine")).map((each) => each.cookies)).toEqual(["omit", "omit"]);
+    expect(sent.filter((each) => each.url.endsWith("/theirs")).map((each) => each.cookies)).toEqual(["include"]);
+  });
 });
 
 describe("a live socket the server takes and then drops", () => {

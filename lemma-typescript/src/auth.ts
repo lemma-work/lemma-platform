@@ -471,6 +471,9 @@ export class AuthManager {
   private userGeneration = 0;
   /** Stands for the person signed in: see `session`. */
   private currentSession: object = {};
+  /** Stands for whoever is signed in, and who that was last seen to be: see `person`. */
+  private currentPerson: object = {};
+  private personId: string | null = null;
   /** The `/users/me` read callers are sharing, across every client on this auth. */
   private sharedUserRead: { generation: number; who: string; promise: Promise<unknown> } | null = null;
   private readonly onUnauthorised = () => this.markUnauthenticated();
@@ -596,6 +599,18 @@ export class AuthManager {
     return this.currentSession;
   }
 
+  /**
+   * An object that stands for the person signed in, and gives way to another
+   * once they sign out, or somebody else is found to be signed in.
+   *
+   * Unlike `session` it outlasts a refused request and a server that cannot
+   * be asked: a request that waits to be sent again still may be, as long as
+   * it would be sent in the same person's name.
+   */
+  get person(): object {
+    return this.currentPerson;
+  }
+
   /** True if currently authenticated (status === "authenticated"). */
   isAuthenticated(): boolean {
     return this.state.status === "authenticated";
@@ -617,6 +632,11 @@ export class AuthManager {
     if (state.status !== this.state.status || state.user?.id !== this.state.user?.id) {
       this.sharedUserRead = null;
       this.currentSession = {};
+    }
+    const who = state.user?.id;
+    if (who && who !== this.personId) {
+      if (this.personId !== null) this.currentPerson = {};
+      this.personId = who;
     }
     this.state = state;
     this.notify();
@@ -960,6 +980,14 @@ export class AuthManager {
     }
   }
 
+  /** Whoever was signed in is leaving, whatever the state said of them. */
+  private endSession(): void {
+    this.sharedUserRead = null;
+    this.currentSession = {};
+    this.currentPerson = {};
+    this.personId = null;
+  }
+
   /** What the check under way finds out is no longer wanted. */
   private endCheck(): void {
     this.authRevision += 1;
@@ -1060,6 +1088,7 @@ export class AuthManager {
   async signOut(): Promise<boolean> {
     // A response started before logout must never restore the departing user.
     this.endCheck();
+    this.endSession();
     this.userGeneration += 1;
     if (this.injectedToken) {
       this.clearInjectedToken();
@@ -1096,6 +1125,7 @@ export class AuthManager {
 
     const isAuthenticated = await this.isAuthenticatedViaCookie();
     if (!isAuthenticated) {
+      this.endSession();
       this.markUnauthenticated();
     }
     return !isAuthenticated;
