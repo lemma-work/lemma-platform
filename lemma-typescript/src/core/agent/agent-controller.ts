@@ -22,7 +22,7 @@ import {
   isConversationRunningStatus,
   normalizeConversationStatus,
 } from "./messages.js";
-import { STREAM_RECONNECT_MAX_MS, StreamProgress } from "./stream-progress.js";
+import { STREAM_RECONNECT_MAX_MS, StreamProgress, conversationIsClosed } from "./stream-progress.js";
 
 export interface ConversationScope {
   podId?: string | null;
@@ -293,6 +293,10 @@ export class AgentController {
   private readonly listeners = new Set<() => void>();
 
   private abort: AbortController | null = null;
+  /** Moves on when the owner goes, so that what was being read then does not
+   *  open a stream afterwards. A count and not a flag: React runs the same
+   *  controller again after a remount. */
+  private owner = 0;
   private streamingBuffer = "";
   private streamingThinkingBuffer = "";
   private streamingToolToken = "";
@@ -422,8 +426,20 @@ export class AgentController {
     this.abort = null;
   };
 
+  /** The stream `controller` held is over, or never opened. When a newer one
+   *  has taken its place, what is on screen is the newer one's to clear. */
+  private release(controller: AbortController): void {
+    if (this.abort !== null && this.abort !== controller) return;
+    this.abort = null;
+    this.clearStreamingText();
+    this.clearStreamingThinking();
+    this.clearStreamingTool();
+    this.patch({ isStreaming: false });
+  }
+
   /** Abort any active stream and clear timers. Call when the owner unmounts. */
   destroy = (): void => {
+    this.owner += 1;
     this.abort?.abort();
     this.abort = null;
     if (this.pendingFlush) {
@@ -570,7 +586,14 @@ export class AgentController {
   refreshConversation = async (explicitConversationId?: string | null): Promise<Conversation | null> => {
     const id = explicitConversationId ?? this.state.conversationId;
     if (!id) return null;
+    return (await this.readConversation(id)).conversation;
+  };
 
+  /** Reads the record. `closed` is the server saying it is not there to be
+   *  read, as against not having answered. */
+  private readConversation = async (
+    id: string,
+  ): Promise<{ conversation: Conversation | null; closed: boolean }> => {
     this.patch({ error: null });
     try {
       const scope = normalizeScope(this.client, this.scopeDefaults);
@@ -584,12 +607,12 @@ export class AgentController {
       this.setConversationStatus(
         typeof nextConversation.status === "string" ? nextConversation.status : undefined,
       );
-      return nextConversation;
+      return { conversation: nextConversation, closed: false };
     } catch (refreshError) {
       const normalized = normalizeError(refreshError, "Failed to fetch conversation.");
       this.patch({ error: normalized });
       this.options.onError?.(refreshError);
-      return null;
+      return { conversation: null, closed: conversationIsClosed(refreshError) };
     }
   };
 
@@ -770,7 +793,13 @@ export class AgentController {
             // Signed out is final for this loop: every request it makes would
             // answer 401, every ten seconds, for as long as it ran.
             if (this.client.auth?.getState().status === "unauthenticated") break;
-            const latestConversation = await this.refreshConversation(syncConversationId);
+            const { conversation: latestConversation, closed } = await this.readConversation(syncConversationId);
+            if (closed) {
+              // Deleted, or shared with somebody else now. The read has said
+              // so, and there is no run here to go back to.
+              streamFailure = null;
+              break;
+            }
             await this.loadMessages({ conversationId: syncConversationId, limit: 100 });
             if (controller.signal.aborted) break;
 
@@ -831,14 +860,8 @@ export class AgentController {
         }
       }
     } finally {
-      this.clearStreamingText();
-      this.clearStreamingThinking();
-      this.clearStreamingTool();
       if (controller.signal.aborted) this.streamReconnectCount = 0;
-      if (this.abort === controller) {
-        this.abort = null;
-      }
-      this.patch({ isStreaming: false });
+      this.release(controller);
     }
   };
 
@@ -861,12 +884,15 @@ export class AgentController {
     input: SendAssistantMessageOptions = {},
   ): Promise<Conversation> => {
     this.patch({ error: null });
+    const owner = this.owner;
+    let opening: AbortController | null = null;
     try {
       const resolvedConversation = await this.ensureConversation(input.conversationId);
       const resolvedConversationId = requireConversationId(resolvedConversation.id);
 
       this.cancel();
       const controller = new AbortController();
+      opening = controller;
       this.abort = controller;
 
       const scope = normalizeScope(this.client, this.scopeDefaults);
@@ -877,6 +903,14 @@ export class AgentController {
         { content, metadata: input.metadata ?? undefined },
         { pod_id: scope.podId ?? undefined, signal: controller.signal },
       );
+      if (owner !== this.owner) {
+        // The owner went while the conversation was being found. The message is
+        // sent, and nobody is left to follow the run it started.
+        controller.abort();
+        this.release(controller);
+        void stream.cancel().catch(() => undefined);
+        return resolvedConversation;
+      }
 
       this.setConversationStatus("RUNNING");
       await this.consume({
@@ -887,6 +921,7 @@ export class AgentController {
       });
       return resolvedConversation;
     } catch (sendError) {
+      if (opening) this.release(opening);
       const normalized = normalizeError(sendError, "Failed to send agent message.");
       this.patch({ error: normalized });
       this.options.onError?.(sendError);
@@ -935,6 +970,7 @@ export class AgentController {
 
   resume = async (input?: string | null | ResumeAssistantOptions): Promise<void> => {
     this.patch({ error: null });
+    let opening: AbortController | null = null;
     try {
       const resumeInput = resolveResumeInput(input);
       const id = requireConversationId(resumeInput.conversationId ?? this.state.conversationId);
@@ -945,6 +981,7 @@ export class AgentController {
 
       this.cancel();
       const controller = new AbortController();
+      opening = controller;
       this.abort = controller;
 
       const scope = normalizeScope(this.client, this.scopeDefaults);
@@ -963,6 +1000,7 @@ export class AgentController {
         syncAfterStream: resumeInput.syncOnTurnEnd,
       });
     } catch (resumeError) {
+      if (opening) this.release(opening);
       const normalized = normalizeError(resumeError, "Failed to resume conversation.");
       this.patch({ error: normalized });
       this.options.onError?.(resumeError);
@@ -983,7 +1021,9 @@ export class AgentController {
 
     const knownRunning = isConversationRunningStatus(this.state.status);
     if (!knownRunning) {
+      const owner = this.owner;
       const latestConversation = await this.refreshConversation(id);
+      if (owner !== this.owner) return false;
       if (!latestConversation || !isConversationRunningStatus(latestConversation.status)) {
         return false;
       }

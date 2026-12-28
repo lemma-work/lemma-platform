@@ -15,7 +15,7 @@ import {
   getLatestAssistantMessage,
   isConversationRunningStatus,
 } from "./assistant-output.js";
-import { STREAM_RECONNECT_MAX_MS, StreamProgress } from "../core/agent/stream-progress.js";
+import { STREAM_RECONNECT_MAX_MS, StreamProgress, conversationIsClosed } from "../core/agent/stream-progress.js";
 import { normalizeError } from "./utils.js";
 
 interface ConversationScope {
@@ -702,6 +702,17 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
     abortRef.current = null;
   }, []);
 
+  /** The stream `controller` held is over, or never opened. When a newer one
+   *  has taken its place, what is on screen is the newer one's to clear. */
+  const release = useCallback((controller: AbortController) => {
+    if (abortRef.current !== null && abortRef.current !== controller) return;
+    abortRef.current = null;
+    clearStreamingText();
+    clearStreamingThinking();
+    clearStreamingTool();
+    setIsStreaming(false);
+  }, [clearStreamingText, clearStreamingThinking, clearStreamingTool]);
+
   const defaultScope = useMemo<ConversationScope>(() => ({
     podId: defaultPodId ?? null,
     agentName: defaultAgentName ?? defaultAssistantName ?? defaultAssistantId ?? null,
@@ -808,10 +819,11 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
     setConversationStatus,
   ]);
 
-  const refreshConversation = useCallback(async (explicitConversationId?: string | null): Promise<Conversation | null> => {
-    const id = explicitConversationId ?? conversationId;
-    if (!id) return null;
-
+  /** Reads the record. `closed` is the server saying it is not there to be
+   *  read, as against not having answered. */
+  const readConversation = useCallback(async (
+    id: string,
+  ): Promise<{ conversation: Conversation | null; closed: boolean }> => {
     setError(null);
     try {
       const scope = normalizeScope(client, defaultScope);
@@ -827,14 +839,20 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
         : undefined;
       setConversationStatus(nextStatus);
 
-      return nextConversation;
+      return { conversation: nextConversation, closed: false };
     } catch (refreshError) {
       const normalized = normalizeError(refreshError, "Failed to fetch conversation.");
       setError(normalized);
       onErrorRef.current?.(refreshError);
-      return null;
+      return { conversation: null, closed: conversationIsClosed(refreshError) };
     }
-  }, [client, conversationId, defaultScope, setConversationStatus]);
+  }, [client, defaultScope, rememberConversation, setConversationStatus]);
+
+  const refreshConversation = useCallback(async (explicitConversationId?: string | null): Promise<Conversation | null> => {
+    const id = explicitConversationId ?? conversationId;
+    if (!id) return null;
+    return (await readConversation(id)).conversation;
+  }, [conversationId, readConversation]);
 
   const loadMessages = useCallback(async (input: {
     conversationId?: string | null;
@@ -1044,7 +1062,13 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
               heldWhileSignedOutRef.current = { conversationId: syncConversationId, expectRun: true };
               break;
             }
-            const latestConversation = await refreshConversation(syncConversationId);
+            const { conversation: latestConversation, closed } = await readConversation(syncConversationId);
+            if (closed) {
+              // Deleted, or shared with somebody else now. The read has said
+              // so, and there is no run here to go back to.
+              streamFailure = null;
+              break;
+            }
             await loadMessages({ conversationId: syncConversationId, limit: 100 });
             if (controller.signal.aborted) break;
 
@@ -1119,14 +1143,8 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
         }
       }
     } finally {
-      clearStreamingText();
-      clearStreamingThinking();
-      clearStreamingTool();
       if (controller.signal.aborted) streamReconnectCountRef.current = 0;
-      if (abortRef.current === controller) {
-        abortRef.current = null;
-      }
-      setIsStreaming(false);
+      release(controller);
     }
   }, [
     appendStreamingThinking,
@@ -1138,7 +1156,9 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
     conversationId,
     defaultScope,
     loadMessages,
+    readConversation,
     refreshConversation,
+    release,
     rememberConversation,
     setConversationStatus,
     streamProgress,
@@ -1183,6 +1203,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
     input: SendAssistantMessageOptions = {},
   ): Promise<Conversation> => {
     setError(null);
+    let opening: AbortController | null = null;
     try {
       const resolvedConversation = await ensureConversation(
         input.conversationId,
@@ -1192,6 +1213,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
 
       cancel();
       const controller = new AbortController();
+      opening = controller;
       abortRef.current = controller;
 
       const scope = normalizeScope(client, defaultScope);
@@ -1215,23 +1237,26 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       });
       return resolvedConversation;
     } catch (sendError) {
+      if (opening) release(opening);
       const normalized = normalizeError(sendError, "Failed to send agent message.");
       setError(normalized);
       onErrorRef.current?.(sendError);
       throw normalized;
     }
-  }, [cancel, client, consume, defaultScope, ensureConversation, setConversationStatus]);
+  }, [cancel, client, consume, defaultScope, ensureConversation, release, setConversationStatus]);
 
   const retryFailedRun = useCallback(async (
     explicitConversationId?: string | null,
   ): Promise<Conversation> => {
     setError(null);
+    let opening: AbortController | null = null;
     try {
       const resolvedConversation = await ensureConversation(explicitConversationId);
       const resolvedConversationId = requireConversationId(resolvedConversation.id);
 
       cancel();
       const controller = new AbortController();
+      opening = controller;
       abortRef.current = controller;
 
       const scope = normalizeScope(client, defaultScope);
@@ -1276,15 +1301,17 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       });
       return resolvedConversation;
     } catch (retryError) {
+      if (opening) release(opening);
       const normalized = normalizeError(retryError, "Failed to retry agent message.");
       setError(normalized);
       onErrorRef.current?.(retryError);
       throw normalized;
     }
-  }, [cancel, client, consume, defaultScope, ensureConversation, refreshConversation, setConversationStatus, syncOnTurnEnd]);
+  }, [cancel, client, consume, defaultScope, ensureConversation, refreshConversation, release, setConversationStatus, syncOnTurnEnd]);
 
   const resume = useCallback(async (input?: string | null | ResumeAssistantOptions): Promise<void> => {
     setError(null);
+    let opening: AbortController | null = null;
     try {
       const resumeInput = resolveResumeInput(input);
       const id = requireConversationId(resumeInput.conversationId ?? conversationId);
@@ -1295,6 +1322,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
 
       cancel();
       const controller = new AbortController();
+      opening = controller;
       abortRef.current = controller;
 
       const scope = normalizeScope(client, defaultScope);
@@ -1313,12 +1341,13 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
         syncAfterStream: resumeInput.syncOnTurnEnd,
       });
     } catch (resumeError) {
+      if (opening) release(opening);
       const normalized = normalizeError(resumeError, "Failed to resume conversation.");
       setError(normalized);
       onErrorRef.current?.(resumeError);
       throw normalized;
     }
-  }, [cancel, client, consume, conversationId, defaultScope, setConversationStatus]);
+  }, [cancel, client, consume, conversationId, defaultScope, release, setConversationStatus]);
 
   const resumeIfRunning = useCallback(async (
     explicitConversationId?: string | null,
@@ -1413,8 +1442,8 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
         // would stamp this session with the status of a conversation nobody is
         // looking at any more.
         if (conversationIdRef.current !== id) return false;
-        const latestConversation = await refreshConversation(id);
-        if (replaced()) return false;
+        const { conversation: latestConversation, closed } = await readConversation(id);
+        if (closed || replaced()) return false;
         if (latestConversation && isConversationRunningStatus(latestConversation.status)) {
           started = true;
           break;
@@ -1478,7 +1507,7 @@ export function useAssistantSession(options: UseAssistantSessionOptions): UseAss
       }
       throw error;
     }
-  }, [client, conversationId, isStreaming, loadMessages, refreshConversation, resume, setConversationStatus]);
+  }, [client, conversationId, isStreaming, loadMessages, readConversation, resume, setConversationStatus]);
 
   const resumeIfRunningRef = useRef(resumeIfRunning);
   useEffect(() => {

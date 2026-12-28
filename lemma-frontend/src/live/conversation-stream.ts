@@ -129,6 +129,16 @@ export async function socketRunStream(deps: RunStreamDeps, request: {
     const ready = new Promise<void>((resolve, reject) => { subscribed = resolve; refused = reject; });
     const wait = later(() => refused(new SocketUnavailable("The live socket did not take the subscription in time.")), deps.subscribeMs ?? 4_000);
 
+    /* Whoever asked may leave before the socket answers, and must not leave a
+       subscription behind. An abort is not the socket's failure: the caller
+       does not go on to ask over SSE. */
+    const leave = () => {
+        refused(Object.assign(new Error("The run is no longer followed."), { name: "AbortError" }));
+        finish();
+    };
+    if (request.signal?.aborted) leave();
+    else request.signal?.addEventListener("abort", leave, { once: true });
+
     const sending = request.send !== undefined;
     /* A send's own events can arrive before the send is answered; they wait,
        so the stream says first what the send did, as the SSE route does. */
@@ -174,6 +184,7 @@ export async function socketRunStream(deps: RunStreamDeps, request: {
     try {
         await ready;
     } catch (error) {
+        request.signal?.removeEventListener("abort", leave);
         subscription.close();
         throw error;
     } finally {
@@ -188,7 +199,6 @@ export async function socketRunStream(deps: RunStreamDeps, request: {
         },
         cancel() { finish(); },
     });
-    request.signal?.addEventListener("abort", finish, { once: true });
     unwatch = deps.live.onStatus((status) => { if (status !== "open") finish(); });
 
     if (sending) {

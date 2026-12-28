@@ -163,6 +163,32 @@ export function shouldPollWorkflowRun(run: FlowRun | null | undefined): boolean 
   return true;
 }
 
+// --- how often a run is looked at -------------------------------------------
+
+/** The least time between two looks, whatever the caller asks for. */
+const MIN_POLL_MS = 500;
+/** The most a run that is working waits for its next look. */
+const QUIET_POLL_MS = 10_000;
+/** How often a run waiting on a person is looked at. Nothing it does by itself
+ *  moves it on, but the form may be answered somewhere else. */
+const PERSON_POLL_MS = 15_000;
+/** Looks that found nothing new before the wait starts to grow. */
+const QUIET_LOOKS = 15;
+
+/** The wait before the next look, `quiet` being how many in a row found
+ *  nothing new. */
+function pollWait(everyMs: number | undefined, run: FlowRun, quiet: number): number {
+  const base = Math.max(MIN_POLL_MS, everyMs ?? 2_000);
+  if (!shouldPollWorkflowRun(run)) return Math.max(base, PERSON_POLL_MS);
+  const grown = base * 1.5 ** Math.min(20, Math.max(0, quiet - QUIET_LOOKS));
+  return Math.max(base, Math.min(QUIET_POLL_MS, grown));
+}
+
+/** What a look would have to change to be news. */
+function progressOf(run: FlowRun): string {
+  return [run.status, run.current_node_id, run.updated_at, run.step_history?.length, run.active_wait?.node_id].join("|");
+}
+
 // --- the controller ---------------------------------------------------------
 
 export class WorkflowController {
@@ -170,6 +196,10 @@ export class WorkflowController {
   private state: WorkflowSessionState;
   private readonly listeners = new Set<() => void>();
   private pollAbort: AbortController | null = null;
+  /** Moves on when the owner goes, so that what was still being asked for then
+   *  does not start polling afterwards. A count and not a flag: React runs the
+   *  same controller again after a remount. */
+  private owner = 0;
 
   constructor(options: WorkflowControllerOptions) {
     this.options = options;
@@ -229,6 +259,8 @@ export class WorkflowController {
     this.patch({ isPolling: true });
 
     void (async () => {
+      let quiet = 0;
+      let seen: string | null = null;
       try {
         while (!abort.signal.aborted) {
           const id = this.state.runId;
@@ -237,8 +269,11 @@ export class WorkflowController {
           if (!latest) break;
           const latestStatus = normalizeRunStatus(latest.status);
           if (latestStatus && isTerminalWorkflowStatus(latestStatus)) break;
+          const progress = progressOf(latest);
+          quiet = progress === seen ? quiet + 1 : 0;
+          seen = progress;
           try {
-            await sleep(this.options.pollIntervalMs ?? 2000, abort.signal);
+            await sleep(pollWait(this.options.pollIntervalMs, latest, quiet), abort.signal);
           } catch (sleepError) {
             if (sleepError instanceof Error && sleepError.name === "AbortError") break;
             throw sleepError;
@@ -249,15 +284,16 @@ export class WorkflowController {
         this.patch({ error: normalized });
         this.options.onError?.(pollError);
       } finally {
-        if (this.pollAbort === abort) this.pollAbort = null;
-        this.patch({ isPolling: false });
+        if (this.pollAbort === abort) this.stopPolling();
       }
     })();
   }
 
   private stopPolling(): void {
-    this.pollAbort?.abort();
+    if (!this.pollAbort) return;
+    this.pollAbort.abort();
     this.pollAbort = null;
+    this.patch({ isPolling: false });
   }
 
   // -- lifecycle --------------------------------------------------------------
@@ -278,8 +314,9 @@ export class WorkflowController {
 
   /** Abort polling and drop listeners. Call when the owner unmounts. */
   destroy = (): void => {
-    this.stopPolling();
+    this.owner += 1;
     this.listeners.clear();
+    this.stopPolling();
   };
 
   // -- operations -------------------------------------------------------------
@@ -323,6 +360,7 @@ export class WorkflowController {
   };
 
   start = async (options: WorkflowStartOptions = {}): Promise<FlowRun> => {
+    const owner = this.owner;
     this.patch({ error: null });
 
     const scopedClient = resolvePodClient(this.client, resolvePodId(this.client, this.scope.podId));
@@ -347,14 +385,15 @@ export class WorkflowController {
     this.patch({ run: created, runId: created.id ?? null, status: normalizeRunStatus(created.status) });
     this.options.onRun?.(created);
 
-    if (options.connect !== false && created.id) {
+    if (options.connect !== false && created.id && owner === this.owner) {
       await this.refresh(created.id);
     }
-    this.ensurePolling();
+    if (owner === this.owner) this.ensurePolling();
     return created;
   };
 
   resume = async (options: WorkflowResumeOptions): Promise<FlowRun> => {
+    const owner = this.owner;
     this.patch({ error: null });
 
     const resolvedPodId = resolvePodId(this.client, this.scope.podId);
@@ -379,10 +418,15 @@ export class WorkflowController {
     this.patch({ run: resumed, runId: resumed.id ?? id, status: normalizeRunStatus(resumed.status) });
     this.options.onRun?.(resumed);
 
-    if (options.connect !== false) {
+    if (options.connect !== false && owner === this.owner) {
       await this.refresh(resumed.id ?? id);
     }
-    this.ensurePolling();
+    if (owner === this.owner) {
+      // The run is moving again, and the look a waiting one was given may be
+      // some way off.
+      this.stopPolling();
+      this.ensurePolling();
+    }
     return resumed;
   };
 

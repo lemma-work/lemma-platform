@@ -22,6 +22,9 @@ const REMEMBERED_KEY = "lemma:embedded";
 const ANSWER_TIMEOUT_MS = 20_000;
 /** Ask for the next token this long before the current one stops working. */
 const RENEW_BEFORE_MS = 60_000;
+/** The least time from one token to asking for the next. On a clock running
+ *  fast every token looks expired as it arrives. */
+const RENEW_AT_MOST_EVERY_MS = 60_000;
 
 /**
  * True for an app the Lemma view framed. Remembered for the frame's life: an
@@ -120,7 +123,7 @@ export class EmbeddedCredentials {
   private renewBeforeExpiry(): void {
     clearTimeout(this.timer);
     if (!Number.isFinite(this.expiresAt)) return;
-    const wait = Math.max(0, this.expiresAt - Date.now() - RENEW_BEFORE_MS);
+    const wait = Math.max(RENEW_AT_MOST_EVERY_MS, this.expiresAt - Date.now() - RENEW_BEFORE_MS);
     this.timer = setTimeout(() => {
       // A miss here is retried by the next request's 401.
       this.renew().catch(() => undefined);

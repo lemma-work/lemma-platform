@@ -35,6 +35,7 @@ import {
     type AskWith, type ContactWaiting, type Fill, type Go, type Handoff, type KeptApp, type View,
 } from "./model";
 import { useNeedsYou, usePodActivity, usePodDetails, useRecents } from "./data";
+import { standInEvery } from "./stand-in";
 import { named, readNamed, type Names } from "./named-address";
 import { FrameArrival } from "./arrival";
 import { firstLemma } from "./first-lemma";
@@ -410,7 +411,7 @@ export function OutcomesShell() {
         () => (sampled || overviewDown ? list : list.filter((one) => one.id === inView)),
         [sampled, overviewDown, list, inView],
     );
-    const alone = usePodActivity(readAlone);
+    const alone = usePodActivity(readAlone, (podId) => standInEvery(recents.error, sampled || podId === inView));
     const activity = useMemo(() => {
         if (sampled || overviewDown) return alone.byPod;
         const all = activityOfRecents(recents.data?.pods ?? [], (iso) => listStamp(iso));

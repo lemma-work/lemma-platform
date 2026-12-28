@@ -90,6 +90,29 @@ function cutShort(status: number, contentRange: string | null, received: number)
   return match !== null && Number(match[1]) + received < Number(match[2]);
 }
 
+/** The least time from asking for output to asking again. The server holds a
+ *  question until there is something to say, so this is only felt by a process
+ *  that never stops writing. */
+const POLL_EVERY_MS = 1_000;
+/** How long output is polled for before the socket is tried again; doubles
+ *  each time, up to the most. */
+const SOCKET_AGAIN_MS = 30_000;
+const SOCKET_AGAIN_MAX_MS = 5 * 60_000;
+
+/** Waits, and is over early when `signal` says so. */
+function pause(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    };
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done);
+  });
+}
+
 /** A process's states once it has stopped, by whatever means. */
 const STOPPED_STATES = new Set(["succeeded", "failed", "cancelled", "timed_out"]);
 
@@ -160,8 +183,8 @@ export interface MachineRunResult {
  *
  * Iterate it for its output and then exactly one `exit` event. Output comes
  * over the process's socket where there is a `WebSocket`, and from polling
- * `/output` where there is not or the socket drops; either way it resumes
- * from the last sequence seen, so nothing is repeated or skipped.
+ * `/output` where there is not or while the socket is down; either way it
+ * resumes from the last sequence seen, so nothing is repeated or skipped.
  */
 export class MachineExecution implements AsyncIterable<MachineProcessEvent> {
   private socket: WebSocket | null = null;
@@ -180,30 +203,45 @@ export class MachineExecution implements AsyncIterable<MachineProcessEvent> {
     return this.events()[Symbol.asyncIterator]();
   }
 
-  /** Every event from after `after`, ending with the exit. */
-  async *events(after = 0): AsyncGenerator<MachineProcessEvent> {
+  /**
+   * Every event from after `after`, ending with the exit -- or with no exit,
+   * once `signal` is aborted. Give one to a reader that may lose interest
+   * while the process is quiet: leaving the loop only stops the asking when
+   * the next event comes.
+   */
+  async *events(after = 0, options: { signal?: AbortSignal } = {}): AsyncGenerator<MachineProcessEvent> {
+    const { signal } = options;
     let sequence = after;
+    let socketAgain = SOCKET_AGAIN_MS;
     const factory = this.machines.webSocketFactory();
-    if (factory) {
-      for await (const event of this.streamed(factory, sequence)) {
-        if (event.type === "output") sequence = event.sequence;
-        yield event;
-        if (event.type === "exit") return;
+    while (!signal?.aborted) {
+      if (factory) {
+        for await (const event of this.streamed(factory, sequence, signal)) {
+          if (event.type === "output") sequence = event.sequence;
+          yield event;
+          if (event.type === "exit") return;
+        }
       }
-    }
-    // No socket, or it closed before the process ended: carry on by polling.
-    for (;;) {
-      const page = await this.machines.processes.output(this.ref, this.id, {
-        after: sequence,
-        waitSeconds: this.machines.pollWaitSeconds,
-      });
-      for (const chunk of page.chunks) {
-        yield { type: "output", sequence: chunk.sequence, channel: chunk.channel, data: chunk.data };
-      }
-      sequence = Math.max(sequence, page.next_sequence);
-      if (page.exit_code != null || STOPPED_STATES.has(page.state)) {
-        yield { type: "exit", state: page.state, exit_code: page.exit_code ?? null };
-        return;
+      // No socket, or it closed before the process ended: carry on by polling,
+      // and give the socket another try now and then.
+      const until = factory ? Date.now() + socketAgain : Infinity;
+      socketAgain = Math.min(socketAgain * 2, SOCKET_AGAIN_MAX_MS);
+      while (!signal?.aborted && Date.now() < until) {
+        const askedAt = Date.now();
+        const page = await this.machines.processes.output(this.ref, this.id, {
+          after: sequence,
+          waitSeconds: this.machines.pollWaitSeconds,
+        });
+        if (signal?.aborted) return;
+        for (const chunk of page.chunks) {
+          yield { type: "output", sequence: chunk.sequence, channel: chunk.channel, data: chunk.data };
+        }
+        sequence = Math.max(sequence, page.next_sequence);
+        if (page.exit_code != null || STOPPED_STATES.has(page.state)) {
+          yield { type: "exit", state: page.state, exit_code: page.exit_code ?? null };
+          return;
+        }
+        await pause(POLL_EVERY_MS - (Date.now() - askedAt), signal);
       }
     }
   }
@@ -240,6 +278,7 @@ export class MachineExecution implements AsyncIterable<MachineProcessEvent> {
   private async *streamed(
     factory: WebSocketFactory,
     after: number,
+    signal?: AbortSignal,
   ): AsyncGenerator<MachineProcessEvent> {
     const queue: MachineProcessEvent[] = [];
     let closed = false;
@@ -272,6 +311,11 @@ export class MachineExecution implements AsyncIterable<MachineProcessEvent> {
       closed = true;
       notify();
     };
+    const leave = () => {
+      closed = true;
+      notify();
+    };
+    signal?.addEventListener("abort", leave);
     try {
       for (;;) {
         const next = queue.shift();
@@ -286,6 +330,7 @@ export class MachineExecution implements AsyncIterable<MachineProcessEvent> {
         });
       }
     } finally {
+      signal?.removeEventListener("abort", leave);
       this.socket = null;
       if (socket.readyState === 0 || socket.readyState === 1) socket.close();
     }

@@ -9,6 +9,7 @@ import { NEW_CHAT } from "../data/routes";
 import { sampleTranscript } from "../data/sample";
 import { record, words } from "../data/wire";
 import { isRunning } from "@web/live/conversation-stream";
+import { isForbidden, isMissing } from "@web/session/auth-state";
 import { pollWhenDown, useLiveStatus, useLiveTopic } from "../live/pod-live";
 import { withSocketConversations } from "../live/socket-conversations";
 import { lemma } from "../session/client";
@@ -28,6 +29,7 @@ import { stepTimes, type StepTime } from "./steps";
 import { STUCK_AFTER_MS, runLooksStuck } from "@web/thread/stuck-run";
 import { useTransportReload } from "@web/thread/transport-reload";
 import { runFailure as describeRunFailure } from "@web/thread/transcript-state";
+import { ChatReads } from "./chat-reads";
 import { isTransportFailure, saidAboutSending } from "./trouble";
 import type { Interaction, OpenSignIn, RawMessage, RuntimeNote, Streaming, Turn } from "@web/thread/turns";
 
@@ -179,6 +181,8 @@ function useLiveEngine(podId: string, routeId: string, enabled: boolean, lastTur
        session owns. */
     const streamingIn = useRef<string | null>(null);
     const historyRequestFailed = useRef(false);
+    /* The server said the chat is not there, or not this person's to read. */
+    const refused = useRef(false);
     const reloadRef = useRef<() => Promise<void>>(async () => undefined);
     const transportReload = useTransportReload(reloadRef);
     const createdHere = useRef<string | null>(null);
@@ -194,6 +198,7 @@ function useLiveEngine(podId: string, routeId: string, enabled: boolean, lastTur
         autoResume: false,
         onError: (problem) => {
             historyRequestFailed.current = true;
+            refused.current ||= isForbidden(problem) || isMissing(problem);
             /* A stream lost in transport -- a server restarting under it --
                is read again once it is likely back. */
             if (isTransportFailure(problem)) transportReload.failed();
@@ -281,12 +286,29 @@ function useLiveEngine(podId: string, routeId: string, enabled: boolean, lastTur
     const underway = !session.isStreaming || Boolean(session.streamingText || session.streamingThinking || session.streamingTool);
     useEffect(() => { setSlotWait(null); }, [underway]);
 
+    const sessionRef = useRef(session);
+    sessionRef.current = session;
+    const [chatReads] = useState(() => new ChatReads({
+        covered: () => !sessionRef.current.conversationId || sessionRef.current.isStreaming,
+        read: async (started) => {
+            const id = sessionRef.current.conversationId;
+            if (!id) return true;
+            refused.current = false;
+            await sessionRef.current.loadMessages({ conversationId: id, limit: PAGE });
+            if (refused.current) return false;
+            /* Not waited for: it lasts as long as the run it follows. */
+            void resumeRef.current(id, started ? { force: true } : undefined).catch(() => undefined);
+            return true;
+        },
+    }));
+
     /* Read the conversation again: its status, its messages, and -- if a run
        is going -- its stream, forced, since the session's own reconnect may
        be asleep in its backoff. */
     const liveId = session.conversationId ?? openId;
     const reload = useCallback(async () => {
         if (!liveId) return;
+        chatReads.again();
         try {
             const held = await refreshConversation(liveId);
             await loadMessages({ conversationId: liveId, limit: PAGE });
@@ -295,7 +317,7 @@ function useLiveEngine(podId: string, routeId: string, enabled: boolean, lastTur
         } catch {
             /* What is on screen is what the server last said. */
         }
-    }, [liveId, refreshConversation, loadMessages]);
+    }, [chatReads, liveId, refreshConversation, loadMessages]);
     useEffect(() => { reloadRef.current = reload; }, [reload]);
 
     /* Back in front after the phone slept: the socket wakes on its own, and
@@ -312,22 +334,11 @@ function useLiveEngine(podId: string, routeId: string, enabled: boolean, lastTur
        session streams it carries that run itself; otherwise a run starting
        elsewhere, a message landing or a run ending is the cue to read again
        and attach. */
-    const sessionRef = useRef(session);
-    sessionRef.current = session;
-    const nudge = useRef<ReturnType<typeof setTimeout> | null>(null);
-    const catchUp = useCallback((started: boolean) => {
-        if (nudge.current) clearTimeout(nudge.current);
-        nudge.current = setTimeout(() => {
-            nudge.current = null;
-            const now = sessionRef.current;
-            const id = now.conversationId;
-            if (!id || now.isStreaming) return;
-            void now.loadMessages({ conversationId: id, limit: PAGE })
-                .then(() => resumeRef.current(id, started ? { force: true } : undefined))
-                .catch(() => undefined);
-        }, 300);
-    }, []);
-    useEffect(() => () => { if (nudge.current) clearTimeout(nudge.current); }, []);
+    useEffect(() => {
+        chatReads.again();
+        return () => chatReads.stop();
+    }, [chatReads, liveId]);
+    const catchUp = useCallback((started: boolean) => chatReads.catchUp(started), [chatReads]);
     useLiveTopic(enabled ? podId : null, "conversation", enabled && liveId ? { conversation_id: liveId } : null, {
         onEvents: (events) => {
             for (const raw of events) {
@@ -353,14 +364,9 @@ function useLiveEngine(podId: string, routeId: string, enabled: boolean, lastTur
         if (!enabled) return;
         const every = pollWhenDown(socket, POLL_MS);
         if (every === false) return;
-        const timer = setInterval(() => {
-            const now = sessionRef.current;
-            const id = now.conversationId;
-            if (!id || now.isStreaming) return;
-            void now.loadMessages({ conversationId: id, limit: PAGE }).then(() => resumeRef.current(id)).catch(() => undefined);
-        }, every);
+        const timer = setInterval(() => chatReads.poll(), every);
         return () => clearInterval(timer);
-    }, [enabled, socket]);
+    }, [chatReads, enabled, socket]);
 
     const liveConversation = session.conversationId ?? null;
     const notesHere = useMemo(() => notes.filter((note) => note.conversationId === liveConversation), [notes, liveConversation]);
