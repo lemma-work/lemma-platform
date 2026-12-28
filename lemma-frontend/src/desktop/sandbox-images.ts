@@ -17,6 +17,10 @@ export type SandboxImageState =
     /** A guest could hold the image and nobody has asked for it. Terminal and
      *  silent: only a download somebody asked for is worth announcing. */
     | "not-prepared"
+    /** The Linux sandbox is off, so no VM runs to hold the images and none is
+     *  fetched. Terminal: turning it on applies at the next start, which
+     *  begins a fresh page of polling. */
+    | "off"
     | "unknown";
 
 export interface SandboxImageStatus {
@@ -58,13 +62,16 @@ export function sandboxImageNotice(
     previousDownloaded: string | null = null,
 ): SandboxImageNotice {
     const downloaded = downloadedSoFar(next);
+    /* Nothing is downloading or going to; a notice would describe a VM that
+       is not running. */
+    if (next.state === "off") return NOTHING;
     if (previous === next.state && !(next.state === "downloading" && downloaded && downloaded !== previousDownloaded)) {
         return NOTHING;
     }
     if (next.state === "downloading") {
         return {
             kind: "downloading",
-            title: "Preparing the workspace sandbox",
+            title: "Preparing the Linux sandbox",
             description: downloaded
                 ? `Downloading the image work runs in: ${downloaded}.`
                 : next.detail || "Downloading the image work runs in.",
@@ -75,7 +82,7 @@ export function sandboxImageNotice(
     if (next.state === "ready") {
         return {
             kind: "ready",
-            title: "Workspace sandbox ready",
+            title: "Linux sandbox ready",
             description: `Code, shells and browsers can now run on ${thisComputer()}.`,
         };
     }
@@ -95,7 +102,7 @@ export function shouldKeepPolling(state: SandboxImageState | null): boolean {
     return state === null || state === "pending" || state === "downloading";
 }
 
-const KNOWN: readonly SandboxImageState[] = ["pending", "downloading", "ready", "failed", "unsupported", "not-prepared"];
+const KNOWN: readonly SandboxImageState[] = ["pending", "downloading", "ready", "failed", "unsupported", "not-prepared", "off"];
 
 export function readSandboxImageStatus(value: unknown): SandboxImageStatus {
     const record = (value ?? {}) as Record<string, unknown>;

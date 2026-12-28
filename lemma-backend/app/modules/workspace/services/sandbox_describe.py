@@ -13,7 +13,37 @@ from uuid import UUID
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.modules.workspace.contracts import SandboxInfo
 from app.modules.workspace.infrastructure.sandbox_repository import SandboxRepository
-from app.modules.workspace.providers.base import SandboxProvider
+from app.modules.workspace.providers.base import (
+    ProviderInstance,
+    ProviderRejected,
+    SandboxProvider,
+)
+from sandbox_runtime.errors import SandboxRejected
+
+
+class SandboxInspectFailed(SandboxRejected):
+    """The provider could not say what state the sandbox is in.
+
+    Still a definitive `SandboxRejected` for the ensure loop and the tools,
+    but its own type: the machine routes answer it as an unreachable machine,
+    not as the file refusal every other bare `SandboxRejected` is.
+    """
+
+
+async def inspect_or_refuse(
+    provider: SandboxProvider, name: str, deadline_at: datetime
+) -> ProviderInstance | None:
+    """The provider's inspect, with its definitive refusal as a sandbox error.
+
+    `ProviderRejected` is a bare `RuntimeError`. The ensure loop, the machine
+    routes and the tools all branch on `SandboxError`, so one escaping an
+    inspect -- a guest that would not answer -- fell through every one of them
+    and reached the person as a 500 naming a transport failure.
+    """
+    try:
+        return await provider.inspect(name, deadline_at=deadline_at)
+    except ProviderRejected as exc:
+        raise SandboxInspectFailed(str(exc)) from exc
 
 
 async def describe_sandbox(
@@ -36,9 +66,10 @@ async def describe_sandbox(
 
     running = False
     if instance is not None and instance.provider_id:
-        found = await provider.inspect(
+        found = await inspect_or_refuse(
+            provider,
             instance.provider_id,
-            deadline_at=datetime.now(timezone.utc) + timedelta(seconds=15),
+            datetime.now(timezone.utc) + timedelta(seconds=15),
         )
         running = found is not None and found.running
 

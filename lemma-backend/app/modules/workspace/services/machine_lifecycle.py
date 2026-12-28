@@ -41,7 +41,17 @@ from app.modules.workspace.services.login_backup import (
     LoginBackups,
     close_browser_command,
 )
+from app.modules.workspace.services.linux_sandbox import (
+    in_absent_linux_sandbox,
+    record_released,
+    refuse_without_linux_sandbox,
+)
 from app.modules.workspace.services.machine_processes import MachineProcesses
+from app.modules.workspace.services.my_machine import (
+    NOT_ON_THIS_MAC,
+    is_my_machine_on_this_mac,
+    refuse_on_this_mac,
+)
 from app.modules.workspace.services.machine_shell import (
     DISK_USED,
     run_on_machine,
@@ -167,15 +177,27 @@ class MachineLifecycle:
             )
 
     async def release(self, machine: Machine, *, acting_user: UUID) -> None:
+        from app.modules.workspace.services.compute_meter import (
+            close_sessions,
+            end_sessions_where_last_metered,
+        )
+
+        if in_absent_linux_sandbox(machine.id):
+            # Already stopped -- the VM is off -- so it is written down as such
+            # rather than asked of a guest that is not there, and its session
+            # ends where it was last seen running: the time since is not use.
+            await record_released(self._uow_factory, machine.id)
+            await end_sessions_where_last_metered(self._uow_factory, machine.id)
+            return
         await self.close_browser_and_back_up(
             machine.id, acting_user=acting_user, reason="clean_close"
         )
         await self._service().release(machine.id)
-        from app.modules.workspace.services.compute_meter import close_sessions
-
         await close_sessions(self._uow_factory, machine.id)
 
     async def restart(self, machine: Machine, *, acting_user: UUID) -> None:
+        refuse_on_this_mac(machine, "restart")
+        refuse_without_linux_sandbox(machine.id)
         await self.release(machine, acting_user=acting_user)
         await self._service().ensure(machine.id)
 
@@ -191,6 +213,16 @@ class MachineLifecycle:
     ) -> list[ScopeOutcome]:
         """``run_id`` limits ``processes`` to one run's: an agent's reset
         never stops another run's build."""
+        if is_my_machine_on_this_mac(machine):
+            if "home" in scopes:
+                refuse_on_this_mac(machine, "reset the home of")
+            return [
+                await self._reset_scope(machine, scope, acting_user, run_id=run_id)
+                if scope == "processes"
+                else ScopeOutcome(scope, detail=NOT_ON_THIS_MAC)
+                for scope in scopes
+            ]
+        refuse_without_linux_sandbox(machine.id)
         if "home" in scopes:
             if not confirm:
                 raise MachineConflict(
@@ -302,6 +334,9 @@ class MachineLifecycle:
         sweep can still recognise anything of it left at the provider."""
         from app.modules.workspace.services.machine_previews import MachinePreviews
 
+        # Before anything is revoked or claimed: with the VM off its disk could
+        # not go, and a half-deleted machine is worse than one left whole.
+        refuse_without_linux_sandbox(machine.id)
         # First, so its preview URLs stop answering before the machine goes.
         await MachinePreviews(self._uow_factory).revoke_all(machine.id)
         await self._service().destroy(machine.id, delete_storage=True)

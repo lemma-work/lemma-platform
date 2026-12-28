@@ -29,7 +29,8 @@ from app.modules.agent.domain.value_objects import RunTrigger
 from app.modules.agent.infrastructure.models.conversation import AgentRunModel
 from app.modules.agent.infrastructure.runtime_models import AgentHostRunLeaseModel
 
-#: A field of the record. ``execution`` is ``{"target": "vm"}`` or ``{"target":
+#: A field of the record. ``execution`` is ``{"target": "vm"}``, ``{"target":
+#: "none"}`` (no VM: Desktop's Linux sandbox is off) or ``{"target":
 #: "host", "host_id": ..., "sandbox_id": ..., "root": ...}``;
 #: ``host_native_commands`` is ``{"enabled": bool, "host_id": ...}``.
 RunRecordField = Literal["execution", "host_native_commands", "final_answer"]

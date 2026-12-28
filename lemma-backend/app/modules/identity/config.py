@@ -201,6 +201,20 @@ class IdentitySettings(BaseSettings):
         ),
     )
 
+    email_signup_enabled: bool = Field(
+        default=True,
+        description=(
+            "Whether a NEW account may be created from the browser with an email "
+            "address -- email/password sign-up or an emailed code. Off, those "
+            'are refused with "Please continue with Google" while Google and '
+            "other providers still create accounts, existing accounts still "
+            "sign in every way they could, an address holding a pending "
+            "organization invitation is still admitted, and chat onboarding "
+            "(WhatsApp/Telegram, which proves a phone number) is unaffected. "
+            "Env: ``EMAIL_SIGNUP_ENABLED``."
+        ),
+    )
+
     def is_desktop_installation(self) -> bool:
         return self.deployment_kind == "desktop"
 
@@ -214,6 +228,40 @@ class IdentitySettings(BaseSettings):
             "which turns that sign-in off."
         ),
     )
+
+    auth_core: Literal["supertokens", "embedded"] = Field(
+        default="supertokens",
+        description=(
+            "Which SuperTokens core the session and login recipes talk to. "
+            "``supertokens``: the core at ``SUPERTOKENS_CORE_URL``, everywhere "
+            "by default. ``embedded``: this process answers the core API itself "
+            "(`infrastructure/authcore/`), with no core container -- Lemma "
+            "Desktop only. The SDK, the frontend and every client are the same "
+            "either way. Env: ``AUTH_CORE``."
+        ),
+    )
+    auth_core_secret: Optional[SecretStr] = Field(
+        default=None,
+        description=(
+            "The embedded core's installation secret, from which its signing, "
+            "refresh-token and lookup keys are derived. Required, at least 32 "
+            "characters, when ``AUTH_CORE=embedded``. Changing it ends every "
+            "session. Env: ``AUTH_CORE_SECRET``."
+        ),
+    )
+    auth_core_access_token_validity_seconds: int = Field(
+        default=3600,
+        ge=60,
+        description="Embedded core: access-token lifetime (SuperTokens' default).",
+    )
+    auth_core_refresh_token_validity_seconds: int = Field(
+        default=100 * 24 * 3600,
+        ge=3600,
+        description="Embedded core: sliding session lifetime (SuperTokens' default).",
+    )
+
+    def uses_embedded_auth_core(self) -> bool:
+        return self.auth_core == "embedded"
 
     def effective_signup_mode(self) -> Literal["open", "invite_only", "closed"]:
         # Unset is open on Desktop too: until sharing is on, only the person at

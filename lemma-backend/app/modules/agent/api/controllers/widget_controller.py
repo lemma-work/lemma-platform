@@ -63,8 +63,7 @@ from app.modules.agent.services.widget_token import (
 )
 
 # Self-validating serve route (session-or-token), under `/public/` so the global
-# verify_auth lets it through. No prefix, because it also answers on its old
-# path: see `LEGACY_ALIASES` in `app.core.auth_exemptions`.
+# verify_auth lets it through.
 serve_router = APIRouter(tags=["Widgets"], redirect_slashes=False)
 
 # Authenticated, pod-scoped mint route.
@@ -199,13 +198,6 @@ async def _require_conversation_owner(
     "/public/widgets/serve/{conversation_id}/{tool_call_id}",
     operation_id="widget.serve",
     summary="Serve Conversation Widget HTML",
-    include_in_schema=False,
-)
-# The old path, for the token-less URLs tool results already saved into
-# conversation history. Same handler, so the two cannot drift until it goes.
-@serve_router.get(
-    "/widgets/serve/{conversation_id}/{tool_call_id}",
-    operation_id="widget.serve_legacy",
     include_in_schema=False,
 )
 async def serve_widget(

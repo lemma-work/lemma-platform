@@ -111,7 +111,7 @@ async def probe_process(
     pod_id: UUID | None = None,
     provider: ProcessListingProvider | None = None,
     uow_factory: Callable[[], AbstractAsyncContextManager[object]] | None = None,
-    repository: Callable[[object], SandboxRepositoryPort] = SandboxRepository,
+    repository: Callable[[object], SandboxRepositoryPort] | None = None,
 ) -> ProcessProbe:
     """Read one process in one of ``user_id``'s workspace sandboxes, or one of
     ``pod_id``'s machines.
@@ -132,6 +132,8 @@ async def probe_process(
         from app.core.infrastructure.db.uow_factory import SessionUnitOfWorkFactory
 
         uow_factory = SessionUnitOfWorkFactory(async_session_maker)
+    if repository is None:
+        repository = SandboxRepository
 
     async with uow_factory() as uow:
         sandboxes_of = repository(uow)

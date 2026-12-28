@@ -384,7 +384,7 @@ same extension for it, and the host uses it where it exists:
 
 | Adapter | Advertises | `_session/steering` answers |
 |---|---|---|
-| Claude Code (`claude-agent-acp` 0.62) | `initialize` → `_meta.steering.supported: true` | `injected` (pushed onto the SDK's streaming input at priority `now`), or `startedNewTurn` when no turn was in flight |
+| Claude Code (`claude-agent-acp` 0.115) | `initialize` → `_meta.steering.supported: true` | `injected` (pushed onto the SDK's streaming input at priority `now`), or `startedNewTurn` when no turn was in flight |
 | Codex (`codex-acp` 1.1) | the same | `injected` (Codex `turn/steer`), or `startedNewTurn` when the turn had just ended |
 | OpenCode (native ACP, 1.18) | nothing | never sent |
 

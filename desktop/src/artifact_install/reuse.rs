@@ -220,11 +220,16 @@ fn permission_bits(metadata: &fs::Metadata) -> u32 {
 pub(crate) fn record_installed_contents(
     staging: &Path,
     host: &ArtifactRef,
-    guest: &ArtifactRef,
+    guest: Option<&ArtifactRef>,
     reused: &HashMap<&'static str, String>,
 ) -> io::Result<()> {
     let mut contents = InstalledContents::new();
-    for (component, artifact) in [(Component::Host, host), (Component::Guest, guest)] {
+    // No guest, no record: an empty `managed-runtime/` is nothing to reuse.
+    let components = [(Component::Host, Some(host)), (Component::Guest, guest)];
+    for (component, artifact) in components
+        .into_iter()
+        .filter_map(|(component, artifact)| Some((component, artifact?)))
+    {
         if component == Component::Host && !only_component_trees(staging)? {
             continue;
         }

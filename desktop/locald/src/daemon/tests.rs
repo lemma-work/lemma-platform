@@ -578,3 +578,83 @@ fn a_stop_behind_an_operation_waits_for_it_and_says_so() {
         .unwrap_or("")
         .contains("safe stopping point")));
 }
+
+/// Run `request` on its own thread while the Agent Host's lifecycle is held,
+/// and return what the daemon said once `release` lets go.
+fn agent_host_command_behind_one_in_flight(
+    daemon: &std::sync::Arc<Daemon>,
+    request: Value,
+    release: impl FnOnce(&Daemon),
+) -> Vec<Value> {
+    daemon
+        .agent_lifecycle
+        .begin()
+        .expect("an Agent Host command in flight");
+    let worker = {
+        let daemon = std::sync::Arc::clone(daemon);
+        std::thread::spawn(move || exchange(&daemon, request))
+    };
+    assert!(
+        daemon
+            .agent_lifecycle
+            .wait_for_waiter(std::time::Duration::from_secs(5)),
+        "the second command must queue behind the first"
+    );
+    release(daemon);
+    let replies = worker.join().unwrap();
+    daemon.agent_lifecycle.finish();
+    replies
+}
+
+/// The page sends "who is signed in" and "pair" together. The pair used to be
+/// refused as "Agent Host is busy or stopping", nothing asked again, and this
+/// Mac never connected to its own Lemma until the app was restarted.
+#[test]
+fn an_agent_host_command_that_arrives_mid_operation_gets_its_turn() {
+    let (_root, daemon) = daemon();
+    // Empty code: the pairing fails on its own merits without a sidecar,
+    // which is what shows it ran.
+    let replies = agent_host_command_behind_one_in_flight(
+        &daemon,
+        json!({"cmd": "agent-host.pair", "id": "pair-1", "url": "", "pairing_code": ""}),
+        |daemon| daemon.agent_lifecycle.finish(),
+    );
+
+    assert_eq!(replies[0]["event"], "ack", "{replies:?}");
+    let last = replies.last().unwrap();
+    assert_eq!(last["id"], "pair-1");
+    assert_eq!(last["code"], "agent-host-operation-failed", "{last}");
+    assert!(
+        last["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("pairing code"),
+        "{last}"
+    );
+
+    // "Couldn't connect … open the log" now has something in the log.
+    let log = std::fs::read_to_string(&daemon.paths.log).unwrap_or_default();
+    assert!(log.contains("Agent Host agent-host.pair failed"), "{log}");
+}
+
+#[test]
+fn a_queued_agent_host_command_is_turned_away_when_lemma_stops() {
+    let (_root, daemon) = daemon();
+    let replies = agent_host_command_behind_one_in_flight(
+        &daemon,
+        json!({"cmd": "agent-host.pair", "id": "pair-2", "url": "", "pairing_code": ""}),
+        |daemon| {
+            assert!(daemon.agent_lifecycle.request_shutdown());
+        },
+    );
+
+    let last = replies.last().unwrap();
+    assert_eq!(last["event"], "error");
+    assert_eq!(last["code"], "stopping", "{last}");
+    assert_eq!(last["id"], "pair-2");
+    let log = std::fs::read_to_string(&daemon.paths.log).unwrap_or_default();
+    assert!(
+        log.contains("pair was not run because Lemma is stopping"),
+        "{log}"
+    );
+}

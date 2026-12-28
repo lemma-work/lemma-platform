@@ -15,7 +15,7 @@ from supertokens_python.recipe.thirdparty.provider import (
     ProviderClientConfig,
 )
 from supertokens_python.recipe import thirdparty
-from app.core.config import reveal_secret, settings
+from app.core.config import EMBEDDED_SUPERTOKENS_CORE_URL, reveal_secret, settings
 from app.modules.identity.infrastructure.supertokens_auth.override_email_password import (
     override_emailpassword_functions,
 )
@@ -39,9 +39,11 @@ from app.modules.identity.infrastructure.supertokens_auth.override_email_verific
 )
 from app.modules.identity.infrastructure.supertokens_auth.jwks_guard import (
     install_jwks_guard,
+    route_jwks_to_network,
 )
 from app.modules.identity.infrastructure.supertokens_auth.querier_client import (
     install_shared_querier_client,
+    route_querier_to_network,
 )
 from app.core.log.log import get_logger
 from app.modules.identity.config import identity_settings
@@ -138,11 +140,39 @@ def build_thirdparty_providers() -> list[ProviderInput]:
     return providers
 
 
+#: The configured ``supertokens_core_url`` while the embedded placeholder stands
+#: in for it, so a return to SuperTokens Core in the same process uses it again.
+#: A one-slot list rather than a ``global`` rebinding.
+_network_url: list[str] = [settings.supertokens_core_url]  # memory: bounded one slot
+
+
 def initialize_supertokens():
     # Before init, so no verification can run against the unguarded function.
     install_jwks_guard()
     # Likewise before init: the querier is what every verification goes through.
     install_shared_querier_client()
+    embedded = identity_settings.uses_embedded_auth_core()
+    if embedded:
+        # Lemma Desktop: this process answers the core API itself. Everything
+        # below is unchanged, except the dashboard, which needs a real core.
+        # The URL is set on the shared settings so whatever else reads it --
+        # the readiness probe -- knows the core is in-process.
+        from app.modules.identity.infrastructure.authcore.install import (
+            install_embedded_core,
+        )
+
+        install_embedded_core()
+        if settings.supertokens_core_url != EMBEDDED_SUPERTOKENS_CORE_URL:
+            _network_url[0] = settings.supertokens_core_url
+        settings.supertokens_core_url = EMBEDDED_SUPERTOKENS_CORE_URL
+    else:
+        # A no-op unless this process embedded the core before (a test session
+        # that ran both ways): then it must stop routing there, and talk to the
+        # core URL it was configured with, not the embedded placeholder.
+        route_querier_to_network()
+        route_jwks_to_network()
+        if settings.supertokens_core_url == EMBEDDED_SUPERTOKENS_CORE_URL:
+            settings.supertokens_core_url = _network_url[0]
     init(
         app_info=build_supertokens_app_info(),
         supertokens_config=SupertokensConfig(
@@ -202,7 +232,7 @@ def initialize_supertokens():
                 if settings.auth_email_verification_required
                 else []
             ),
-            dashboard.init(),
+            *([] if embedded else [dashboard.init()]),
             thirdparty.init(
                 override=thirdparty.InputOverrideConfig(
                     functions=override_thirdparty_functions

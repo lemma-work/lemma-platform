@@ -114,6 +114,20 @@ export function groupMachines(machines: readonly Machine[]): Rail {
     };
 }
 
+/** The size to show for a machine, or null when it has none of its own: My
+ *  machine while it is this Mac (`agent_host`) runs on the Mac, and the size
+ *  the server still carries is the Linux sandbox's, kept for when it is on. */
+export function machineSizeLabel(machine: Pick<Machine, "fabric" | "size">): string | null {
+    if (machine.fabric === "agent_host") return null;
+    return sizeLabel(machine.size);
+}
+
+/** Whether Clean up offers Reset home: not while My machine is this Mac
+ *  (`agent_host`), whose home is the person's own folder, never replaced. */
+export function canResetHome(machine: Pick<Machine, "fabric">): boolean {
+    return machine.fabric !== "agent_host";
+}
+
 /** `2x4` as a person reads it. Anything else is shown as sent. */
 export function sizeLabel(size: string): string {
     const match = /^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?)$/.exec(size);
@@ -152,8 +166,11 @@ export const STATUS_WORD: Record<MachineStatus, string> = {
 };
 
 /** The scopes Clean up offers for this machine. Docker only where the
- *  machine has it; home never — that is its own, separately confirmed act. */
-export function cleanupScopes(capabilities: MachineCapabilities | undefined): ResetScope[] {
+ *  machine has it; home never — that is its own, separately confirmed act.
+ *  On this Mac only stopping processes does anything: its runs, caches and
+ *  browser are the Mac's own, and the server leaves them alone. */
+export function cleanupScopes(capabilities: MachineCapabilities | undefined, fabric?: string): ResetScope[] {
+    if (fabric === "agent_host") return ["processes"];
     const scopes: ResetScope[] = ["processes", "runs", "caches"];
     if (capabilities?.docker) scopes.push("docker");
     scopes.push("browser-session");

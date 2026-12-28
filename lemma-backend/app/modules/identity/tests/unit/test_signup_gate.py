@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -170,3 +170,67 @@ async def test_a_proven_address_is_admitted_by_its_invitation_alone() -> None:
     gate = _gate(store, deployment_kind="desktop", signup_mode="invite_only")
 
     assert await gate.admit("guest@example.com", email_proven=True) is Admission.INVITED
+
+
+@pytest.mark.asyncio
+async def test_email_signup_off_refuses_an_email_signup_and_points_at_google() -> None:
+    gate = _gate(_Store(), email_signup_enabled=False)
+
+    with pytest.raises(SignupNotAllowedError) as refused:
+        await gate.admit("stranger@example.com", by_email=True)
+
+    assert refused.value.code == SignupNotAllowedError.EMAIL_DISABLED
+    assert refused.value.status_code == 403
+    assert "continue with Google" in refused.value.message
+
+
+@pytest.mark.asyncio
+async def test_email_signup_off_still_admits_a_provider_signup() -> None:
+    gate = _gate(_Store(), email_signup_enabled=False)
+
+    assert await gate.admit("someone@gmail.com") is Admission.OPEN
+
+
+@pytest.mark.asyncio
+async def test_email_signup_off_still_admits_an_invited_teammate_by_email() -> None:
+    gate = _gate(_Store(invited={"guest@example.com"}), email_signup_enabled=False)
+
+    assert await gate.admit("guest@example.com", by_email=True) is Admission.OPEN
+
+
+@pytest.mark.asyncio
+async def test_email_signup_is_on_by_default() -> None:
+    gate = _gate(_Store())
+
+    assert await gate.admit("someone@example.com", by_email=True) is Admission.OPEN
+
+
+@pytest.mark.asyncio
+async def test_email_signup_off_admits_an_unproven_invitee_only_with_their_invitation_id() -> (
+    None
+):
+    """Verification off: the invitation's id from its link is the proof, as in
+    invite-only mode -- the address alone is not."""
+    store = _Store(
+        invited={"guest@example.com"}, invitation_ids={"guest@example.com": INVITATION}
+    )
+    gate = _gate(store, email_signup_enabled=False)
+
+    assert (
+        await gate.admit(
+            "guest@example.com",
+            by_email=True,
+            email_proven=False,
+            invitation_id=str(INVITATION),
+        )
+        is Admission.OPEN
+    )
+    for presented in (None, str(uuid4())):
+        with pytest.raises(SignupNotAllowedError) as refused:
+            await gate.admit(
+                "guest@example.com",
+                by_email=True,
+                email_proven=False,
+                invitation_id=presented,
+            )
+        assert refused.value.code == SignupNotAllowedError.EMAIL_DISABLED

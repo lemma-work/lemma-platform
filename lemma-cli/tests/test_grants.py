@@ -162,6 +162,7 @@ def test_grant_presets_only_use_permissions_the_backend_accepts():
         "app": {"app.read", "app.update", "app.publish", "app.delete"},
         "pod": {"channel.notify_self", "channel.notify_member", "agent.execute"},
         "channel": {"channel.post"},
+        "machine": {"machine.use"},
     }
     assert set(PERMISSION_PRESETS) == set(applicable)
     for resource_type, presets in PERMISSION_PRESETS.items():
@@ -405,3 +406,15 @@ def test_split_inline_permissions_separates_absent_from_empty():
         {"name": "f", "permissions": {"grants": []}}
     )
     assert body == {"name": "f"} and permissions == {"grants": []}
+
+
+def test_a_workload_is_granted_a_pod_machine_by_its_name():
+    """`machine:builder:use` is the grant `lemma machines grants set pod:builder`
+    writes: the machine's bare name, and `machine.use` -- nothing else."""
+    assert parse_grant_spec("machine:builder:use") == {
+        "resource_type": "machine",
+        "resource_name": "builder",
+        "permission_ids": ["machine.use"],
+    }
+    with pytest.raises(ScaffoldError):
+        parse_grant_spec("machine:builder:manage")

@@ -18,6 +18,11 @@ import type { AuthConfigListResponseSchema } from "../openapi_client/models/Auth
 import type { AuthConfigResponseSchema } from "../openapi_client/models/AuthConfigResponseSchema.js";
 import type { AuthConfigUpdateSchema } from "../openapi_client/models/AuthConfigUpdateSchema.js";
 import type { MessageResponseSchema } from "../openapi_client/models/MessageResponseSchema.js";
+import type { GitCredentialCreateRequest } from "../openapi_client/models/GitCredentialCreateRequest.js";
+import type { GitCredentialResponse } from "../openapi_client/models/GitCredentialResponse.js";
+import type { GithubInstallationHoldersSchema } from "../openapi_client/models/GithubInstallationHoldersSchema.js";
+import type { OperationDiscoverResponse } from "../openapi_client/models/OperationDiscoverResponse.js";
+import type { PodConnectionsResponse } from "../openapi_client/models/PodConnectionsResponse.js";
 import { ConnectorsService } from "../openapi_client/services/ConnectorsService.js";
 
 export type {
@@ -102,6 +107,21 @@ export class ConnectorsNamespace {
       ));
       return response.items ?? [];
     },
+    /**
+     * Search operations across every installation in the organization, in one
+     * request. Each hit carries the `auth_config` it belongs to, so a caller
+     * that knows what it wants to do -- but not which connector provides it --
+     * need not ask each installation in turn.
+     */
+    searchAll: (
+      organizationId: string,
+      options: { query?: string; limit?: number } = {},
+    ): Promise<OperationDiscoverResponse> =>
+      this.client.request(() => ConnectorsService.connectorOperationSearch(
+        organizationId,
+        options.query,
+        options.limit ?? 100,
+      )),
     get: (scope: OperationScope, operationName: string) =>
       this.client.request(() => ConnectorsService.connectorOperationDetail(
         scope.organizationId,
@@ -158,6 +178,31 @@ export class ConnectorsNamespace {
   readonly pod = {
     list: () =>
       this.client.request(() => ConnectorsService.podConnectorList(this.podId())),
+    /**
+     * The pod's connections as they stand for the caller: one row per
+     * connector, whose account it runs as, and what the caller can do next
+     * (connect, use an account they have, reconnect, wait, or nothing). Also
+     * whether the organization's GitHub App can serve as the pod's bot.
+     */
+    connections: (): Promise<PodConnectionsResponse> =>
+      this.client.request(() => ConnectorsService.podConnectionList(this.podId())),
+    /**
+     * The organization's GitHub App's token on one `owner/repo`, for git:
+     * `read` reads code (`connector.read`), `write` can also push and open
+     * pull requests (`connector.use`). Lasts an hour at most. Only for a
+     * connector that acts as the App (`GIT_CREDENTIAL_APP_ONLY` otherwise).
+     * The token is a secret: hand it to git and nothing else.
+     */
+    gitCredential: (
+      slug: string,
+      repository: string,
+      options: { access?: "read" | "write" } = {},
+    ): Promise<GitCredentialResponse> =>
+      this.client.request(() => ConnectorsService.podConnectorGitCredentialCreate(
+        this.podId(),
+        slug,
+        { repository, access: (options.access ?? "read") as GitCredentialCreateRequest.access },
+      )),
     /**
      * One of the pod's connectors, by slug: its mode and status, and what the
      * caller may do with it -- `can_use` (run every operation) and `can_read`
@@ -483,6 +528,55 @@ export class ConnectorsNamespace {
       organizationId,
       accountId,
       { installation_id: installationId },
+    ));
+  }
+
+  /**
+   * Stop this organization using a GitHub App installation. Other
+   * organizations holding the same installation keep theirs. Taking it back
+   * is an explicit claim again. Needs `org.installation.manage`.
+   */
+  releaseGithubInstallation(organizationId: string, installationId: string): Promise<MessageResponseSchema> {
+    return this.client.request(() => ConnectorsService.connectorGithubInstallationRelease(
+      organizationId,
+      installationId,
+    ));
+  }
+
+  /**
+   * Every Lemma organization holding a GitHub App installation. For its
+   * GitHub admin only: `accountId` is a GitHub account of yours, connected in
+   * this organization, and GitHub is asked on every call whether it controls
+   * the installation (`GITHUB_INSTALLATION_ADMIN_REQUIRED` otherwise).
+   */
+  githubInstallationHolders(
+    organizationId: string,
+    installationId: string,
+    options: { accountId: string },
+  ): Promise<GithubInstallationHoldersSchema> {
+    return this.client.request(() => ConnectorsService.connectorGithubInstallationHolders(
+      organizationId,
+      installationId,
+      options.accountId,
+    ));
+  }
+
+  /**
+   * End one Lemma organization's hold on a GitHub App installation, as its
+   * GitHub admin (proved as in `githubInstallationHolders`). Other
+   * organizations keep theirs.
+   */
+  revokeGithubInstallationHolder(
+    organizationId: string,
+    installationId: string,
+    holderOrganizationId: string,
+    options: { accountId: string },
+  ): Promise<MessageResponseSchema> {
+    return this.client.request(() => ConnectorsService.connectorGithubInstallationRevokeHolder(
+      organizationId,
+      installationId,
+      holderOrganizationId,
+      options.accountId,
     ));
   }
 }

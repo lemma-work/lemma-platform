@@ -78,6 +78,17 @@ class WorkspaceSettings(BaseSettings):
             "pack; unset, commands use the user's own PATH."
         ),
     )
+    browser_in_linux_sandbox: bool = Field(
+        default=False,
+        validation_alias=AliasChoices("WORKSPACE_BROWSER_IN_LINUX_SANDBOX"),
+        description=(
+            "Desktop only: keep the agent's browser in the Linux sandbox VM "
+            "instead of the headless Chrome the Agent Host runs on the Mac. "
+            "Off by default: on a Mac whose Agent Host reports a browser, the "
+            "browser tool, `web_fetch` rendering, sign-in and the live view all "
+            "use the Mac's. The opt-in Linux sandbox setting turns this on."
+        ),
+    )
     workspace_profile_name: str = Field(
         default="workspace-python-v1",
         validation_alias=AliasChoices("WORKSPACE_PROFILE_NAME"),
@@ -85,20 +96,10 @@ class WorkspaceSettings(BaseSettings):
     )
     workspace_profile_digest: str = Field(
         # Bumped when the workspace image changes, so a sandbox built from the
-        # previous one is replaced rather than reused. Last moved when the
-        # GitHub CLI was added to the image.
-        #
-        # Deliberately *not* moved for the browser work, though that work
-        # changes the image. On E2B the sandbox is the disk, so forcing a
-        # replacement destroys the person's workspace and their browser
-        # profile -- which is the act #744 made template drift tolerated to
-        # avoid. It is not needed here either: `sandbox_runtime/browser_relay`
-        # ships in the runtime bundle and is installed on every session, so
-        # the relay half of these fixes reaches existing sandboxes without an
-        # image roll, and every backend caller of a new script is guarded by
-        # `command -v`. What is left -- the shell scripts -- arrives when a
-        # sandbox is next recreated, which costs those sandboxes nothing they
-        # are not already living with.
+        # previous one is replaced. Last moved for the GitHub CLI; deliberately
+        # not for the browser work: on E2B a replacement destroys the person's
+        # disk and browser profile (what #744 avoided), and the relay ships in
+        # the runtime bundle anyway; the scripts arrive on the next recreate.
         default=f"sha256:{'3' * 64}",
         pattern=r"^sha256:[0-9a-f]{64}$",
         validation_alias=AliasChoices("WORKSPACE_PROFILE_DIGEST"),
@@ -264,9 +265,8 @@ class WorkspaceSettings(BaseSettings):
             "the image that was reviewed."
         ),
     )
-    # Lets a sandbox reach the backend on the host. Without it a function
-    # sandbox cannot fetch its artifact and a workspace cannot call back, so
-    # provisioning succeeds and everything after it fails.
+    # Lets a sandbox reach the backend on the host: without it, provisioning
+    # succeeds and fetching a function artifact or calling back fails.
     add_host_gateway: bool = Field(
         default=False,
         validation_alias=AliasChoices("WORKSPACE_ADD_HOST_GATEWAY"),
@@ -517,6 +517,15 @@ class WorkspaceSettings(BaseSettings):
             "macOS gates behind a Local Network permission."
         ),
     )
+    local_vm_enabled: bool = Field(
+        default=True,
+        validation_alias=AliasChoices("WORKSPACE_LOCAL_VM_ENABLED"),
+        description=(
+            "False when Lemma Desktop runs without its VM (the Linux sandbox "
+            "off): lemma_local lists nothing and refuses to create sandboxes, "
+            "saying how to turn it on."
+        ),
+    )
     local_callback_required: bool = Field(
         default=False,
         validation_alias=AliasChoices("WORKSPACE_LOCAL_CALLBACK_REQUIRED"),
@@ -526,6 +535,29 @@ class WorkspaceSettings(BaseSettings):
         default=None,
         validation_alias=AliasChoices("WORKSPACE_LOCAL_CALLBACK_URL"),
         description="URL the guest calls back on",
+    )
+
+    # --- Functions on this Mac (docs/architecture/desktop-host-functions.md);
+    # set by locald, read via `services/function_runtime_target.py`.
+    #: `auto`: `host` on Desktop on macOS, else `sandbox`.
+    function_runtime_target: Literal["auto", "host", "sandbox"] = Field(
+        "auto", validation_alias=AliasChoices("FUNCTION_RUNTIME_TARGET")
+    )
+    #: The host pack's CPython; unset, this backend's interpreter.
+    host_function_python: Optional[str] = Field(
+        None, validation_alias=AliasChoices("WORKSPACE_HOST_FUNCTION_PYTHON")
+    )
+    #: The pack's `function-runtime/`; unset, this backend's source.
+    host_function_runtime_path: Optional[str] = Field(
+        None, validation_alias=AliasChoices("WORKSPACE_HOST_FUNCTION_RUNTIME_PATH")
+    )
+    #: Parent of each pod's folder, its only writable place.
+    host_function_root: Optional[str] = Field(
+        None, validation_alias=AliasChoices("WORKSPACE_HOST_FUNCTION_ROOT")
+    )
+    #: `none` runs unconfined: for tests where Seatbelt is absent.
+    host_function_confinement: Literal["seatbelt", "none"] = Field(
+        "seatbelt", validation_alias=AliasChoices("WORKSPACE_HOST_FUNCTION_CONFINEMENT")
     )
 
     # Moved from `app/core/config.py`: the callback URLs the sandbox uses to

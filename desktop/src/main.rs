@@ -205,7 +205,7 @@ impl NoConsoleWindow for Command {
 ///
 /// Kept in step with locald by ,
 /// which reads locald's own source rather than trusting this list.
-const DAEMON_REDIRECT_ENV: [&str; 10] = [
+const DAEMON_REDIRECT_ENV: [&str; 13] = [
     "LEMMA_AGENT_HOST_BIN",
     "LEMMA_LOCALD_SUPERVISOR_BIN",
     "LEMMA_DESKTOP_SUPERVISOR_BIN",
@@ -215,6 +215,10 @@ const DAEMON_REDIRECT_ENV: [&str; 10] = [
     "LEMMA_LOCALD_HOST_PACK_ROOT",
     "LEMMA_LOCALD_HOST_PACK_MANIFEST",
     "LEMMA_LOCALD_MANAGED_RUNTIME_ARTIFACT_ROOT",
+    "LEMMA_LOCALD_NATIVE_INFRA_ROOT",
+    "LEMMA_LOCALD_LINUX_SANDBOX",
+    // Read only by a locald test, never by a running daemon.
+    "LEMMA_TEST_NATIVE_INFRA",
     "LEMMA_TELEMETRY_HOST",
 ];
 

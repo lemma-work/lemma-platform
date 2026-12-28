@@ -33,6 +33,9 @@ class _Registry:
     async def put(self, machine_id: UUID, record: ProcessRecord) -> None:
         self.records[record.process_id] = record
 
+    async def get(self, machine_id: UUID, process_id: str) -> ProcessRecord | None:
+        return self.records.get(process_id)
+
     async def all(self, machine_id: UUID) -> list[ProcessRecord]:
         return list(self.records.values())
 
@@ -182,3 +185,42 @@ async def test_a_service_past_the_limit_is_refused_not_dropped():
     # A name already kept is a restart of it, not a new one.
     again = await processes.start_process(MACHINE, _service("svc-0"), base_env={})
     assert again.service == "svc-0"
+
+
+async def test_a_host_service_is_stopped_on_the_mac_it_was_started_on():
+    """A later run of the conversation may pick another Mac; the stop still
+    goes to the one the service runs on, and only a stop that happened marks
+    it stopped."""
+    from app.modules.workspace.domain.host_execution import (
+        RunHostPin,
+        host_sandbox_id,
+        pinned_host_for,
+        run_pinned_host,
+    )
+
+    machine = host_sandbox_id(uuid4())
+    first_mac, later_mac = uuid4(), uuid4()
+    processes = _Processes()
+    terminated_on: list[object] = []
+
+    async def terminate(_kind, machine_id, _process, **_):
+        pin = pinned_host_for(machine_id)
+        terminated_on.append(pin.host_id if pin else None)
+        if processes.runtime.gate is not None:
+            raise RuntimeError("the Mac did not answer")
+
+    processes.runtime.terminate_process = terminate  # type: ignore[attr-defined]
+
+    with run_pinned_host(RunHostPin(sandbox_id=machine, host_id=first_mac, root="/r")):
+        started = await processes.start_process(machine, _service(), base_env={})
+    assert started.host_id == str(first_mac)
+
+    processes.runtime.gate = asyncio.Event()  # the Mac fails to answer
+    with run_pinned_host(RunHostPin(sandbox_id=machine, host_id=later_mac, root="/r")):
+        with pytest.raises(RuntimeError):
+            await processes.kill(machine, started.process_id)
+        assert processes.store.stopped_ids == [], "not stopped, so not recorded"
+        processes.runtime.gate = None
+        await processes.kill(machine, started.process_id)
+    assert terminated_on == [first_mac, first_mac]
+    assert processes.store.stopped_ids == [started.process_id]

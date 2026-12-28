@@ -31,9 +31,9 @@ class PodContacts(BoundResource):
     """
 
     def list(
-        self, *, limit: int = 50, cursor: str | None = None
+        self, *, limit: int = 50, cursor: str | None = None, q: str | None = None
     ) -> ContactListResponse:
-        """The pod's contacts, newest first.
+        """The pod's contacts, newest first; ``q`` narrows them by name or handle.
 
         Page by passing the last page's ``next_cursor`` as ``cursor``; it is
         opaque, and absent on the last page.
@@ -43,6 +43,7 @@ class PodContacts(BoundResource):
             self._pod_uuid(),
             limit=limit,
             cursor=cursor if cursor is not None else UNSET,
+            q=q if q is not None else UNSET,
         )
 
     def get(self, contact_id: str | UUID) -> ContactResponse:
@@ -58,6 +59,17 @@ class PodContacts(BoundResource):
             self._pod_uuid(),
             as_uuid(contact_id),
             body={"display_name": display_name},
+            body_model=ContactUpdateRequest,
+        )
+
+    def set_blocked(self, contact_id: str | UUID, blocked: bool) -> ContactResponse:
+        """Stop the pod's agents answering or writing to a contact, or let them
+        again. What the contact writes still reaches the pod's chats."""
+        return self._call(
+            contact_update,
+            self._pod_uuid(),
+            as_uuid(contact_id),
+            body={"blocked": blocked},
             body_model=ContactUpdateRequest,
         )
 

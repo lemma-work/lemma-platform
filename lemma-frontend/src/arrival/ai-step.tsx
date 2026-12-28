@@ -5,6 +5,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { source } from "@/data";
 import { agentFix, agentLabel, agentLogo, onlineAgentsFound, type Computer } from "@/data/runtimes";
 import { agentHost } from "@/desktop/agent-host";
+import { makeAgentTheAi } from "@/desktop/agent-as-ai";
+import { desktopInfo } from "@/desktop/bridge";
 import { aiProfile, aiReady, aiSectionPayload, testFailure } from "@/desktop/server-setup";
 import { useThisComputer } from "@/desktop/this-computer";
 import { useCheckAgain, useThisHostId } from "@/desktop/this-computer-card";
@@ -75,6 +77,9 @@ export function AiStep({ name, orgId, podId, onDone }: {
         return () => clearTimeout(timer);
     }, [since]);
     const looking = !computers.isError && agents.length === 0 && !lookOver;
+    /* Found but not yet asked what they offer: the first run installs each
+       one's adapter, which takes most of a minute. */
+    const settingUp = agents.some(({ agent }) => agent.health === "INSTALLING");
 
     /* Which of the computers is this one, so its agents are said to be "on
        this Mac" -- with the command to type here -- rather than on "that
@@ -121,15 +126,7 @@ export function AiStep({ name, orgId, podId, onDone }: {
         mutationFn: async (chosen: AiPick) => {
             if (chosen.kind === "agent") {
                 if (!orgId || !podId) throw new Error("Your Lemma isn’t ready yet. Try again in a moment.");
-                const existing = async () => (await source.listRuntimes(orgId))
-                    .find((one) => one.kind === "agent" && one.harnessId === chosen.agent.id && !one.archived) ?? null;
-                let runtime = await existing();
-                if (!runtime) {
-                    await source.addLocalAgent(orgId, chosen.agent.id, { name: chosen.agent.name, model: "", selections: {}, shared: true });
-                    runtime = await existing();
-                }
-                if (!runtime) throw new Error(`${chosen.agent.name} was added, but Lemma couldn’t find it again. Pick it in Settings › Models.`);
-                await source.setPodRuntime(podId, { runtimeId: runtime.id, model: "" });
+                await makeAgentTheAi({ orgId, podId, agent: chosen.agent });
                 return;
             }
             const current = snapshot.data ?? await thisMac.snapshot();
@@ -187,7 +184,8 @@ export function AiStep({ name, orgId, podId, onDone }: {
         );
     }
 
-    const label = !pick ? "Continue"
+    const label = !pick
+        ? looking || settingUp ? "Waiting for your agents…" : "Pick one to continue"
         : pick.kind === "agent" ? `Use ${pick.agent.name}`
             : pick.kind === "server" ? `Use ${pick.server.name}`
                 : preset ? `Use ${preset.name}` : "Use this key";
@@ -216,7 +214,7 @@ export function AiStep({ name, orgId, podId, onDone }: {
                     return (
                         <label key={computer.id + " " + agent.id} className="arx__opt" data-on={on(candidate) ? "yes" : undefined}>
                             <span className="arx__row">
-                                <AgentMark harness={agent.harness} />
+                                <AgentMark harness={agent.harness} busy={agent.health === "INSTALLING"} />
                                 <span className="ar__said">
                                     <span className="ar__name">{agentLabel(agent.harness) || agent.name}</span>
                                     <span className="ar__line">{agent.ready ? `Ready on ${here ?? computer.name}` : agent.state}</span>
@@ -227,6 +225,17 @@ export function AiStep({ name, orgId, podId, onDone }: {
                         </label>
                     );
                 })}
+                {looking && (
+                    <div className="arx__opt arx__opt--looking" role="status">
+                        <span className="arx__row">
+                            <span className="ar__glyph arx__spin" style={{ width: 44, height: 44 }} aria-hidden="true" />
+                            <span className="ar__said">
+                                <span className="ar__name">Looking for coding agents on this Mac</span>
+                                <span className="ar__line">Claude Code, Codex, OpenCode… The first look takes up to a minute.</span>
+                            </span>
+                        </span>
+                    </div>
+                )}
                 {(servers.data ?? []).map((server) => {
                     const candidate: AiPick = { kind: "server", server };
                     return (
@@ -295,7 +304,6 @@ export function AiStep({ name, orgId, podId, onDone }: {
                 </>
             )}
 
-            {looking && <p className="ar__note" role="status">Looking for coding agents on this Mac…</p>}
             {fixableHere.length > 0 && (
                 <p className="ar__note">
                     <button
@@ -324,6 +332,14 @@ export function AiStep({ name, orgId, podId, onDone }: {
                     <button type="button" className="ar__quiet" onClick={() => void servers.refetch()}>check again</button>.
                 </p>
             )}
+            {/* Where its commands run, said before it is chosen: with the
+                Linux sandbox off by default, that is this Mac. Only macOS can
+                confine commands this way; elsewhere they run in the VM. */}
+            {pick?.kind === "agent" && (desktopInfo()?.platform ?? "macos") === "macos" && (
+                <p className="ar__note">
+                    It runs on this Mac, in a sandbox: it can read most files and writes only to each conversation’s folder. Change this in Settings › This Mac.
+                </p>
+            )}
             {pick?.kind === "agent" && !configured && (
                 <p className="ar__note">
                     Small jobs I do on my own, like naming chats, need a key or a model server too. Until you add one in Settings, they stay off.
@@ -341,7 +357,11 @@ export function AiStep({ name, orgId, podId, onDone }: {
                 </p>
             )}
             <div className="ar__acts">
-                <span className="ar__sum">You can change this any time in Settings.</span>
+                <span className="ar__sum">
+                    {configured
+                        ? "You can change this any time in Settings."
+                        : "Without one I can’t answer yet. You can add it later in Settings."}
+                </span>
                 <button type="button" className="ar__quiet" disabled={use.isPending} onClick={onDone}>Not now</button>
                 <button type="submit" className="ar__btn ar__btn--primary" disabled={!pick || use.isPending || stale !== null}>
                     {use.isPending ? (pick?.kind === "agent" ? "Adding…" : "Setting up…") : label}
@@ -358,10 +378,10 @@ function withCode(text: string): ReactNode {
     return parts.map((part, index) => (index % 2 === 1 ? <code key={index}>{part}</code> : part));
 }
 
-function AgentMark({ harness }: { harness: string }) {
+function AgentMark({ harness, busy = false }: { harness: string; busy?: boolean }) {
     const logo = agentLogo(harness);
     return (
-        <span className="ar__glyph" style={{ width: 44, height: 44 }} aria-hidden="true">
+        <span className={busy ? "ar__glyph arx__spin" : "ar__glyph"} style={{ width: 44, height: 44 }} aria-hidden="true">
             {logo ? <img src={logo} alt="" width={26} height={26} /> : <ServerIcon />}
         </span>
     );

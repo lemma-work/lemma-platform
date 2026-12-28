@@ -156,19 +156,34 @@ pub(crate) fn host_execution_enabled(config_path: &Path) -> bool {
         return false;
     };
     let legacy = config.get("host_execution").and_then(Value::as_bool) == Some(true);
+    let enabled = local_targets(&config).any(|target| {
+        let flag = |key: &str| target.get(key).and_then(Value::as_bool) == Some(true);
+        (flag("host_execution") || legacy) && !flag("session_paused")
+    });
+    enabled
+}
+
+/// Whether the host is paired with the Lemma installed on this computer.
+pub(crate) fn has_local_pairing(config_path: &Path) -> bool {
+    std::fs::read_to_string(config_path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .is_some_and(|config| local_targets(&config).next().is_some())
+}
+
+/// The targets that are this computer's own Lemma: paired over loopback HTTP.
+fn local_targets(config: &Value) -> impl Iterator<Item = &Value> {
     config
         .get("targets")
         .and_then(Value::as_array)
-        .is_some_and(|targets| {
-            targets.iter().any(|target| {
-                let flag = |key: &str| target.get(key).and_then(Value::as_bool) == Some(true);
-                let local = flag("allow_insecure_http")
-                    && target
-                        .get("base_url")
-                        .and_then(Value::as_str)
-                        .is_some_and(|url| url.starts_with("http://"));
-                local && (flag("host_execution") || legacy) && !flag("session_paused")
-            })
+        .into_iter()
+        .flatten()
+        .filter(|target| {
+            target.get("allow_insecure_http").and_then(Value::as_bool) == Some(true)
+                && target
+                    .get("base_url")
+                    .and_then(Value::as_str)
+                    .is_some_and(|url| url.starts_with("http://"))
         })
 }
 

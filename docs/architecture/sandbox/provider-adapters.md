@@ -31,13 +31,13 @@ one monolithic provider class is not required or preferred.
 | Native foreground/background exec | Engine exec | Pods exec | Commands API | `process.*` ops |
 | Native reconnectable process handle | Partial | No | Yes | Yes, by `process_id` |
 | Native PTY reconnect | Partial | Connection-scoped | Yes | Yes |
-| Native stateful Python contexts | No | No | Yes | No (`SandboxCapabilityUnsupported`) |
+| Native stateful Python contexts | No | No | Yes | `python.*` ops: the pack's worker in the exec-server |
 | Native file API | Archive API is insufficient | No | Yes | `file.*` ops, 1 MiB chunks |
 | Workspace control runtime required | Yes | Yes | No | No (exec-server) |
 | Provider-native auto-resume | No | No | Disabled; lifecycle is explicit | Re-opens on `workspace_not_open` |
 | Strong production isolation | No | With approved RuntimeClass | Managed microVM boundary | Seatbelt profile, the paired user only |
 | Public ingress for functions | Disabled | Disabled | Disabled | n/a |
-| Port reach (`PORT_REACH`) | Yes | Yes | Yes | No; the VM reaches the Mac's loopback through the relay |
+| Port reach (`PORT_REACH`) | Yes | Yes | Yes | Yes: `127.0.0.1:<port>`, the backend shares the Mac's loopback |
 | Provider create rate admission | Configured local limit | Configured pool/resource limit | E2B project limit | None |
 
 The portable contract is the intersection required by the selected profile, not the

@@ -47,6 +47,7 @@ from app.core.log.log import get_logger
 
 if TYPE_CHECKING:  # `httpx` stays a runtime-lazy import; this is types only.
     from httpx import AsyncClient
+    from starlette.types import ASGIApp
 
 logger = get_logger(__name__)
 
@@ -57,6 +58,11 @@ _installed = False
 #: an ``AsyncClient`` binds its connection pool to the loop that first uses it.
 _shared_client: "AsyncClient | None" = None
 _shared_context: ssl.SSLContext | None = None
+
+#: Set when the core is embedded (`AUTH_CORE=embedded`): the core API is then
+#: an ASGI app in this process, and the shared client reaches it through an
+#: in-process transport instead of the network.
+_in_process_core: "ASGIApp | None" = None
 
 
 def _verify_context() -> ssl.SSLContext:
@@ -82,9 +88,15 @@ class _SharedClientHandle:
     async def __aenter__(self) -> "AsyncClient":
         global _shared_client
         if _shared_client is None or _shared_client.is_closed:
-            from httpx import AsyncClient
+            from httpx import ASGITransport, AsyncClient
 
-            _shared_client = AsyncClient(verify=_verify_context(), **self._kwargs)
+            # Embedded core: the "network" is an ASGI app in this process.
+            reach: dict[str, object] = (
+                {"transport": ASGITransport(app=_in_process_core)}
+                if _in_process_core is not None
+                else {"verify": _verify_context()}
+            )
+            _shared_client = AsyncClient(**reach, **self._kwargs)
         return _shared_client
 
     async def __aexit__(self, *exc_info: object) -> bool:
@@ -107,6 +119,32 @@ def install_shared_querier_client() -> None:
 
     querier.AsyncClient = _SharedClientHandle  # type: ignore[misc]
     _installed = True
+
+
+def route_querier_to_in_process_core(app: "ASGIApp") -> None:
+    """Send every core request to ``app``, an ASGI app in this process.
+
+    Called before the first request; a client already built for the network
+    is dropped so the next one is built on the in-process transport.
+    """
+    global _in_process_core, _shared_client
+
+    _in_process_core = app
+    _shared_client = None
+
+
+def route_querier_to_network() -> None:
+    """Undo `route_querier_to_in_process_core`: the core is a URL again.
+
+    Called whenever SuperTokens is initialised without the embedded core, so a
+    process (a test session above all) that once embedded it does not keep
+    sending core requests to an in-process app.
+    """
+    global _in_process_core, _shared_client
+
+    if _in_process_core is not None:
+        _in_process_core = None
+        _shared_client = None
 
 
 async def close_shared_querier_client() -> None:

@@ -45,6 +45,10 @@ class LemmaLocalProviderConfig:
     callback_url: str | None = None
     callback_health_path: str = "/health"
     callback_timeout_seconds: float = 30
+    # False when Lemma Desktop runs with no VM (the Linux sandbox off): nothing
+    # can be listed, and creating a sandbox says so instead of reaching for a
+    # guest that is not there.
+    vm_enabled: bool = True
 
     def __post_init__(self) -> None:
         if not self.executable:

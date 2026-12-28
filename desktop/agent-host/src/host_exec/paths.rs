@@ -147,6 +147,12 @@ pub struct OpenParams {
     /// and is how a folder the owner bound to it is found.
     #[serde(default)]
     pub conversation_id: Option<uuid::Uuid>,
+    /// The person's own machine rather than one conversation: the root is
+    /// the root base itself, `~/lemma`, with every conversation's folder
+    /// under it, and nothing is claimed, bound or remembered. What Lemma's
+    /// Computer pane opens for "My machine" while the Linux sandbox is off.
+    #[serde(default)]
+    pub machine: bool,
     /// A host folder to use as the root: the folder the conversation is bound
     /// to, or one under the root base.
     #[serde(default)]

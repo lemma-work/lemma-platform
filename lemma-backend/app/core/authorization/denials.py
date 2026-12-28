@@ -45,6 +45,20 @@ def denial_message(permission_id: str, decision: "AuthorizationDecision") -> str
     always told operators the error names the resource, so make that true.
     """
     resource = decision.resource
+    if decision.reason_code == "APP_EXCEEDS_AUTHOR":
+        # The viewer could; the app's publisher could not. Granting the viewer
+        # more would not help, so say what would.
+        target = ""
+        if resource is not None:
+            target = f" on {resource.resource_type.value}"
+            if decision.resource_name:
+                target += f" '{decision.resource_name}'"
+        return (
+            f"Missing permission {permission_id}{target} — this app's publisher "
+            "does not have it, and an app does no more than the person who "
+            "published it could. Do this in Lemma, or have someone who holds "
+            "it publish the app."
+        )
     if resource is None:
         return f"Missing permission {permission_id}"
     resource_type = resource.resource_type.value

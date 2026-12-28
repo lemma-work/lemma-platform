@@ -19,6 +19,7 @@ from app.core.infrastructure.db.uow_factory import SessionUnitOfWorkFactory
 from app.core.log.log import get_logger
 from app.modules.workspace.services.host_environment import host_cli_root
 from app.modules.workspace.domain.host_execution import (
+    MY_MAC_SLUG,
     HostFolder,
     HostTarget,
     HostWorkspace,
@@ -139,10 +140,13 @@ class SqlHostTargets:
         *,
         conversation_host: Callable[..., Awaitable[tuple[UUID | None, str | None]]]
         | None = None,
+        connected_host: Callable[[UUID], Awaitable[UUID | None]] | None = None,
     ) -> None:
         self._uow_factory = uow_factory or SessionUnitOfWorkFactory(async_session_maker)
         #: ``host_for_host_sandbox``; injectable so a test states the answer.
         self._conversation_host = conversation_host
+        #: ``host_execution_host_id``, for My machine's own sandbox; likewise.
+        self._connected_host = connected_host
 
     async def target(self, sandbox_id: UUID) -> HostTarget | None:
         host_for_host_sandbox = self._conversation_host
@@ -153,6 +157,8 @@ class SqlHostTargets:
 
         async with self._uow_factory() as uow:
             sandbox = await SandboxRepository(uow).get(sandbox_id)
+        if sandbox is not None and sandbox.slug == MY_MAC_SLUG:
+            return await self._my_mac(sandbox.owner_id)
         conversation_id = (
             conversation_of_host_sandbox_slug(sandbox.slug) if sandbox else None
         )
@@ -171,6 +177,19 @@ class SqlHostTargets:
         if host_id is None:
             return None
         return HostTarget(host_id=host_id, conversation_id=conversation_id, root=root)
+
+    async def _my_mac(self, user_id: UUID) -> HostTarget | None:
+        """My machine's own sandbox goes to the Mac its owner's runs would:
+        the host a new run of theirs would be sent to, if one is connected."""
+        connected_host = self._connected_host
+        if connected_host is None:
+            from app.modules.agent.contracts.host_execution import (
+                host_execution_host_id as connected_host,
+            )
+        host_id = await connected_host(user_id)
+        if host_id is None:
+            return None
+        return HostTarget(host_id=host_id, conversation_id=None)
 
     async def folder(self, conversation_id: UUID) -> HostFolder | None:
         from app.modules.agent.contracts.host_execution import host_folder_for

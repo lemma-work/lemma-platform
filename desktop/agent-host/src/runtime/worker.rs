@@ -260,7 +260,7 @@ impl TargetWorker {
                 relay_paths.bundled_cli.push(
                     crate::lemma_cli::download::Downloader::shared(&paths.root).installed_dir(),
                 );
-                crate::host_exec::relay::ExecRelay::new(
+                let relay = crate::host_exec::relay::ExecRelay::new(
                     Arc::new(crate::host_exec::relay::ProcessLauncher {
                         executable: mcp_bridge_executable.clone(),
                         data_root: paths.root.clone(),
@@ -268,7 +268,13 @@ impl TargetWorker {
                     }),
                     relay_paths,
                     transfers.clone(),
-                )
+                );
+                // The agent's browser, shared by every pairing on this data
+                // folder; only the local one's commands are pointed at it.
+                if let Some(browser) = crate::host_browser::HostBrowser::shared(&paths.root) {
+                    relay.set_browser(browser);
+                }
+                relay
             });
         Ok(Self {
             target,
@@ -370,6 +376,11 @@ impl TargetWorker {
                 .exec_relay
                 .as_ref()
                 .is_some_and(|relay| relay.moves_data_by_transfer());
+            status.browser = self
+                .exec_relay
+                .as_ref()
+                .and_then(|relay| relay.browser())
+                .and_then(|browser| browser.status());
         }
         #[cfg(not(unix))]
         {

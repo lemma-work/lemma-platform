@@ -207,6 +207,13 @@ export function agentLogo(harness: string): string {
 }
 
 /** The command that signs in to an agent, when this app knows it. */
+/** The sign-in command for an agent named the way the Agent Host names it
+ *  in a failure ("Claude Code"), when this app knows it. */
+export function agentSignInCommandByName(name: string): string {
+    const wanted = name.trim().toLowerCase();
+    return Object.values(AGENTS).find((one) => one.label.toLowerCase() === wanted)?.signIn ?? "";
+}
+
 export function agentSignInCommand(harness: string): string {
     return AGENTS[harness]?.signIn ?? "";
 }
@@ -322,6 +329,42 @@ export function shortModel(name: string): string {
     const marked = trimmed.match(/\/(?:models|routers)\/([^/]+)$/);
     if (marked?.[1]) return marked[1];
     return trimmed.split("/").filter(Boolean).at(-1) || trimmed;
+}
+
+/** What the model picker's first row says the default is.
+ *
+ *  A coding agent may name its own default model "Default (recommended)", so
+ *  that is not wrapped again. An agent that names no model runs on whatever it
+ *  is set to itself -- that is its own choice, not a missing one. */
+export function defaultModelLabel(resolvedLabel: string, runtime: Pick<Runtime, "kind" | "name"> | undefined): string {
+    if (/^default\b/i.test(resolvedLabel)) return resolvedLabel;
+    if (resolvedLabel) return "Default (" + resolvedLabel + ")";
+    return runtime?.kind === "agent" ? `${runtime.name}’s own` : "Default (no model set)";
+}
+
+/** The models a conversation can be moved onto, by the runtime each runs on.
+ *
+ *  A conversation whose teammate runs on a provider key can run on any key
+ *  the organization has: a turn is the same in-process run whichever provider
+ *  answers it, and the conversation's pin carries the profile with the model.
+ *  Offering only the teammate's own key hid every other provider -- Google
+ *  could be picked as a Lemma's default and nowhere in a chat. The teammate's
+ *  key comes first, so the list opens on what it runs today.
+ *
+ *  A coding agent is not widened. Moving one of its conversations onto a key,
+ *  or a key's onto an agent, changes what runs the conversation -- a computer
+ *  that can be asleep, a session on it -- not only which model answers. */
+export function chatModelGroups(
+    live: Runtime[],
+    fallback: Runtime | undefined,
+): { runtime: Runtime; models: RuntimeModel[] }[] {
+    if (!fallback) return [];
+    const runtimes = fallback.kind === "agent"
+        ? [fallback]
+        : [fallback, ...live.filter((one) => one.kind === "key" && !one.archived && one.id !== fallback.id)];
+    return runtimes
+        .filter((runtime) => runtime.models.length > 0)
+        .map((runtime) => ({ runtime, models: runtime.models }));
 }
 
 function readModel(raw: unknown): RuntimeModel | null {

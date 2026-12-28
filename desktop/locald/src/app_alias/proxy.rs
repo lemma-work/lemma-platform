@@ -5,7 +5,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use hyper::client::HttpConnector;
-use hyper::header::{HeaderValue, HOST, LOCATION};
+use hyper::header::{HeaderValue, HOST, LOCATION, ORIGIN};
 use hyper::{Body, Client, Request, Response, StatusCode, Uri};
 
 use crate::sharing::gateway::{is_websocket_upgrade, simple_response, strip_forwarding_headers};
@@ -57,6 +57,22 @@ pub(crate) fn rewrite_request(request: &mut Request<Body>, target: &AliasTarget)
     strip_forwarding_headers(request.headers_mut());
     let canonical = HeaderValue::from_str(&target.canonical_authority()).map_err(|_| ())?;
     request.headers_mut().insert(HOST, canonical);
+    // The page's own requests name the alias as their Origin. The backend
+    // names an app by its Origin (a private app's access ticket is for exactly
+    // one), so the alias is spoken of as the app it stands for -- the same move
+    // as Host above. Any other Origin is passed on untouched and refused as
+    // foreign, exactly as it would be on the canonical host.
+    let alias_origin = format!("http://{}", target.alias_authority());
+    let names_alias = request
+        .headers()
+        .get(ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|origin| origin.eq_ignore_ascii_case(&alias_origin));
+    if names_alias {
+        let origin = format!("http://{}", target.canonical_authority());
+        let origin = HeaderValue::from_str(&origin).map_err(|_| ())?;
+        request.headers_mut().insert(ORIGIN, origin);
+    }
     let path_and_query = request
         .uri()
         .path_and_query()

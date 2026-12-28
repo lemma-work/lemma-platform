@@ -155,6 +155,7 @@ fn client_event_finishes(command: &str, event: &str) -> bool {
         // one hung `send` until the socket closed.
         "sandbox.prepare" => event == "sandbox-prepare-started",
         "app-alias.resolve" => event == "app-alias",
+        "runtime.linux-sandbox" => event == "runtime.linux-sandbox",
         "config.discover-models" => event == "config.models",
         "config.test" => event == "config.tested",
         // The reset broadcasts `local.data-reset` on the way past; the run is
@@ -189,6 +190,10 @@ mod tests {
         assert!(client_event_finishes("sharing.disable", "sharing.changed"));
         assert!(client_event_finishes("sharing.access", "sharing.changed"));
         assert!(client_event_finishes("runtime.prepare", "done"));
+        assert!(client_event_finishes(
+            "runtime.linux-sandbox",
+            "runtime.linux-sandbox"
+        ));
         assert!(!client_event_finishes(
             "runtime.prepare",
             "runtime.prepared"

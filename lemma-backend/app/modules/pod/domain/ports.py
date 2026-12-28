@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+from datetime import datetime
 from typing import Optional, Protocol, Sequence, Tuple
 from uuid import UUID
 
@@ -155,6 +156,20 @@ class PodJoinRequestRepositoryPort(Protocol):
         limit: int = 100,
         cursor: Optional[str] = None,
     ) -> Tuple[Sequence[PodJoinRequestEntity], Optional[str]]: ...
+
+    async def lock_and_count_outsider_pods(
+        self, user_id: UUID, since: datetime, pod_id: UUID
+    ) -> tuple[int, bool]:
+        """Hold `user_id`'s joins until the transaction ends, and count their pods.
+
+        Locked so two joins at once are serialised: the second sees the first.
+        Counted: the distinct pods `user_id` asked to join since `since` from
+        outside its organization -- whatever became of the request, and whether
+        or not they later left -- and whether `pod_id` is one of them. A
+        request made as an existing member of that organization is not
+        counted, and neither is an invitation.
+        """
+        ...
 
 
 class OwnedPodsPort(Protocol):

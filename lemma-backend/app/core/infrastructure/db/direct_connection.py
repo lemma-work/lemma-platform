@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 from typing import NotRequired, TypedDict
-from urllib.parse import parse_qs, urlsplit, urlunsplit
+from urllib.parse import parse_qs, urlencode, urlsplit, urlunsplit
 
 _DRIVER_PREFIX = re.compile(r"^postgresql\+\w+://")
 
@@ -38,8 +38,15 @@ def asyncpg_connect_kwargs(
     # either spelling's value as its `ssl` argument, but not as a DSN query
     # parameter, so it has to be lifted out.
     ssl_mode = (query.get("ssl") or query.get("sslmode") or [None])[0]
+    # `host` and `port` stay: a Unix-socket URL names its socket directory as
+    # `?host=/path` (Lemma Desktop's Postgres has no TCP port), and asyncpg
+    # reads both from the DSN query. Dropping them would connect a listener to
+    # localhost:5432 while the pooled engine reached the socket.
+    kept = urlencode(
+        [(key, value) for key in ("host", "port") for value in query.get(key, [])]
+    )
     kwargs: AsyncpgConnectKwargs = {
-        "dsn": urlunsplit((parts.scheme, parts.netloc, parts.path, "", "")),
+        "dsn": urlunsplit((parts.scheme, parts.netloc, parts.path, kept, "")),
         # Named so an operator can tell a listener from a pooled connection in
         # pg_stat_activity, which is the first thing you want during a
         # notification-queue incident.

@@ -398,11 +398,64 @@ async def _resolve_artifact_root(
         )
 
 
+#: How long a host runtime waits for open requests once told to stop.
+HOST_GRACEFUL_SHUTDOWN_SECONDS = 3
+
+
+def apply_resource_limits() -> None:
+    """Bound this process and every worker it starts, when the host asks.
+
+    Set by the host function provider (`LEMMA_FUNCTION_RLIMIT_*`); a container
+    or E2B sandbox sets none and is bounded by its own fabric. Lowered only:
+    a limit already below the one asked for is kept.
+    """
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    for name, limit in (
+        ("LEMMA_FUNCTION_RLIMIT_NOFILE", resource.RLIMIT_NOFILE),
+        ("LEMMA_FUNCTION_RLIMIT_FSIZE", resource.RLIMIT_FSIZE),
+    ):
+        configured = os.environ.get(name)
+        if not configured:
+            continue
+        soft, hard = resource.getrlimit(limit)
+        wanted = int(configured)
+        ceiling = wanted if hard == resource.RLIM_INFINITY else min(wanted, hard)
+        current = soft if soft != resource.RLIM_INFINITY else ceiling
+        resource.setrlimit(limit, (min(current, ceiling), ceiling))
+
+
+def _exit_when_stdin_closes() -> None:
+    """Stop when whoever started this process goes away.
+
+    The host function provider holds this process's stdin and never writes to
+    it; its end closes when the backend exits, however it exits. SIGTERM lets
+    uvicorn run the lifespan, which stops every worker.
+    """
+    import signal
+    import threading
+
+    def watch() -> None:
+        while os.read(0, 4096):
+            pass
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=watch, name="stdin-watch", daemon=True).start()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="lemma-function-runtime")
     parser.add_argument("command", choices=("serve",))
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8090)
+    parser.add_argument(
+        "--fd",
+        type=int,
+        default=None,
+        help="serve on this already-listening socket instead of --host/--port",
+    )
+    parser.add_argument("--exit-with-stdin", action="store_true")
     parser.add_argument("--max-workers", type=int, default=32)
     parser.add_argument("--max-cached-revisions", type=int, default=16)
     args = parser.parse_args()
@@ -410,11 +463,32 @@ def main() -> None:
 
     from .server import create_app
 
+    if os.environ.get("LEMMA_FUNCTION_RLIMIT_NOFILE") or os.environ.get(
+        "LEMMA_FUNCTION_RLIMIT_FSIZE"
+    ):
+        apply_resource_limits()
+    if args.exit_with_stdin:
+        _exit_when_stdin_closes()
+    app = create_app(
+        max_workers=args.max_workers,
+        max_cached_revisions=args.max_cached_revisions,
+    )
+    if args.fd is not None:
+        # Bounded: uvicorn otherwise waits on every open request before the
+        # lifespan stops the workers, and a synchronous run's request lasts as
+        # long as the run. Shorter than the provider's grace before it signals
+        # the group (`host_function._STOP_GRACE_SECONDS`), which a backend that
+        # has died is not there to send.
+        uvicorn.run(
+            app,
+            fd=args.fd,
+            log_level="warning",
+            access_log=False,
+            timeout_graceful_shutdown=HOST_GRACEFUL_SHUTDOWN_SECONDS,
+        )
+        return
     uvicorn.run(
-        create_app(
-            max_workers=args.max_workers,
-            max_cached_revisions=args.max_cached_revisions,
-        ),
+        app,
         host=args.host,
         port=args.port,
         log_level="warning",

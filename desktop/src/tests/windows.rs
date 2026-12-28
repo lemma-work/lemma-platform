@@ -301,7 +301,7 @@ fn explicit_new_windows_keep_the_browser_policy() {
 
     assert_eq!(
         new_window_disposition(&first_party, "hosted", app_base, ""),
-        NewWindowDisposition::NavigateInApp
+        NewWindowDisposition::OpenAppWindow
     );
     assert_eq!(
         new_window_disposition(&external, "hosted", app_base, ""),

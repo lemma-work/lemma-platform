@@ -71,7 +71,20 @@ def probe_sandbox_provider() -> dict[str, str]:
             exc_info=True,
         )
         return {"status": "needs_setup", "detail": _UNBUILDABLE}
-    return {"status": "ready", "detail": f"Sandboxes are provisioned by {provider}"}
+    return {"status": "ready", "detail": _ready_detail()}
+
+
+#: Ready, not unavailable: with the VM off nothing is broken. Commands run on
+#: the Mac through host execution, and only what needs the VM says so itself.
+_LINUX_SANDBOX_OFF = "Commands run on this Mac; the Linux sandbox is off."
+
+
+def _ready_detail() -> str:
+    from app.modules.workspace.services.linux_sandbox import linux_sandbox_off
+
+    if linux_sandbox_off():
+        return _LINUX_SANDBOX_OFF
+    return f"Sandboxes are provisioned by {_configured_provider()}"
 
 
 def record_sandbox_probe() -> None:
@@ -108,12 +121,7 @@ def record_sandbox_unreachable() -> None:
 def record_sandbox_reachable() -> None:
     """An operation completed, so whatever was wrong is no longer wrong."""
     if _capability.get("status") == "unavailable":
-        _capability.update(
-            {
-                "status": "ready",
-                "detail": f"Sandboxes are provisioned by {_configured_provider()}",
-            }
-        )
+        _capability.update({"status": "ready", "detail": _ready_detail()})
 
 
 def _configured_provider() -> str:

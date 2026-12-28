@@ -80,6 +80,11 @@ async def start_reserved_run(uow: SqlAlchemyUnitOfWork, run_id: UUID) -> None:
         await ledger.settle_skipped(
             run.id, metadata={"skipped_because": skipped_because}
         )
+        if skipped_because == OWNER_NOT_A_MEMBER:
+            # Every later fire would skip the same way, unseen: the skip is no
+            # failure, so the breaker never trips. Off once, and the pod's
+            # administrators are told.
+            await ScheduleRunOutcomeService(uow).turn_off_for_owner_who_left(schedule)
         return
     if schedule.workflow_id is not None:
         await _hand_to_workflow(uow, run, schedule)

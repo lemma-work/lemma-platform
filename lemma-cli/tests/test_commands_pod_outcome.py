@@ -10,7 +10,6 @@ import pytest
 from typer.testing import CliRunner
 
 from lemma_cli.cli_core.app import app
-from lemma_cli.cli_core.commands import pods
 
 pytestmark = pytest.mark.unit
 
@@ -97,7 +96,7 @@ def _generated_answering(status: int, body: object) -> SimpleNamespace:
 
 
 @pytest.fixture
-def fake(patch_run):
+def fake(use_client):
     fake_pods = FakePods()
     client = SimpleNamespace(
         pods=fake_pods, generated=_generated_answering(200, [SUPPORT_CARD])
@@ -107,7 +106,7 @@ def fake(patch_run):
         output="pretty",
         server="local",
     )
-    patch_run(pods, client=client, state=state)
+    use_client(client=client, state=state)
     return client
 
 
@@ -133,18 +132,18 @@ def test_templates_json_is_the_cards(fake):
     assert cards[0]["outcome"]["target"] == 90
 
 
-def test_templates_refusal_is_reported_not_parsed(patch_run):
+def test_templates_refusal_is_reported_not_parsed(use_client):
     client = SimpleNamespace(
         generated=_generated_answering(403, {"detail": "Not allowed"})
     )
-    patch_run(pods, client=client, state=SimpleNamespace(config={}, output="pretty"))
+    use_client(client=client, state=SimpleNamespace(config={}, output="pretty"))
 
     result = runner.invoke(app, ["pods", "templates"])
 
-    # The refusal reaches run_with_client as the API's own error, not a parse.
-    assert result.exit_code != 0
-    assert getattr(result.exception, "status_code", None) == 403
-    assert "Not allowed" in str(result.exception)
+    # The refusal reaches run_with_client as the API's own error, not a parse:
+    # the person reads the server's words and the command fails.
+    assert result.exit_code == 1
+    assert "Not allowed" in result.stderr
 
 
 # -- start ---------------------------------------------------------------------------

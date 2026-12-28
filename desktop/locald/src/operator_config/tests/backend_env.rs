@@ -140,6 +140,31 @@ fn the_deepgram_key_is_exported_as_deepgram_api_key() {
 }
 
 #[test]
+fn the_backend_answers_the_auth_core_itself_with_one_stable_secret() {
+    // Desktop runs no SuperTokens Core: the backend serves its API in-process
+    // and derives every session key from AUTH_CORE_SECRET. A secret that
+    // changed between starts would end every session, so it is minted once.
+    let root = tempdir().unwrap();
+    let vault = Arc::new(MemoryVault::default());
+    let store =
+        OperatorConfigStore::load_with_vault(root.path().join("operator.json"), vault.clone())
+            .unwrap();
+
+    let environment = store.backend_environment().unwrap();
+    assert_eq!(environment["AUTH_CORE"], "embedded");
+    let secret = environment["AUTH_CORE_SECRET"].clone();
+    // The backend refuses a secret shorter than 32 characters.
+    assert!(secret.len() >= 32, "{} characters", secret.len());
+
+    assert_eq!(
+        store.backend_environment().unwrap()["AUTH_CORE_SECRET"],
+        secret
+    );
+    // Distinct from the owner key: each is its own credential.
+    assert_ne!(environment["LEMMA_LOCAL_OWNER_KEY"], secret);
+}
+
+#[test]
 fn rendering_the_backend_environment_reads_each_secret_at_most_once() {
     // On macOS every stored secret carries its own access control, and the
     // vault answers one item at a time. A second read of the same secret is

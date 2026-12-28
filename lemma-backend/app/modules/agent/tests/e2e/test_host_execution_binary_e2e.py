@@ -107,7 +107,7 @@ class _Host:
 
     async def restart(self) -> None:
         await self.stop()
-        await self.start_process()
+        await self.start()
 
 
 @asynccontextmanager
@@ -484,5 +484,186 @@ async def test_lemma_in_a_host_command_is_this_release_acting_as_the_run(
         assert Path(found).resolve() == (cli_root / "bin" / "lemma").resolve(), ran
         assert conversation == f"conversation={mine.id}", ran
         assert str(owner_id) in "\n".join(answer), ran
+
+        await service.release(workspace.sandbox_id)
+
+
+def _host_tools(cli_root: Path) -> None:
+    """The pack's Python toolchain laid into ``cli_root`` with the builder's
+    own launcher, and the session worker beside it. The libraries themselves
+    are `check_host_pack.py`'s to prove; this proves the chain."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "build_local_host_pack", _REPOSITORY / "scripts" / "build_local_host_pack.py"
+    )
+    assert spec is not None and spec.loader is not None
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    tools = cli_root / "tools"
+    (tools / "bin").mkdir(parents=True)
+    (tools / "python").mkdir()
+    launcher = tools / "bin" / "python3"
+    launcher.write_text(builder.HOST_PYTHON_LAUNCHER.replace("__ARGS__", ""))
+    launcher.chmod(0o755)
+    shutil.copy2(
+        _REPOSITORY / "lemma-backend/sandbox_runtime/workspace/python_worker.py",
+        tools / "python_worker.py",
+    )
+
+
+def _free_port() -> int:
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@pytest.mark.asyncio
+async def test_python_sessions_and_ports_work_on_the_mac(
+    scenario: E2EScenario,
+    backend_server: dict[str, str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """What only the VM sandbox did, on the Mac under Seatbelt.
+
+    A persistent Python session runs the pack's worker in the exec-server and
+    keeps its variables between calls, in the workspace's folder, confined as
+    a command is. A server a host command starts is reached by the backend at
+    the Mac's own loopback, which is what the port proxy and previews use.
+    """
+    from app.modules.workspace.config import workspace_settings
+    from app.modules.workspace.providers.base import (
+        ProviderCapability,
+        ProviderInstance,
+        require_capability,
+    )
+
+    cli_root = _lemma_cli_root(tmp_path / "pack")
+    _host_tools(cli_root)
+    monkeypatch.setattr(workspace_settings, "host_cli_root", str(cli_root))
+    minted = await scenario.owner_client.post(
+        "/me/runtime/agent-host-pairings", json={"display_name": "host python"}
+    )
+    assert minted.is_success, minted.text
+    base_url = backend_server["host_base_url"]
+
+    async with _running_host(
+        tmp_path, base_url, SecretStr(minted.json()["pairing_code"])
+    ) as (_workspaces, _host):
+        async with httpx.AsyncClient(
+            base_url=base_url, headers=scenario.owner_client.headers, timeout=30
+        ) as client:
+            listed = await client.get("/me/runtime/agent-hosts")
+            assert listed.is_success, listed.text
+            (host,) = AgentHostListResponse.model_validate(listed.json()).items
+        owner_id = host.user_id
+        await eventually(
+            label="host_execution reported by the real host",
+            probe=partial(host_execution_host_id, owner_id),
+            done=lambda found: found == host.id,
+            timeout_seconds=60,
+        )
+        routing = HostRoutingProvider(
+            _VmProvider(), build_host_provider(lemma_cli=str(cli_root))
+        )
+        service = SandboxService(
+            provider=routing,
+            uow_factory=SessionUnitOfWorkFactory(async_session_maker),
+        )
+        recorded: dict[UUID, dict] = {}
+
+        async def record(run_id: UUID, value: dict) -> None:
+            recorded[run_id] = value
+
+        async def recall(run_id: UUID) -> dict | None:
+            return recorded.get(run_id)
+
+        facts = HostExecutionFacts(
+            is_desktop=lambda: True,
+            usable_host=host_execution_host_id,
+            open_workspace=partial(open_host_workspace, service=service),
+            recorded=recall,
+            record=record,
+        )
+        mine = _conversation(owner_id)
+        workspace = await choose_host_workspace(
+            conversation=mine, agent_run=_run(mine), user_id=owner_id, facts=facts
+        )
+        assert workspace is not None
+        session = HostWorkspaceSession(
+            root=workspace.root,
+            client=LocalSandboxClient(service),
+            sandbox_id=workspace.sandbox_id,
+            owns_client=False,
+            env_vars={"GREETING": "hello"},
+        )
+
+        # A persistent Python session, under Seatbelt.
+        first = await session.execute_code("import os, sys\nx = 41\nos.getcwd()")
+        assert first.success, first
+        assert first.result is not None
+        cwd = Path(first.result.strip("'"))
+        assert cwd.resolve() == Path(workspace.root).resolve(), first
+        second = await session.execute_code("x + 1")
+        assert second.success and second.result == "42", second
+        greeting = await session.execute_code("os.environ['GREETING']")
+        assert greeting.result == "'hello'", greeting
+        tools_path = await session.execute_code(
+            "any(p.endswith('/tools/python') for p in sys.path)"
+        )
+        assert tools_path.result == "True", tools_path
+        escapee = Path(os.environ["HOME"]) / f"lemma-host-python-{uuid4().hex}"
+        try:
+            denied = await session.execute_code(f"open({str(escapee)!r}, 'w')")
+            assert not denied.success, denied
+            assert denied.error_in_exec is not None
+            assert denied.error_in_exec["ename"] == "PermissionError", denied
+            assert not escapee.exists()
+        finally:
+            escapee.unlink(missing_ok=True)
+
+        # A server a host command started, reached at the Mac's loopback.
+        port = _free_port()
+        (Path(workspace.root) / "hello.txt").write_text("from the mac\n")
+        started = await session.exec_command(
+            cmd=f"python3 -m http.server {port} --bind 127.0.0.1",
+            tty=True,
+            yield_time_ms=500,
+            timeout=30,
+        )
+        assert started.get("process_id"), started
+        require_capability(
+            routing, ProviderCapability.PORT_REACH, sandbox_id=workspace.sandbox_id
+        )
+        handle = await service.ensure(workspace.sandbox_id)
+        endpoint = await routing.reach_port(
+            ProviderInstance(
+                provider_id=handle.provider_id,
+                name=handle.provider_id,
+                running=True,
+            ),
+            port=port,
+            deadline_at=datetime.now(timezone.utc),
+        )
+        assert endpoint.url == f"http://127.0.0.1:{port}"
+
+        async def fetched() -> str | None:
+            try:
+                async with httpx.AsyncClient(timeout=5) as client:
+                    response = await client.get(f"{endpoint.url}/hello.txt")
+            except httpx.HTTPError:
+                return None
+            return response.text if response.is_success else None
+
+        body = await eventually(
+            label="the dev server on the Mac answers",
+            probe=fetched,
+            done=lambda text: text is not None,
+            timeout_seconds=30,
+        )
+        assert body == "from the mac\n"
 
         await service.release(workspace.sandbox_id)

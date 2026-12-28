@@ -50,11 +50,13 @@ from app.modules.workspace.domain.host_execution import (
     HOST_EXECUTION_PROVIDER,
     HostFolder,
     HostTarget,
+    my_mac_open_params,
     workspace_open_params,
 )
 from app.modules.workspace.domain.sandbox import SandboxKind
 from app.modules.workspace.providers import naming
 from app.modules.workspace.providers.agent_host_ops import AgentHostOpsMixin
+from app.modules.workspace.providers.agent_host_python import AgentHostPythonMixin
 from app.modules.workspace.providers.base import (
     ProviderCreateSpec,
     ProviderInstance,
@@ -168,9 +170,20 @@ _SENTENCES = {
 }
 
 
+class MacNotConnected(SandboxRejected):
+    """This Mac's Agent Host is not connected: nothing ran, and nothing runs.
+
+    Its own type because the idle sweep must tell it from a failed probe. A
+    failed probe is no evidence a sandbox is idle; an absent host is -- the
+    Agent Host stops every command runner when its link drops.
+    """
+
+
 def sandbox_error(exc: HostOpRefused, *, method: str) -> Exception:
     """The ``sandbox_runtime`` error an op refusal means, worded for an agent."""
     message = _SENTENCES.get(exc.kind) or exc.message or f"{method} failed"
+    if exc.kind == HOST_OFFLINE:
+        return MacNotConnected(message)
     if exc.kind == "not_found":
         return SandboxPathNotFound(message)
     if exc.kind == "process_not_found":
@@ -192,7 +205,7 @@ def _deadline(seconds: float) -> datetime:
     return datetime.now(timezone.utc) + timedelta(seconds=seconds)
 
 
-class AgentHostSandboxProvider(AgentHostOpsMixin):
+class AgentHostSandboxProvider(AgentHostOpsMixin, AgentHostPythonMixin):
     """``SandboxProvider`` and ``SandboxOpsProvider`` over the Agent Host link."""
 
     name = HOST_EXECUTION_PROVIDER
@@ -239,12 +252,22 @@ class AgentHostSandboxProvider(AgentHostOpsMixin):
         )
         root = result.get("root")
         if not isinstance(root, str) or not root.startswith("/"):
-            raise ProviderRejected("the Mac did not say which folder it opened")
+            # A SandboxError, as every other refusal here: a run choosing this Mac
+            # falls back on it, where a bare RuntimeError failed the run outright.
+            raise SandboxRejected("the Mac did not say which folder it opened")
         return root
 
     async def _reopen(
         self, sandbox_id: UUID, target: HostTarget, *, deadline_at: datetime
     ) -> str:
+        if target.conversation_id is None:
+            # My machine's own sandbox: the Mac's whole root, no conversation.
+            return await self._open(
+                sandbox_id,
+                host_id=target.host_id,
+                params=my_mac_open_params(lemma_cli=self._lemma_cli),
+                deadline_at=deadline_at,
+            )
         folder = await self._targets.folder(target.conversation_id)
         params = workspace_open_params(
             target.conversation_id,
@@ -331,6 +354,20 @@ class AgentHostSandboxProvider(AgentHostOpsMixin):
                 except HostOpRefused as reopen:
                     raise sandbox_error(reopen, method="workspace.open") from reopen
         raise AssertionError("unreachable: the second attempt returns or raises")
+
+    async def _on_this_mac(
+        self, instance: ProviderInstance, *, deadline_at: datetime
+    ) -> bool:
+        del deadline_at
+        from app.modules.workspace.services.host_loopback_policy import (
+            local_agent_host_ids,
+        )
+        from app.modules.workspace.config import workspace_settings
+
+        target = await self._target(_sandbox_id(instance.name))
+        return target.host_id in local_agent_host_ids(
+            workspace_settings.desktop_agent_host_config_path
+        )
 
     async def _instance_op(
         self,

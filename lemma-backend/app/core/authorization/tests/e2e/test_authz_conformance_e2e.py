@@ -213,7 +213,7 @@ async def test_a_workload_is_pinned_to_its_own_pod(
         ("PUT", "/pods/{pod_id}/functions/{function_name}/contacts"),
     ],
 )
-async def test_pod_routes_that_need_a_person_refuse_a_workload(
+async def test_pod_routes_that_need_a_person_wait_for_their_approval(
     async_client: AsyncClient, world, workload: str, method: str, template: str
 ):
     path = _concrete(template, {"pod_id": world["pod_id"], "function_name": "fn"})
@@ -222,8 +222,10 @@ async def test_pod_routes_that_need_a_person_refuse_a_workload(
         method, path, headers=world["workloads"][workload], json={}
     )
 
+    # The person's own act: refused until they approve it, with a refusal the
+    # agent turns into an approval card rather than a dead end.
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
-    assert response.json()["code"] == WORKLOAD_NOT_ALLOWED
+    assert response.json()["code"] == "PERSON_APPROVAL_REQUIRED"
 
 
 async def _socket_outcome(server, pod_id: str, headers: dict[str, str]) -> object:

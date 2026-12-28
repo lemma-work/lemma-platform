@@ -77,6 +77,18 @@ LAZY_GROUPS: dict[str, LazyEntry] = {
         "Channel commands: where a pod's members, contacts and agents talk.",
         False,
     ),
+    "contact": (
+        f"{_CMD}.contacts",
+        "app",
+        "Contacts: people a pod's bots answer who are not members.",
+        False,
+    ),
+    "contacts": (
+        f"{_CMD}.contacts",
+        "app",
+        "Contacts: people a pod's bots answer who are not members.",
+        False,
+    ),
     "decision": (
         f"{_CMD}.decisions",
         "app",
@@ -158,6 +170,18 @@ LAZY_GROUPS: dict[str, LazyEntry] = {
         f"{_CMD}.machine",
         "app",
         "Run commands, copy files and share ports on your machines and your pods'.",
+        False,
+    ),
+    "web-widget": (
+        f"{_CMD}.web_widgets",
+        "app",
+        "Web widgets: the pod's chat on other sites, and the page a form adds rows through.",
+        False,
+    ),
+    "web-widgets": (
+        f"{_CMD}.web_widgets",
+        "app",
+        "Web widgets: the pod's chat on other sites, and the page a form adds rows through.",
         False,
     ),
     # Named for the browser: `lemma auth login` already means "sign in to

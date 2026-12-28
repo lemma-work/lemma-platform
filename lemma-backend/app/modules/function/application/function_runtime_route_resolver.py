@@ -20,6 +20,9 @@ from sandbox_runtime.protocol import (
 )
 from sandbox_runtime.errors import SandboxError, SandboxUnavailable
 from app.modules.function.config import function_settings
+from app.modules.workspace.contracts.function_runtime import (
+    function_runtime_profile,
+)
 from app.modules.workspace.services.local_sandbox_client import (
     LocalSandboxClient,
 )
@@ -81,6 +84,13 @@ _HTTP_HEADER_TOKEN = frozenset(
 )
 
 
+def _profile_key(profile: SandboxProfileRef) -> str:
+    """What a cached endpoint is keyed and checked on: the profile's name as
+    well as its digest, because the host and sandbox runtimes share a digest
+    and differ by name."""
+    return f"{profile.name}@{profile.digest}"
+
+
 class FunctionRuntimeRouteResolver:
     """Lease and cache the current provider's direct pod runtime endpoint."""
 
@@ -92,10 +102,12 @@ class FunctionRuntimeRouteResolver:
     ) -> None:
         self._sandbox_client_factory = sandbox_client_factory
         self._endpoint_cache = endpoint_cache
-        self._profile = SandboxProfileRef(
-            name=workspace_settings.function_profile_name,
-            digest=workspace_settings.function_profile_digest,
-        )
+
+    @property
+    def _profile(self) -> SandboxProfileRef:
+        """Read per call: the runtime's fabric decides the profile, and a
+        lease from one fabric must never be taken for the other's."""
+        return function_runtime_profile()
 
     async def endpoint(
         self,
@@ -319,7 +331,7 @@ class FunctionRuntimeRouteResolver:
             request_headers=self._runtime_request_headers(lease),
             allocation_id=lease.allocation_id,
             allocation_epoch=lease.allocation_epoch,
-            profile_digest=lease.profile.digest,
+            profile_digest=_profile_key(lease.profile),
             expires_at=lease.expires_at,
         )
 
@@ -429,7 +441,7 @@ class FunctionRuntimeRouteResolver:
     ) -> FunctionRuntimeEndpointKey:
         return FunctionRuntimeEndpointKey(
             pod_id=pod_id,
-            profile_digest=self._profile.digest,
+            profile_digest=_profile_key(self._profile),
         )
 
     @staticmethod

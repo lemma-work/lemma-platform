@@ -411,6 +411,28 @@ class SandboxRepository:
             .values(desired_state=state.value, updated_at=utcnow())
         )
 
+    async def release_if_still_idle(
+        self, sandbox_id: UUID, *, idle_before: datetime
+    ) -> bool:
+        """Mark it released only while it is still present and still idle.
+
+        One conditional UPDATE, as `mark_in_use` is: a renewal recorded after
+        the sweep looked (which stamps `last_used_at`) makes this a no-op
+        rather than being overwritten by the sweep's stale answer.
+        """
+        result = await self.session.execute(
+            update(SandboxModel)
+            .where(
+                SandboxModel.id == sandbox_id,
+                SandboxModel.desired_state == SandboxDesiredState.PRESENT.value,
+                SandboxModel.last_used_at < idle_before,
+            )
+            .values(
+                desired_state=SandboxDesiredState.RELEASED.value, updated_at=utcnow()
+            )
+        )
+        return result.rowcount == 1
+
     async def touch(self, sandbox_id: UUID) -> None:
         """Activity, which is what idle reclamation is measured against."""
 

@@ -31,6 +31,18 @@ EXPECTED = [
     ("auth_altcha_hmac_key", "AUTH_ALTCHA_HMAC_KEY", None),
     ("auth_altcha_max_number", "AUTH_ALTCHA_MAX_NUMBER", 100000),
     ("auth_bounce_webhook_secret", "AUTH_BOUNCE_WEBHOOK_SECRET", None),
+    ("auth_core", "AUTH_CORE", "supertokens"),
+    (
+        "auth_core_access_token_validity_seconds",
+        "AUTH_CORE_ACCESS_TOKEN_VALIDITY_SECONDS",
+        3600,
+    ),
+    (
+        "auth_core_refresh_token_validity_seconds",
+        "AUTH_CORE_REFRESH_TOKEN_VALIDITY_SECONDS",
+        8_640_000,
+    ),
+    ("auth_core_secret", "AUTH_CORE_SECRET", None),
     # `default_factory=list`, so `.default` is PydanticUndefined and the
     # effective default is a fresh empty list -- asserted through an instance
     # below rather than through the field.
@@ -59,6 +71,7 @@ EXPECTED = [
     ("session_cookie_secure", "SESSION_COOKIE_SECURE", None),
     ("lemma_local_owner_key", "LEMMA_LOCAL_OWNER_KEY", None),
     ("signup_mode", "SIGNUP_MODE", None),
+    ("email_signup_enabled", "EMAIL_SIGNUP_ENABLED", True),
     ("supertokens_api_base_path", "SUPERTOKENS_API_BASE_PATH", "/auth"),
     ("supertokens_api_gateway_path", "SUPERTOKENS_API_GATEWAY_PATH", "/st"),
     ("telegram_oidc_client_id", "TELEGRAM_OIDC_CLIENT_ID", None),
@@ -172,6 +185,7 @@ SECRET_FIELDS = (
     "apple_private_key",
     "auth_altcha_hmac_key",
     "auth_bounce_webhook_secret",
+    "auth_core_secret",
     "google_client_secret",
     "microsoft_client_secret",
     "telegram_oidc_client_secret",

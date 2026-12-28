@@ -440,3 +440,34 @@ async def test_a_redrive_outcome_claims_no_schedule_origin():
         if isinstance(event, ScheduleRunCompleted)
     ]
     assert completed.origin is None
+
+
+@pytest.mark.anyio
+async def test_a_leavers_schedule_turns_off_saying_why():
+    service, _ = _service()
+    schedule = _schedule()
+    service.schedule_repository.get_for_update.return_value = schedule
+    service.schedule_repository.deactivate_if_active.return_value = True
+
+    assert await service.turn_off_for_owner_who_left(schedule) is True
+
+    service.schedule_repository.deactivate_if_active.assert_awaited_once_with(
+        schedule.id, reason="SCHEDULE_OWNER_LEFT_POD"
+    )
+    service.work.add.assert_awaited_once()
+
+
+@pytest.mark.anyio
+async def test_a_schedule_handed_to_someone_else_since_is_left_running():
+    """The caller read the schedule without a lock. If an administrator handed
+    it to a current member in between, it is that member's now."""
+    service, _ = _service()
+    stale = _schedule()
+    service.schedule_repository.get_for_update.return_value = stale.model_copy(
+        update={"user_id": uuid4()}
+    )
+
+    assert await service.turn_off_for_owner_who_left(stale) is False
+
+    service.schedule_repository.deactivate_if_active.assert_not_awaited()
+    service.work.add.assert_not_awaited()

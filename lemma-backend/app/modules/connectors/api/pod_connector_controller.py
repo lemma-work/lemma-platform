@@ -15,8 +15,8 @@ from fastapi import APIRouter, Depends, Query, Request, status
 
 from app.core.api.actor_policy import (
     refuse_app_for_person,
-    require_person,
-    require_person_or_own_app,
+    refuse_unless_person_approved,
+    require_person_or_approval,
 )
 from app.core.app_pin import app_request_of
 from app.modules.connectors.domain.pod_connector import PodAccountVisibility
@@ -65,10 +65,12 @@ installation_router = APIRouter(
     prefix="/organizations/{organization_id}/installations", tags=["Connectors"]
 )
 
-#: Sharing a credential, or putting one in the pod, is a person's own act.
-_PERSON_ONLY = require_person("share or add a connected account")
-#: Adding one's own account, for one's own calls, from an app's page too.
-_OWN_FROM_APP = require_person_or_own_app("add a connected account")
+#: Sharing a credential is its owner's own act: an agent does it once they
+#: approve, an app's page never (its script would be consenting for them).
+_SHARE_LABEL = "share a connected account"
+_PERSON_SHARES = require_person_or_approval(
+    Permissions.CONNECTOR_ACCOUNT_SHARE, _SHARE_LABEL, open_to_apps=False
+)
 
 
 @router.get(
@@ -245,7 +247,15 @@ async def pod_connector_coverage(
         "returned as `asked_recently`, and those whose line could not be "
         "posted, or whose last ask could not be checked, as `not_asked`."
     ),
-    dependencies=[require_person("ask members to connect")],
+    # An agent asks once its person approves; an app's page asks as its viewer,
+    # held to its publisher's ``pod.connector.manage`` too (``app_author``).
+    dependencies=[
+        require_person_or_approval(
+            Permissions.POD_CONNECTOR_MANAGE,
+            "ask members to connect",
+            open_to_apps=True,
+        )
+    ],
 )
 async def ask_members_to_connect(
     pod_id: UUID,
@@ -365,7 +375,6 @@ async def list_pod_accounts(
         "page may add one only as PERSONAL, for your own calls: sharing it is "
         "yours to do in Lemma."
     ),
-    dependencies=[_OWN_FROM_APP],
 )
 async def add_pod_account(
     request: Request,
@@ -377,10 +386,15 @@ async def add_pod_account(
     # "Use it here" from inside an app: the viewer's own account, for their
     # own calls, reaches nobody new. Anything wider is a share, and an app's
     # script must not share a person's account for them (#1059).
-    if app_request_of(request) is not None and (
-        body.visibility is not PodAccountVisibility.PERSONAL or body.share_with
-    ):
-        raise refuse_app_for_person("share a connected account")
+    shares = body.visibility is not PodAccountVisibility.PERSONAL or bool(
+        body.share_with
+    )
+    if shares and app_request_of(request) is not None:
+        raise refuse_app_for_person(_SHARE_LABEL)
+    if shares:
+        await refuse_unless_person_approved(
+            request, Permissions.CONNECTOR_ACCOUNT_SHARE, _SHARE_LABEL
+        )
     from app.modules.connectors.services.connect_into_pod import (
         use_added_account_here,
     )
@@ -400,7 +414,7 @@ async def add_pod_account(
     response_model=PodAccountResponse,
     operation_id="pod.connector_account.update",
     summary="Share Or Withdraw Your Account In The Pod",
-    dependencies=[_PERSON_ONLY],
+    dependencies=[_PERSON_SHARES],
 )
 async def update_pod_account(
     pod_id: UUID,
@@ -434,7 +448,7 @@ async def update_pod_account(
         "anything changes, and done in one transaction: a refusal leaves the "
         "account and the connector as they were."
     ),
-    dependencies=[_PERSON_ONLY],
+    dependencies=[_PERSON_SHARES],
 )
 async def share_pod_account_as(
     pod_id: UUID,

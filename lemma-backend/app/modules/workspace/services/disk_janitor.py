@@ -179,12 +179,16 @@ async def janitor_pass(uow_factory: UnitOfWorkFactory) -> int:
     )
     from app.modules.workspace.domain.sandbox import SandboxOwnerKind
     from app.modules.workspace.services.compute_meter import running_machines
+    from app.modules.workspace.services.linux_sandbox import in_absent_linux_sandbox
 
     from redis.exceptions import RedisError
 
     seen = 0
     for machine in await running_machines(uow_factory):
         if machine.owner_kind is not SandboxOwnerKind.POD:
+            continue
+        if in_absent_linux_sandbox(machine.sandbox_id):
+            # Its disk is in a VM that is off; nothing could be measured.
             continue
         seen += 1
         try:

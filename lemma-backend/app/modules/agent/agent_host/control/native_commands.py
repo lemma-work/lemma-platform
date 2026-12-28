@@ -119,9 +119,41 @@ async def recorded_native_commands(
     return None if recorded is None else recorded.get("enabled") is True
 
 
+async def settle_browser_on_the_mac(
+    run_id: UUID,
+    decide: Callable[[], Awaitable[bool]],
+    *,
+    facts: NativeCommandFacts = FACTS,
+) -> bool:
+    """Whether this run's browser is the Mac's: read back, or decided and kept.
+
+    On the same record as the native-commands answer, for the same reason:
+    every relayed tool call builds a fresh context, and asking again there
+    would let a browser that went away mid-run send the run's screenshots to
+    the VM while its prompt and its reads still point at the Mac.
+    """
+    recorded = await facts.recorded(run_id) or {}
+    settled = recorded.get("browser_on_the_mac")
+    if isinstance(settled, bool):
+        return settled
+    on_mac = await decide()
+    await facts.record(run_id, {**recorded, "browser_on_the_mac": on_mac})
+    return on_mac
+
+
+async def recorded_browser_on_the_mac(
+    run_id: UUID, *, facts: NativeCommandFacts = FACTS
+) -> bool | None:
+    """The run's settled browser placement, or ``None`` if it settled none."""
+    settled = (await facts.recorded(run_id) or {}).get("browser_on_the_mac")
+    return settled if isinstance(settled, bool) else None
+
+
 __all__ = [
     "FACTS",
     "NativeCommandFacts",
+    "recorded_browser_on_the_mac",
     "recorded_native_commands",
+    "settle_browser_on_the_mac",
     "settle_native_commands",
 ]

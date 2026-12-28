@@ -17,6 +17,7 @@ from uuid import UUID
 from app.modules.workspace.domain.machine_errors import MachineConflict
 
 if TYPE_CHECKING:
+    from app.modules.workspace.domain.host_execution import HostWorkspace
     from app.modules.workspace.services.machine_processes import StartProcess
 
 
@@ -42,14 +43,24 @@ class AgentService:
     #: The session the run's token was minted under. A restart mints under
     #: the same one, so the approvals the person gave there still answer.
     session_id: str | None = None
+    #: A host run's workspace, when the machine is its host sandbox: the
+    #: service starts on the Mac that run recorded, not on whichever Mac the
+    #: conversation used last.
+    host: HostWorkspace | None = None
 
 
 def _cwd(service: AgentService) -> str:
     from sandbox_runtime.paths import is_inside_home
 
+    from app.modules.workspace.domain.host_execution import is_host_sandbox_id
+
     target = posixpath.normpath(
         posixpath.join(service.session_cwd, service.workdir or ".")
     )
+    # A host sandbox's paths are the Mac's own; the exec-server holds them to
+    # the workspace's folders, and Seatbelt again underneath.
+    if is_host_sandbox_id(service.machine_id):
+        return target
     if not is_inside_home(target):
         raise MachineConflict(
             "A service's directory must be inside the machine's home.",
@@ -87,11 +98,24 @@ def _start_request(service: AgentService) -> StartProcess:
 
 async def start_agent_service(service: AgentService) -> str:
     """Start it, and return its process id."""
+    from app.modules.workspace.domain.host_execution import (
+        RunHostPin,
+        run_pinned_host,
+    )
     from app.modules.workspace.services.machine_processes import MachineProcesses
 
-    record = await MachineProcesses().start_process(
-        service.machine_id, _start_request(service), base_env=service.base_env
+    host = service.host
+    pin = (
+        RunHostPin(sandbox_id=host.sandbox_id, host_id=host.host_id, root=host.root)
+        if host is not None
+        and host.host_id is not None
+        and host.sandbox_id == service.machine_id
+        else None
     )
+    with run_pinned_host(pin):
+        record = await MachineProcesses().start_process(
+            service.machine_id, _start_request(service), base_env=service.base_env
+        )
     return record.process_id
 
 

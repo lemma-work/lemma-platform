@@ -448,7 +448,7 @@ def test_a_long_answer_and_a_large_output_are_bounded():
         output={"rows": ["y" * 1000] * 200},
     )
     payload = huge.payload(url="u")
-    assert len(payload["answer"]) < 60_000
+    assert len(payload["answer"]) < 110_000
     assert payload["output"] != {"rows": ["y" * 1000] * 200}
 
 

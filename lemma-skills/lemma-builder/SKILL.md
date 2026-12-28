@@ -75,7 +75,9 @@ lemma surfaces init slack              # surfaces/slack/slack.json
 
 lemma agents grant triage tickets:read,write /knowledge:read connector:gmail:use agent:helper:execute function:score_ticket:execute
 #   ^ merges into permissions.grants in place (keeps your JSONC comments): name:perms (table) | /path:perms (folder) | type:name:perms
-#     types: table folder document connector app function agent workflow schedule — see references/authorization-model.md §4b
+#     types: table folder document connector app function agent workflow schedule pod channel machine — see references/authorization-model.md §4b
+#     (a pod machine: `machine:builder:use` merges into this agent's grants; `lemma machines grants set pod:<name> --agent … --function …`
+#      instead REPLACES the machine's whole list — read it with `lemma machines grants list pod:<name>` and pass every holder you keep)
 lemma agents permissions add triage tickets:read     # the same grammar against a LIVE pod (read -> merge -> replace)
 lemma agents schema                    # or `lemma schema agent` — print the example/shape for a resource type
 
@@ -116,6 +118,7 @@ my-pod/
   schedules/nightly/nightly.json
   surfaces/slack/slack.json
   connectors/gmail/gmail.json                  # a pod connector: catalog id, mode, purpose (no credentials)
+  machines/builder/builder.json                # a shared pod machine (template, size, run slots)
   apps/ops-app/ops-app.json                + source/
   files/knowledge/.folder.json
   seed/seed.sh                                 # sample data so the pod demos itself (not imported — run after)
@@ -123,7 +126,7 @@ my-pod/
   README.md                                    # operator setup + verification runbook
 ```
 
-Build order follows dependencies: **connectors → tables → files → functions → agents → workflows → schedules → surfaces → app → seed → what it was taught** (grants, schedules and surfaces name a pod connector by slug, so it is declared first). Verify each layer with realistic data before adding the next. The last step: write how the work is done, who holds what and what never happens to the pod-shared memory (`/memory`, with a pointer in `/memory/AGENTS.md`).
+Build order follows dependencies: **connectors → tables → files → machines → functions → agents → workflows → schedules → surfaces → app → seed → what it was taught** (grants, schedules and surfaces name a pod connector by slug, so it is declared first). Verify each layer with realistic data before adding the next. The last step: write how the work is done, who holds what and what never happens to the pod-shared memory (`/memory`, with a pointer in `/memory/AGENTS.md`).
 
 **Build for the hero moment, not just for correctness.** A pod that imports cleanly and passes its tests can still be plumbing nobody wants to open. Before building, name the one screenshottable "oh" — the agent doing real work on its own, behind an interface someone adopts (see `references/pod-design.md`). The **app (or surface) is usually the product** — design it like the thing people live in, not an afterthought tacked on last. And **seed the pod so it demos itself**: a `seed/seed.sh` of sample rows, files, and one completed run, so opening the app shows the hero moment immediately instead of an empty state. (Rows and file bytes *can* travel — `pods export --data-table <t> --folder <path>` names them one at a time on the way out, and `pods import --with-data --with-files` applies them on the way in — but a `seed/seed.sh` is still the better demo path: it is re-runnable and readable. Record it in the README.)
 

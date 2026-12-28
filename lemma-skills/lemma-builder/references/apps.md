@@ -385,6 +385,9 @@ adopt any one design system.
 - **Confirm the deploy landed** — don't trust CLI "success": note the release
   id/timestamp, re-`lemma apps get <name>`, hard-refresh with cache-busting, and
   check the live DOM for a unique string from this revision. If stale, redeploy.
+- **Roll back without rebuilding:** `lemma apps releases list <name>` shows each
+  release (with a `preview_url` serving exactly it); `lemma apps releases promote <name> v6`
+  serves an older one again. Promote the newer one to undo.
 
 ## Limits & gotchas
 

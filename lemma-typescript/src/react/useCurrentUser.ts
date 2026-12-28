@@ -21,7 +21,7 @@ export function useCurrentUser({
   enabled = true,
   autoLoad = true,
 }: UseCurrentUserOptions): UseCurrentUserResult {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<User | null>(() => (enabled && autoLoad ? (client.auth.recentUser() as User | null) : null));
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
 
@@ -61,6 +61,14 @@ export function useCurrentUser({
     }
 
     if (!autoLoad) return;
+    // Mounted with the auth check's answer still fresh: that is this read.
+    const known = client.auth.recentUser() as User | null;
+    if (known) {
+      setUser(known);
+      setError(null);
+      setIsLoading(false);
+      return;
+    }
     const controller = new AbortController();
     let cancelled = false;
     (async () => {
@@ -76,7 +84,7 @@ export function useCurrentUser({
       cancelled = true;
       controller.abort();
     };
-  }, [autoLoad, enabled, refresh]);
+  }, [autoLoad, client, enabled, refresh]);
 
   return useMemo(() => ({
     user,

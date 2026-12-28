@@ -72,6 +72,7 @@ model from `pod-model.md`.
 
 - **Definition**: named graph — `nodes`, `edges`, `start`, description. Graphs are validated at save time (single entry node, no dangling edges/rule targets, reachable nodes, compilable expressions); invalid graphs are rejected with the full issue list.
 - **Run**: one execution. Carries status, current node, run context, step history, and `active_wait` (what it's waiting on) whenever it is suspended — on a person (`WAITING`) or on platform work (still `RUNNING`).
+- **Cap concurrency** with `max_concurrent_runs` (1–1000; unset is no limit) on the workflow. A run started past it waits its turn as a `QUEUED` wait instead of failing.
 - **Name the runs** with `run_title` on the workflow: up to four JMESPath expressions over the run context, joined with ` · ` — `"run_title": ["intake.candidate_name", "intake.role"]`. Every run list and the in-progress board show it, so set it on any workflow whose runs take days or pass between people; without it they all read "Waiting on a person". It is evaluated on every read, so a part filled in by a later form appears once that form is answered, and editing it retitles runs already in flight.
 - **Runs have no arbitrary start input object.** `workflows run` creates the run; if the entry node is a FORM, `--data` submits that entry form. Trigger payloads (schedule/event/datastore) are injected by the platform under `start.*`.
 - **Run context** (what every expression resolves against):
@@ -173,7 +174,15 @@ Design notes: keep forms small and decision-oriented; assign to pod members (not
 }
 ```
 
-Create and test the agent first; give it an `output_schema` when downstream nodes consume the result. While the agent works the run stays `RUNNING` with `active_wait.wait_type == "AGENT"` and the conversation id in `active_wait.external_ref`. A periodic sweep recovers runs whose completion events were lost.
+Create and test the agent first; give it an `output_schema` when downstream nodes consume the result.
+
+Optional per-step config (`workflow/domain/nodes/agent.py`): `instructions` (≤20 000
+chars, added to the agent's own instruction for this step only — the agent keeps its
+identity and gains a task), `model_name` (another model of the agent's runtime
+profile), `generation` (`reasoning_effort`, `max_output_tokens`, `temperature`,
+`top_p`, `thinking_budget_tokens` — each one set replaces the agent's), and
+`timeout_seconds` (600 to 7 days; replaces the deployment's ceiling, enforced by a
+sweep within minutes). While the agent works the run stays `RUNNING` with `active_wait.wait_type == "AGENT"` and the conversation id in `active_wait.external_ref`. A periodic sweep recovers runs whose completion events were lost.
 
 The agent runs **as the run's owner** (delegated identity) and under **its own
 grants** — so its `POD` reads/writes are RLS-scoped to the run owner, and the agent
@@ -492,7 +501,12 @@ lemma workflows runs get <run-id>            # full run state incl. active_wait
 lemma workflows runs submit-form <run-id> --data '{"approved": true}'   # submit the active form (--node to target explicitly)
 lemma workflows runs waiting                  # your approval queue (form waits assigned to you)
 lemma workflows runs cancel <run-id>          # kill a stuck/unwanted run
+lemma workflows runs retry <run-id>           # resume a FAILED run from the failed node
 ```
+
+`runs retry` keeps every earlier node's output (an agent step's answer is not produced
+again) and is allowed only when the failed node is a FUNCTION, DECISION, LOOP or
+WAIT_UNTIL; anything else answers 409. Fix the function or grant, re-import, retry.
 
 Workflow definition commands: `lemma workflows list | get | create | update | update-graph | delete`. Run commands live under `lemma workflows runs <verb>`; `run` (create + auto-submit to the entry form) stays top-level like `agents run` / `functions run`.
 

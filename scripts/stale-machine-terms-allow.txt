@@ -11,7 +11,7 @@ lemma-backend/migrations/versions/*  # migrations are history and never edited a
 
 # Recorded or contract data, not prose.
 desktop/agent-host/tests/fixtures/acp/*  # recorded ACP transcripts: what an adapter actually sent, its paths included
-lemma-skills/browser/references/agent-browser-core.md:agent-sandbox  # vendored verbatim from agent-browser; "the eve sandbox" is upstream prose about a different product
+lemma-skills/browser/references/commands.md:agent-sandbox  # vendored from agent-browser; "the eve sandbox" and "the sandbox command" are upstream prose about other products (eve, Vercel Sandbox)
 
 # The legacy /workspace path, named because recognising it is the point.
 desktop/agent-host/src/conversation_directory.rs:workspace-path  # test that a cwd at the legacy /workspace root is refused before anything is created

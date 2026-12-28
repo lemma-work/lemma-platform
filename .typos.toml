@@ -14,6 +14,8 @@ extend-exclude = [
     # own repository by its site catalog script.
     "lemma-frontend/public/plugins/",
     "lemma-backend/openapi_specs/",
+    # Vendored domain list, refreshed by scripts/refresh_disposable_email_domains.sh.
+    "lemma-backend/app/modules/identity/data/disposable_email_domains*.txt",
     "**/openapi_client/",
     "**/generated/",
     # The phone's WebView pages: bundles built from the web's sources.

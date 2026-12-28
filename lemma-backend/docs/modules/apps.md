@@ -160,11 +160,14 @@ host that names no app is `APP_HOST_UNKNOWN`. A cookie request with
 `Origin: null` is refused on every state-changing method
 (`ORIGIN_NULL_NOT_ALLOWED`). A pod named in a body rather than the path -- the
 deprecated org-level execute's `pod_id` -- is pinned the same way: an app's page
-runs in its own pod whether or not it names one. Even in its own pod, the routes
-that are a person's own act (`actor_policy.require_person`: sharing or adding
-their account to the pod and letting it into sandboxes, asking members to
-connect, answering an agent's approval or question, approving a join request,
-opening a function to contacts) refuse an app with `APP_PERSON_ONLY`. The
+runs in its own pod whether or not it names one. A page never does more than
+the person who published its live release could (`authorization/app_author`):
+a change the viewer may make but the publisher may not is refused with
+`APP_EXCEEDS_AUTHOR`; reads are the viewer's alone. That is what lets an app
+create and edit connector installations, ask members to connect and open a
+function to contacts. The routes that are the viewer's own consent (sharing
+their account into the pod or sandboxes, answering an agent's approval or
+question, approving a join request) still refuse an app with `APP_PERSON_ONLY`. The
 person's own browser socket, `/machines/{ref}/browser/view`, refuses any app
 host's origin. Bearer tokens are never read as an app. The
 authenticated asset route serves an app's files with

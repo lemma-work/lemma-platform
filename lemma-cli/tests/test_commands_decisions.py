@@ -5,7 +5,6 @@ import re
 from types import SimpleNamespace
 
 from lemma_cli.cli_core.app import app
-from lemma_cli.cli_core.commands import decisions
 
 SCHEMA = {
     "type": "object",
@@ -47,10 +46,10 @@ def _client(fake: FakeDecisions):
 
 
 def test_flags_build_the_request_and_the_answer_is_printed(
-    runner, patch_run, json_state
+    runner, use_client, json_state
 ):
     fake = FakeDecisions()
-    patch_run(decisions, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
 
     result = runner.invoke(
         app,
@@ -82,10 +81,10 @@ def test_flags_build_the_request_and_the_answer_is_printed(
 
 
 def test_a_whole_request_comes_from_a_file_and_flags_override_it(
-    runner, patch_run, json_state, tmp_path
+    runner, use_client, json_state, tmp_path
 ):
     fake = FakeDecisions()
-    patch_run(decisions, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
     request = tmp_path / "request.json"
     request.write_text(
         json.dumps(
@@ -110,10 +109,10 @@ def test_a_whole_request_comes_from_a_file_and_flags_override_it(
 
 
 def test_evidence_and_schema_can_come_from_files(
-    runner, patch_run, json_state, tmp_path
+    runner, use_client, json_state, tmp_path
 ):
     fake = FakeDecisions()
-    patch_run(decisions, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
     evidence = tmp_path / "event.json"
     evidence.write_text(json.dumps({"subject": "Server down"}))
     schema = tmp_path / "questions.json"
@@ -138,9 +137,9 @@ def test_evidence_and_schema_can_come_from_files(
     assert fake.asked[0]["schema"] == SCHEMA
 
 
-def test_evidence_can_be_piped_in(runner, patch_run, json_state):
+def test_evidence_can_be_piped_in(runner, use_client, json_state):
     fake = FakeDecisions()
-    patch_run(decisions, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
 
     result = runner.invoke(
         app,
@@ -153,10 +152,10 @@ def test_evidence_can_be_piped_in(runner, patch_run, json_state):
 
 
 def test_a_missing_part_is_a_usage_error_before_any_request(
-    runner, patch_run, json_state
+    runner, use_client, json_state
 ):
     fake = FakeDecisions()
-    patch_run(decisions, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
 
     result = runner.invoke(app, ["decision", "run", "-i", "Urgent?", "-e", "x"])
 
@@ -165,9 +164,9 @@ def test_a_missing_part_is_a_usage_error_before_any_request(
     assert fake.asked == []
 
 
-def test_a_bad_priority_or_unknown_field_is_refused(runner, patch_run, json_state):
+def test_a_bad_priority_or_unknown_field_is_refused(runner, use_client, json_state):
     fake = FakeDecisions()
-    patch_run(decisions, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
     base = ["decision", "run", "-i", "x", "-e", "y", "--schema", json.dumps(SCHEMA)]
 
     bad_priority = runner.invoke(app, [*base, "--priority", "urgent"])
@@ -190,10 +189,10 @@ def test_a_bad_priority_or_unknown_field_is_refused(runner, patch_run, json_stat
 
 
 def test_a_priority_that_is_not_a_string_is_a_usage_error(
-    runner, patch_run, json_state
+    runner, use_client, json_state
 ):
     fake = FakeDecisions()
-    patch_run(decisions, client=_client(fake), state=json_state)
+    use_client(client=_client(fake), state=json_state)
     payload = {"instruction": "x", "evidence": "y", "schema": SCHEMA}
 
     for priority in ([], {}):

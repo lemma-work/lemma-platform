@@ -109,7 +109,7 @@ impl Daemon {
             return ControlFlow::Break(());
         }
         match probe {
-            ProbeOutcome::Healthy(_) => {
+            ProbeOutcome::Healthy(_) | ProbeOutcome::ServicesHealthy => {
                 manager.mark_dependency_ready();
                 watch.healthy();
             }
@@ -134,7 +134,10 @@ impl Daemon {
         if watch.first_loss() {
             self.broadcast(error_event(
                 "managed-runtime-lost",
-                format!("Lemma's private runtime stopped unexpectedly: {message}"),
+                format!(
+                    "Lemma's {} stopped unexpectedly: {message}",
+                    runtime_name(self)
+                ),
                 None,
             ));
             self.broadcast(json!({
@@ -152,9 +155,9 @@ impl Daemon {
                 "v": PROTOCOL_VERSION,
                 "event": "phase",
                 "key": "runtime-recovery",
-                "label": "Recovering private runtime",
+                "label": format!("Recovering {}", runtime_name(self)),
                 "progress": 38,
-                "detail": "restarting app-owned Linux services",
+                "detail": "restarting Lemma's local services",
             }));
             self.spawn_runtime_recovery();
         }
@@ -175,7 +178,10 @@ impl Daemon {
             }
             recovery.broadcast(error_event(
                 "managed-runtime-recovery-failed",
-                format!("Could not recover Lemma's private runtime: {error}"),
+                format!(
+                    "Could not recover Lemma's {}: {error}",
+                    runtime_name(&recovery)
+                ),
                 None,
             ));
         });
@@ -275,6 +281,14 @@ impl RuntimeWatch {
     pub(super) fn recovery_started(&mut self, now: Instant) {
         self.next_recovery = now + RUNTIME_RECOVERY_BACKOFF;
     }
+}
+
+/// See `ManagedRuntimeController::display_name`.
+fn runtime_name(daemon: &Daemon) -> &'static str {
+    daemon
+        .managed_runtime
+        .as_ref()
+        .map_or("private runtime", |runtime| runtime.display_name())
 }
 
 #[cfg(test)]

@@ -97,7 +97,8 @@ needs to be shared, heavier, or to have Docker:
 A pod machine is a pod resource: an agent uses one only with a `machine.use`
 grant, and never further than the person it acts for may. Setting the agent's
 `machine` grants it, so naming a machine is enough; other agents and functions
-are granted with `PUT /pods/{pod}/machines/{name}/grants`. Keeping a machine
+are granted with `lemma machines grants set pod:<name> --agent <a> --function <f>`
+(it replaces the list; `lemma machines grants list pod:<name>` shows it). Keeping a machine
 from an agent -- a verifier the builder must not reach -- is not granting it.
 Everything on one pod machine runs as one user and can read what the others
 hold, so put work that must not share on a machine of its own.
@@ -134,25 +135,27 @@ what you get — but a hand-written JSON that "doesn't use toolsets" quietly has
 A stale `POD` or `CONNECTORS` in an older agent's `toolsets` is harmless — the
 effective set is the union — but do not write new ones.
 
-Sub-agents are the one subtraction: a spawned child loses `SUBAGENTS` (the depth rule),
-`WAIT` (a waiting child would block its parent's tool call) and `MESSAGING` (a
-colleague hearing from an implementation detail of somebody's turn cannot place it).
+Sub-agents are the one subtraction: a spawned child is refused `SUBAGENTS` (the depth
+rule) and `MESSAGING` (a colleague hearing from an implementation detail of somebody's
+turn cannot place it) -- the tools stay in view but fail when called -- and gets no
+`agent_<name>` tools. It keeps `WAIT`, so a child running a long build waits on it
+durably (`agent/domain/toolsets.py` → `_SUB_AGENT_WITHHELD`).
 
 | Toolset | Enables |
 | --- | --- |
 | `POD` | **Derived — any folder or table grant.**  list/read/query pod tables and records **and write records**, list/read/search pod files, write files, view a document's rendered pages, and mint file URLs (in-app member link or a public hit-capped share link) — each call grant-checked against the agent's own grants, so read-only is a matter of granting read, not of a narrower toolset |
-| `WORKSPACE_CLI` | **Declared.**  a shell on the agent's machine with the `lemma` CLI — the most powerful and broadest toolset. Also `list_machines`, `expose_port` (a preview URL for a port), `sync_files` (machine ↔ pod files) and `reset_machine` (free disk: `processes`, `runs`, `caches`, `docker`; never logins). Includes `view_image` (vision-gated: silently withheld if the active model has no vision capability) |
+| `WORKSPACE_CLI` | **Declared.**  a shell on the agent's machine with the `lemma` CLI — the most powerful and broadest toolset: `exec_command`, `manage_process` (poll/feed/kill a background command), `execute_python`, `list_machines`, `expose_port` (a preview URL for a port), `sync_files` (machine ↔ pod files) and `reset_machine` (free disk: `processes`, `runs`, `caches`, `docker`; never logins). Also `generate_image` when the deployment has an image model |
 | `SKILLS` | **Always on.**  loading the skills available to the agent; also added automatically at runtime when `USER_INTERACTION` is configured so widget-capable agents can load `lemma-widget` |
-| `WEB_SEARCH` | **Declared.**  web search |
-| `BROWSER` | **Declared.** One tool, `browser_sign_in`: it gets past a login wall by loading a login the person saved earlier, or by pausing the run and asking them to sign in themselves in the agent's browser. The agent never sees or asks for a password. **Deferred**: not in the prompt prefix, so an agent that never meets a login wall never carries it. **Pair it with `WORKSPACE_CLI`** — the browsing itself is the `agent-browser` command line on the agent's machine, so `BROWSER` on its own can ask for a login and then do nothing with it. Add `view_image` to let the agent look at what it captures |
+| `WEB_SEARCH` | **Declared.**  `web_search`, and `web_fetch` (capture up to 5 pages as markdown/PDF/screenshot files on the machine; without `WORKSPACE_CLI` the text comes back inline, clipped) |
+| `BROWSER` | **Declared.** One tool, `browser_sign_in`: it gets past a login wall by loading a login the person saved earlier, or by pausing the run and asking them to sign in themselves in the agent's browser. The agent never sees or asks for a password. **Pair it with `WORKSPACE_CLI`** — the browsing itself is the `agent-browser` command line on the agent's machine, so `BROWSER` on its own can ask for a login and then do nothing with it. It looks at what it captures with `view_image` (present whenever the run has vision) |
 | `USER_INTERACTION` | **Always on.**  ask multiple-choice questions (`ask_user`), show resources/files/tables/widgets (`display_resource`), and gate sensitive actions behind approval (`request_approval`) — behaviors & schemas in `agent-tools.md` |
-| `SPEECH` | **Declared.**  speak replies and transcribe voice notes (`say` / `listen`, plus `list_voices`). **Deferred** — found with `search_tools`. See `agent-tools.md` |
-| `SUBAGENTS` | **Declared.**  async sub-agent orchestration — spawn/await/list child conversations, including another instance of itself (see *Agents & Functions as Tools*) |
-| `CONNECTORS` | **Derived — any connector grant.**  call third-party APIs through the org's connector installs, without a machine. **Deferred**: an org with a couple of MCP servers can expose thousands of operations, so these tools are not in the prompt prefix — the agent finds them with `search_tools` first. Then `run_connector_operation` by pod slug, the person's own app, or a catalog id (an app nobody connected answers with a `connect_url` for the person); `search_connector_operations` (leave `connector` unset to search **every** connector — each hit names the one to run it through) when the operation is unknown; `describe_connector_operation` only if you want the full input schema up front; `list_connectors` to see what is usable and whether the person has connected each; `connect_connector` for a link when the person asks to connect something. Needs a `connector:<name>:use` grant per app — the toolset alone grants nothing |
+| `SPEECH` | **Declared.**  speak replies and transcribe voice notes (`say` / `listen`, plus `list_voices`). See `agent-tools.md` |
+| `SUBAGENTS` | **Declared.**  `delegate` — hand up to 8 independent briefs to child conversations that run in parallel (another instance of itself, or a granted pod agent) — plus `interact_subagent` / `query_subagents` to drive and inspect them (see *Agents & Functions as Tools*) |
+| `CONNECTORS` | **Derived — any connector grant.**  call third-party APIs through the org's connector installs, without a machine: `run_connector_operation` by pod slug, the person's own app, or a catalog id (an app nobody connected answers with a `connect_url` for the person); `search_connector_operations` (leave `connector` unset to search **every** connector — each hit names the one to run it through) when the operation is unknown; `describe_connector_operation` only if you want the full input schema up front; `list_connectors` to see what is usable and whether the person has connected each; `connect_connector` for a link when the person asks to connect something. Needs a `connector:<name>:use` grant per app — the toolset alone grants nothing |
 | `TODO` | **Always on.**  a task list (`write_todos`) for planning multi-step work — conversation-scoped scratch for the agent, not pod state. Skip it for single-step requests |
 | `MEMORY` | **Declared.**  durable facts kept between conversations, in ordinary pod files: `/memory` for what the whole pod should know, `/me` for what is true of one person only. `AGENTS.md` in each scope is read into every run automatically, so it must stay a short index of pointers — it is capped, and the overflow is truncated with a marker. It carries **no tools of its own**, but it does not need pairing: turning it on **derives a `folder.write` grant on `/memory`** (write implies read), which in turn derives `POD` — so the agent gets the file tools that make the instruction actionable. Turning it off takes the grant back, and it is re-derived on every write, so a `permissions` replace cannot strip it. A plugin's block in `/memory/AGENTS.md` or `/me/AGENTS.md` (between `<!-- plugin:<slug> -->` and `<!-- /plugin:<slug> -->`) belongs to the plugin, whose function writes it through the file API: an agent's `pod_write_file` / `pod_edit_file` to either index that changes, drops or adds such a block is refused |
-| `WAIT` | **Always on.**  suspend the current turn and resume it when there is a reason to (`wait_for`): a time, a process on its machine exiting, or a sub-agent run finishing. Capped at 24h. Every wake replays the whole conversation, so one real wait beats a loop of short ones — and it is **not** for waiting on a person, nor on a `channel_post` answer |
-| `MESSAGING` | **Always on.**  the pod's channels, and reaching a person *unprompted*: `channel_post` writes to a **pod member who is not in this conversation** — a line in their own channel in Lemma, carried on to the app they last used or their email — or into a channel; `list_pod_members` looks people up (and reports each member's `reachable_on`); `channel_read(asked_by_me=True)` reads the answers; `channel_list` / `channel_read` / `channel_search` read the channels the agent's person can see. A run answering a contact gets only `ask_a_person`, which calls a member in. See the pattern below — it is the one people get wrong |
+| `WAIT` | **Always on** (sub-agents included).  suspend the current turn and resume it when there is a reason to (`wait_for`): a time, a process on its machine exiting, or a sub-agent run finishing. Capped at 24h. Every wake replays the whole conversation, so one real wait beats a loop of short ones — and it is **not** for waiting on a person, nor on a `channel_post` answer |
+| `MESSAGING` | **Always on.**  the pod's channels, and reaching a person *unprompted*: `channel_post` writes to a **pod member who is not in this conversation** — a line in their own channel in Lemma, carried on to the app they last used or their email — or into a channel; `list_pod_members` looks people up (and reports each member's `reachable_on`); `channel_read(asked_by_me=True)` reads the answers; `channel_list` / `channel_read` / `channel_search` read the channels the agent's person can see; `list_teammates` / `ask_teammate` ask **another pod** (one the person is also in, or one connected to this pod) and the answer arrives as a new message — end the turn, don't poll. A run answering a contact gets only `ask_a_person`, which calls a member in. See the pattern below — it is the one people get wrong |
 
 For pod files and data you grant the folder or table and `POD` follows — typed,
 grant-checked table/record/file tools. `WORKSPACE_CLI` is the escape hatch when
@@ -161,13 +164,13 @@ broader than anything a grant describes. There is no separate file-system
 toolset: file access is part of `POD`, scoped by the folder grants that produced
 it.
 
-**Six toolsets are *deferred*, whether declared, derived or always-on.**
-`CONNECTORS`, `SUBAGENTS`, `MESSAGING`, `WAIT`, `BROWSER` and `SPEECH` are not in the
-model's prompt prefix — it has to find them with `search_tools` first. (`POD` is
-deliberately *not* deferred: the tools on the pod's own data must not need finding.) That keeps a chat agent from
-reaching for "message a colleague" unprompted, and it is also why **an agent that
-should chase people has to be told so in its instruction**. "You have a tool for it" is
-not enough when the tool is behind a search.
+**An agent you build sees every tool it holds.** Only the pod's *default assistant*
+defers tools (`CONNECTORS`, the sub-agent controls, `MESSAGING`, `WAIT`, `BROWSER`,
+`SPEECH`) behind `search_tools`, because it carries every optional toolset; a named
+agent chose its own, so nothing is hidden (`harness/lemma/capabilities.py` →
+`defers = ctx.is_pod_default_agent`). Holding a tool is still not the same as using it
+well: **an agent that should chase people has to be told so in its instruction**, or
+`MESSAGING` — always on — sits unused.
 
 ## Reaching a person who isn't in the conversation (`MESSAGING`)
 
@@ -196,7 +199,7 @@ The loop, in full:
    arrive.
 
 Two design rules follow. **Say in the instruction who the agent may chase and when**,
-or a deferred tool behind a search will never be used. And **withheld from sub-agents**:
+or an always-on tool nobody mentioned will rarely be used. And **withheld from sub-agents**:
 a colleague hearing from an implementation detail of somebody's turn has no way to place
 it, so whatever needs saying, the parent says. Holding the toolset **is** the grant, and
 every line names both the agent and the human whose authority the run carries.
@@ -215,9 +218,11 @@ snippet-only. The right loop, grounded in the file model (`files.md`):
    doc.
 3. **Slice by page** for a long doc — `files cat <path> --pages 3-7` over the
    converted markdown.
-4. **View a page as an image** when layout/figures/signatures matter — fetch the
-   rendered page JPEG child (`…/<doc>/pages/page_0003.jpg`) and use the view-image
-   capability to actually *see* it. "What does page 3 *say*?" → markdown;
+4. **View a page as an image** when layout/figures/signatures matter —
+   `pod_view_document_pages(path, page_start, page_end, instructions)` renders PDF
+   pages and either shows them to a vision model or has a vision model answer
+   `instructions` on the agent's behalf (the CLI equivalent is the rendered page JPEG
+   child, `…/<doc>/pages/page_0003.jpg`). "What does page 3 *say*?" → markdown;
    "what does it *look* like?" → the page JPEG.
 
 Grant each folder the agent reads (`folder.read`; add `folder.write` for uploads);
@@ -315,9 +320,9 @@ complementary mechanisms:
    `agent_<name>` / `function_<name>` tool. The parent calls it, waits, and gets the
    result back. Best for "delegate this, give me the answer." **One grant per tool** —
    see the callout below.
-2. **The `SUBAGENTS` toolset** — async orchestration: spawn one or more child
-   conversations (including another instance of *itself*), let them run in the
-   background, and await/poll/list them. Best for fan-out and long-running sub-tasks.
+2. **The `SUBAGENTS` toolset** — `delegate`: hand independent briefs to child
+   conversations (including another instance of *itself*) that run in parallel, and
+   wake once with every report. Best for fan-out and long-running sub-tasks.
    Opt in by adding `"SUBAGENTS"` to the parent's `toolsets`.
 
 | Grant the parent agent… | Tool it gains | Tool name | A call does |
@@ -367,7 +372,8 @@ Or directly: `lemma agents permissions add coordinator agent:researcher:execute`
   parent can route on) instead of prose. Set both for a typed tool; set neither for
   the simple string tool.
 - Name agents/functions so the tool name reads well in the parent's tool list
-  (`agent_triage_agent`, `function_save_expense`). Mention the available helper tools
+  (`agent_triage-agent`, `function_save_expense` — letters, digits, `_` and `-` are
+  kept; anything else becomes `_` plus a short digest). Mention the available helper tools
   in the parent's instruction — agents call them far more reliably when told they
   exist.
 
@@ -386,7 +392,7 @@ Or directly: `lemma agents permissions add coordinator agent:researcher:execute`
   (self-reference is dropped). To run another instance of yourself, use the
   `SUBAGENTS` toolset's self-spawn (below).
 - `agent_<name>` is **synchronous from the model's view** — the parent waits for the
-  child run to finish (bounded). A child run that exceeds the wait returns a handle
+  child run to finish (up to 5 minutes). A child run that exceeds the wait returns a handle
   (`conversation_id`/`run_id`) instead of blocking forever; the parent can keep going
   and poll it.
 - Child conversations **inherit the parent's machine and working directory** — a
@@ -394,24 +400,22 @@ Or directly: `lemma agents permissions add coordinator agent:researcher:execute`
 - Use `JOB` functions for long deterministic work (awaited to completion when called
   as a tool) and `API` for quick request/response.
 
-**The `SUBAGENTS` toolset — async orchestration.** Add `"SUBAGENTS"` to a top-level
-agent's `toolsets` to give it control tools for running child conversations
-concurrently:
-
-There are **three** tools, not one per verb — the actions are parameters:
+**The `SUBAGENTS` toolset — parallel delegation.** Add `"SUBAGENTS"` to a top-level
+agent's `toolsets` to give it these tools:
 
 | Tool | Does |
 | --- | --- |
-| `spawn_subagent` | Start a child conversation and return `{conversation_id, run_id, status}` immediately (non-blocking). Omit `agent_name` to spawn **another instance of yourself**; pass a name (requires `agent.execute` on it) to spawn a different agent. |
+| `delegate` | `tasks: [{brief, agent?, model?}]` (1–8) run in parallel. Each child starts fresh with only its `brief` and works in the parent's directory; its last message is its report. Omit `agent` for **another instance of yourself**; name a pod agent (requires `agent.execute` on it) for a different one; `model` picks a faster model of the same runtime. `wait='all'` (default) ends the turn and wakes once with every report (`max_seconds`, default 60 min); `wait='none'` carries on and the reports arrive later as a message. |
+| `spawn_subagent` | **Deprecated — use `delegate`.** Starts one child and returns `{conversation_id, run_id, status}`; collect it with `wait_for(subagent_run_id=...)`. |
 | `interact_subagent` | Drive one you spawned. `action='send'` posts a follow-up (needs `content`); `action='await'` blocks until a run finishes (needs `run_id`, bounded by `timeout_seconds`); `action='stop'` asks it to stop gracefully. |
 | `query_subagents` | Inspect them. `mode='list'` gives child conversations with latest run status (`status='ACTIVE'` filters to running); `mode='messages'` gives the latest messages from one child (needs `conversation_id`). |
 
 - **Self-spawn** needs no grant (running another copy of yourself is no privilege
   escalation); spawning a *named other* agent is grant-gated exactly like
   `agent_<name>`.
-- **Depth = 1 (enforced):** a spawned sub-agent conversation gets **no** spawning
-  tools — neither `SUBAGENTS` nor `agent_<name>` — so sub-agents can't recurse into a
-  tree. `function_<name>` tools still work in a sub-agent.
+- **Depth = 1 (enforced):** a spawned sub-agent conversation cannot spawn — its
+  `SUBAGENTS` tools are refused when called and it gets no `agent_<name>` tools — so
+  sub-agents can't recurse into a tree. `function_<name>` tools still work in a sub-agent.
 
 **Tools vs. workflow nodes — pick the composition layer.** A grant lets the LLM
 **decide at runtime** whether/when to call a helper (open-ended, judgment-driven
@@ -436,12 +440,16 @@ the agent standalone so its output conforms before wiring it in.
 ## Runtime profiles
 
 By default agents run on the platform's system runtime (`system:lemma`).
-`agent_runtime: {"profile_id": "..."}` pins an org-level runtime profile instead.
-A profile's *protocol* is one of `OPENAI_COMPATIBLE`, `ANTHROPIC_COMPATIBLE` (both
-run the agent in-process) or `AGENT_HOST` (a coding harness, identified by the profile's `harness_id` — there is no
+`agent_runtime: {"profile_id": "..."}` pins an org-level runtime profile instead,
+optionally with `model_name` (another model from that profile's catalog) and
+`settings` (`reasoning_effort`, `max_output_tokens`, `temperature`, `top_p`,
+`thinking_budget_tokens`; `core/domain/runtime.py` → `AgentRuntimeConfig`).
+A profile's *protocol* is one of `OPENAI_COMPATIBLE`, `ANTHROPIC_COMPATIBLE`,
+`GOOGLE_GENAI` (Gemini API or Vertex AI) — all three run the agent in-process — or
+`AGENT_HOST` (a coding harness, identified by the profile's `harness_id` — there is no
 longer a protocol per coding tool). Manage them with `lemma runtime profiles
 list|get|create`. Leave `agent_runtime` unset unless the pod has a specific
-requirement — pinning one is also how you guarantee vision (`view_image`).
+requirement.
 
 ## Patterns
 
@@ -481,8 +489,8 @@ lemma conversations stream <conversation-id>     # attach to an in-flight run
 `usage` — `input_tokens` (cache reads included), `output_tokens`,
 `cached_input_tokens`, `cache_write_tokens` and `models`, summed over the run's
 model calls (`null` when none were recorded). The conversation's `last_run_id`
-names its latest run; `conversations append` answers with the run's
-`agent_run_id`. Tokens only, never cost; a sub-agent's tokens are on its own run.
+names its latest run; `POST …/conversations/{id}/messages/append` answers with
+the run's `agent_run_id`. Tokens only, never cost; a sub-agent's tokens are on its own run.
 
 Check: instruction following, **data-access boundaries** (does it read the right
 table, and *only* its granted rows?), output-schema conformance, and that it doesn't
@@ -506,12 +514,15 @@ is the only way to catch a `DELEGATION_EXCEEDS_INVOKER` your own admin role hide
   JMESPath mappings and typed tool results are guesswork.
 - Don't use an agent to store state ("remember that X") — write to tables. Conversation
   history is per conversation; a workflow `AGENT` node starts fresh each run.
-- **`view_image` is vision-gated.** An agent with `WORKSPACE_CLI` gets `view_image`
-  only if the runtime model supports vision. Non-vision models run as if the tool doesn't
-  exist. If page-image analysis is required, pin a vision-capable runtime profile.
-- **Runtime model affects tool availability.** Some tools are withheld per model
-  capability (vision above; speech `say`/`listen` always need `SPEECH` in `toolsets`).
-  Test with the actual runtime profile the pod will use in production.
+- **`view_image` needs vision somewhere.** It is not a toolset you declare: any run
+  that can interpret an image gets it — directly when the model has vision, or through
+  the deployment's vision model when it does not (`pod_view_document_pages` and
+  `view_image` then send their `instructions` to that model). With neither, the tool is
+  absent. Always tell the agent to set `instructions`.
+- **Runtime model affects tool availability.** Some tools are withheld per capability
+  (vision above; `generate_image` needs an image model; speech `say`/`listen` always
+  need `SPEECH` in `toolsets`). Test with the actual runtime profile the pod will use
+  in production.
 
 ## Verify
 

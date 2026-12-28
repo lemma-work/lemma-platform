@@ -88,7 +88,7 @@ none, say plainly that setup is not finished until new work has a way in.
 ## 3. Bring in the last four weeks
 
 Use the connected account, or the file, to get the last four weeks of the
-work. Page through it, saving the raw items to a workspace file; do not carry
+work. Page through it, saving the raw items to a file on your machine; do not carry
 hundreds of them in your context.
 
 Not every item is work. Sort them with the Decisions API: closed questions,

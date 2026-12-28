@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -64,6 +65,20 @@ class FunctionSchemaSet(RuntimeModel):
     config: JsonObject | None = None
 
 
+#: The ABI of the runtime in a Linux function sandbox (the image's own).
+LINUX_RUNTIME_ABI = "lemma-function-python-3.14-linux-x86_64-1"
+#: The ABI of a host function runtime on an Apple Silicon Mac.
+MACOS_ARM64_RUNTIME_ABI = "lemma-function-python-3.14-macos-arm64-1"
+#: Where the host function provider tells a runtime which ABI it is; a
+#: sandbox image sets none and is the Linux one.
+RUNTIME_ABI_ENV = "LEMMA_FUNCTION_RUNTIME_ABI"
+
+
+def runtime_abi() -> str:
+    """The ABI this runtime runs: what an artifact must have been built for."""
+    return os.environ.get(RUNTIME_ABI_ENV) or LINUX_RUNTIME_ABI
+
+
 class FunctionArtifactManifest(RuntimeModel):
     format_version: Literal[1] = 1
     runtime_abi: str
@@ -89,6 +104,17 @@ class WorkerRequest(RuntimeModel):
     #: When the run is stopped. Optional so a server and worker from different
     #: builds still understand each other; without it there is no soft cancel.
     deadline_at: datetime | None = None
+
+
+class RuntimeActivity(RuntimeModel):
+    """What a runtime has in flight: the idle sweep releases one with none.
+
+    A run accepted asynchronously runs with no request open, so only the
+    runtime can say it is still running.
+    """
+
+    runs: tuple[UUID, ...] = ()
+    inspections: int = 0
 
 
 class RuntimeFailure(RuntimeModel):

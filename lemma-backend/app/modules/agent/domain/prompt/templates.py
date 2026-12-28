@@ -56,6 +56,7 @@ _SUBAGENT_CHILD_PROMPT_PATH = _PROMPT_DIR / "subagent_child.md"
 _USER_INTERACTION_PROMPT_PATH = _PROMPT_DIR / "user_interaction.md"
 _AGENT_HOST_RUNTIME_PROMPT_PATH = _PROMPT_DIR / "agent_host_runtime.md"
 _AGENT_HOST_HOST_EXECUTION_PROMPT_PATH = _PROMPT_DIR / "agent_host_host_execution.md"
+_AGENT_HOST_NO_MACHINE_PROMPT_PATH = _PROMPT_DIR / "agent_host_no_linux_sandbox.md"
 
 # Per-toolset prompt fragments, in the order they should appear in the system
 # prompt. A toolset is listed here if it carries usage guidance, whether or not
@@ -297,20 +298,29 @@ def _replace_section(text: str, replacement: str, *, title: str) -> str:
     return "\n\n".join(body.strip() for body in sections.values())
 
 
-def load_agent_host_runtime_prompt(*, host_execution: bool = False) -> str:
+def load_agent_host_runtime_prompt(
+    *, host_execution: bool = False, no_machine: bool = False
+) -> str:
     """Runtime guidance for a run driven through Agent Host (remote harness).
 
     With ``host_execution`` the ``# Runtime`` and ``# Browser`` sections are
     replaced by the ones in ``agent_host_host_execution.md``: that run has no
     Lemma command tools (docs/architecture/desktop-host-execution.md §7), so
     the sections telling it to use them would send it to tools that are not
-    there. Every other section is shared, so the two cannot drift apart.
+    there. With ``no_machine`` -- Desktop's Linux sandbox off, and the run not
+    one its user started on their Mac -- by ``agent_host_no_linux_sandbox.md``,
+    which has neither Lemma's commands nor a browser to offer. Every other
+    section is shared, so the three cannot drift apart.
     """
     base = _read_required_prompt(_AGENT_HOST_RUNTIME_PROMPT_PATH)
-    if not host_execution:
+    if not host_execution and not no_machine:
         return base
     replacements = _prompt_sections(
-        _read_required_prompt(_AGENT_HOST_HOST_EXECUTION_PROMPT_PATH)
+        _read_required_prompt(
+            _AGENT_HOST_HOST_EXECUTION_PROMPT_PATH
+            if host_execution
+            else _AGENT_HOST_NO_MACHINE_PROMPT_PATH
+        )
     )
     return "\n\n".join(
         replacements.get(title, body).strip()
@@ -511,8 +521,8 @@ def _remote_fragments(enabled: set[AgentToolset], *, ctx: ToolContext) -> list[s
     # An Agent Host run with host execution on has no Lemma command tools
     # (docs/architecture/desktop-host-execution.md §7): its own runtime section
     # says so, and the workspace contract -- a VM home, `exec_command` -- would
-    # contradict it.
-    native_commands = bool(getattr(ctx, "host_runs_native_commands", False))
+    # contradict it. Nor has a run with no Lemma machine at all.
+    native_commands = bool(getattr(ctx, "commands_withheld", False))
     # Not how to write and post to a run answering somebody outside the pod,
     # which can do neither (``capabilities/assembler._NOT_FOR_OUTSIDERS``).
     # A contact's run; a linked pod's reads through the pod tools.

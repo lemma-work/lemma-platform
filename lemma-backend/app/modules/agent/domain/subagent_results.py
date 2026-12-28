@@ -40,7 +40,7 @@ DELIVERED_STATUSES = frozenset({AgentRunStatus.COMPLETED, AgentRunStatus.FAILED}
 #: The longest result carried inline. The message is replayed on every later
 #: turn of the parent, so a large output is cut and the rest left to
 #: ``query_subagents``.
-MAX_RESULT_CHARS = 20_000
+MAX_RESULT_CHARS = 100_000
 
 
 def result_text(output: JsonValue) -> str:

@@ -257,3 +257,34 @@ async def test_an_app_never_reaches_the_persons_own_machine(pod):
 
     async with get_uow_factory()() as uow:
         assert await MachineResolver(uow).decide(app, machine) is NONE
+
+
+async def test_a_conversations_folder_on_the_mac_is_not_a_machine(pod):
+    """A ``host-<conversation>`` row is how My machine keeps a folder per
+    conversation while it is this Mac. It is part of My machine, so a person
+    still has exactly one machine of their own however many conversations ran
+    on their Mac."""
+    from app.modules.workspace.domain.host_execution import (
+        host_sandbox_id,
+        host_sandbox_slug,
+    )
+    from app.modules.workspace.domain.sandbox import SandboxKind, SandboxOwnerKind
+    from app.modules.workspace.infrastructure.sandbox_repository import (
+        SandboxRepository,
+    )
+
+    owner = pod["people"]["owner"]
+    async with get_uow_factory()() as uow:
+        for _ in range(2):
+            conversation = uuid4()
+            await SandboxRepository(uow).ensure_row(
+                sandbox_id=host_sandbox_id(conversation),
+                kind=SandboxKind.WORKSPACE,
+                owner_kind=SandboxOwnerKind.USER,
+                owner_id=owner,
+                slug=host_sandbox_slug(conversation),
+            )
+        caller = MachineCaller(CallerKind.USER, user_id=owner, pod_id=pod["pod_id"])
+        visible = await MachineResolver(uow).visible(caller, pod_ids=[])
+        await uow.commit()
+    assert [r.machine.name for r in visible] == ["me"]

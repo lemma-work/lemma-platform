@@ -45,6 +45,7 @@ from app.modules.workspace.domain.machine_errors import (
     MachineNotFound,
 )
 from app.modules.workspace.infrastructure.machine_models import MachinePreviewModel
+from app.modules.workspace.providers.lemma_listeners import lemma_ports_on_this_machine
 
 _LABEL_ALPHABET = string.ascii_lowercase + string.digits
 _LABEL_LENGTH = 20
@@ -161,6 +162,19 @@ def refuse_unpreviewable_port(kind: MachineKind, port: int) -> None:
         raise MachineConflict(
             f"Port {port} is one the machine itself uses. Run the server on "
             "another port and preview that.",
+            code="MACHINE_PORT_RESERVED",
+        )
+
+
+def refuse_unpreviewable_host_port(port: int) -> None:
+    """A host sandbox's ports are the Mac's: DevTools is the person's real
+    browser, and Lemma's own ports are Lemma."""
+    from sandbox_runtime.workspace.port_relay import DEVTOOLS_DEFAULT_PORTS
+
+    if port in DEVTOOLS_DEFAULT_PORTS or port in lemma_ports_on_this_machine():
+        raise MachineConflict(
+            f"Port {port} is one Lemma or your browser uses on this Mac. Run "
+            "the server on another port and preview that.",
             code="MACHINE_PORT_RESERVED",
         )
 

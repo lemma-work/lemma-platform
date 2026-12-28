@@ -22,17 +22,50 @@ lemma-locald ─────────────── process ledger / netw
   ├─ optional exact-owned ngrok or cloudflared child
   ├─ all-in-one Python backend (API + worker + scheduler + sandboxes + documents)
   ├─ lemma-frontend (Next.js behind its own server.mjs)
+  ├─ PostgreSQL 18 + pgvector and Valkey (macOS: on the Mac, Unix sockets only)
   └─ lemma-runtime bridge
-       └─ private Linux runtime
-            ├─ PostgreSQL: lemma + sandbox databases
-            ├─ Redis
-            ├─ SuperTokens
+       └─ private Linux runtime (macOS: only with the Linux sandbox on)
+            ├─ PostgreSQL and Redis (Windows only)
             ├─ containerd
             └─ workspace and function containers
 ```
 
 macOS uses an app-owned Virtualization.framework VM. Windows uses a private
 WSL2 distribution and places host children in a kill-on-close Job Object.
+
+### Native core services (macOS)
+
+On macOS, PostgreSQL and Valkey run on the Mac itself, from the host pack's
+`infra/` tree (`scripts/build_native_infra.py`: PostgreSQL 18 with `btree_gin`
+and pgvector, Valkey 8.1, from pinned and checksummed sources, relocatable and
+ad-hoc signed). locald starts them before migrations
+(`managed_runtime/native.rs`) and the VM is not started at all unless the
+Linux sandbox is on.
+
+- **Where.** `<root>/native/postgres` is the cluster, `<root>/native/valkey`
+  Valkey's append-only file, and `<root>/native/run` (mode `0700`) both
+  sockets. Neither listens on TCP. The backend gets
+  `postgresql+asyncpg://postgres:…@/lemma?host=<run>` and
+  `unix://:…@<run>/valkey.sock`.
+- **Credentials.** The installation's `infra.secrets.json` passwords, the same
+  ones the guest's services used. The socket folder keeps out other users; the
+  passwords keep out this user's own confined commands.
+- **Not children of locald.** `pg_ctl` and Valkey's `daemonize` detach them, so
+  a locald that is killed leaves a database that keeps its data safe. The next
+  start adopts a running PostgreSQL and a Valkey that answers its password, and
+  stops a Valkey that does not.
+- **Health.** The status monitor checks both every probe; a failure is a lost
+  runtime and recovery starts them again.
+- **Migration stamps** are bound to the cluster's `PG_VERSION` identity, so a
+  cluster created again re-runs migrations.
+- **Reset** stops both and deletes `<root>/native`, then the VM's sandboxes:
+  asked to go if the VM is running, its data disk discarded if not.
+- **The Linux sandbox** (`<root>/linux-sandbox.json`, `{"enabled": true}`, or
+  `LEMMA_LOCALD_LINUX_SANDBOX=1` for a dev run) boots the VM again, for
+  sandboxes only; its guest no longer starts PostgreSQL or Redis. Read at each
+  start. A pack without `infra/` keeps the guest's services, as before.
+- **Not yet:** a pre-migration copy of the cluster. The VM's data-disk clone
+  still covers sandboxes only.
 
 ## 2. Artifact model
 
@@ -110,10 +143,28 @@ share a file) and hashes the copy. A digest that matches the record is as
 trusted as a verified download; anything else -- a changed file, an extra one,
 a link, a copy that fails -- discards the copy, says why in the install log,
 and downloads the archive as if nothing had been installed. Repair
-(`reinstall_from_manifest`) reuses nothing. A release installed before these
+(`reinstall`) reuses nothing. A release installed before these
 records existed has none, so an update from it downloads everything, as
 before. Because a copy is independent, `prune_retired_releases` and rollback to
 `previousRuntime` are unaffected.
+
+### The guest runtime waits for the Linux sandbox on macOS
+
+A Mac runs everything natively unless the Linux sandbox is on, so its install
+(`install_runtime`) leaves the guest runtime out: `managed-runtime/` is created
+empty, because locald refuses to start without the folder, and
+`.lemma-runtime-contents.json` records the host pack alone. That is about a
+third of the first download. Turning the sandbox on in Settings › This Mac
+(`set_linux_sandbox`) runs `install_guest` first: it downloads the guest into
+the installed release's staging folder, validates it, renames it over the empty
+`managed-runtime/`, and adds it to the contents record. An install made while
+the sandbox is already on (`linux-sandbox.json` or
+`LEMMA_LOCALD_LINUX_SANDBOX`) fetches it up front, as every other platform
+does. Update size estimates count the guest only when it is wanted.
+
+A macOS host pack also ships one Node, at `backend/tools/node/bin/node`, where
+sandboxed host commands may read it; locald starts the frontend on that binary
+(`host-pack-layout.json` lists it as a "frontend Node.js" candidate).
 
 The update dialog's runtime size comes from the feed. Feeds carry each
 archive's digest and size (`lemma.runtime_artifacts`) beside the whole-release
@@ -135,7 +186,7 @@ avoided on Apple Silicon; see the same disk-cache workaround in
 [Lima's VZ driver](https://github.com/lima-vm/lima/blob/master/pkg/driver/vz/vm_darwin.go).
 
 `locald/runtime/macos/data.raw` is the sole sparse mutable disk. Guest mount
-setup binds persistent paths for PostgreSQL, Redis, SuperTokens, containerd,
+setup binds persistent paths for PostgreSQL, Redis, containerd,
 and sandbox workspaces from that disk. Ephemeral runtime paths use tmpfs.
 
 The guest formats the disk only when it has no filesystem signature *and* the
@@ -248,7 +299,6 @@ VM start
 core.images
 core.postgres
 core.redis
-core.supertokens
 migrations
 backend
 frontend
@@ -367,8 +417,7 @@ Inside the guest (`system.shutdown`), sandboxes stop first (1s grace each),
 then every core container at once, one engine call each: Postgres with its
 image's `SIGINT` (fast shutdown, clean, no recovery on the next start) and
 Redis with `SIGTERM` (a `SHUTDOWN` that fsyncs the append-only file and saves
-per its save points), both with 15s grace; SuperTokens, which keeps nothing
-and never answers `SIGTERM`, with 1s. The guest then powers off; the host
+per its save points), both with 15s grace. The guest then powers off; the host
 polls the VM's exit, and signals it only after 20s. On Windows the
 distribution is terminated with `wsl --terminate` instead.
 
@@ -1000,7 +1049,7 @@ the way in skips them later. `desktop/src/first_run.rs` holds the rules:
   it; going back to the chooser clears it.
 
 On macOS, host services reach the private VM over virtio vsock, not over its
-network address. PostgreSQL, Redis and SuperTokens each have a vsock port that
+network address. PostgreSQL and Redis each have a vsock port that
 the guest's `lemma-service@<port>.socket` hands to `systemd-socket-proxyd` on
 the guest's loopback; guestd's control channel is vsock 42411; the backend
 reaches a sandbox's published ports through guestd's tunnel on vsock 42412
@@ -1147,6 +1196,17 @@ refresh, timestamps, copy, and Open logs folder without covering action
 controls.
 
 ## 10. Local authentication and configuration
+
+There is no SuperTokens Core on Desktop. locald renders `AUTH_CORE=embedded`,
+and the backend answers the part of the Core API its recipes call in-process
+(`lemma-backend/app/modules/identity/infrastructure/authcore/`), keeping its
+tables in the `auth_core` schema of the `lemma` database. The keys it signs
+sessions with derive from `AUTH_CORE_SECRET`, which locald mints once into the
+vault (`secret.auth_core`, beside the owner key) and never shows anywhere else.
+Losing or changing it ends every session and invalidates every pending
+password-reset link, email-verification token and email sign-in code, since
+each is stored as a keyed hash under a key derived from it. Stored passwords and
+application data are not affected.
 
 Desktop injects a local context before application scripts. Local mode:
 

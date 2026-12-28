@@ -184,6 +184,16 @@ async def assert_safe_url(url: str, *, policy: GuardPolicy | None = None) -> str
     host = parsed.hostname
     if not host:
         raise UnsafeUrlError("URL has no host.", reason="missing_host")
+    # By name, before resolution: where `*.localhost` does not resolve here, an
+    # unresolvable host passes the address check below -- and a browser still
+    # sends it to loopback (RFC 6761).
+    name = host.lower().rstrip(".")
+    if (
+        name == "localhost" or name.endswith(".localhost")
+    ) and not policy.allow_private:
+        raise UnsafeUrlError(
+            "Loopback host names are not allowed targets.", reason="loopback_address"
+        )
 
     try:
         port = parsed.port or (443 if parsed.scheme == "https" else 80)

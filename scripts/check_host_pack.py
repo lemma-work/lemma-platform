@@ -133,7 +133,20 @@ def check_node(pack: Path) -> None:
     print(f"  node     {version} at {node.relative_to(pack)}, server parses, launcher runs")
 
 
-def check_derived(pack: Path) -> None:
+def derived_for(platform: str) -> list[dict[str, object]]:
+    """The derived paths a pack built on ``platform`` carries.
+
+    A Windows pack has no function runtime and no `uv` (`absent_on`): the
+    producer skips both there, so requiring them would refuse every pack.
+    """
+    return [
+        entry
+        for entry in CONTRACT["derived"]
+        if platform not in entry.get("absent_on", ())
+    ]
+
+
+def check_derived(pack: Path, platform: str = sys.platform) -> None:
     """Present, and not empty where emptiness means broken.
 
     An existence check passes on a zero-byte `lemma-client.js`, an empty
@@ -142,7 +155,8 @@ def check_derived(pack: Path) -> None:
     fails here.
     """
     problems = []
-    for entry in CONTRACT["derived"]:
+    derived = derived_for(platform)
+    for entry in derived:
         path = pack / entry["path"]
         if not path.exists():
             problems.append(f"{entry['what']} is missing ({entry['path']})")
@@ -156,7 +170,7 @@ def check_derived(pack: Path) -> None:
             problems.append(f"{entry['what']} is empty ({entry['path']})")
     if problems:
         raise SystemExit("the pack is not usable: " + "; ".join(problems))
-    print(f"  assets   {len(CONTRACT['derived'])} derived paths present and non-empty")
+    print(f"  assets   {len(derived)} derived paths present and non-empty")
 
 
 def check_lemma_cli(pack: Path) -> None:
@@ -176,6 +190,88 @@ def check_lemma_cli(pack: Path) -> None:
     print(f"  cli      {version.splitlines()[0]} at {launcher.relative_to(pack)}")
 
 
+def check_host_tools(pack: Path) -> None:
+    """The workspace toolchain host commands find on PATH, run.
+
+    macOS only, where host execution is and where the builder installs it:
+    `python3` imports the libraries the agent's prompt names, and `lit` and
+    `pnpm` start on the packed Node.
+    """
+    if sys.platform != "darwin":
+        return
+    tools = pack / "backend" / "tools"
+    python = check_output(
+        tools / "bin" / "python3",
+        "-c",
+        "import matplotlib, numpy, openpyxl, pandas, PIL, lemma_sdk; print(pandas.__version__)",
+    )
+    print(f"  tools    python3 with pandas {python}")
+    for command in ("lit", "pnpm"):
+        version = check_output(tools / "bin" / command, "--version")
+        print(f"  tools    {command} {version.splitlines()[0]}")
+    worker = tools / "python_worker.py"
+    if not worker.is_file():
+        raise SystemExit(f"the Python session worker is missing: {worker}")
+
+
+def check_native_infra(pack: Path) -> None:
+    """PostgreSQL and Valkey execute from the pack, on macOS.
+
+    locald runs them from `infra/` before migrations; a pack without them, or
+    with a library path that still names the build machine, fails at the first
+    start, before anything is on screen to explain it.
+    """
+    if sys.platform != "darwin":
+        return
+    infra = pack / "infra"
+    for program, flag in (
+        (infra / "postgres" / "bin" / "postgres", "--version"),
+        (infra / "postgres" / "bin" / "initdb", "--version"),
+        (infra / "valkey" / "bin" / "valkey-server", "--version"),
+    ):
+        answer = check_output(program, flag)
+        print(f"  infra    {answer.splitlines()[0]} at {program.relative_to(pack)}")
+
+
+def check_function_runtime(pack: Path) -> None:
+    """The pods' function runtime starts from the pack the way the backend
+    starts it: the packed interpreter, `-S`, and the runtime's own tree.
+
+    Imports what a worker imports -- the SDK and the runtime's server -- and
+    proves the backend's packages are not visible, which is the point of `-S`.
+    """
+    if sys.platform == "win32":
+        return
+    runtime = pack / "backend" / "function-runtime"
+    python = resolve(pack, "backend Python")
+    probe = (
+        "import importlib.util, sys; "
+        "import lemma_sdk, uvicorn, starlette, httpx; "
+        "from sandbox_runtime.function import server, worker; "
+        "assert importlib.util.find_spec('sqlalchemy') is None, "
+        "'the backend packages are visible to functions'; "
+        "print('function runtime: import ok')"
+    )
+    environment = {
+        "PATH": "/usr/bin:/bin",
+        "PYTHONPATH": f"{runtime / 'app'}:{runtime / 'site-packages'}",
+        "PYTHONNOUSERSITE": "1",
+    }
+    output = subprocess.run(
+        [str(python), "-S", "-c", probe],
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if output.returncode != 0:
+        raise SystemExit(f"the packed function runtime failed: {output.stderr}")
+    print(f"  {output.stdout.strip()}")
+    uv = pack / "backend" / "bin" / "uv"
+    version = check_output(uv, "--version")
+    print(f"  uv       {version.splitlines()[0]} at {uv.relative_to(pack)}")
+
+
 def main() -> int:
     if len(sys.argv) != 2:
         raise SystemExit(f"usage: {Path(sys.argv[0]).name} <pack-root>")
@@ -188,6 +284,9 @@ def main() -> int:
     check_node(pack)
     check_derived(pack)
     check_lemma_cli(pack)
+    check_host_tools(pack)
+    check_native_infra(pack)
+    check_function_runtime(pack)
     print("Host pack is startable.")
     return 0
 

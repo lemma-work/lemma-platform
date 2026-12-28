@@ -38,7 +38,7 @@ _PULLS_MERGE = {
     "mode": "openapi",
     "method": "PUT",
     "path": "/repos/{owner}/{repo}/pulls/{pull_number}/merge",
-    "server_url": "https://api.github.com",
+    "server_url": "https://api.github.invalid",
     "path_params": ["owner", "repo", "pull_number"],
     "query_params": [],
     "header_params": [],

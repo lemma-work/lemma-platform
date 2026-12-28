@@ -93,8 +93,8 @@ class AppsSettings(BaseSettings):
             "allowed to read them; over HTTP only public apps do, because the "
             "access cookie is `__Host-` and so Secure. Set, an HTTP app host "
             "under `.localhost` uses a host-only `lemmaAppAccess` cookie instead, "
-            "with every other check unchanged. `make dev` sets it; Desktop and "
-            "the Docker install do not. Refused outside local/testing. Env: "
+            "with every other check unchanged. `make dev` and Desktop set it; "
+            "the Docker install does not. Refused outside local/testing. Env: "
             "``PRIVATE_APPS_OVER_HTTP``."
         ),
     )

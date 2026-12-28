@@ -74,6 +74,10 @@ def run_shell(client: Lemma, ref: str, command: str) -> int:
             os.write(stdout_fd, chunk.data.encode("utf-8", errors="replace"))
     finally:
         done.set()
+        if keyboard.is_alive():
+            # Within one poll it sees `done` and leaves select(): wait, so
+            # nothing reads the terminal once this returns.
+            keyboard.join()
         termios.tcsetattr(stdin_fd, termios.TCSADRAIN, saved)
         signal.signal(signal.SIGWINCH, previous)
         stream.close()

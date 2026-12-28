@@ -55,6 +55,13 @@ export async function unbindFolder(slot: FolderSlot): Promise<void> {
     await invoke("unbind_conversation_folder", { ...slot });
 }
 
+/** Show the conversation's folder in Finder: the one bound to it, or the
+ *  ordinary one `cwd` names beneath Lemma's working directory. The shell
+ *  refuses any `cwd` outside that directory. */
+export async function revealConversationFolder(conversationId: string | null, cwd: string | null): Promise<void> {
+    await invoke("reveal_conversation_folder", { conversationId, cwd });
+}
+
 /** Give a parked choice the conversation it was made for.
  *
  *  Call it once the conversation exists and before its first run starts, since

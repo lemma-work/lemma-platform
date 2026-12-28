@@ -239,6 +239,7 @@ def _front_token_expiry(response: httpx.Response) -> int:
     return int(front["ate"])
 
 
+@pytest.mark.supertokens_core
 async def test_a_phone_signs_up_with_apple_and_holds_a_session_of_its_own(
     test_app: FastAPI,
     async_client: httpx.AsyncClient,

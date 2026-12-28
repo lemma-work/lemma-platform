@@ -1,4 +1,4 @@
-"""One provider in front of two: the deployment's own, and the user's Mac.
+"""One provider in front of the deployment's own and this Mac's.
 
 A Desktop local install runs most sandboxes in its VM and a paired user's host
 sandboxes on the Mac (docs/architecture/desktop-host-execution.md). The service
@@ -8,8 +8,11 @@ answers every provider call by routing it on the sandbox it names.
 The route is read from the sandbox id, which is where the choice is recorded
 (``domain/host_execution``). So a host sandbox can only ever reach the host and
 nothing else can, whatever the host is doing, and no call needs a lookup to
-find out which it is. Everything that is not a host sandbox -- including every
-function sandbox and every sweep -- goes to the default provider unchanged.
+find out which it is. A host *function* sandbox (``domain/host_functions``,
+docs/architecture/desktop-host-functions.md) is routed the same way, to the
+process supervisor for pods' function runtimes on this Mac. Everything else --
+a pod's function sandbox in the VM, every sweep -- goes to the default provider
+unchanged.
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ from sandbox_runtime.protocol import (
     TerminalSize,
 )
 
-from app.modules.workspace.domain.host_execution import is_host_sandbox_id
+from app.modules.workspace.domain.fabric import SandboxFabric, fabric_of
 from app.modules.workspace.domain.sandbox import SandboxKind
 from app.modules.workspace.providers import naming
 from app.modules.workspace.providers.runtime_client import RuntimeState
@@ -48,9 +51,10 @@ from app.modules.workspace.providers.instance_reuse import needs_replacement
 class HostRoutingProvider:
     """``SandboxProvider`` + ``SandboxOpsProvider``, routed by sandbox id."""
 
-    def __init__(self, default, host) -> None:
+    def __init__(self, default, host=None, functions=None) -> None:
         self.default = default
         self.host = host
+        self.functions = functions
         self.name = default.name
         self.storage_kind = getattr(default, "storage_kind", ProviderStorageKind.VOLUME)
         self.resumes_stopped_instances = getattr(
@@ -62,7 +66,12 @@ class HostRoutingProvider:
     # ------------------------------------------------------------ routing
 
     def for_sandbox(self, sandbox_id: UUID):
-        return self.host if is_host_sandbox_id(sandbox_id) else self.default
+        fabric = fabric_of(sandbox_id)
+        if fabric is SandboxFabric.MAC_WORKSPACE and self.host is not None:
+            return self.host
+        if fabric is SandboxFabric.MAC_FUNCTIONS and self.functions is not None:
+            return self.functions
+        return self.default
 
     def for_name(self, name: str):
         parsed = naming.parse_container_name(name)
@@ -125,14 +134,20 @@ class HostRoutingProvider:
     async def list_objects(
         self, *, deadline_at: datetime
     ) -> tuple[ProviderObject, ...]:
-        """The default fabric's objects; a host has nothing to reclaim."""
-        return await self.default.list_objects(deadline_at=deadline_at)
+        """The default fabric's objects and this Mac's function runtimes; a
+        host workspace has nothing to reclaim."""
+        objects = await self.default.list_objects(deadline_at=deadline_at)
+        if self.functions is None:
+            return objects
+        return objects + await self.functions.list_objects(deadline_at=deadline_at)
 
     async def close(self) -> None:
         try:
             await self.default.close()
         finally:
-            await self.host.close()
+            for provider in (self.host, self.functions):
+                if provider is not None:
+                    await provider.close()
 
     # -------------------------------------------------------------- ops
 

@@ -231,14 +231,13 @@ impl<E: Engine + 'static> GuestService<E> {
     }
 
     pub(crate) fn ensure_core_images(&self, parameters: &CoreParameters) -> Result<(), GuestError> {
-        let images = [
-            &parameters.images.postgres,
-            &parameters.images.redis,
-            &parameters.images.supertokens,
-        ];
+        // No SuperTokens image: the backend answers the auth core API itself
+        // (`AUTH_CORE=embedded`), and nothing starts `core.supertokens` any
+        // more. The spec still names the image so an older host keeps parsing.
+        let images = [&parameters.images.postgres, &parameters.images.redis];
         // These are independent immutable images. Pull them concurrently so a
         // fresh install is bounded by the slowest registry transfer rather
-        // than the sum of all three transfers.
+        // than the sum of the transfers.
         thread::scope(|scope| -> Result<(), GuestError> {
             let handles: Vec<_> = images
                 .into_iter()

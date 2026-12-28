@@ -27,6 +27,27 @@ Pod membership is deliberately owned by the [pod module](pod.md).
 | `organization_invitations` | Pending/accepted invitation lifecycle |
 | `identity_email_challenges` | An email verification in progress — purpose, binding hash, the SuperTokens pre-auth session/code/device ids, a three-attempt ceiling, and terminal verified/revoked state. It is durable so a challenge outlives the browser session that started it |
 
+### The embedded auth core's tables
+
+With `AUTH_CORE=embedded` (Lemma Desktop), `infrastructure/authcore/` answers
+the SuperTokens Core API in-process. It keeps what SuperTokens Core keeps in its
+own database, in a Postgres schema of its own, `auth_core`. Alembic never
+manages these tables: the core creates them on first use and versions them in
+`schema_version` (`authcore/schema.py`). A deployment on SuperTokens Core never
+creates the schema.
+
+| Table | Meaning |
+| --- | --- |
+| `schema_version` | One row: the version of the `auth_core` schema this database holds, so the core can upgrade its own tables without Alembic |
+| `logins` | One login method (a SuperTokens recipe user, whose id is `users.id`): its recipe, address, and scrypt password hash for email/password |
+| `sessions` | A session handle, its user, the hash of its last *promoted* refresh token, its access-token claims and session data, and its sliding expiry. A refresh hands out a child token whose hash is not stored yet; the child is promoted on its first use. So a token that differs from the stored hash is not theft by itself -- only one that is neither the stored token nor its child is |
+| `password_reset_tokens` | A pending password reset, stored as a keyed hash, with its login and expiry |
+| `passwordless_devices` | A pending email-code sign-in (the core's `preAuthSessionId`) and its count of wrong codes |
+| `passwordless_codes` | One code sent for a device, stored as the keyed hash of its link code, with when it was issued |
+| `email_verifications` | A (login, lowercased address) pair that has been proven. Verification belongs to the pair, not the login: a new address is unverified until proven, while a change of case, or a change back to an address the login already proved, is still verified |
+| `email_verification_tokens` | A pending email verification, stored as a keyed hash, with its login, address and expiry |
+| `user_metadata` | Free-form metadata per user (the user-metadata recipe). Lemma keeps an Apple sign-in's token here, to revoke it when the account is deleted |
+
 Organization roles are `ORG_OWNER`, `ORG_EDITOR`, and `ORG_MEMBER`. Pod roles
 are a different authorization layer.
 

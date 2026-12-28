@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from lemma_pod_bundle import load_resource_payload
+from lemma_pod_bundle import load_resource_payload, outsider_access_notes
 from lemma_pod_bundle.diff import _order_table_dirs_by_dependency
 from lemma_pod_bundle.installs import bundle_key, bundle_version
 from lemma_pod_bundle.jsonc import loads_jsonc
@@ -425,7 +425,7 @@ class PlanBuilder:
             description=pod_manifest.get("description"),
             steps=steps,
             variables=variables,
-            warnings=warnings + notes,
+            warnings=warnings + notes + outsider_access_notes(bundle_root),
             connectors=connectors,
             outcome=outcome,
             bundle_key=key,

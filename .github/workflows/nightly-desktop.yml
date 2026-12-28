@@ -21,8 +21,8 @@ name: Nightly Desktop
 
 on:
   schedule:
-    # 02:30 UTC. After the day's merges, well clear of the Wednesday protected
-    # E2E cron at 02:41 so the two do not contend for runners.
+    # 02:30 UTC, after the day's merges. GitHub starts scheduled runs late
+    # under load (hours, at times), so nothing may depend on this exact time.
     - cron: "30 2 * * *"
   workflow_dispatch:
 

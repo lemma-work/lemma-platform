@@ -66,22 +66,15 @@ KNOWN_UNEXPOSED_PREFIXES = (
     "agent.conversation.message.report",
     "channel.message.report",
     "channel.block.",
-    # Membership/governance surface not yet exposed in CLI/SDK facades
-    "org.invitation.",
-    "org.member.",
-    "org.join_auto_join",
+    # Organization settings and sign-up helpers not yet exposed in facades
     "org.update",  # owner-only join-policy/name edit
     "org.slug_availability",
     "org.suggested",
-    "pod.join",  # self-join + join-request governance
-    "pod.join_request.",
-    "pod.member.",
     "pod.permissions.",
     "pod.resource_access.",
     # Same story as the grant endpoints above: driven by the guest share page
     # (TS SDK), not by a Python caller.
     "pod.resource.preview",
-    "pod.role",
     "pod.config.get",
     # Runtime/visualization extras pending facade adoption
     "connector.skill.get",

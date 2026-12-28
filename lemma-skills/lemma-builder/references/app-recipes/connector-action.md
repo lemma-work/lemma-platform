@@ -8,8 +8,9 @@ connectors, from the app. (← `apps.md`)
 The pod declares **pod connectors** by slug (`gmail`, `support-inbox`), each on
 one of the org's installations. The app addresses an operation by **pod connector
 slug** — find them with `lemma connectors pod-list` — and the connector decides
-whose account runs it: the signed-in person's own (PER_MEMBER) or the one shared
-with the pod (SHARED). The app never holds credentials or names an account. The
+whose account runs it: the signed-in person's own (PER_MEMBER), the one shared
+with the pod (SHARED), or, for GitHub, the organization's GitHub App (APP). The
+app never holds credentials or names an account. The
 person needs `connector.use` on the connector (POD_USER and above by default).
 
 ## Discover, then execute

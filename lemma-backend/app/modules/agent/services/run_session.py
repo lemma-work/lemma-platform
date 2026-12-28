@@ -452,6 +452,7 @@ class RunSession:
         """
         from app.modules.agent.agent_host.api import (
             choose_host_workspace,
+            settle_browser_on_the_mac,
             settle_native_commands,
         )
 
@@ -460,12 +461,18 @@ class RunSession:
             ctx.host_workspace = await choose_host_workspace(
                 conversation=self.conversation, agent_run=self.run, user_id=user_id
             )
+            if ctx.host_workspace is not None:
+                ctx.browser_on_the_mac = await _browser_on_the_mac(ctx)
             return
         ctx.host_runs_native_commands = await settle_native_commands(
             conversation=self.conversation,
             agent_run=self.run,
             harness_id=_harness_id(self.runtime_profile),
         )
+        if ctx.host_runs_native_commands:  # kept: relayed calls read it back
+            ctx.browser_on_the_mac = await settle_browser_on_the_mac(
+                self.run.id, lambda: _browser_on_the_mac(ctx)
+            )
 
     async def resume_context(
         self,
@@ -557,6 +564,22 @@ def pod_tool_context(
         delegation_scope=delegation_scope,
         vision_mode=AgentVisionMode.DIRECT,
     )
+
+
+async def _browser_on_the_mac(ctx: ToolContext, *, find=None) -> bool:
+    """Whether this host run's browser work goes to the Mac -- the browser
+    tool's own answer, so the prompt says where its screenshots really land.
+    A coding agent's run asks only whether its Mac has a browser (one that
+    reports none sends it to the VM), not opening its folder early."""
+    from app.modules.agent.infrastructure.tools.browser.placement import (
+        host_browser_of_run,
+    )
+    from app.modules.workspace.contracts.browser import host_browser_for
+
+    find = find or host_browser_for
+    if ctx.host_workspace is None:
+        return await find(ctx.user_id) is not None
+    return await host_browser_of_run(ctx, find=find) is not None
 
 
 def _harness_id(snapshot: JsonObject | None) -> UUID | None:

@@ -194,7 +194,7 @@ impl Daemon {
                             "host manifest requires managed runtime artifacts",
                         )
                     })?
-                    .controller(&paths, spec)
+                    .controller(&paths, spec, host_pack_root.as_deref())
             })
             .transpose()?;
         // A daemon with no managed runtime -- cloud mode, or no artifacts yet --

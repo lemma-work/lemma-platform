@@ -268,9 +268,111 @@ pub(crate) async fn unbind_conversation_folder(
     .map_err(|error| error.to_string())?
 }
 
+/// The sandbox spelling of a conversation's directory, which the workspace
+/// shows and Agent Host maps onto `~/lemma` here.
+const SANDBOX_ROOT: &str = "/home/user/lemma/";
+
+/// The folder on this computer that `cwd` names, beneath `home/lemma`.
+///
+/// Pure, so the confinement can be asserted. The page names a directory only
+/// in the sandbox's own spelling and only beneath its root, with every part a
+/// plain name -- the same rule Agent Host applies -- so nothing it sends can
+/// reveal anything outside Lemma's own working directory.
+pub(crate) fn default_folder(home: &std::path::Path, cwd: &str) -> Option<PathBuf> {
+    let suffix = cwd.strip_prefix(SANDBOX_ROOT)?.trim_end_matches('/');
+    let plain = suffix.len() <= 4096
+        && !suffix.is_empty()
+        && suffix.split('/').all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part != ".lemma"
+                && !part.contains(['\\', ':'])
+                && !part.chars().any(char::is_control)
+        });
+    plain.then(|| {
+        suffix
+            .split('/')
+            .fold(home.join("lemma"), |path, part| path.join(part))
+    })
+}
+
+fn home_directory() -> Option<PathBuf> {
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .filter(|home| !home.is_empty())
+        .map(PathBuf::from)
+}
+
+/// Show the conversation's folder in Finder.
+///
+/// The bound folder when there is one, otherwise the ordinary one `cwd` names
+/// beneath `~/lemma`. For the Computer pane, which has no screen or files to
+/// show while the Linux sandbox is off: the work is in this folder instead.
+#[tauri::command]
+/// Off the UI thread, for the same reason as `conversation_folder`.
+pub(crate) async fn reveal_conversation_folder(
+    window: Webview,
+    app: AppHandle,
+    conversation_id: Option<String>,
+    cwd: Option<String>,
+) -> Result<(), String> {
+    require_agent_host_caller(&window, &app)?;
+    require_local_install(&app)?;
+    let key = conversation_id
+        .as_deref()
+        .map(conversation_key)
+        .transpose()?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let bound = key.and_then(|key| read_bindings().get(&key).cloned());
+        let folder = match bound {
+            Some(folder) => PathBuf::from(folder),
+            None => {
+                let home = home_directory().ok_or("cannot find your home folder")?;
+                cwd.as_deref()
+                    .and_then(|cwd| default_folder(&home, cwd))
+                    .ok_or("that is not a conversation's folder")?
+            }
+        };
+        if !folder.is_dir() {
+            return Err("Nothing has been saved in this conversation's folder yet.".to_string());
+        }
+        crate::reveal_path(&folder)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The page can name only a folder beneath Lemma's own working directory.
+    #[test]
+    fn a_revealed_folder_stays_beneath_lemmas_own() {
+        let home = std::path::Path::new("/Users/someone");
+        assert_eq!(
+            default_folder(home, "/home/user/lemma/c/2026-12-08/a chat"),
+            Some(
+                home.join("lemma")
+                    .join("c")
+                    .join("2026-12-08")
+                    .join("a chat")
+            )
+        );
+        for hostile in [
+            "/home/user/lemma/",
+            "/home/user/lemma/../.ssh",
+            "/home/user/lemma/a/./b",
+            "/home/user/lemma//b",
+            "/home/user/lemma/.lemma/x",
+            "/home/user/lemma/a\\b",
+            "/Users/someone/.ssh",
+            "/home/user/lemmaa/x",
+        ] {
+            assert_eq!(default_folder(home, hostile), None, "{hostile}");
+        }
+    }
 
     /// One composer's waiting choice is not another's.
     ///

@@ -159,6 +159,24 @@ impl Daemon {
                 self.send_direct(client, event);
                 return true;
             }
+            // Whether the VM boots for the Linux sandbox. Read, or set with
+            // `enabled`; a change applies at the next start.
+            "runtime.linux-sandbox" => {
+                let event =
+                    match self.linux_sandbox(request.get("enabled").and_then(Value::as_bool)) {
+                        Ok(mut state) => {
+                            state["v"] = json!(PROTOCOL_VERSION);
+                            state["event"] = json!("runtime.linux-sandbox");
+                            state["id"] = id.clone().unwrap_or(Value::Null);
+                            state
+                        }
+                        Err(error) => {
+                            error_event("linux-sandbox-failed", error.to_string(), id.as_ref())
+                        }
+                    };
+                self.send_direct(client, event);
+                return true;
+            }
             "desktop.release" => {
                 self.release_for_desktop_exit(id.as_ref(), client);
                 return true;

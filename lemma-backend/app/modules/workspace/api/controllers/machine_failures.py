@@ -21,6 +21,11 @@ from fastapi.routing import APIRoute
 
 from app.core.domain.errors import DomainError
 from app.core.log.log import get_logger
+from app.modules.workspace.domain.linux_sandbox import (
+    LINUX_SANDBOX_OFF,
+    LinuxSandboxOff,
+)
+from app.modules.workspace.services.sandbox_describe import SandboxInspectFailed
 from app.modules.workspace.providers.runtime_errors import (
     WorkspaceRuntimeError,
     WorkspaceRuntimeFileConflict,
@@ -68,6 +73,8 @@ class _Row:
     message: str
     #: Lemma's fault, not the caller's: logged with its traceback (`_log`).
     logged: bool = False
+    #: The exception's own sentence instead: Lemma wrote it, for a person.
+    says_why: bool = False
 
 
 _UNREACHABLE = _Row(
@@ -119,6 +126,24 @@ _TABLE: tuple[_Row, ...] = (
         "logins. Forget a login explicitly instead.",
     ),
     _Row(
+        # Ahead of the file row below, which every other `SandboxRejected`
+        # lands on: a switched-off VM is not a file that was too large.
+        (LinuxSandboxOff,),
+        409,
+        "MACHINE_LINUX_SANDBOX_OFF",
+        LINUX_SANDBOX_OFF,
+        says_why=True,
+    ),
+    _Row(
+        # Also ahead of the file row: the guest did not say what state the
+        # machine is in, which is not a file that was too large.
+        (SandboxInspectFailed,),
+        503,
+        "MACHINE_UNREACHABLE",
+        "The machine is not reachable right now.",
+        logged=True,
+    ),
+    _Row(
         # The fabric ops turn the runtime's 413/422/507 file refusals into a
         # bare `SandboxRejected`; the rest of that family is caught above.
         (WorkspaceRuntimeFileRejected, SandboxRejected),
@@ -163,7 +188,9 @@ def machine_call_failed(exc: BaseException, *, path: str = "") -> MachineCallFai
     if row.logged:
         _log(row.code, exc)
     return MachineCallFailed(
-        row.message.format(path=path or "that path"),
+        (str(exc) or row.message)
+        if row.says_why
+        else row.message.format(path=path or "that path"),
         code=row.code,
         status_code=row.status,
     )

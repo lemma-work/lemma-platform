@@ -77,6 +77,17 @@ capped extract silently reported as a population is the quality failure this
 whole section exists to prevent. Print `completed.stderr` when a run fails, since
 that is where the diagnosis went.
 
+Where the Python SDK is installed (it is on a Lemma machine), the same query needs
+no subprocess; `Pod.from_env()` reads the injected Lemma context:
+
+```python
+from lemma_sdk import Pod
+
+payload = Pod.from_env().query(sql).to_dict()   # {"items", "total", "truncated"}
+```
+
+Apply the same `truncated` check to it.
+
 Never embed tokens or pod IDs when the injected Lemma context already supplies
 them. Fail loudly on nonzero commands, unexpected schemas, empty required
 populations, duplicate keys, or reconciliation mismatches.

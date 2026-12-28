@@ -15,6 +15,7 @@ from lemma_sdk.errors import (
 from .io import list_items, to_plain
 from .state import (
     CliState,
+    config_section,
     console,
     err_console,
     fail,
@@ -37,11 +38,7 @@ def _defaults(state: CliState) -> dict[str, Any]:
 def selected_org(
     state: CliState, explicit: str | None = None, *, required: bool = True
 ) -> str | None:
-    runtime = (
-        state.config.get("_runtime")
-        if isinstance(state.config.get("_runtime"), dict)
-        else {}
-    )
+    runtime = config_section(state.config, "_runtime")
     value = (
         explicit
         or runtime.get("org")
@@ -58,11 +55,7 @@ def selected_org(
 def selected_pod(
     state: CliState, explicit: str | None = None, *, required: bool = True
 ) -> str | None:
-    runtime = (
-        state.config.get("_runtime")
-        if isinstance(state.config.get("_runtime"), dict)
-        else {}
-    )
+    runtime = config_section(state.config, "_runtime")
     value = (
         explicit
         or runtime.get("pod")
@@ -80,11 +73,7 @@ def selected_pod(
 def selected_conversation(
     state: CliState, explicit: str | None = None, *, required: bool = False
 ) -> str | None:
-    runtime = (
-        state.config.get("_runtime")
-        if isinstance(state.config.get("_runtime"), dict)
-        else {}
-    )
+    runtime = config_section(state.config, "_runtime")
     value = (
         explicit
         or runtime.get("conversation")
@@ -117,11 +106,7 @@ def chat_conversation(
     means "talk to that agent", which a saved default for some other
     conversation must not override.
     """
-    runtime = (
-        state.config.get("_runtime")
-        if isinstance(state.config.get("_runtime"), dict)
-        else {}
-    )
+    runtime = config_section(state.config, "_runtime")
     value = explicit or runtime.get("conversation")
     if not value and not agent:
         value = _defaults(state).get("conversation_id")

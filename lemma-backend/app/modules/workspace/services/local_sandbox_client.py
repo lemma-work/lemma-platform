@@ -19,7 +19,6 @@ from datetime import datetime, timedelta, timezone
 from uuid import UUID
 
 from sandbox_runtime.protocol import (
-    SandboxProfileRef,
     EnvironmentVariable,
     ProcessOutputSnapshot,
     ProcessState,
@@ -58,6 +57,14 @@ from app.modules.workspace.services.local_sandbox_files import (
     LocalSandboxFilesMixin,
 )
 from app.modules.workspace.services.sandbox_service import SandboxService
+from app.modules.workspace.domain.host_functions import (
+    HOST_FUNCTION_SLUG,
+    host_function_sandbox_id,
+)
+from app.modules.workspace.services.function_runtime_target import (
+    function_runtime_profile,
+    functions_run_on_host,
+)
 
 
 logger = get_logger(__name__)
@@ -128,6 +135,17 @@ class LocalSandboxClient(LocalSandboxFilesMixin):
         recognised rather than duplicated.
         """
         if _is_function(workload_kind):
+            if functions_run_on_host():
+                # Its own row beside the sandbox fabric's, so switching where
+                # functions run never adopts the other fabric's sandbox.
+                sandbox = await self._service.resolve(
+                    kind=SandboxKind.FUNCTION,
+                    owner_kind=SandboxOwnerKind.POD,
+                    owner_id=logical_id,
+                    slug=HOST_FUNCTION_SLUG,
+                    sandbox_id=host_function_sandbox_id(logical_id),
+                )
+                return sandbox.id
             sandbox = await self._service.resolve(
                 kind=SandboxKind.FUNCTION,
                 owner_kind=SandboxOwnerKind.POD,
@@ -135,6 +153,13 @@ class LocalSandboxClient(LocalSandboxFilesMixin):
                 sandbox_id=logical_id,
             )
             return sandbox.id
+        return logical_id
+
+    @staticmethod
+    def _addressed(workload_kind, logical_id: UUID) -> UUID:
+        """The sandbox an existing-sandbox call addresses, without making a row."""
+        if _is_function(workload_kind) and functions_run_on_host():
+            return host_function_sandbox_id(logical_id)
         return logical_id
 
     async def _instance(
@@ -393,10 +418,7 @@ class LocalSandboxClient(LocalSandboxFilesMixin):
             logical_id=logical_id,
             allocation_id=logical_id,
             allocation_epoch=handle.epoch,
-            profile=SandboxProfileRef(
-                name=workspace_settings.function_profile_name,
-                digest=workspace_settings.function_profile_digest,
-            ),
+            profile=function_runtime_profile(),
             url=endpoint.url.rstrip("/") + "/",
             # Whatever the fabric's own door needs -- an E2B traffic token, a
             # preview token -- rather than the empty tuple this always was. A
@@ -439,7 +461,7 @@ class LocalSandboxClient(LocalSandboxFilesMixin):
         handle = await self._service.ensure(sandbox_id)
         if verify_ready:
             handle = await self._verified(
-                sandbox_id, handle, workload_kind, deadline_at=deadline_at
+                logical_id, sandbox_id, handle, workload_kind, deadline_at=deadline_at
             )
         return LocalSandboxHandle(
             sandbox_id=handle.sandbox_id,
@@ -449,7 +471,9 @@ class LocalSandboxClient(LocalSandboxFilesMixin):
             storage_generation=handle.storage_generation,
         )
 
-    async def _verified(self, sandbox_id, handle, workload_kind, *, deadline_at):
+    async def _verified(
+        self, logical_id, sandbox_id, handle, workload_kind, *, deadline_at
+    ):
         """Prove an adopted sandbox serves, and replace it once if it does not.
 
         `ensure` returning a handle used to be treated as proof of readiness --
@@ -502,7 +526,7 @@ class LocalSandboxClient(LocalSandboxFilesMixin):
             # it does.
             return await self._service.ensure(sandbox_id)
         await self._service.destroy(sandbox_id)
-        await self._ensure_row(sandbox_id, workload_kind)
+        await self._ensure_row(logical_id, workload_kind)
         return await self._service.ensure(sandbox_id)
 
     async def inspect_sandbox(self, workload_kind, logical_id: UUID):
@@ -512,14 +536,14 @@ class LocalSandboxClient(LocalSandboxFilesMixin):
         database row: callers branch on `.ready`, and handing back a row makes
         that an AttributeError far from here.
         """
-        del workload_kind
-        info = await self._service.describe(logical_id)
+        sandbox_id = self._addressed(workload_kind, logical_id)
+        info = await self._service.describe(sandbox_id)
         if info is None:
             return None
         return LocalSandboxHandle(
-            sandbox_id=logical_id,
+            sandbox_id=sandbox_id,
             ready=info.status == "RUNNING",
-            allocation_id=logical_id,
+            allocation_id=sandbox_id,
             allocation_epoch=info.allocation_epoch or 1,
             storage_generation=info.storage_generation or 1,
         )
@@ -527,8 +551,8 @@ class LocalSandboxClient(LocalSandboxFilesMixin):
     async def release_sandbox(
         self, workload_kind, logical_id: UUID, *, deadline_at: datetime | None = None
     ) -> None:
-        del workload_kind, deadline_at
-        await self._service.release(logical_id)
+        del deadline_at
+        await self._service.release(self._addressed(workload_kind, logical_id))
 
     async def destroy_sandbox(
         self,
@@ -544,8 +568,10 @@ class LocalSandboxClient(LocalSandboxFilesMixin):
         which case nothing was destroyed: the caller's handle names a sandbox
         that is gone, and its replacement is not the caller's to destroy.
         """
-        del workload_kind, deadline_at
-        return await self._service.destroy(logical_id, expected_epoch=expected_epoch)
+        del deadline_at
+        return await self._service.destroy(
+            self._addressed(workload_kind, logical_id), expected_epoch=expected_epoch
+        )
 
     async def close(self) -> None:
         # The provider outlives any one client; disposal is the service's job.

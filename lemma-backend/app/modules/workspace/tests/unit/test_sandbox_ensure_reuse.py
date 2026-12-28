@@ -143,3 +143,23 @@ async def test_concurrent_callers_still_collapse_to_one_provision() -> None:
     await asyncio.gather(*(service.ensure(sandbox_id) for _ in range(8)))
 
     assert service.ensures == 1
+
+
+async def test_a_provider_not_ready_to_say_what_it_has_is_retried_not_failed() -> None:
+    """A host function runtime whose drain went unanswered cannot say yet
+    whether it may be reused. The ensure's retry loop waits out only
+    `SandboxUnavailable`; anything else fails a run that never started."""
+    from datetime import datetime, timezone
+
+    from sandbox_runtime.errors import SandboxNotReady
+
+    from app.modules.workspace.providers.base import ProviderNotReady
+
+    class _Unsure:
+        async def inspect(self, _name, *, deadline_at):
+            raise ProviderNotReady("the function runtime did not answer")
+
+    service = SandboxService(provider=_Unsure(), uow_factory=object())
+
+    with pytest.raises(SandboxNotReady):
+        await service._inspect("lemma-fn-x", deadline_at=datetime.now(timezone.utc))

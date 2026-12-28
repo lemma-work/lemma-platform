@@ -410,12 +410,12 @@ fn backoff(first: Duration, failures: u32) -> Duration {
 }
 
 /// A `.partial-*` folder, removed however the download ends.
-struct Staging {
-    path: PathBuf,
+pub(crate) struct Staging {
+    pub(crate) path: PathBuf,
 }
 
 impl Staging {
-    fn new(path: PathBuf) -> anyhow::Result<Self> {
+    pub(crate) fn new(path: PathBuf) -> anyhow::Result<Self> {
         std::fs::create_dir(&path)
             .with_context(|| format!("could not create {}", path.display()))?;
         Ok(Self { path })
@@ -428,7 +428,7 @@ impl Drop for Staging {
     }
 }
 
-fn sha256_file(path: &Path) -> anyhow::Result<(u64, String)> {
+pub(crate) fn sha256_file(path: &Path) -> anyhow::Result<(u64, String)> {
     use std::io::Read as _;
     let mut file = std::fs::File::open(path)?;
     let mut hasher = Sha256::new();
@@ -446,7 +446,7 @@ fn sha256_file(path: &Path) -> anyhow::Result<(u64, String)> {
 }
 
 /// The system's own tool, by absolute path where the OS guarantees one.
-fn system_tool(name: &str) -> PathBuf {
+pub(crate) fn system_tool(name: &str) -> PathBuf {
     let absolute = Path::new("/usr/bin").join(name);
     if cfg!(target_os = "macos") || absolute.is_file() {
         absolute
@@ -459,7 +459,12 @@ fn system_tool(name: &str) -> PathBuf {
 /// machine's proxy settings, which a desktop behind a corporate proxy needs.
 /// `-q` first, so no `~/.curlrc` can turn verification off; HTTPS only, through
 /// every redirect, whenever the manifest itself is HTTPS.
-async fn fetch(url: &str, output: &Path, max_bytes: u64, manifest_url: &str) -> anyhow::Result<()> {
+pub(crate) async fn fetch(
+    url: &str,
+    output: &Path,
+    max_bytes: u64,
+    manifest_url: &str,
+) -> anyhow::Result<()> {
     let https = manifest_url.starts_with("https://");
     ensure!(
         !https || url.starts_with("https://"),

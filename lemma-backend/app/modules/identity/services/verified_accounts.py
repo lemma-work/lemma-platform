@@ -56,6 +56,30 @@ async def _admit_signup(email: str) -> object:
     return await get_signup_gate().admit(email)
 
 
+async def admit_browser_email_signup(email: str) -> object:
+    """A browser email-code sign-up: answers to ``EMAIL_SIGNUP_ENABLED`` too.
+
+    Chat onboarding goes through `_admit_signup` instead -- it has proved a
+    phone number, and is not what the switch is for.
+    """
+    # Sign-up's email policy, here because outbound mail no longer applies it:
+    # an existing account on a newly listed domain must keep getting its codes,
+    # resets and notices, so the refusal belongs to creating the account.
+    # Imported here: email_validator is a large import for one call.
+    from app.modules.identity.services.email_policy import (
+        EmailPolicyError,
+        validate_auth_email,
+    )
+
+    try:
+        await validate_auth_email(email)
+    except EmailPolicyError as refused:
+        raise SignupNotAllowedError(
+            SignupNotAllowedError.EMAIL_NOT_ALLOWED
+        ) from refused
+    return await get_signup_gate().admit(email, by_email=True)
+
+
 async def _auth_users(email: str) -> list[AuthUser]:
     return await list_users_by_account_info(
         "public", AccountInfoInput(email=email), do_union_of_account_info=False
@@ -136,7 +160,7 @@ async def complete_verified_account(
             try:
                 await admit_signup(email)
             except SignupNotAllowedError as refused:
-                raise ChallengeRejected(refused.message) from refused
+                raise ChallengeRejected(refused.message, code=refused.code) from refused
         users = await _auth_users(email)
         await lease.require_ownership()
         _require_canonical_identity(users, local_id)

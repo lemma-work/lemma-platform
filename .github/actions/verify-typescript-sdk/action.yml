@@ -42,8 +42,8 @@ runs:
       shell: bash
       run: |
         npm run build:bundle
-        git diff --exit-code public/lemma-client.js \
-          || { echo "::error::Committed public/lemma-client.js is stale — run 'npm run build:bundle' and commit"; exit 1; }
+        git diff --exit-code public/lemma-client.js public/lemma-app-access.js \
+          || { echo "::error::Committed public/lemma-client.js or lemma-app-access.js is stale — run 'npm run build:bundle' and commit"; exit 1; }
 
     - name: Unit tests
       working-directory: ${{ github.workspace }}/lemma-typescript

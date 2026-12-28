@@ -25,6 +25,7 @@ it stopped, or when the machine starts again (``sweep_credentials``).
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Awaitable, Callable
@@ -111,6 +112,37 @@ class StartProcess:
     claims: TokenClaims | None = None
     #: Written into a directory of the process's own; never kept.
     git_credential: GitCredential | None = field(default=None, repr=False)
+
+
+def _started_on(machine_id: UUID) -> dict[str, str]:
+    """The Mac the calling run pinned this host sandbox to, for the record."""
+    from app.modules.workspace.domain.host_execution import pinned_host_for
+
+    pin = pinned_host_for(machine_id)
+    if pin is None:
+        return {}
+    return {"host_id": str(pin.host_id), "host_root": pin.root}
+
+
+def _on_its_host(
+    machine_id: UUID, record: ProcessRecord | None
+) -> AbstractContextManager[None]:
+    """Route an operation on ``record`` to the Mac it was started on: a later
+    run of the conversation may have chosen another."""
+    from app.modules.workspace.domain.host_execution import (
+        RunHostPin,
+        run_pinned_host,
+    )
+
+    if record is None or record.host_id is None:
+        return nullcontext()
+    return run_pinned_host(
+        RunHostPin(
+            sandbox_id=machine_id,
+            host_id=UUID(record.host_id),
+            root=record.host_root or "",
+        )
+    )
 
 
 class MachineProcesses:
@@ -216,6 +248,7 @@ class MachineProcesses:
             service=request.service,
             restart_on_resume=request.restart_on_resume,
             git_credentials=bool(git_env),
+            **_started_on(machine_id),
         )
         await self._registry.put(machine_id, record)
         if request.service:
@@ -394,15 +427,17 @@ class MachineProcesses:
         from sandbox_runtime.protocol import WorkloadKind
 
         record = await self._registry.get(machine_id, process_id)
+        with _on_its_host(machine_id, record):
+            await self._client().terminate_process(
+                WorkloadKind.WORKSPACE,
+                machine_id,
+                UUID(process_id),
+                deadline_at=datetime.now(timezone.utc) + timedelta(seconds=30),
+            )
         if record is not None and record.service:
-            # Stopped on purpose: not started again after the next pause.
+            # Stopped on purpose, and only once it is: not started again after
+            # the next pause.
             await self.services.stopped(machine_id, process_id)
-        await self._client().terminate_process(
-            WorkloadKind.WORKSPACE,
-            machine_id,
-            UUID(process_id),
-            deadline_at=datetime.now(timezone.utc) + timedelta(seconds=30),
-        )
 
     async def end_run(self, machine_id: UUID, run_id: str) -> list[str]:
         """Kill what a finished run left running, services excepted."""

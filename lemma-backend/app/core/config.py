@@ -25,6 +25,13 @@ def reveal_secret(value: "SecretStr | str | None") -> str | None:
     return value
 
 
+#: ``supertokens_core_url`` when the SuperTokens core is embedded in this
+#: process (``AUTH_CORE=embedded``, `identity/infrastructure/authcore/`). The
+#: SDK needs a URL; the in-process transport never resolves it. Here rather
+#: than in identity so core's readiness probe can recognise it.
+EMBEDDED_SUPERTOKENS_CORE_URL = "http://auth-core.embedded"
+
+
 class Settings(BaseSettings):
     """Application settings loaded from environment variables."""
 
@@ -566,6 +573,16 @@ class Settings(BaseSettings):
         default=True,
         description="Enable Redis-backed limits on SuperTokens and Telegram auth routes",
     )
+    pod_join_requests_per_day: int = Field(
+        default=3,
+        ge=1,
+        description=(
+            "How many pods, in organizations they do not belong to, one account "
+            "may ask to join (or join, where the pod is public) in 24 hours. "
+            "Joining pods in their own organization is not counted. "
+            "Env: ``POD_JOIN_REQUESTS_PER_DAY``."
+        ),
+    )
     auth_altcha_enabled: bool = Field(
         default=False,
         description="Require self-hosted ALTCHA proof-of-work on email-generating auth APIs",
@@ -821,6 +838,14 @@ class Settings(BaseSettings):
             "Override path to the built browser SDK bundle served at "
             "/public/sdk/lemma-client.js. Defaults to the Docker COPY location "
             "or the monorepo lemma-typescript build."
+        ),
+    )
+    app_access_script_path: Optional[str] = Field(
+        default=None,
+        description=(
+            "Override path to the private-app sign-in page's script, which the "
+            "page inlines. Defaults to the Docker COPY location or the monorepo "
+            "lemma-typescript build."
         ),
     )
     browser_ui_path: Optional[str] = Field(
@@ -1212,6 +1237,27 @@ class Settings(BaseSettings):
         # config.py → app/core/config.py; parents[3] is the monorepo root.
         repo_root = Path(__file__).resolve().parents[3]
         candidates.append(repo_root / "lemma-typescript" / "public" / "lemma-client.js")
+        for candidate in candidates:
+            if candidate.is_file():
+                return candidate
+        return None
+
+    def resolve_app_access_script_path(self) -> Optional[Path]:
+        """Locate the private-app sign-in page's script (``lemma-app-access.js``).
+
+        Order: explicit ``app_access_script_path`` override → Docker COPY
+        location (``/app/browser-sdk/lemma-app-access.js``) → monorepo build
+        output. Returns the first that exists, else ``None`` (the page then
+        loads the whole browser SDK, which carries the same function).
+        """
+        candidates: list[Path] = []
+        if self.app_access_script_path:
+            candidates.append(Path(self.app_access_script_path))
+        candidates.append(Path("/app/browser-sdk/lemma-app-access.js"))
+        repo_root = Path(__file__).resolve().parents[3]
+        candidates.append(
+            repo_root / "lemma-typescript" / "public" / "lemma-app-access.js"
+        )
         for candidate in candidates:
             if candidate.is_file():
                 return candidate

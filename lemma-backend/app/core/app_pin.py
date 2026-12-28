@@ -101,6 +101,16 @@ def app_host_slug(connection: HTTPConnection) -> str | None:
     A preview host (``orders--r7``) is the same app as its live one. A null
     Origin is the caller's to refuse; it is not read as "no Origin".
     """
+    return _app_host_parts(connection)[0]
+
+
+def app_host_release(connection: HTTPConnection) -> str | None:
+    """The release a preview host names (``r7`` of ``orders--r7``), or None
+    for the live host. The same app, but not necessarily the same author."""
+    return _app_host_parts(connection)[1]
+
+
+def _app_host_parts(connection: HTTPConnection) -> tuple[str | None, str | None]:
     origin = connection.headers.get("origin")
     label = None
     if origin and not is_null_origin(origin):
@@ -111,9 +121,8 @@ def app_host_slug(connection: HTTPConnection) -> str | None:
     if label is None:
         label = app_label_from_host(connection.headers.get("host") or "")
     if label is None:
-        return None
-    slug, _release = split_release_label(label)
-    return slug
+        return None, None
+    return split_release_label(label)
 
 
 _cache: ResilientJsonCache | None = None
@@ -211,6 +220,69 @@ async def app_of_connection(connection: HTTPConnection) -> AppOnHost | None:
     if app is None:
         raise UnknownAppHost(slug)
     return app
+
+
+async def app_publisher(connection: HTTPConnection, app: AppOnHost) -> UUID | None:
+    """Who published the build this request's page runs, or None.
+
+    The page's script is that person's, so an app's page never does more than
+    they could (``authorization/app_author``). Read fresh, never cached with
+    the app: promoting or uploading a release changes it in one commit, and a
+    stale answer -- the owner's, say, while an editor's build is live -- would
+    let the owner's own visit skip the bound altogether.
+
+    The live host runs the current release; a preview host (``orders--r7``)
+    runs the one it names, which may be somebody else's. A release created by
+    nobody on record falls back to the app's last uploader. None when the
+    preview's reference does not settle on one publisher -- unknown, or
+    matching releases by different people -- and the caller then holds the page
+    to nobody's authority rather than guess.
+    """
+    release_ref = app_host_release(connection)
+    async with async_session_maker() as session:
+        if release_ref is None:
+            return (
+                await session.execute(
+                    text(
+                        "SELECT COALESCE(app_releases.created_by, apps.user_id) "
+                        "FROM apps LEFT JOIN app_releases "
+                        "ON app_releases.id = apps.current_release_id "
+                        "WHERE apps.id = :app_id"
+                    ),
+                    {"app_id": app.app_id},
+                )
+            ).scalar_one_or_none()
+        number, prefix = _release_candidates(release_ref)
+        publishers = (
+            (
+                await session.execute(
+                    text(
+                        "SELECT DISTINCT COALESCE(app_releases.created_by, apps.user_id) "
+                        "FROM app_releases JOIN apps ON apps.id = app_releases.app_id "
+                        "WHERE app_releases.app_id = :app_id AND ("
+                        "app_releases.release_number = :number "
+                        "OR app_releases.version LIKE :prefix ESCAPE '\\')"
+                    ),
+                    {"app_id": app.app_id, "number": number, "prefix": prefix},
+                )
+            )
+            .scalars()
+            .all()
+        )
+    return publishers[0] if len(publishers) == 1 else None
+
+
+def _release_candidates(ref: str) -> tuple[int | None, str]:
+    """Every release a preview reference could name: its number and its
+    version prefix, both. The apps module tries the number first and then the
+    prefix; asking for either, and refusing to choose between two publishers,
+    can only ever be stricter than whichever it picked."""
+    candidate = ref.strip().lower()
+    numeric = candidate[1:] if candidate[:1] in {"v", "r"} else candidate
+    number = int(numeric) if numeric.isdigit() else None
+    digest = candidate.removeprefix("sha256:")
+    escaped = digest.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return number, f"{escaped}%" if digest else ""
 
 
 def app_request_of(connection: HTTPConnection) -> AppOnHost | None:
@@ -370,7 +442,9 @@ __all__ = [
     "app_host_slug",
     "app_of_connection",
     "app_on_host",
+    "app_host_release",
     "app_pod_for",
+    "app_publisher",
     "app_request_of",
     "is_null_origin",
     "pin_app_request",

@@ -11,7 +11,6 @@ from uuid import UUID
 import httpx
 from opentelemetry import trace
 
-
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.core.log.log import get_logger
 from app.core.concurrency.offload import run_blocking
@@ -19,16 +18,14 @@ from app.core.request_context import create_inherited_task
 from app.modules.function.application.runtime_logs import terminal_logs
 from app.modules.function.application.dispatch_failures import (
     InvocationOutcomeUnconfirmed,
+    PodAtCapacity,
     RuntimeNeverReached,
+    SandboxNotReady,
     execution_error,
+    not_a_failure,
     runtime_failure_message,
 )
 from app.modules.function.application.function_run_token import function_run_token
-from app.modules.function.application.dispatch_failures import (
-    PodAtCapacity,
-    SandboxNotReady,
-    not_a_failure,
-)
 from app.modules.function.application.function_session_token_cache import (
     FunctionSessionToken,
     FunctionSessionTokenCache,
@@ -68,7 +65,6 @@ from app.modules.function.infrastructure.execution_repository import (
 )
 from app.modules.function.infrastructure.repositories import FunctionRunRepository
 
-
 logger = get_logger(__name__)
 tracer = trace.get_tracer(__name__)
 
@@ -92,11 +88,13 @@ START_DEADLINE_ERROR = (
     "safe to retry."
 )
 
-
 RuntimeHttpClientFactory = Callable[[], httpx.AsyncClient]
 SafePoint = Callable[[], None]
 TokenMinter = Callable[..., Awaitable[FunctionSessionToken]]
 OrganizationResolver = Callable[[UUID | None], Awaitable[str | None]]
+_Resolved = FunctionExecutionDispatch | FunctionRunEntity
+#: Moves a run onto a revision built for where functions run now, or fails it.
+Retarget = Callable[[FunctionExecutionDispatch], Awaitable[_Resolved]]
 
 
 class FunctionDispatcher:
@@ -119,8 +117,10 @@ class FunctionDispatcher:
         organization_resolver: OrganizationResolver,
         delegated_tokens_enabled: bool,
         max_running_per_pod: int,
+        retarget: Retarget | None = None,
     ) -> None:
         self._uow_factory = uow_factory
+        self._retarget = retarget
         self._token_minter = token_minter
         self._token_cache = token_cache
         self._routes = FunctionRuntimeRouteResolver(
@@ -360,15 +360,11 @@ class FunctionDispatcher:
         return running < self._max_running_per_pod
 
     async def _resolve_dispatch(
-        self,
-        run_id: UUID,
-        *,
-        mode: FunctionDispatchMode,
-    ) -> FunctionExecutionDispatch | FunctionRunEntity:
+        self, run_id: UUID, *, mode: FunctionDispatchMode
+    ) -> _Resolved:
         async with self._uow_factory() as uow:
             resolved = await FunctionExecutionRepository(uow).resolve_dispatch(
-                run_id,
-                mode=mode,
+                run_id, mode=mode
             )
         if resolved is None:
             raise LookupError(f"function run {run_id} does not exist")
@@ -377,6 +373,8 @@ class FunctionDispatcher:
             and self._now() >= resolved.deadline_at
         ):
             return await self._fail_unstarted(run_id, error=START_DEADLINE_ERROR)
+        if isinstance(resolved, FunctionExecutionDispatch) and self._retarget:
+            return await self._retarget(resolved)
         return resolved
 
     async def _not_started(

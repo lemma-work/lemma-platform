@@ -40,6 +40,11 @@ the one exception is the SDK's public script, fetched with no headers.
 The templates live in `/skills/lemma-app-design/assets/cover/`, each with a
 finished sample in `examples/` — look at it with `view_image` first.
 
+`/skills/...` is a pod path, not a directory on your machine: copy a file you
+run or serve down first with `lemma files download`, as the steps below do.
+(A coding agent with the skills installed locally reads them from its own
+skills directory instead.)
+
 | Template | Use it when | Screenshot it needs |
 |---|---|---|
 | `cover-window.html` · `examples/window.png` | **The default.** The app's first screen in a window on the app's colour. | 1280×800 |
@@ -86,7 +91,8 @@ needs no file: the server answers as a sample person, Sam Rivera.
 
 ```bash
 npm run build                                   # a Vite app; an HTML app has nothing to build
-python3 /skills/lemma-app-design/scripts/cover_serve.py \
+lemma files download /skills/lemma-app-design/scripts/cover_serve.py /tmp/cover/cover_serve.py
+python3 /tmp/cover/cover_serve.py \
   --app dist --fixtures /tmp/cover/fixtures --name "Deals" --port 4610 &
 ```
 
@@ -111,7 +117,7 @@ where there should be work means a file to write. Add it, reload, shoot again.
 
 ```bash
 TEMPLATE=cover-window.html                      # the phone template: cover-phone.html
-cp "/skills/lemma-app-design/assets/cover/$TEMPLATE" /tmp/cover/
+lemma files download "/skills/lemma-app-design/assets/cover/$TEMPLATE" "/tmp/cover/$TEMPLATE"
 (cd /tmp/cover && python3 -m http.server 4611 --bind 127.0.0.1) &
 URL=$(python3 -c 'import sys, urllib.parse as u; print("http://localhost:4611/" + sys.argv[1] + "?" + u.urlencode(dict(name=sys.argv[2], description=sys.argv[3], address=sys.argv[4], slug=sys.argv[5])))' \
   "$TEMPLATE" "Deals" "Every open deal, who owns it, and what happens next." "deals.lemma.work" "deals")

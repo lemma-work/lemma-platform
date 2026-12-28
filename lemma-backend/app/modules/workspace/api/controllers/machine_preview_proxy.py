@@ -168,7 +168,11 @@ async def _endpoint(preview: Preview) -> SandboxEndpoint | None:
     deadline = datetime.now(timezone.utc) + timedelta(seconds=30)
     try:
         handle = await service.ensure(preview.sandbox_id)
-        require_capability(service._provider, ProviderCapability.PORT_REACH)
+        require_capability(
+            service._provider,
+            ProviderCapability.PORT_REACH,
+            sandbox_id=preview.sandbox_id,
+        )
         return await service._provider.reach_port(
             ProviderInstance(
                 provider_id=handle.provider_id, name=handle.provider_id, running=True

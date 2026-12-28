@@ -39,6 +39,35 @@ impl Daemon {
         });
     }
 
+    /// The Linux sandbox switch, set first when `enabled` is given.
+    ///
+    /// `native` is false for a pack that still runs its databases in the VM,
+    /// where the VM is not optional and the switch changes nothing.
+    pub(super) fn linux_sandbox(&self, enabled: Option<bool>) -> io::Result<Value> {
+        let path = self
+            .paths
+            .root
+            .join(crate::managed_runtime::LINUX_SANDBOX_FILE);
+        if let Some(enabled) = enabled {
+            crate::operator_config::write_private_atomic(
+                &path,
+                &serde_json::to_vec(&json!({ "enabled": enabled }))?,
+            )?;
+        }
+        let native = self
+            .managed_runtime
+            .as_ref()
+            .is_some_and(|runtime| runtime.runs_services_natively());
+        Ok(json!({
+            "enabled": crate::managed_runtime::linux_sandbox_enabled(&path),
+            "native": native,
+            "vm_running": self
+                .managed_runtime
+                .as_ref()
+                .is_some_and(|runtime| runtime.vm_active()),
+        }))
+    }
+
     pub(super) fn control_snapshot(&self, id: Option<&Value>) -> io::Result<Value> {
         let mut event = json!({
             "v": PROTOCOL_VERSION,
@@ -62,6 +91,7 @@ impl Daemon {
                     "total_mb": status.total_mb,
                 })
             }),
+            "linux_sandbox": self.linux_sandbox(None).ok(),
             "sharing": self.sharing.as_ref().map(|sharing| sharing.snapshot(true)),
             "agent_host": self.agent_host.detailed_status(),
             // Settings opens long after `hello`; see `Daemon::warnings`.

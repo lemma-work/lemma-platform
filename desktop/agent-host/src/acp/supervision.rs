@@ -57,8 +57,7 @@ impl SupervisedAgent {
         ByteStreams<async_process::ChildStdin, async_process::ChildStdout>,
         async_process::ChildStderr,
     )> {
-        let (stdin, stdout, stderr, child) = agent
-            .spawn_process()
+        let (stdin, stdout, stderr, child) = spawn_process(agent.config())
             .map_err(|error| anyhow::anyhow!("could not start the agent: {error}"))?;
         let job = adopt_into_job(&child);
         // `new(outgoing, incoming)`: we write to the child's stdin and read its
@@ -98,6 +97,49 @@ impl SupervisedAgent {
             anyhow::anyhow!("Process exited with {status}: {}", tail.trim())
         }
     }
+}
+
+/// Start the agent with its stdio piped, the way the protocol crate does.
+///
+/// The crate kept this public until 5.0, and its own transport does the same
+/// thing: on unix the child leads its own process group, so `kill_agent_tree`
+/// reaches whatever a wrapper launcher (`npx`, `uvx`) started under it; on
+/// Windows it opens no console window.
+fn spawn_process(
+    config: &AcpAgentConfig,
+) -> std::io::Result<(
+    async_process::ChildStdin,
+    async_process::ChildStdout,
+    async_process::ChildStderr,
+    async_process::Child,
+)> {
+    let mut command = std::process::Command::new(config.command());
+    command.args(config.arguments());
+    command.envs(config.environment());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+    }
+    let mut command = async_process::Command::from(command);
+    #[cfg(windows)]
+    {
+        use async_process::windows::CommandExt as _;
+        /// `CREATE_NO_WINDOW`, from `Win32::System::Threading`.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = command.spawn()?;
+    let missing =
+        |stream: &str| std::io::Error::other(format!("the agent's {stream} was not piped"));
+    let stdin = child.stdin.take().ok_or_else(|| missing("stdin"))?;
+    let stdout = child.stdout.take().ok_or_else(|| missing("stdout"))?;
+    let stderr = child.stderr.take().ok_or_else(|| missing("stderr"))?;
+    Ok((stdin, stdout, stderr, child))
 }
 
 impl Drop for SupervisedAgent {

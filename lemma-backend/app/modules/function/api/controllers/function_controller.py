@@ -12,7 +12,8 @@ from app.core.authorization.grants import (
     replace_grantee_resource_grants,
     validate_pod_resource_grant_permissions,
 )
-from app.core.api.actor_policy import require_person
+from app.core.api.actor_policy import require_person_or_approval
+from app.core.authorization.permissions import Permissions
 from app.core.authorization.dependencies import (
     PodContextDep,
 )
@@ -340,7 +341,13 @@ async def replace_function_permissions(
         "`contact_id`, which its input schema must declare. Takes pod settings "
         "permission and either owning the function or administering the pod."
     ),
-    dependencies=[require_person("open a function to contacts")],
+    # Checked through the authorizer (``require_contacts_opener``), so an app's
+    # page is held to its publisher too; an agent once its person approves.
+    dependencies=[
+        require_person_or_approval(
+            Permissions.POD_UPDATE, "open a function to contacts", open_to_apps=True
+        )
+    ],
 )
 async def update_function_contact_access(
     request: Request,

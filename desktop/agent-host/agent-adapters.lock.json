@@ -24,7 +24,7 @@
     {
       "key": "claude-code",
       "display_name": "Claude Code",
-      "adapter_version": "0.62.0",
+      "adapter_version": "0.115.1",
       "command": "claude-agent-acp",
       "args": [],
       "upstream_command": "claude",
@@ -32,8 +32,8 @@
       "upstream_path_env": "CLAUDE_CODE_EXECUTABLE",
       "omit_optional_dependencies": true,
       "minimum_upstream_version": "2.1.0",
-      "distribution": "npm:@agentclientprotocol/claude-agent-acp@0.62.0",
-      "artifact_integrity": "sha512-8QRNmyk5Cfy4XVREeg5KCPoCDtmYS0xALY9WqI640PfopLMpeUzMByXbzLkBLbD819zB67DBhLG5ta98uOEPKg==",
+      "distribution": "npm:@agentclientprotocol/claude-agent-acp@0.115.1",
+      "artifact_integrity": "sha512-cPQk16FP5D5vEpDrvbUr6tyAe7bZnkIYjvDbiQj0uY1CVcIbZoFwLcfQ51m9RJq+XzkwNeEbSXI1026LTyy+Tw==",
       "license": "Apache-2.0"
     },
     {

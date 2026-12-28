@@ -33,6 +33,7 @@ read the [README](../README.md) or visit [lemma.work](https://lemma.work).
 | [Desktop architecture](architecture/desktop.md) | Process ownership, lifecycle protocol, ports, and local state |
 | [Desktop security](architecture/desktop-security.md) | Who counts as the person at this Mac, sharing and signup modes, sandbox hardening, and the Tauri origin rule |
 | [Host execution on Desktop](architecture/desktop-host-execution.md) | Running a user's agent commands on their own Mac under Seatbelt: op frames, the exec-server, and how a run chooses it (by Agent Host pairing) |
+| [Functions on the host on Desktop](architecture/desktop-host-functions.md) | A pod's function runtime as a Seatbelt-confined process on the Mac: the one setting that chooses host or VM, who starts it, the profile, and macOS-built revisions |
 | [Agent Host](architecture/agent-host.md) | Running local coding agents against a pod, how Desktop supervises them, and the link they talk to Lemma over |
 | [Agent Host run events](architecture/agent-host-events.md) | What a local agent run reports: the normalized events, the canonical tool names, and the recorded transcripts they are held to |
 | [Pods as remote MCP servers](architecture/mcp-connector.md) | Adding a pod to Claude, ChatGPT or any MCP client by URL: what each client requires, the OAuth server, scopes, revocation and limits |

@@ -44,6 +44,10 @@ class ProcessRecord:
     restart_on_resume: bool = False
     #: Whether a credential directory of its own may still be on the machine.
     git_credentials: bool = False
+    #: A host sandbox's process: the Mac it was started on, and that run's
+    #: root. Its later operations go there, not to the conversation's latest.
+    host_id: str | None = None
+    host_root: str | None = None
 
 
 _RECORD_FIELDS = frozenset(f.name for f in fields(ProcessRecord))

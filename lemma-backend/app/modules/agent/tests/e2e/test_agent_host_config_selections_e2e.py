@@ -281,6 +281,17 @@ async def test_a_saved_selection_is_checked_against_the_model_it_will_run_on(
         "config_selections": {"mode": "plan"},
     }
 
+    # "Organization default" again: the app sends both keys as null, and the
+    # pod must come back unpinned, not answer 200 with the pick still stored.
+    cleared = await client.put(
+        pod, json={"config": {"default_runtime": None, "default_profile_id": None}}
+    )
+    assert cleared.status_code == status.HTTP_200_OK, cleared.text
+    reread = await client.get(pod)
+    assert reread.status_code == status.HTTP_200_OK, reread.text
+    assert reread.json()["config"].get("default_runtime") is None
+    assert reread.json()["config"].get("default_profile_id") is None
+
 
 async def _admit(
     db_session,

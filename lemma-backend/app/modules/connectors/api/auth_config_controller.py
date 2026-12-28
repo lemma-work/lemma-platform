@@ -7,6 +7,8 @@ from fastapi import APIRouter, Query
 
 from app.core.api.dependencies import CurrentUser
 from app.core.api.pagination import parse_uuid_page_token
+from app.core.authorization.app_author import app_author_must_hold
+from app.core.authorization.permissions import Permissions
 from app.core.redaction import is_sensitive_key
 from app.modules.connectors.api.dependencies import ConnectorServiceDep
 from app.modules.connectors.domain.auth_config import AuthConfigSource
@@ -21,6 +23,11 @@ from app.modules.connectors.api.schemas import (
     ConnectorStatusResponse,
     OperationDiscoverySchema,
 )
+
+#: A pod app's page changes an installation only if the person who published
+#: it could too (``authorization/app_author``): the viewer's own permission is
+#: checked by the service, the publisher's here.
+_PUBLISHER_MANAGES = app_author_must_hold(Permissions.ORG_INSTALLATION_MANAGE)
 
 router = APIRouter(
     prefix="/organizations/{organization_id}/connectors/auth-configs",
@@ -189,6 +196,7 @@ async def _one_auth_scheme(connector_service, auth_config) -> str | None:
     "",
     response_model=AuthConfigResponseSchema,
     operation_id="connector.auth_config.create",
+    dependencies=[_PUBLISHER_MANAGES],
 )
 async def create_auth_config(
     user: CurrentUser,
@@ -280,6 +288,7 @@ async def get_auth_config(
     "/{auth_config_name}",
     response_model=AuthConfigUpdateResponseSchema,
     operation_id="connector.auth_config.update",
+    dependencies=[_PUBLISHER_MANAGES],
     summary="Update Auth Config",
     description=(
         "Update an install in place. Rotating an MCP server URL or an OAuth "
@@ -325,6 +334,7 @@ async def update_auth_config(
     "/{auth_config_name}/operations/refresh",
     response_model=AuthConfigOperationsRefreshResponseSchema,
     operation_id="connector.auth_config.refresh_operations",
+    dependencies=[_PUBLISHER_MANAGES],
     summary="Refresh Auth Config Operations",
     description=(
         "Re-discover the operations exposed by a discovery-based install "

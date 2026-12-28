@@ -95,6 +95,13 @@ pub(crate) struct Bindings {
     /// The first-party code the backend installs into workspace sandboxes,
     /// as the hosted image ships it at `/app/runtime-bundle`.
     runtime_bundle: PathBuf,
+    /// The pods' function runtime that runs on this Mac: `app/` with
+    /// `sandbox_runtime` and `site-packages/` with its own locked
+    /// dependencies. None in a checkout, whose backend runs it from source.
+    function_runtime: Option<PathBuf>,
+    /// The `uv` that builds function dependencies. The pack ships its own;
+    /// a checkout's is the one on PATH that already runs its backend.
+    uv: PathBuf,
     /// `next dev` must not be told it is a production build.
     node_env: &'static str,
     /// Where the backend keeps the key that encrypts stored secrets.

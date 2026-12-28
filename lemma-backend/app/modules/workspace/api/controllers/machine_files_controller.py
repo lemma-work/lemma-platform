@@ -51,10 +51,16 @@ from sandbox_runtime.paths import (
     HOME_ROOT,
     WORKSPACE_ROOT,
     is_browser_private,
-    is_inside_home,
     is_protected,
 )
 from sandbox_runtime.protocol import FileKind
+
+from app.modules.workspace.domain.machine import Machine
+from app.modules.workspace.services.machine_roots import (
+    SANDBOX_ROOTS,
+    MachineRoots,
+    roots_of,
+)
 
 
 router = APIRouter(
@@ -120,21 +126,15 @@ class SyncResponse(BaseModel):
     bytes: int
 
 
-def _machine_path(path: str | None) -> str:
-    candidate = (path or "").strip() or WORKSPACE_ROOT
-    if "\x00" in candidate:
+def _machine_path(path: str | None, roots: MachineRoots = SANDBOX_ROOTS) -> str:
+    if "\x00" in (path or ""):
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT, "Path must not contain a null byte"
         )
-    absolute = (
-        candidate
-        if candidate.startswith("/")
-        else posixpath.join(WORKSPACE_ROOT, candidate)
-    )
-    normalized = posixpath.normpath(absolute)
-    if not is_inside_home(normalized):
+    normalized = roots.absolute(path)
+    if not roots.contains(normalized):
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, f"Path must stay inside {HOME_ROOT}"
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"Path must stay inside {roots.home}"
         )
     _refuse_browser_profile(normalized)
     return normalized
@@ -160,13 +160,13 @@ def _refuse_protected(path: str) -> None:
         )
 
 
-def _inside_home(stat) -> None:
+def _inside_home(stat, roots: MachineRoots = SANDBOX_ROOTS) -> None:
     reported = str(getattr(stat, "path", "") or "")
     if getattr(stat, "kind", None) == FileKind.SYMLINK or (
-        reported and not is_inside_home(reported)
+        reported and not roots.contains(reported)
     ):
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_CONTENT, f"Path must stay inside {HOME_ROOT}"
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"Path must stay inside {roots.home}"
         )
     if reported:
         _refuse_browser_profile(reported)
@@ -203,6 +203,9 @@ class MachineFiles:
 
         self._client = build_local_client()
         self._service = get_sandbox_service()
+
+    async def roots(self, machine: Machine) -> MachineRoots:
+        return await roots_of(machine)
 
     async def awake(self, machine_id: UUID) -> bool:
         """Running now, asked without starting anything."""
@@ -281,32 +284,40 @@ async def list_files(
     wake: bool = Query(default=False, description="Start the machine if it is paused."),
     after: str | None = Query(default=None, max_length=4096),
 ) -> MachineFileListResponse:
-    target = _machine_path(path)
+    roots = await files.roots(resolved.machine)
+    target = _machine_path(path, roots)
     machine_id = resolved.machine.id
+    answer = MachineFileListResponse(
+        path=target, home_root=roots.home, workspace_root=roots.workspace
+    )
     try:
-        if not wake and not await files.awake(machine_id):
-            return MachineFileListResponse(path=target, sleeping=True)
+        # The Mac is never asleep: there is nothing of Lemma's to start.
+        if not wake and not roots.on_this_mac and not await files.awake(machine_id):
+            return answer.model_copy(update={"sleeping": True})
         client = files
         _inside_home(
-            await client.stat_file(machine_id, target, deadline_at=_deadline())
+            await client.stat_file(machine_id, target, deadline_at=_deadline()), roots
         )
         stats = await client.list_files(machine_id, target, deadline_at=_deadline())
     except HTTPException:
         raise
     except _FAILURES as exc:
         if is_missing_path(exc):
-            return MachineFileListResponse(path=target, exists=False)
+            return answer.model_copy(update={"exists": False})
         raise machine_call_failed(exc, path=target)
     ordered = sorted(stats, key=lambda stat: str(getattr(stat, "path", "")))
     if after:
         ordered = [stat for stat in ordered if str(getattr(stat, "path", "")) > after]
     page = ordered[:_MAX_ENTRIES]
     more = len(ordered) > _MAX_ENTRIES
-    return MachineFileListResponse(
-        path=target,
-        truncated=more,
-        next_after=str(getattr(page[-1], "path", "")) if more and page else None,
-        entries=[_entry(stat) for stat in page],
+    return answer.model_copy(
+        update={
+            "truncated": more,
+            "next_after": (
+                str(getattr(page[-1], "path", "")) if more and page else None
+            ),
+            "entries": [_entry(stat) for stat in page],
+        }
     )
 
 
@@ -321,14 +332,15 @@ async def stat_file(
     files: FilesDep,
     path: str = Query(min_length=1, max_length=4096),
 ) -> MachineFileEntry:
-    target = _machine_path(path)
+    roots = await files.roots(resolved.machine)
+    target = _machine_path(path, roots)
     try:
         stat = await files.stat_file(
             resolved.machine.id, target, deadline_at=_deadline()
         )
     except _FAILURES as exc:
         raise machine_call_failed(exc, path=target)
-    _inside_home(stat)
+    _inside_home(stat, roots)
     return _entry(stat)
 
 
@@ -347,12 +359,13 @@ async def read_file(
     range_header: Annotated[str | None, Header(alias="Range")] = None,
     if_none_match: Annotated[str | None, Header(alias="If-None-Match")] = None,
 ) -> Response:
-    target = _machine_path(path)
+    roots = await files.roots(resolved.machine)
+    target = _machine_path(path, roots)
     machine_id = resolved.machine.id
     client = files
     try:
         stat = await client.stat_file(machine_id, target, deadline_at=_deadline())
-        _inside_home(stat)
+        _inside_home(stat, roots)
         total = int(getattr(stat, "size_bytes", 0) or 0)
         etag = f'"{digest}"' if (digest := getattr(stat, "sha256", None)) else None
         if etag and if_none_match and matches_etag(if_none_match, etag):
@@ -429,7 +442,7 @@ async def write_file(
     files: FilesDep,
     path: str = Query(min_length=1, max_length=4096),
 ) -> MachineFileEntry:
-    target = _machine_path(path)
+    target = _machine_path(path, await files.roots(resolved.machine))
     _refuse_protected(target)
     declared = request.headers.get("content-length")
     if declared and int(declared) > _MAX_WRITE_BYTES:
@@ -469,9 +482,10 @@ async def delete_file(
     path: str = Query(min_length=1, max_length=4096),
     recursive: bool = Query(default=False),
 ) -> None:
-    target = _machine_path(path)
+    roots = await files.roots(resolved.machine)
+    target = _machine_path(path, roots)
     _refuse_protected(target)
-    if target in (HOME_ROOT, WORKSPACE_ROOT):
+    if target in (roots.home, roots.workspace):
         raise HTTPException(
             status.HTTP_403_FORBIDDEN, "Use a home reset to start over."
         )
@@ -492,8 +506,9 @@ async def delete_file(
 async def move_file(
     resolved: UseMachine, files: FilesDep, body: MoveRequest
 ) -> MachineFileEntry:
-    source = _machine_path(body.source)
-    destination = _machine_path(body.destination)
+    roots = await files.roots(resolved.machine)
+    source = _machine_path(body.source, roots)
+    destination = _machine_path(body.destination, roots)
     _refuse_protected(source)
     _refuse_protected(destination)
     client = files
@@ -532,7 +547,7 @@ async def sync_files(
 
     from app.core.app_pin import app_pod_for
 
-    machine_path = _machine_path(body.machine_path)
+    machine_path = _machine_path(body.machine_path, await roots_of(resolved.machine))
     user_id = acting_user(request, resolved)
     # An app's page reaches only its own pod's files, whatever pod it names.
     pod_id = app_pod_for(request, body.pod_id) or body.pod_id

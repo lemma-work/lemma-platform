@@ -9,6 +9,7 @@ from uuid import uuid4
 import httpx
 import pytest
 
+from sandbox_runtime.function import runner
 from sandbox_runtime.function.runtime_models import (
     FunctionSchemaSet,
     RunAccepted,
@@ -393,3 +394,139 @@ async def test_a_gateway_outside_the_allowlist_is_refused(monkeypatch) -> None:
                 json=_invocation(function_id).model_dump(mode="json"),
             )
             assert response.status_code == status, gateway
+
+
+class _HeldGateway:
+    """A gateway whose artifact download waits for ``release``, then fails:
+    a run or schema inspection the test holds in flight, with the service's
+    own lifetime handling running around it."""
+
+    def __init__(self, release: asyncio.Event) -> None:
+        self._release = release
+
+    async def artifact(self, *_args, **_kwargs) -> bytes:
+        await self._release.wait()
+        raise RuntimeError("no artifact here")
+
+    async def terminal(self, *_args, **_kwargs) -> None:
+        return None
+
+    async def close(self) -> None:
+        return None
+
+
+async def test_activity_names_each_run_and_inspection_until_it_settles(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The idle sweep asks this before stopping a host runtime. An accepted
+    run has no request open, so only the runtime knows it is still going."""
+
+    monkeypatch.setenv("LEMMA_FUNCTION_RUNTIME_TOKEN", "sandbox-credential")
+    monkeypatch.setattr(runner, "_CACHE_ROOT", tmp_path)
+    finish = asyncio.Event()
+    app = create_app(max_workers=1, max_cached_revisions=1)
+    service = FunctionRuntimeService(
+        max_workers=1,
+        max_cached_revisions=1,
+        gateway_client=lambda _url: _HeldGateway(finish),
+    )
+    app.state.runtime = service
+    function_id = uuid4()
+    run_id = uuid4()
+    credential = {"X-Lemma-Runtime-Token": "sandbox-credential"}
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://runtime.test"
+        ) as client:
+            assert (await client.get("/activity")).status_code == 401
+            assert (await client.get("/activity", headers=credential)).json() == {
+                "runs": [],
+                "inspections": 0,
+            }
+            await service.accept(
+                function_token="function-token",
+                function_id=function_id,
+                revision_hash=f"sha256:{'a' * 64}",
+                run_id=run_id,
+                gateway_url="https://gateway.lemma.test",
+                invocation=_invocation(function_id),
+            )
+            inspection = asyncio.create_task(
+                service.inspect_schemas(
+                    function_token="function-token",
+                    function_id=function_id,
+                    revision_hash=f"sha256:{'b' * 64}",
+                    gateway_url="https://gateway.lemma.test",
+                )
+            )
+            await asyncio.sleep(0)
+            assert (await client.get("/activity", headers=credential)).json() == {
+                "runs": [str(run_id)],
+                "inspections": 1,
+            }
+
+            finish.set()
+            await service._runs[run_id].task
+            assert not (await inspection).ok
+            assert (await client.get("/activity", headers=credential)).json() == {
+                "runs": [],
+                "inspections": 0,
+            }
+    finally:
+        finish.set()
+        await service.close()
+
+
+async def test_a_drain_refuses_while_busy_then_turns_new_work_away(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The idle release's guard: draining checks for work and shuts the door
+    in one step, so a run can never slip in between the check and the stop.
+    A run turned away is answered 503, which the backend replays elsewhere."""
+
+    monkeypatch.setattr(runner, "_CACHE_ROOT", tmp_path)
+    finish_run = asyncio.Event()
+    app = create_app(max_workers=1, max_cached_revisions=1)
+    service = FunctionRuntimeService(
+        max_workers=1,
+        max_cached_revisions=1,
+        gateway_client=lambda _url: _HeldGateway(finish_run),
+    )
+    app.state.runtime = service
+    function_id = uuid4()
+    headers = {
+        "Authorization": "Bearer function-token",
+        "If-Match": f'"sha256:{"a" * 64}"',
+        "X-Lemma-Gateway-Url": "https://gateway.lemma.test",
+    }
+    body = _invocation(function_id).model_dump(mode="json")
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://runtime.test"
+        ) as client:
+            first = uuid4()
+            accepted = await client.post(
+                f"/functions/{function_id}/runs/{first}",
+                headers={**headers, "Prefer": "respond-async"},
+                json=body,
+            )
+            assert accepted.status_code == 202
+            busy = await client.post("/drain")
+            assert (busy.status_code, busy.json()) == (409, {"drained": False})
+
+            finish_run.set()
+            await service._runs[first].task
+            drained = await client.post("/drain")
+            assert (drained.status_code, drained.json()) == (200, {"drained": True})
+
+            refused = await client.post(
+                f"/functions/{function_id}/runs/{uuid4()}", headers=headers, json=body
+            )
+            assert refused.status_code == 503
+            inspection = await client.post(
+                f"/functions/{function_id}/schemas", headers=headers
+            )
+            assert inspection.status_code == 503
+    finally:
+        finish_run.set()
+        await service.close()

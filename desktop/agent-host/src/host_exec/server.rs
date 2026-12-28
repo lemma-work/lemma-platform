@@ -21,6 +21,7 @@ use tokio::sync::mpsc;
 use super::files::{self, UPLOAD_TTL, Uploads};
 use super::paths::{OpenParams, PathPolicy, default_root};
 use super::process::ProcessTable;
+use super::python::PythonSessions;
 use super::wire::{ExecRequest, ExecResponse, OpFailure, kind, method, platform};
 
 /// How often finished processes and abandoned uploads are cleared away.
@@ -53,12 +54,14 @@ impl ServerConfig {
 struct Workspace {
     policy: PathPolicy,
     processes: ProcessTable,
+    python: PythonSessions,
     uploads: Uploads,
 }
 
 impl Workspace {
     fn close(&self) {
         self.processes.kill_all();
+        self.python.kill_all();
         self.uploads.abandon_all();
     }
 }
@@ -140,6 +143,9 @@ impl ExecServer {
             method::FILE_MOVE => files::file_move(policy, params).await,
             method::FILE_DELETE => files::file_delete(policy, params).await,
             method::SECRET_DELIVER => files::secret_deliver(policy, params).await,
+            method::PYTHON_ENSURE => open.python.ensure(policy, params).await,
+            method::PYTHON_EXECUTE => open.python.execute(policy, params).await,
+            method::PYTHON_DELETE => open.python.delete(params).await,
             other => Err(OpFailure::invalid(format!("unknown method {other}"))),
         }
     }
@@ -171,6 +177,7 @@ impl ExecServer {
             let fresh = Arc::new(Workspace {
                 policy,
                 processes: ProcessTable::default(),
+                python: PythonSessions::default(),
                 uploads: Uploads::default(),
             });
             if let Some(replaced) = workspaces.insert(workspace.to_owned(), fresh) {

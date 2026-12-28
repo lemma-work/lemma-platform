@@ -57,7 +57,7 @@ pub(crate) fn ensure_runtime_artifacts_inner(
             && runtime.has_recorded_artifact_identity()
     }) {
         let Some(manifest) = bundled_manifest.as_ref() else {
-            return Ok(());
+            return ensure_guest_if_wanted(app, &runtime, None);
         };
         let matches = artifact_install::runtime_matches_manifest(
             &runtime,
@@ -66,7 +66,7 @@ pub(crate) fn ensure_runtime_artifacts_inner(
         )
         .map_err(|error| format!("could not verify the installed local runtime: {error}"))?;
         if matches {
-            return Ok(());
+            return ensure_guest_if_wanted(app, &runtime, Some(manifest.as_path()));
         }
     }
     let manifest = bundled_manifest.ok_or_else(|| {
@@ -88,7 +88,7 @@ pub(crate) fn ensure_runtime_artifacts_inner(
         )
         .map_err(|error| format!("could not verify the installed local runtime: {error}"))?;
         if matches {
-            return Ok(());
+            return ensure_guest_if_wanted(app, &runtime, Some(manifest.as_path()));
         }
     }
     let install_operation_id = operation_id("runtime-install");
@@ -118,15 +118,12 @@ pub(crate) fn ensure_runtime_artifacts_inner(
         None,
     );
     let install_started = std::time::Instant::now();
-    let install = if reinstall {
-        artifact_install::reinstall_from_manifest
-    } else {
-        artifact_install::install_from_manifest
-    };
-    let installed = install(
+    let installed = artifact_install::install_runtime(
         &manifest,
         &runtime_install_root(),
         env!("CARGO_PKG_VERSION"),
+        reinstall,
+        guest_runtime_wanted(),
         &mut |progress| {
             if let Some(step) = install_step(progress.stage) {
                 *reached.lock().expect("install step lock poisoned") = step;
@@ -567,4 +564,68 @@ pub(crate) async fn repair_runtime(window: Webview, app: AppHandle) -> Result<bo
     })
     .await
     .map_err(|error| error.to_string())?
+}
+
+/// Whether this computer needs the guest runtime: always on Windows, on a Mac
+/// only with the Linux sandbox on. Read from locald's own setting file, the
+/// way locald reads it (`managed_runtime::linux_sandbox_enabled`).
+pub(crate) fn guest_runtime_wanted() -> bool {
+    if !cfg!(target_os = "macos") {
+        return true;
+    }
+    if std::env::var_os("LEMMA_LOCALD_LINUX_SANDBOX").is_some_and(|value| value == "1") {
+        return true;
+    }
+    std::fs::read(locald_root().join("linux-sandbox.json"))
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok())
+        .and_then(|value| value.get("enabled").and_then(serde_json::Value::as_bool))
+        .unwrap_or(false)
+}
+
+/// Add the guest runtime to `runtime` when this computer wants it and it was
+/// installed without (`artifact_install::install_runtime`).
+fn ensure_guest_if_wanted(
+    app: &AppHandle,
+    runtime: &artifact_install::InstalledRuntime,
+    manifest: Option<&Path>,
+) -> Result<(), String> {
+    if !guest_runtime_wanted() || runtime.has_guest() {
+        return Ok(());
+    }
+    install_guest_runtime(app, runtime, manifest)
+}
+
+/// Download and install the Linux sandbox's guest runtime into `runtime`.
+pub(crate) fn install_guest_runtime(
+    app: &AppHandle,
+    runtime: &artifact_install::InstalledRuntime,
+    manifest: Option<&Path>,
+) -> Result<(), String> {
+    let manifest = manifest
+        .ok_or("this installer has no release manifest to download the Linux sandbox from")?;
+    artifact_install::install_guest(
+        manifest,
+        &runtime_install_root(),
+        runtime,
+        &mut |progress| {
+            let percent = progress
+                .current
+                .saturating_mul(90)
+                .checked_div(progress.total)
+                .unwrap_or(0);
+            emit_runtime_install_progress(
+                app,
+                progress.stage,
+                progress.component,
+                progress.label,
+                percent.min(90),
+                progress.bytes.then_some(progress.current),
+                progress.bytes.then_some(progress.total),
+                None,
+                None,
+            );
+        },
+    )
+    .map_err(|error| format!("could not install the Linux sandbox: {error}"))
 }

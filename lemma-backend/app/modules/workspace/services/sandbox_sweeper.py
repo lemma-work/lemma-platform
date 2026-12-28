@@ -26,8 +26,13 @@ from app.modules.workspace.domain.sandbox import (
     SandboxInstanceState,
 )
 from app.modules.workspace.infrastructure.sandbox_repository import SandboxRepository
+from app.modules.workspace.services.linux_sandbox import (
+    in_absent_linux_sandbox,
+    record_released,
+)
 from app.modules.workspace.process_output import has_stopped
 from app.modules.workspace.providers.base import (
+    ProviderBusy,
     ProviderFailed,
     ProviderGone,
     ProviderNotReady,
@@ -35,6 +40,8 @@ from app.modules.workspace.providers.base import (
     ProviderStorageKind,
 )
 from sandbox_runtime.errors import SandboxError
+
+from app.modules.workspace.providers.agent_host import MacNotConnected
 
 logger = get_logger(__name__)
 
@@ -57,12 +64,28 @@ _UNATTRIBUTED_SAMPLE = 10
 _UNREACHABLE_GIVE_UP_MULTIPLE = 6
 
 
+async def _owner_has_a_mac_online(owner_id) -> bool:
+    from app.modules.agent.contracts.host_execution import host_execution_host_id
+
+    return await host_execution_host_id(owner_id) is not None
+
+
 class SandboxSweeper:
     def __init__(
-        self, *, service, uow_factory, release=None, held=None, idle_service=None
+        self,
+        *,
+        service,
+        uow_factory,
+        release=None,
+        held=None,
+        idle_service=None,
+        repository=None,
+        mac_online=None,
     ) -> None:
         self._service = service
         self._uow_factory = uow_factory
+        # The sandbox rows, read and written; a test hands in its own.
+        self._repository = repository or SandboxRepository
         # How an idle sandbox is stopped. The machine lifecycle's release by
         # default for a workspace: close the browser cleanly, copy the logins
         # off, then stop -- never a pause with a browser open.
@@ -74,6 +97,11 @@ class SandboxSweeper:
         # no longer keeps the machine awake: a dev server nobody has touched
         # in hours is not work, and it comes back when the machine does.
         self._idle_service = idle_service
+        # Whether the owner has a Mac online, by its heartbeat. Asked before a
+        # Mac sandbox is written down as released: "not connected" from an op
+        # also means nobody picked the op up in time, which a Mac that is
+        # there and busy can do.
+        self._mac_online = mac_online or _owner_has_a_mac_online
 
     @property
     def _provider(self):
@@ -109,13 +137,22 @@ class SandboxSweeper:
         """Stop sandboxes nobody has touched recently. Keeps every disk."""
         cutoff = datetime.now(timezone.utc) - timedelta(seconds=idle_after_seconds)
         async with self._uow_factory() as uow:
-            stale = await SandboxRepository(uow).list_idle(
+            stale = await self._repository(uow).list_idle(
                 idle_before=cutoff, limit=limit
             )
 
         released = 0
         for sandbox in stale:
             try:
+                if in_absent_linux_sandbox(sandbox.id):
+                    # Not running, and nothing to ask: the VM is off.
+                    await record_released(
+                        self._uow_factory,
+                        sandbox.id,
+                        repository=self._repository,
+                        idle_before=cutoff,
+                    )
+                    continue
                 if await self._is_busy(sandbox):
                     continue
                 if self._release is not None:
@@ -132,6 +169,24 @@ class SandboxSweeper:
                     sandbox_id=str(sandbox.id),
                     idle_after_seconds=idle_after_seconds,
                 )
+            except MacNotConnected:
+                # Nothing runs on a Mac whose Agent Host is gone. Asked again
+                # every tick instead, these filled the batch and starved the
+                # sandboxes behind them, as the VM's did with the VM off. Only
+                # once its heartbeat says so, though: an op nobody picked up
+                # in time is not a Mac that is gone, and is left as busy.
+                if not await self._mac_online(sandbox.owner_id):
+                    await record_released(
+                        self._uow_factory,
+                        sandbox.id,
+                        repository=self._repository,
+                        idle_before=cutoff,
+                    )
+                continue
+            except ProviderBusy:
+                # Took work after the busy check: answered, and running, so
+                # never given up on -- the next sweep asks again.
+                continue
             except Exception as exc:
                 if await self._give_up_on(
                     sandbox, idle_after_seconds=idle_after_seconds, error=exc
@@ -167,7 +222,7 @@ class SandboxSweeper:
             return False
 
         async with self._uow_factory() as uow:
-            repository = SandboxRepository(uow)
+            repository = self._repository(uow)
             instance = await repository.current_instance(sandbox.id)
             if instance is not None:
                 await repository.mark_instance_released(instance.id)
@@ -193,7 +248,7 @@ class SandboxSweeper:
         if self._held is not None and await self._held(sandbox.id):
             return True
         async with self._uow_factory() as uow:
-            current = await SandboxRepository(uow).current_instance(sandbox.id)
+            current = await self._repository(uow).current_instance(sandbox.id)
         if current is None or not current.provider_id:
             return False
         deadline_at = datetime.now(timezone.utc) + timedelta(seconds=15)
@@ -220,6 +275,8 @@ class SandboxSweeper:
             processes = await self._provider.list_processes(
                 instance, deadline_at=deadline_at
             )
+        except MacNotConnected:
+            raise  # an answer, not a failed probe: `release_idle` decides
         except (
             SandboxError,
             ProviderFailed,
@@ -276,7 +333,7 @@ class SandboxSweeper:
                 continue
 
             async with self._uow_factory() as uow:
-                repository = SandboxRepository(uow)
+                repository = self._repository(uow)
                 sandbox = await repository.get(obj.sandbox_id)
                 instance = (
                     await repository.current_instance(obj.sandbox_id)

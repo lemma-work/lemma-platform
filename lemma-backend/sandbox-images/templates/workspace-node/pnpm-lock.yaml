@@ -12,25 +12,64 @@ importers:
   .:
     dependencies:
       '@llamaindex/liteparse':
-        specifier: 2.8.0
-        version: 2.8.0
+        specifier: 2.21.2
+        version: 2.21.2
       '@mozilla/readability':
         specifier: 0.6.0
         version: 0.6.0
       agent-browser:
-        specifier: 0.37.1
-        version: 0.37.1
+        specifier: 0.44.0
+        version: 0.44.0
       jsdom:
         specifier: 29.1.1
         version: 29.1.1
       pnpm:
-        specifier: 11.15.1
-        version: 11.15.1
+        specifier: 11.29.0
+        version: 11.29.0
       turndown:
-        specifier: 7.2.4
-        version: 7.2.4
+        specifier: 7.2.5
+        version: 7.2.5
 
 packages:
+
+  '@agent-browser/cli-darwin-arm64@0.44.0':
+    resolution: {integrity: sha512-wI2TZs5jCQsldRougSJiXzafsvXQJuKY6Jb/Q9euT/1CBfr926ev10K1SOAkEDRIIuJW4a894LN5wrhRDk+wlQ==}
+    cpu: [arm64]
+    os: [darwin]
+
+  '@agent-browser/cli-darwin-x64@0.44.0':
+    resolution: {integrity: sha512-Y/oun8VYYGqCjItCrXztwF2AZM4VvjYd8dnGjUl22QKr3+J0jqhWiOVkC+cpWvzyHoV9CypMwjwW8tuCGJzOiw==}
+    cpu: [x64]
+    os: [darwin]
+
+  '@agent-browser/cli-linux-arm64-gnu@0.44.0':
+    resolution: {integrity: sha512-/sE4wYAy+UskWTaktVruDT4Xfv9e2beMo2y3TLXtpNsBFmI47JdSUeWBHIS1DkBrP1QhinrNdWxcLz9PWjHt3w==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [glibc]
+
+  '@agent-browser/cli-linux-arm64-musl@0.44.0':
+    resolution: {integrity: sha512-0+TCqRf1frUrrGHEyWh7tWvNB3O1wUJVju7JSVC7dItLvKAn4h8Vxqp/gXodEGchqiRdw1T2Loa2CKBa+c0Nug==}
+    cpu: [arm64]
+    os: [linux]
+    libc: [musl]
+
+  '@agent-browser/cli-linux-x64-gnu@0.44.0':
+    resolution: {integrity: sha512-3CzMurofm16tQ18mEKe/YLOZGVSDpInhILlccDrkd72en/KccQnFYzw4Pid/u2Nq6tL6ufT/5pyaJGzfHhyuwA==}
+    cpu: [x64]
+    os: [linux]
+    libc: [glibc]
+
+  '@agent-browser/cli-linux-x64-musl@0.44.0':
+    resolution: {integrity: sha512-c1/JWPXG+g859WcCXrpgOFCD9Tig1+2a/jwOeEKYSBIFNwnmi1q7inR7oTFd1euWhELoMy0ovO19Ae2p/UAJOw==}
+    cpu: [x64]
+    os: [linux]
+    libc: [musl]
+
+  '@agent-browser/cli-win32-x64-msvc@0.44.0':
+    resolution: {integrity: sha512-S+Vs7mTXpjwLBSdA6ZzESLavQ5saiijaNWQfYN9yoVsQ2aYOKnu5zkZIxsaWjjJ1Too6pylR3g0ijLaTWZYjkQ==}
+    cpu: [x64, arm64]
+    os: [win32]
 
   '@asamuzakjp/css-color@5.1.11':
     resolution: {integrity: sha512-KVw6qIiCTUQhByfTd78h2yD1/00waTmm9uy/R7Ck/ctUyAPj+AEDLkQIdJW0T8+qGgj3j5bpNKK7Q3G+LedJWg==}
@@ -96,46 +135,46 @@ packages:
       '@noble/hashes':
         optional: true
 
-  '@llamaindex/liteparse-darwin-arm64@2.8.0':
-    resolution: {integrity: sha512-b6GMRC1s+7iQMvXyeS7Hz3pLU1C0D7tyxXQa1isLEwvTaC5sA+vIsUxc51CT364VAEWdNtx/OifCY83SEfkDdQ==}
+  '@llamaindex/liteparse-darwin-arm64@2.21.2':
+    resolution: {integrity: sha512-7uBJPibeBi9Vy6EItpfPb5COoa++E6JTma4q9omeG9MFSDs43nmQyXaog3XEsEc1o6NjmfampqxRdBRI1Ho37g==}
     cpu: [arm64]
     os: [darwin]
 
-  '@llamaindex/liteparse-darwin-x64@2.8.0':
-    resolution: {integrity: sha512-XTPYt2JGY/ylsDMnhLvngNwt0E/YNiDH8X4B9pWyRrfqbdzNMDphKWxyiLR4lljzT25jwOW6MDPNsU2ew2/o/Q==}
+  '@llamaindex/liteparse-darwin-x64@2.21.2':
+    resolution: {integrity: sha512-EYfBx22DaHscbgToLdsMpMXNFaufKvzlNSdQYU71kInvpTiVxA3zXRQudhm5RYMAxf4MIOxkiDF0LW6jEpphow==}
     cpu: [x64]
     os: [darwin]
 
-  '@llamaindex/liteparse-linux-arm64-gnu@2.8.0':
-    resolution: {integrity: sha512-9fewsJyfzmhXuURZskgsPruXfn1RuQHN7OV7VFwGUrdCULovijpE3DoZU8CJ8FTgI+eTV+7Di4L23lMujhM7aQ==}
+  '@llamaindex/liteparse-linux-arm64-gnu@2.21.2':
+    resolution: {integrity: sha512-t6vhrB4EBsEugoFyOlhju0JVAk+siWcTE26BMHy6OZx+PGaJB/B1yBee8m4gvfk284YCd+dsws9udo3dnlB4Mg==}
     cpu: [arm64]
     os: [linux]
     libc: [glibc]
 
-  '@llamaindex/liteparse-linux-x64-gnu@2.8.0':
-    resolution: {integrity: sha512-fl3VgDnkiPXdFY0bPwfFGRFnZaklL8dPYM5T1sIjWkYcJAYxMa13/xsso1Co47SNJSDPzgpaOEYcZpQAu3b0Pg==}
+  '@llamaindex/liteparse-linux-x64-gnu@2.21.2':
+    resolution: {integrity: sha512-xrt3f6BdLQY4Y4AClm4QMuLzVu1tIfOy72FGQlhgYPYrUSjokYY/x1PHjSOZciXR3ORPn7/k1itIWHHdcQRA8w==}
     cpu: [x64]
     os: [linux]
     libc: [glibc]
 
-  '@llamaindex/liteparse-linux-x64-musl@2.8.0':
-    resolution: {integrity: sha512-zf7R2CSpXhba4G+8H9vut9/OqFwif3HSC/6uhfR2ZusqiwAqd+FOss2g0RHgJjuJej46E/ek/iUiFPiFWMe9Mg==}
+  '@llamaindex/liteparse-linux-x64-musl@2.21.2':
+    resolution: {integrity: sha512-TJphQ7mfEt3QLXCjI7xIW/cTyqIUT8BfoLolTfo7L3dAHTtagYaBhOkmrxq1FP3R0eef/NI3p0jetrFgWQDeiA==}
     cpu: [x64]
     os: [linux]
     libc: [musl]
 
-  '@llamaindex/liteparse-win32-arm64-msvc@2.8.0':
-    resolution: {integrity: sha512-LTgSjjBVe1UcGGMQ67+zK9kzN7gFl8WzXAhWH/WiG9uhhXllyNFdR4Yq0gXCIGjcihcGqtIIBxI57jlD7f80/g==}
+  '@llamaindex/liteparse-win32-arm64-msvc@2.21.2':
+    resolution: {integrity: sha512-fgmHphvxsv6ccp07/JLptTrs1mADn2g9UjDDKTIeLzUGlT1eTgB4yxUMG7G6BOLWzFJ1KTMQvTi9Ll8J3ZZXAA==}
     cpu: [arm64]
     os: [win32]
 
-  '@llamaindex/liteparse-win32-x64-msvc@2.8.0':
-    resolution: {integrity: sha512-HnAQSXUp/xiAD2/I1RQfrPP2K1u2zdJuc0wODDb7sap/KSGNiRZfRQErj+WeYwkxBRgwI9/e7Rq1vCNn/w3OQw==}
+  '@llamaindex/liteparse-win32-x64-msvc@2.21.2':
+    resolution: {integrity: sha512-HEYO5pPRCH2ia838w9wxGcBLGAIGSD1/tD+Y2dl14742fLSXRq4EbqCBvEUpll2rKaXJI0HZhJdSXV8xg+kjXA==}
     cpu: [x64]
     os: [win32]
 
-  '@llamaindex/liteparse@2.8.0':
-    resolution: {integrity: sha512-xAAoSxYJsJPGm9OPvWKZFq4u5O0d1i/7ClgeXfjNhancurif2NZ4NQsQzoxmM9RG5Aa5f9pCFEMGkrRJTw2d/w==}
+  '@llamaindex/liteparse@2.21.2':
+    resolution: {integrity: sha512-9dqGlemf5NZNuS01rWpnt0ZKxKzV+fqB6rD5bpAeHHLAj2ncaicS1vyPcKMkwGTllWJbbzv8lhCuoj2nGqQTgQ==}
     engines: {node: '>=18.0.0'}
     hasBin: true
 
@@ -146,9 +185,9 @@ packages:
     resolution: {integrity: sha512-juG5VWh4qAivzTAeMzvY9xs9HY5rAcr2E4I7tiSSCokRFi7XIZCAu92ZkSTsIj1OPceCifL3cpfteP3pDT9/QQ==}
     engines: {node: '>=14.0.0'}
 
-  agent-browser@0.37.1:
-    resolution: {integrity: sha512-NDojTSXrIq7zS090T0VwI1uzBryZWvewgxXvS0swj8/5GGnziBZLmyhEkfETO8n4n3DsJpZbZkq9F/MV2rIQKw==}
-    engines: {node: '>=24.0.0', pnpm: '>=11.0.0'}
+  agent-browser@0.44.0:
+    resolution: {integrity: sha512-OIrY/BlPwdg8XB9rzEbBuDva0S/lQmQBCW735y+B80kDvZ8CDQsuYV8i6hmUr70qIZeTyjd74aymlUzHKbvO4Q==}
+    engines: {node: '>=22.0.0'}
     hasBin: true
 
   bidi-js@1.0.3:
@@ -199,8 +238,8 @@ packages:
   parse5@8.0.1:
     resolution: {integrity: sha512-z1e/HMG90obSGeidlli3hj7cbocou0/wa5HacvI3ASx34PecNjNQeaHNo5WIZpWofN9kgkqV1q5YvXe3F0FoPw==}
 
-  pnpm@11.15.1:
-    resolution: {integrity: sha512-gTULB+U8lTigLx8jA7QpD6LXvgTlbiqXDEzEtBfcdh3hlu2r1J1Vx9yVgNuBAHxEFD5OPX5GKzAA0jwlUSLQZQ==}
+  pnpm@11.29.0:
+    resolution: {integrity: sha512-2RP5s3zV/meABS6Al3Ttq7e9z2mm5tm4/Ts4vAUvqKfYkbbCAaOPtQSgf/zi5ejCYu9U+49X22LyLTU6MLyKlg==}
     engines: {node: '>=22.13'}
     hasBin: true
 
@@ -238,8 +277,8 @@ packages:
     resolution: {integrity: sha512-bLVMLPtstlZ4iMQHpFHTR7GAGj2jxi8Dg0s2h2MafAE4uSWF98FC/3MomU51iQAMf8/qDUbKWf5GxuvvVcXEhw==}
     engines: {node: '>=20'}
 
-  turndown@7.2.4:
-    resolution: {integrity: sha512-I8yFsfRzmzK0WV1pNNOA4A7y4RDfFxPRxb3t+e3ui14qSGOxGtiSP6GjeX+Y6CHb7HYaFj7ECUD7VE5kQMZWGQ==}
+  turndown@7.2.5:
+    resolution: {integrity: sha512-EKZvCCFHh8sWttpAMs10U6niZFJ2cpz8LkCPlylxoG4JcHF50J7EHnnBW3AY1qXtUMu7kDjCp7dnggB1sIbqEQ==}
     engines: {node: '>=18', npm: '>=9'}
 
   undici@7.30.1:
@@ -270,6 +309,27 @@ packages:
     resolution: {integrity: sha512-JZnDKK8B0RCDw84FNdDAIpZK+JuJw+s7Lz8nksI7SIuU3UXJJslUthsi+uWBUYOwPFwW7W7PRLRfUKpxjtjFCw==}
 
 snapshots:
+
+  '@agent-browser/cli-darwin-arm64@0.44.0':
+    optional: true
+
+  '@agent-browser/cli-darwin-x64@0.44.0':
+    optional: true
+
+  '@agent-browser/cli-linux-arm64-gnu@0.44.0':
+    optional: true
+
+  '@agent-browser/cli-linux-arm64-musl@0.44.0':
+    optional: true
+
+  '@agent-browser/cli-linux-x64-gnu@0.44.0':
+    optional: true
+
+  '@agent-browser/cli-linux-x64-musl@0.44.0':
+    optional: true
+
+  '@agent-browser/cli-win32-x64-msvc@0.44.0':
+    optional: true
 
   '@asamuzakjp/css-color@5.1.11':
     dependencies:
@@ -321,44 +381,52 @@ snapshots:
 
   '@exodus/bytes@1.15.1': {}
 
-  '@llamaindex/liteparse-darwin-arm64@2.8.0':
+  '@llamaindex/liteparse-darwin-arm64@2.21.2':
     optional: true
 
-  '@llamaindex/liteparse-darwin-x64@2.8.0':
+  '@llamaindex/liteparse-darwin-x64@2.21.2':
     optional: true
 
-  '@llamaindex/liteparse-linux-arm64-gnu@2.8.0':
+  '@llamaindex/liteparse-linux-arm64-gnu@2.21.2':
     optional: true
 
-  '@llamaindex/liteparse-linux-x64-gnu@2.8.0':
+  '@llamaindex/liteparse-linux-x64-gnu@2.21.2':
     optional: true
 
-  '@llamaindex/liteparse-linux-x64-musl@2.8.0':
+  '@llamaindex/liteparse-linux-x64-musl@2.21.2':
     optional: true
 
-  '@llamaindex/liteparse-win32-arm64-msvc@2.8.0':
+  '@llamaindex/liteparse-win32-arm64-msvc@2.21.2':
     optional: true
 
-  '@llamaindex/liteparse-win32-x64-msvc@2.8.0':
+  '@llamaindex/liteparse-win32-x64-msvc@2.21.2':
     optional: true
 
-  '@llamaindex/liteparse@2.8.0':
+  '@llamaindex/liteparse@2.21.2':
     dependencies:
       commander: 12.1.0
     optionalDependencies:
-      '@llamaindex/liteparse-darwin-arm64': 2.8.0
-      '@llamaindex/liteparse-darwin-x64': 2.8.0
-      '@llamaindex/liteparse-linux-arm64-gnu': 2.8.0
-      '@llamaindex/liteparse-linux-x64-gnu': 2.8.0
-      '@llamaindex/liteparse-linux-x64-musl': 2.8.0
-      '@llamaindex/liteparse-win32-arm64-msvc': 2.8.0
-      '@llamaindex/liteparse-win32-x64-msvc': 2.8.0
+      '@llamaindex/liteparse-darwin-arm64': 2.21.2
+      '@llamaindex/liteparse-darwin-x64': 2.21.2
+      '@llamaindex/liteparse-linux-arm64-gnu': 2.21.2
+      '@llamaindex/liteparse-linux-x64-gnu': 2.21.2
+      '@llamaindex/liteparse-linux-x64-musl': 2.21.2
+      '@llamaindex/liteparse-win32-arm64-msvc': 2.21.2
+      '@llamaindex/liteparse-win32-x64-msvc': 2.21.2
 
   '@mixmark-io/domino@2.2.0': {}
 
   '@mozilla/readability@0.6.0': {}
 
-  agent-browser@0.37.1: {}
+  agent-browser@0.44.0:
+    optionalDependencies:
+      '@agent-browser/cli-darwin-arm64': 0.44.0
+      '@agent-browser/cli-darwin-x64': 0.44.0
+      '@agent-browser/cli-linux-arm64-gnu': 0.44.0
+      '@agent-browser/cli-linux-arm64-musl': 0.44.0
+      '@agent-browser/cli-linux-x64-gnu': 0.44.0
+      '@agent-browser/cli-linux-x64-musl': 0.44.0
+      '@agent-browser/cli-win32-x64-msvc': 0.44.0
 
   bidi-js@1.0.3:
     dependencies:
@@ -424,7 +492,7 @@ snapshots:
     dependencies:
       entities: 8.0.0
 
-  pnpm@11.15.1: {}
+  pnpm@11.29.0: {}
 
   punycode@2.3.1: {}
 
@@ -452,7 +520,7 @@ snapshots:
     dependencies:
       punycode: 2.3.1
 
-  turndown@7.2.4:
+  turndown@7.2.5:
     dependencies:
       '@mixmark-io/domino': 2.2.0
 

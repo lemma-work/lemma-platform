@@ -1,7 +1,7 @@
 {
   "name": "lemma-frontend",
   "private": true,
-  "version": "0.10.1",
+  "version": "0.11.0",
   "type": "module",
   "scripts": {
     "dev": "node server/dev-watch.mjs --dev",
@@ -71,7 +71,7 @@
     "@types/jsdom": "^30.0.0",
     "@types/node": "^26.6.10",
     "@types/novnc__novnc": "^1.7.0",
-    "@types/react": "^19.2.0",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.0",
     "@types/three": "^0.187.0",
     "eslint": "^10.15.0",

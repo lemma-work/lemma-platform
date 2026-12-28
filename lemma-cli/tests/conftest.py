@@ -1,7 +1,11 @@
 from __future__ import annotations
 
-import pytest
+import os
+from contextlib import ExitStack, nullcontext
+from pathlib import Path
 from types import SimpleNamespace
+
+import pytest
 
 from typer.testing import CliRunner
 
@@ -133,11 +137,46 @@ def json_state():
     )
 
 
-@pytest.fixture
-def patch_run(monkeypatch):
-    def _patch(module, *, client, state):
-        monkeypatch.setattr(
-            module, "run_with_client", lambda ctx, fn: fn(client, state)
-        )
+def _store_config(state, monkeypatch) -> None:
+    """Make ``state``'s config what the CLI loads, the way a user would have it:
+    its stored defaults in ``~/.lemma/config.json`` (HOME is this test's own),
+    and its per-command pod and org as LEMMA_POD_ID / LEMMA_ORG_ID."""
+    from lemma_sdk.config import DEFAULT_SERVER_NAME, save_config
 
-    return _patch
+    config = getattr(state, "config", None) or {}
+    runtime = config.get("_runtime") or {}
+    stored = {key: value for key, value in config.items() if key != "_runtime"}
+    save_config(
+        Path(os.environ["HOME"]) / ".lemma" / "config.json",
+        {
+            "active_server": DEFAULT_SERVER_NAME,
+            "servers": {DEFAULT_SERVER_NAME: stored},
+        },
+    )
+    for key, variable in (("pod", "LEMMA_POD_ID"), ("org", "LEMMA_ORG_ID")):
+        if runtime.get(key):
+            monkeypatch.setenv(variable, str(runtime[key]))
+
+
+@pytest.fixture
+def use_client(monkeypatch):
+    """Run CLI commands against ``client`` instead of a server.
+
+    The client goes in through ``using_client_factory``, the CLI's own seam, so
+    the command, the state the CLI builds and ``run_with_client`` all run for
+    real. ``state`` is the config to run under: its ``config`` dict, as the
+    fixtures below write it (``defaults``, and ``_runtime`` for a pod or org
+    selected for one command).
+    """
+    from lemma_cli.cli_core.state import using_client_factory
+
+    with ExitStack() as stack:
+
+        def _use(*, client, state=None) -> None:
+            if state is not None:
+                _store_config(state, monkeypatch)
+            stack.enter_context(
+                using_client_factory(lambda _state: nullcontext(client))
+            )
+
+        yield _use

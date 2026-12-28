@@ -146,6 +146,38 @@ fn the_backend_sees_the_canonical_host() {
 }
 
 #[test]
+fn the_alias_origin_reads_as_the_app_and_no_other_origin_is_touched() {
+    let origin_after = |origin: &str| {
+        let mut request = Request::builder()
+            .uri("/_lemma/apps/access/tickets")
+            .header(HOST, "app.lemma.localhost:61001")
+            .header(hyper::header::ORIGIN, origin)
+            .body(Body::empty())
+            .unwrap();
+        rewrite_request(&mut request, &target()).unwrap();
+        request.headers()[hyper::header::ORIGIN]
+            .to_str()
+            .unwrap()
+            .to_owned()
+    };
+    // A private app's ticket is named by its Origin; framed through the alias,
+    // that Origin must be the app's own.
+    assert_eq!(
+        origin_after("http://app.lemma.localhost:61001"),
+        "http://orders.apps.lemma.localhost:52414"
+    );
+    // The workspace, another alias, or a stranger stay who they are, and are
+    // refused as foreign by the backend.
+    for untouched in [
+        "http://app.lemma.localhost:61000",
+        "http://app.lemma.localhost:61002",
+        "http://attacker.example:61001",
+    ] {
+        assert_eq!(origin_after(untouched), untouched);
+    }
+}
+
+#[test]
 fn only_requests_for_this_alias_are_served() {
     let target = target();
     let host = |value: &str| HeaderValue::from_str(value).unwrap();

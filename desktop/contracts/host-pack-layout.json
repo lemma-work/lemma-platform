@@ -47,7 +47,12 @@
     "spells: `lemma_apps_config.json` is read by `import_connector_catalog.py`,",
     "which locald runs. It still has to be in the pack -- without it the",
     "connector setup fails -- but the Rust half cannot look for it in a file",
-    "that does not mention it."
+    "that does not mention it.",
+    "",
+    "`absent_on` lists the platforms (`sys.platform` values) whose packs do not",
+    "carry an entry. Functions run on the Mac itself, so a Windows pack has no",
+    "function runtime and no `uv`: the producer skips them there, and the",
+    "checker must not then refuse the pack for lacking them."
   ],
   "required": [
     {
@@ -63,7 +68,8 @@
       "what": "frontend Node.js",
       "candidates": [
         "frontend/node/bin/node",
-        "frontend/node/node.exe"
+        "frontend/node/node.exe",
+        "backend/tools/node/bin/node"
       ],
       "producer_writes": null
     },
@@ -160,6 +166,30 @@
       "producer_writes": "release.json",
       "must_not_be_empty": true,
       "named_by_consumer": true
+    },
+    {
+      "what": "the function runtime a pod's functions run in on the Mac",
+      "path": "backend/function-runtime/app/sandbox_runtime/function",
+      "producer_writes": "destination / \"function\"",
+      "must_not_be_empty": true,
+      "named_by_consumer": true,
+      "absent_on": ["win32"]
+    },
+    {
+      "what": "the function runtime's own packages",
+      "path": "backend/function-runtime/site-packages",
+      "producer_writes": "runtime / \"site-packages\"",
+      "must_not_be_empty": true,
+      "named_by_consumer": false,
+      "absent_on": ["win32"]
+    },
+    {
+      "what": "the uv that builds function dependencies",
+      "path": "backend/bin/uv",
+      "producer_writes": "\"bin\" / \"uv\"",
+      "must_not_be_empty": true,
+      "named_by_consumer": true,
+      "absent_on": ["win32"]
     }
   ]
 }

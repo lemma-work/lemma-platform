@@ -8,6 +8,7 @@ import zipfile
 import pytest
 
 from app.modules.function.application import function_artifact_builder as builder_module
+from app.modules.workspace.config import workspace_settings
 from app.modules.function.application.function_artifact_builder import (
     FunctionArtifactBuilder,
     parse_runtime_header,
@@ -155,7 +156,7 @@ def test_archive_streams_members_with_writestr_identical_output(tmp_path) -> Non
     (deps / "__pycache__").mkdir()
     (deps / "__pycache__" / "x.pyc").write_bytes(b"skip")
     manifest = FunctionArtifactManifest(
-        runtime_abi=builder_module.RUNTIME_ABI,
+        runtime_abi=builder_module.LINUX_RUNTIME_ABI,
         builder_digest="digest",
         dependency_lock=(),
         input_model="Input",
@@ -185,3 +186,88 @@ def test_archive_streams_members_with_writestr_identical_output(tmp_path) -> Non
             expected.writestr(info, (tmp_path / relative).read_bytes())
     assert archive == expected_buffer.getvalue()
     assert digest == hashlib.sha256(archive).hexdigest()
+
+
+def test_the_build_target_follows_where_functions_run(monkeypatch) -> None:
+    """Dependencies are built for the platform the runtime is on, and the
+    manifest's ABI says which, so the same source on the Mac and in the Linux
+    sandbox are two revisions."""
+    monkeypatch.setattr(workspace_settings, "function_runtime_target", "host")
+    host = builder_module.build_target()
+    monkeypatch.setattr(workspace_settings, "function_runtime_target", "sandbox")
+    sandbox = builder_module.build_target()
+
+    assert host.python_platform == "aarch64-apple-darwin"
+    assert host.runtime_abi == builder_module.MACOS_ARM64_RUNTIME_ABI
+    assert sandbox.python_platform == builder_module.FUNCTION_PYTHON_PLATFORM
+    assert sandbox.runtime_abi == builder_module.LINUX_RUNTIME_ABI
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("on_host", [True, False])
+async def test_a_dependency_with_no_macos_build_is_named_as_such(
+    monkeypatch, on_host: bool
+) -> None:
+    """uv's "no wheels with a matching platform tag" means, on the Mac, a
+    package that publishes nothing for macOS arm64 -- said plainly, with the
+    way out. In the Linux sandbox the same failure keeps its old message."""
+
+    class _FailingProcess:
+        returncode = 1
+
+        async def communicate(self):
+            return b"", (
+                b"Because numpy-legacy==0.1 has no wheels with a matching "
+                b"platform tag and building from source is disabled, ..."
+            )
+
+    async def _fake_create_subprocess_exec(*_args, **_kwargs):
+        return _FailingProcess()
+
+    monkeypatch.setattr(
+        builder_module.asyncio, "create_subprocess_exec", _fake_create_subprocess_exec
+    )
+    monkeypatch.setattr(
+        workspace_settings, "function_runtime_target", "host" if on_host else "sandbox"
+    )
+    builder = FunctionArtifactBuilder(lambda _function_id: MemoryStorage())
+
+    with pytest.raises(FunctionValidationError) as excinfo:
+        await builder.build(
+            function_id=uuid4(),
+            code=source(),
+            python_packages=("numpy-legacy",),
+        )
+
+    message = str(excinfo.value)
+    assert ("no build for macOS on Apple Silicon" in message) is on_host
+    assert ("could not be resolved" in message) is not on_host
+    assert "numpy-legacy" in message
+
+
+@pytest.mark.asyncio
+async def test_a_host_build_asks_uv_for_apple_silicon_wheels(monkeypatch) -> None:
+    seen: list[tuple[str, ...]] = []
+
+    class _FailingProcess:
+        returncode = 1
+
+        async def communicate(self):
+            return b"", b"stop here"
+
+    async def _record(*args, **_kwargs):
+        seen.append(tuple(str(arg) for arg in args))
+        return _FailingProcess()
+
+    monkeypatch.setattr(builder_module.asyncio, "create_subprocess_exec", _record)
+    monkeypatch.setattr(workspace_settings, "function_runtime_target", "host")
+    builder = FunctionArtifactBuilder(lambda _function_id: MemoryStorage())
+
+    with pytest.raises(FunctionValidationError):
+        await builder.build(
+            function_id=uuid4(), code=source(), python_packages=("orjson",)
+        )
+
+    (compile_call,) = seen
+    platform = compile_call[compile_call.index("--python-platform") + 1]
+    assert platform == "aarch64-apple-darwin"

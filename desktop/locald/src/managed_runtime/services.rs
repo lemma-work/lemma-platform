@@ -3,8 +3,9 @@
 
 use super::*;
 
-pub(crate) const PRIVATE_SERVICE_PORTS: [(&str, u16); 3] =
-    [("PostgreSQL", 5432), ("Redis", 6379), ("SuperTokens", 3567)];
+/// The guest services the backend reaches. Authentication is not one of them:
+/// the backend answers the SuperTokens Core API itself (`AUTH_CORE=embedded`).
+pub(crate) const PRIVATE_SERVICE_PORTS: [(&str, u16); 2] = [("PostgreSQL", 5432), ("Redis", 6379)];
 
 /// Which private WSL distribution this installation owns.
 ///
@@ -124,42 +125,12 @@ pub(crate) fn private_connection_reason(kind: io::ErrorKind) -> &'static str {
 }
 
 impl ManagedRuntimeController {
-    /// Wait for everything `start_with_progress` left in flight.
+    /// Confirm the private services answer, after the host processes started.
     ///
-    /// The auth service is started there and joined here, so it comes up beside
-    /// the backend instead of in front of it. Nothing may report ready before
-    /// this returns: a workspace whose first action is signing in would meet an
-    /// auth service that is not answering yet, which is a worse failure than
-    /// the wait this removes.
-    ///
-    /// Called after the host processes are up rather than before, which is the
-    /// whole point -- and it is also why a failure here has to stop them. The
-    /// caller owns that, because it owns the processes.
+    /// Called after the host processes are up rather than before, so a failure
+    /// here has to stop them. The caller owns that, because it owns the
+    /// processes.
     pub fn await_private_services(&self) -> io::Result<()> {
-        let pending = self
-            .pending_auth
-            .lock()
-            .expect("pending auth lock poisoned")
-            .take();
-        if let Some(handle) = pending {
-            match handle.join() {
-                Ok(Ok(())) => {}
-                Ok(Err(error)) => {
-                    let _ = self.runtime.capture_diagnostics();
-                    let _ = self.runtime.stop();
-                    return Err(error);
-                }
-                // A panicked worker is not a runtime the caller should keep
-                // using, and joining loses the payload, so say which thread.
-                Err(_) => {
-                    let _ = self.runtime.capture_diagnostics();
-                    let _ = self.runtime.stop();
-                    return Err(io::Error::other(
-                        "the private auth service failed to start (worker panicked)",
-                    ));
-                }
-            }
-        }
         let status = self
             .status
             .lock()
@@ -168,6 +139,10 @@ impl ManagedRuntimeController {
         let Some(status) = status else {
             return Ok(());
         };
+        // On the Mac they were started, and answered, before migrations.
+        if self.native.is_some() {
+            return Ok(());
+        }
         // The same check as before, in the same place in the sequence relative
         // to anything that uses these services -- only now the services had the
         // backend's boot to finish coming up in, so it usually finds them ready.
@@ -228,11 +203,16 @@ impl ManagedRuntimeController {
         #[cfg(target_os = "macos")]
         self.ensure_loopback_relay();
         #[cfg(target_os = "macos")]
-        for (label, port, guest_port) in [
-            ("postgres", self.spec.ports.postgres, 5432),
-            ("redis", self.spec.ports.redis, 6379),
-            ("supertokens", self.spec.ports.supertokens, 3567),
-        ] {
+        let guest_services = if self.native.is_some() {
+            Vec::new()
+        } else {
+            vec![
+                ("postgres", self.spec.ports.postgres, 5432),
+                ("redis", self.spec.ports.redis, 6379),
+            ]
+        };
+        #[cfg(target_os = "macos")]
+        for (label, port, guest_port) in guest_services {
             match TcpForwarder::start_private(
                 label,
                 SocketAddr::from((Ipv4Addr::LOCALHOST, port)),

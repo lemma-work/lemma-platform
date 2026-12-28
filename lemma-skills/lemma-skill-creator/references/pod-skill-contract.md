@@ -96,7 +96,7 @@ lemma files cat /skills/<name>/SKILL.md
 
 Download every resource that will change. Treat `write` as an upsert: after the ownership preflight it is suitable for creating or replacing an exact text path. Do not use `append` to revise structured instructions. Do not use `rm` as synchronization; deletion is a separate destructive action.
 
-Add `--pod <pod>` to file commands when the shell is not already bound to the intended pod. In Lemma's local harness or MCP-routed environment, run these CLI examples through `lemma_exec_command` so the current workspace identity and pod are injected.
+Add `--pod <pod>` to file commands when the shell is not already bound to the intended pod. Inside a Lemma, run these CLI examples with the command tool the run has (`exec_command` in Lemma's own agents, `lemma_exec_command` for a coding agent connected over MCP; `load_skill` names the right one) so the person's identity and the pod are injected. The `pod_write_file` tool writes the same exact paths without a shell.
 
 Do not confuse pod publication with `lemma skills install`. The latter copies Lemma's bundled skills into supported external coding-agent directories and may replace an installed copy; it does not publish a custom directory into a pod's `/skills` catalog.
 

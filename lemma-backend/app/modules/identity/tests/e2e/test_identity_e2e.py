@@ -1526,6 +1526,7 @@ async def test_google_signinup_is_blocked_for_existing_emailpassword_user(
 
 
 @pytest.mark.asyncio
+@pytest.mark.supertokens_core
 async def test_email_signup_is_blocked_for_existing_google_user(
     async_client: AsyncClient,
     google_signinup,
@@ -1554,6 +1555,7 @@ async def test_email_signup_is_blocked_for_existing_google_user(
 
 
 @pytest.mark.asyncio
+@pytest.mark.supertokens_core
 async def test_email_signin_is_blocked_for_existing_google_user(
     async_client: AsyncClient,
     google_signinup,
@@ -1582,6 +1584,7 @@ async def test_email_signin_is_blocked_for_existing_google_user(
 
 
 @pytest.mark.asyncio
+@pytest.mark.supertokens_core
 async def test_existing_google_user_can_signinup_again(
     google_signinup,
     mock_google_provider,

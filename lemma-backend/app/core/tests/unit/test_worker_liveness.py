@@ -88,3 +88,30 @@ async def test_a_redis_that_cannot_answer_is_not_a_dead_worker(redis):
     redis.exists = _fail
 
     assert await worker_liveness.read_worker_liveness(redis) is None
+
+
+async def test_an_embedded_worker_writes_the_heartbeat_readiness_reads(
+    tmp_path, monkeypatch
+) -> None:
+    """Desktop embeds the worker in the API. The API skips its watchdog for an
+    embedded worker, so the worker runtime's has to run -- it used to skip
+    too, and readiness judged a stale file at the shared default path."""
+    import asyncio
+
+    from app.core.config import settings
+    from app.core.infrastructure.work import process
+    from app.core.observability.worker_liveness import heartbeat_file_state
+
+    heartbeat = tmp_path / "worker-heartbeat"
+    monkeypatch.setattr(settings, "worker_heartbeat_path", str(heartbeat))
+    tasks = process._monitors("lemma-worker", embedded=True)
+    try:
+        for _ in range(50):
+            if heartbeat.exists():
+                break
+            await asyncio.sleep(0.1)
+        assert heartbeat_file_state(str(heartbeat)) == "ok"
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)

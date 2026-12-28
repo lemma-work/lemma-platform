@@ -7,6 +7,12 @@ import base64
 import httpx
 import pytest
 
+# Every target here is a reserved ``.invalid`` host (RFC 6761: it never
+# resolves). The executor sends each request through the URL guard, which
+# resolves the host; a real one like api.github.com made these unit tests
+# depend on the runner's DNS, and a CI runner that answered with an address
+# the guard refuses failed them all. Under test an unresolvable host passes the
+# guard, and the mock transport answers.
 from app.modules.connectors.infrastructure.adapters.openapi_http_executor import (
     OpenApiHttpExecutionError,
     OpenApiHttpExecutor,
@@ -50,7 +56,7 @@ async def test_get_path_substitution_and_array_query(monkeypatch):
         "mode": "openapi",
         "method": "GET",
         "path": "/repos/{owner}/{repo}/issues",
-        "server_url": "https://api.github.com",
+        "server_url": "https://api.github.invalid",
         "path_params": ["owner", "repo"],
         "query_params": [{"name": "labels", "style": "form", "explode": False}],
         "header_params": [],
@@ -65,7 +71,9 @@ async def test_get_path_substitution_and_array_query(monkeypatch):
         handler,
     )
     assert result == {"ok": True}
-    assert seen["url"] == "https://api.github.com/repos/me/demo/issues?labels=bug%2Cp1"
+    assert (
+        seen["url"] == "https://api.github.invalid/repos/me/demo/issues?labels=bug%2Cp1"
+    )
     assert seen["auth"] == "Bearer tok123"
     assert seen["ua"] == "lemma"
 
@@ -84,7 +92,7 @@ async def test_post_json_body(monkeypatch):
         "mode": "openapi",
         "method": "POST",
         "path": "/repos/{owner}/{repo}/issues",
-        "server_url": "https://api.github.com",
+        "server_url": "https://api.github.invalid",
         "path_params": ["owner", "repo"],
         "query_params": [],
         "header_params": [],
@@ -193,7 +201,7 @@ async def test_binary_response_returns_binary_content_result(monkeypatch):
         "mode": "openapi",
         "method": "GET",
         "path": "/tarball",
-        "server_url": "https://api.github.com",
+        "server_url": "https://api.github.invalid",
         "path_params": [],
         "query_params": [],
         "header_params": [],
@@ -212,7 +220,7 @@ async def test_missing_path_param_raises(monkeypatch):
         "mode": "openapi",
         "method": "GET",
         "path": "/repos/{owner}",
-        "server_url": "https://api.github.com",
+        "server_url": "https://api.github.invalid",
         "path_params": ["owner"],
         "query_params": [],
         "header_params": [],
@@ -227,7 +235,7 @@ _GIT_REF_EXECUTION = {
     "mode": "openapi",
     "method": "PATCH",
     "path": "/repos/{owner}/{repo}/git/refs/{ref}",
-    "server_url": "https://api.github.com",
+    "server_url": "https://api.github.invalid",
     "path_params": ["owner", "repo", "ref"],
     "multi_segment_path_params": ["ref"],
     "query_params": [],
@@ -256,7 +264,7 @@ async def test_a_multi_segment_path_param_keeps_its_slashes(monkeypatch):
         {"owner": "me", "repo": "demo", "ref": "heads/main"},
         handler,
     )
-    assert seen["url"] == "https://api.github.com/repos/me/demo/git/refs/heads/main"
+    assert seen["url"] == "https://api.github.invalid/repos/me/demo/git/refs/heads/main"
 
 
 @pytest.mark.asyncio
@@ -303,7 +311,7 @@ async def test_non_2xx_raises_with_status(monkeypatch):
         "mode": "openapi",
         "method": "POST",
         "path": "/x",
-        "server_url": "https://api.github.com",
+        "server_url": "https://api.github.invalid",
         "path_params": [],
         "query_params": [],
         "header_params": [],
@@ -320,7 +328,7 @@ async def test_raw_mode_and_ssrf_guard(monkeypatch):
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, json={"path": str(request.url.path)})
 
-    hr = {"mode": "raw", "server_url": "https://api.github.com"}
+    hr = {"mode": "raw", "server_url": "https://api.github.invalid"}
     result = await _run(
         monkeypatch, hr, {"method": "GET", "path": "/repos/o/r"}, handler
     )
@@ -843,7 +851,7 @@ async def test_no_call_sends_a_method_override(monkeypatch, override):
 
     await _run(
         monkeypatch,
-        {"mode": "raw", "server_url": "https://api.github.com"},
+        {"mode": "raw", "server_url": "https://api.github.invalid"},
         {"method": "GET", "path": "/x", "headers": {override: "DELETE"}},
         handler,
     )
@@ -853,7 +861,7 @@ async def test_no_call_sends_a_method_override(monkeypatch, override):
             "mode": "openapi",
             "method": "GET",
             "path": "/x",
-            "server_url": "https://api.github.com",
+            "server_url": "https://api.github.invalid",
             "header_params": [override],
             "default_headers": {override: "PATCH"},
         },

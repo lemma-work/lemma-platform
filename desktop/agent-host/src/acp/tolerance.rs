@@ -26,7 +26,7 @@ use std::collections::HashSet;
 use std::future::Future;
 use std::sync::{Mutex, OnceLock};
 
-use agent_client_protocol::schema::v1::{RequestPermissionRequest, SessionNotification};
+use agent_client_protocol::v1::schema::{RequestPermissionRequest, SessionNotification};
 use agent_client_protocol::{Agent, ConnectionTo, Dispatch, HandleDispatchFrom, Handled};
 use serde_json::{Map, Value, json};
 

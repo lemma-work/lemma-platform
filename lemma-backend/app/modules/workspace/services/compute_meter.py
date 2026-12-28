@@ -336,6 +336,24 @@ async def end_unseen_sessions(
     return ended
 
 
+async def end_sessions_where_last_metered(
+    uow_factory: UnitOfWorkFactory, machine_id: UUID
+) -> None:
+    """End a machine's open session at the last time it was seen running,
+    writing nothing more: for a machine that stopped earlier, unobserved --
+    its VM switched off -- whose stopped time is not compute it used."""
+    async with uow_factory() as uow:
+        await uow.session.execute(
+            update(MachineSessionModel)
+            .where(
+                MachineSessionModel.sandbox_id == machine_id,
+                MachineSessionModel.ended_at.is_(None),
+            )
+            .values(ended_at=MachineSessionModel.metered_until)
+        )
+        await uow.commit()
+
+
 async def close_sessions(
     uow_factory: UnitOfWorkFactory, machine_id: UUID, *, now: datetime | None = None
 ) -> None:

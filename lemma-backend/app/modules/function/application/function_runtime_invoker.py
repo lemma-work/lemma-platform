@@ -33,6 +33,8 @@ from app.modules.function.application.function_runtime_route_resolver import (
     FunctionRuntimeRouteResolver,
 )
 from app.modules.function.config import function_settings
+from app.modules.workspace.contracts.function_runtime import functions_run_on_host
+from app.modules.function.contracts.runtime_gateway import host_runtime_gateway_url
 from app.modules.function.contracts.runtime import (
     RuntimeAcceptedResponse,
     RuntimeIdentity,
@@ -51,6 +53,15 @@ logger = get_logger(__name__)
 
 
 def runtime_gateway_url() -> str:
+    """Where the pod's runtime reaches the backend: artifacts, terminal
+    reports, and the SDK base URL a function calls the Lemma API on.
+
+    On this Mac it is the backend's loopback address; a sandbox reaches the
+    backend by whatever name its fabric gives it (``host.lemma.internal`` in
+    the Desktop VM).
+    """
+    if functions_run_on_host():
+        return host_runtime_gateway_url()
     configured = function_settings.function_runtime_gateway_url or settings.api_url
     return configured.rstrip("/")
 

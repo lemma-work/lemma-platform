@@ -6,7 +6,8 @@ from fastapi import APIRouter, status
 
 from app.core.api.dependencies import CurrentUser, UoWDep
 from app.core.api.pagination import parse_uuid_page_token
-from app.core.api.actor_policy import require_person
+from app.core.api.actor_policy import require_person_or_approval
+from app.core.authorization.permissions import Permissions
 from app.core.authorization.service import AuthorizationDataService
 from app.modules.identity.contracts import OrganizationRole
 from app.modules.pod.api.dependencies import PodJoinRequestServiceDep
@@ -18,6 +19,12 @@ from app.modules.pod.api.schemas.pod_schemas import (
 from app.modules.pod.domain.pod_entities import PodJoinRequestStatus
 
 router = APIRouter(prefix="/pods/{pod_id}/join-requests", tags=["Pod Join Requests"])
+
+
+def _decides(action_label: str):
+    return require_person_or_approval(
+        Permissions.POD_MEMBER_MANAGE, action_label, open_to_apps=False
+    )
 
 
 @router.post(
@@ -133,7 +140,10 @@ async def list_join_requests(
     summary="Approve Pod Join Request",
     description="Approve a pending pod join request and add user to org/pod",
     response_model=PodJoinRequestCreateResponse,
-    dependencies=[require_person("approve join requests")],
+    # Approving picks the new member's roles by the approver's role rather than
+    # through the authorizer, so an app's page could not be held to its
+    # publisher here: apps stay out. An agent approves once its person does.
+    dependencies=[_decides("approve join requests")],
 )
 async def approve_join_request(
     pod_id: UUID,
@@ -174,7 +184,7 @@ async def approve_join_request(
     summary="Reject Pod Join Request",
     description="Turn down a pending pod join request; the asker is told by email",
     response_model=PodJoinRequestCreateResponse,
-    dependencies=[require_person("decline join requests")],
+    dependencies=[_decides("decline join requests")],
 )
 async def reject_join_request(
     pod_id: UUID,

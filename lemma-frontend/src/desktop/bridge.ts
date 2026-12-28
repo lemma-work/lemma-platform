@@ -69,6 +69,9 @@ export const WORKSPACE_COMMANDS = [
     "bind_conversation_folder",
     "unbind_conversation_folder",
     "adopt_conversation_folder",
+    /* Show the conversation's folder in Finder, for the Computer pane when
+       there is no machine to show. Refuses outside a local install. */
+    "reveal_conversation_folder",
     /* The address to frame a pod app at: an alias on the workspace's own
        host on macOS, the app's own URL elsewhere. See `pod-apps.ts`. */
     "app_frame_url",
@@ -80,6 +83,10 @@ export const WORKSPACE_COMMANDS = [
     "local_sharing",
     "set_start_at_login",
     "set_host_execution",
+    /* The Linux sandbox switch, and the restart of the local stack that
+       applies it. */
+    "set_linux_sandbox",
+    "restart_local_stack",
     "repair_runtime",
     "open_logs",
     "prepare_sandbox_image",

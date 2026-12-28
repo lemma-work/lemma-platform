@@ -1,6 +1,62 @@
 use super::*;
+use crate::lifecycle::Refused;
+use std::time::Duration;
+
+/// Whether this Mac must run its own Lemma's agents' commands: the VM, the
+/// only other place they could run, is off, and macOS's sandbox exists to
+/// confine them. `vm_active` is `None` with no managed runtime, where nothing
+/// says the VM is off.
+pub(crate) fn agents_must_run_here(vm_active: Option<bool>, confinable: bool) -> bool {
+    vm_active == Some(false) && confinable
+}
+
+/// Why host execution cannot be turned off while the Linux sandbox is.
+pub(crate) const HOST_EXECUTION_REQUIRED: &str =
+    "Agents' commands run on this Mac while the Linux sandbox is off; there is nowhere \
+     else for them to run. Turn on the Linux sandbox in Settings \u{203a} This Mac first.";
 
 impl Daemon {
+    fn agents_must_run_here(&self) -> bool {
+        agents_must_run_here(
+            self.managed_runtime
+                .as_ref()
+                .map(|runtime| runtime.vm_active()),
+            crate::agent_host::host_execution_available(),
+        )
+    }
+
+    /// Keep host execution on for this Mac's own Lemma while the VM is off.
+    ///
+    /// With PostgreSQL and Valkey on the Mac the VM boots only for the Linux
+    /// sandbox. Without it, a pairing with host execution off -- the host's
+    /// own default, from when the VM was where commands went -- gave agents
+    /// nowhere to run a command: Lemma's tools reached for a VM that was not
+    /// there and the coding agent was told "the machine isn't responding".
+    /// Called at pairing and at every start, so turning the sandbox off, or a
+    /// host config written before this rule, cannot leave it off.
+    pub(super) fn keep_agents_running_here(&self) -> io::Result<()> {
+        let config = self.agent_host.config_path();
+        if self.agents_must_run_here()
+            && crate::agent_host::has_local_pairing(&config)
+            && !crate::agent_host::host_execution_enabled(&config)
+        {
+            self.agent_host.set_host_execution(true)?;
+        }
+        Ok(())
+    }
+
+    /// The host-execution switch, refusing "off" when it is the only place
+    /// commands can run.
+    fn set_host_execution(&self, enabled: bool) -> io::Result<()> {
+        if !enabled && self.agents_must_run_here() {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                HOST_EXECUTION_REQUIRED,
+            ));
+        }
+        self.agent_host.set_host_execution(enabled)
+    }
+
     // Desktop calls this on full quit. The daemon deliberately outlives the
     // app, so anything that must not survive the app - an open LAN or public
     // exposure, and the Agent Host - is torn down here rather than at daemon
@@ -88,11 +144,11 @@ impl Daemon {
     /// `pair` and `unpair` reach the backend, so they can take seconds. The
     /// caller gets an immediate ack and the outcome as a later `done`/`error`,
     /// the same shape every other slow locald operation uses.
-    /// Run an Agent Host lifecycle or pairing command off the client thread.
     ///
-    /// `pair` and `unpair` reach the backend, so they can take seconds. The
-    /// caller gets an immediate ack and the outcome as a later `done`/`error`,
-    /// the same shape every other slow locald operation uses.
+    /// One command runs at a time, and one that arrives while another runs
+    /// waits for its turn (see `AGENT_HOST_QUEUE_WAIT`) rather than being
+    /// refused: the page sends "who is signed in" and "pair" together, and
+    /// the supervisor's own once-a-second check takes the same turn.
     pub(super) fn start_agent_host_operation(
         self: &Arc<Self>,
         command: String,
@@ -100,13 +156,6 @@ impl Daemon {
         client: mpsc::SyncSender<String>,
     ) {
         let id = request.get("id").cloned();
-        if self.agent_lifecycle.begin().is_err() {
-            self.send_direct(
-                &client,
-                error_event("busy", "Agent Host is busy or stopping", id.as_ref()),
-            );
-            return;
-        }
         self.send_direct(
             &client,
             json!({
@@ -119,7 +168,15 @@ impl Daemon {
         let daemon = Arc::clone(self);
         thread::spawn(move || {
             // Released however this thread ends -- see `lifecycle::Finish`.
-            let _finish = daemon.agent_lifecycle.finish_on_drop();
+            let _finish = match daemon.agent_lifecycle.enter_within(AGENT_HOST_QUEUE_WAIT) {
+                Ok(finish) => finish,
+                Err(refused) => {
+                    let (code, message) = agent_host_refusal(&command, &refused);
+                    let _ = daemon.write_daemon_log(&format!("Agent Host {message}"));
+                    daemon.send_direct(&client, error_event(code, message, id.as_ref()));
+                    return;
+                }
+            };
             let text = |key: &str| {
                 request
                     .get(key)
@@ -131,12 +188,15 @@ impl Daemon {
                 "agent-host.start" => daemon.agent_host.start(),
                 "agent-host.stop" => daemon.agent_host.stop(),
                 "agent-host.restart" => daemon.agent_host.restart(),
-                "agent-host.pair" => daemon.agent_host.pair(
-                    &text("url"),
-                    &text("pairing_code"),
-                    &text("name"),
-                    request.get("reenable").and_then(Value::as_bool) == Some(true),
-                ),
+                "agent-host.pair" => daemon
+                    .agent_host
+                    .pair(
+                        &text("url"),
+                        &text("pairing_code"),
+                        &text("name"),
+                        request.get("reenable").and_then(Value::as_bool) == Some(true),
+                    )
+                    .and_then(|()| daemon.keep_agents_running_here()),
                 "agent-host.session" => {
                     let user = text("user_id");
                     daemon
@@ -149,7 +209,7 @@ impl Daemon {
                         .agent_host
                         .unpair((!target.is_empty()).then_some(target.as_str()))
                 }
-                "agent-host.host-execution" => daemon.agent_host.set_host_execution(
+                "agent-host.host-execution" => daemon.set_host_execution(
                     request
                         .get("enabled")
                         .and_then(Value::as_bool)
@@ -184,15 +244,66 @@ impl Daemon {
                         "agent_host": status,
                     }));
                 }
-                Err(error) => daemon.send_direct(
-                    &client,
-                    error_event(
-                        "agent-host-operation-failed",
-                        error.to_string(),
-                        id.as_ref(),
-                    ),
-                ),
+                Err(error) => {
+                    // The page shows a plain "couldn't connect" and points at
+                    // the log; without this line the reason went nowhere.
+                    let _ =
+                        daemon.write_daemon_log(&format!("Agent Host {command} failed: {error}"));
+                    daemon.send_direct(
+                        &client,
+                        error_event(
+                            "agent-host-operation-failed",
+                            error.to_string(),
+                            id.as_ref(),
+                        ),
+                    )
+                }
             }
         });
+    }
+}
+
+/// How long an Agent Host command waits for the one in flight to finish.
+///
+/// Long enough for a pairing (one backend round trip, `CLI_TIMEOUT` at most)
+/// or the supervisor's own check; short enough that the command still runs
+/// well inside the 190 seconds the shell gives the whole request.
+pub(crate) const AGENT_HOST_QUEUE_WAIT: Duration = Duration::from_secs(60);
+
+/// The error code and message for a command that never got its turn.
+pub(crate) fn agent_host_refusal(command: &str, refused: &Refused) -> (&'static str, String) {
+    let verb = command.strip_prefix("agent-host.").unwrap_or(command);
+    match refused {
+        Refused::Stopping => (
+            "stopping",
+            format!("{verb} was not run because Lemma is stopping"),
+        ),
+        Refused::StillBusy => (
+            "busy",
+            format!(
+                "{verb} was not run: another Agent Host change was still running after {} seconds",
+                AGENT_HOST_QUEUE_WAIT.as_secs()
+            ),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod placement_tests {
+    use super::agents_must_run_here;
+
+    #[test]
+    fn without_the_vm_agents_run_here() {
+        assert!(agents_must_run_here(Some(false), true));
+    }
+
+    #[test]
+    fn anything_else_leaves_the_persons_choice() {
+        // The VM is up: commands have somewhere else to run.
+        assert!(!agents_must_run_here(Some(true), true));
+        // No managed runtime: nothing says the VM is off.
+        assert!(!agents_must_run_here(None, true));
+        // Nothing to confine commands with.
+        assert!(!agents_must_run_here(Some(false), false));
     }
 }

@@ -39,6 +39,7 @@ import { WidgetsNamespace } from "./namespaces/widgets.js";
 import { MachinesNamespace } from "./namespaces/machines.js";
 import { WebLoginsNamespace } from "./namespaces/web-logins.js";
 import { DatastoreNamespace } from "./namespaces/datastore.js";
+import { HooksNamespace } from "./namespaces/hooks.js";
 
 export type { LemmaConfig };
 export type { LemmaAppConfig };
@@ -83,6 +84,8 @@ export class LemmaClient {
   readonly calls: CallsNamespace;
   readonly decisions: DecisionsNamespace;
   readonly datastore: DatastoreNamespace;
+  /** Addresses a service outside the pod posts JSON to, each delivery a row. */
+  readonly hooks: HooksNamespace;
   /** Alias of {@link datastore}, matching the Python SDK's `pod.queries`. */
   readonly queries: DatastoreNamespace;
 
@@ -163,8 +166,9 @@ export class LemmaClient {
       this.auth,
     );
     this.queries = this.datastore;
+    this.hooks = new HooksNamespace(this._generated, podIdFn);
 
-    this.users = new UsersNamespace(this._generated);
+    this.users = new UsersNamespace(this._generated, this.auth);
     this.icons = new IconsNamespace(this._generated);
     this.pods = new PodsNamespace(this._generated, this._http);
     this.podMembers = new PodMembersNamespace(this._generated);

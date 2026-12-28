@@ -37,10 +37,13 @@ status endpoint. What you have to get right is the trigger:
   defaults to "all" there — that default does not carry over, and a schedule
   without it is refused.
 - **Creating one needs `datastore.table.update` on the watched table**, not just
-  record-write. A `POD_USER` who can add rows may still not be able to create the
-  trigger.
+  record-write — a `POD_USER` who can add rows cannot create the default
+  (`rows: "ALL"`) trigger. A member's own trigger sets `config.rows:
+  "OWNER_READABLE"`: it then takes only `datastore.record.read` on the table
+  (plus `schedule.create` and execute on the target), sees only rows its owner
+  can read, and runs every change as its owner (`schedules-and-triggers.md`).
 - **On a shared (non-RLS) table there is no row owner**, so the run falls back to
-  the schedule's creator — every member's write runs as *that* person. If you
+  the schedule's owner — every member's write runs as *that* person. If you
   want per-user scoping, the table must be RLS-on.
 - **A loop is capped, not prevented.** An agent writing back into the *watched*
   table re-fires the trigger, until the daily fire cap pauses the schedule

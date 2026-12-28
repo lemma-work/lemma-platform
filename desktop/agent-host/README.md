@@ -150,6 +150,9 @@ somewhere else.
 - Agent Host does not advertise ACP client-side filesystem or terminal
   capabilities, permission requests fail closed, and known unrestricted or
   pre-approved provider modes are filtered and rejected again at dispatch.
+  Sessions start in the harness's checked low-prompt mode where it has one
+  (Claude Code `auto`, Codex `agent`); see the permission mode section of
+  `docs/architecture/agent-host.md`.
 - ACP sessions open and resume in the conversation's persistent directory. A cancellation is
   first an ACP `session/cancel`, so the agent ends its own turn and the provider
   flushes the session file the next turn resumes from; a process-tree kill is

@@ -8,7 +8,7 @@ guess about adapter output that turned out wrong.
 
     python3 record_transcript.py \
         --adapter claude-code \
-        --out claude-code@0.62.0/tools.jsonl \
+        --out claude-code@0.115.1/tools.jsonl \
         -- node /path/to/claude-agent-acp
 
 The recorder plays the client side of ACP: it opens a session in a scratch
@@ -94,14 +94,38 @@ below in order and keep every message short.
 KEPT_OPTION_CHOICES = 3
 
 
+RECORDED_ACCOUNT = {
+    "label": "Recorded account",
+    "email": "recorder@example.com",
+    "organization": "Recorder",
+}
+
+
+def redact_accounts(value: object) -> None:
+    """Replace, in place, every account an auth status names."""
+    if isinstance(value, list):
+        for item in value:
+            redact_accounts(item)
+    elif isinstance(value, dict):
+        if "email" in value:
+            for key, stand_in in RECORDED_ACCOUNT.items():
+                if key in value:
+                    value[key] = stand_in
+        for item in value.values():
+            redact_accounts(item)
+
+
 def redact_machine(message: dict) -> dict:
     """Drop what describes the recording machine rather than the adapter.
 
     `available_commands_update` lists the recorder's own installed skills and
     commands, and a select option lists every model its account can reach.
     Neither shape matters to a normalizer beyond "a list arrived", so both are
-    cut down to a stable stand-in.
+    cut down to a stable stand-in. An auth status names the signed-in account
+    -- its email and organization -- which belongs to the person who
+    recorded, not the adapter, and is replaced wherever it appears.
     """
+    redact_accounts(message)
     params = message.get("params")
     update = params.get("update") if isinstance(params, dict) else None
     if isinstance(update, dict) and update.get("sessionUpdate") == "available_commands_update":

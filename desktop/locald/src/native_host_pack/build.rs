@@ -205,10 +205,8 @@ pub(crate) fn build(
                 material.redis_password
             ),
         ),
-        (
-            "SUPERTOKENS_CORE_URL",
-            format!("http://127.0.0.1:{SUPERTOKENS_PORT}"),
-        ),
+        // No SUPERTOKENS_CORE_URL: locald renders `AUTH_CORE=embedded`, and the
+        // backend answers the core API itself.
         ("LOCAL_KREUZBERG_ENABLED", "false".to_owned()),
         ("KREUZBERG_URL", String::new()),
         ("DOCUMENT_PROCESSOR", "xberg".to_owned()),
@@ -217,6 +215,13 @@ pub(crate) fn build(
         // user is waiting on; the default of four slots, sized for a worker
         // with a container to itself, is felt here as UI latency.
         ("WORK_SLOTS_JSON", r#"{"ingestion": 1}"#.to_owned()),
+        // This installation's own file. The default is one shared path in the
+        // system temporary folder, which any other Lemma backend on the Mac --
+        // a dev run, a test -- also writes, and readiness reads.
+        (
+            "WORKER_HEARTBEAT_PATH",
+            path_text(&paths.root.join("run/worker-heartbeat"))?,
+        ),
         // Sandboxes are provisioned in-process by the workspace module, so
         // there is no manager URL, key or database of its own here.
         ("WORKSPACE_PROVIDER", "lemma_local".to_owned()),
@@ -338,6 +343,12 @@ pub(crate) fn build(
         // framed through `app.lemma.localhost:<alias port>` calls that same
         // origin, which forwards to the backend like every other request.
         ("APP_API_VIA_APP_ORIGIN", "true".to_owned()),
+        // Pod apps are private by default, and a private app opens only for
+        // someone holding its access cookie. That cookie is `__Host-` and so
+        // Secure, which an http:// page need not be given; this swaps it for a
+        // host-only one on `*.localhost`, which never leaves the machine.
+        // Without it every installed app -- Tasks first -- answered "not found".
+        ("PRIVATE_APPS_OVER_HTTP", "true".to_owned()),
         (
             "APP_BASE_DOMAIN",
             format!("{}:{backend_port}", domain.apps_domain()),
@@ -416,6 +427,7 @@ pub(crate) fn build(
             path_text(&bindings.runtime_bundle)?,
         );
     }
+    insert_host_function_env(&mut backend_env, &bindings, &data_root, backend_port)?;
 
     // What decides whether the one-time setups need to run again.
     //
@@ -586,4 +598,43 @@ pub(crate) fn build(
             },
         ],
     }))
+}
+
+/// What the backend needs to run pods' functions on this Mac
+/// (docs/architecture/desktop-host-functions.md).
+///
+/// The loopback gateway and the per-pod folders always: a checkout's backend
+/// runs the runtime from its own source, and needs them as much as a pack's.
+/// The interpreter and runtime only when the pack has the runtime, so a pack
+/// from before it shipped starts exactly as it did. `uv` only when it exists:
+/// otherwise the backend keeps looking for one on PATH, as before.
+///
+/// Where functions run is not rendered here: unset, the backend runs them on
+/// this Mac. Nothing writes `FUNCTION_RUNTIME_TARGET` yet.
+fn insert_host_function_env(
+    backend_env: &mut BTreeMap<&'static str, String>,
+    bindings: &Bindings,
+    data_root: &Path,
+    backend_port: u16,
+) -> io::Result<()> {
+    backend_env.insert(
+        "FUNCTION_HOST_RUNTIME_GATEWAY_URL",
+        format!("http://127.0.0.1:{backend_port}"),
+    );
+    backend_env.insert(
+        "WORKSPACE_HOST_FUNCTION_ROOT",
+        path_text(&data_root.join("function-runtimes"))?,
+    );
+    if let Some(runtime) = &bindings.function_runtime {
+        if runtime.join("app/sandbox_runtime/function").is_dir() {
+            backend_env.insert("WORKSPACE_HOST_FUNCTION_RUNTIME_PATH", path_text(runtime)?);
+            if let Some(python) = bindings.python.first() {
+                backend_env.insert("WORKSPACE_HOST_FUNCTION_PYTHON", python.clone());
+            }
+        }
+    }
+    if bindings.uv.is_file() {
+        backend_env.insert("FUNCTION_BUILDER_EXECUTABLE", path_text(&bindings.uv)?);
+    }
+    Ok(())
 }

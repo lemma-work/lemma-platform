@@ -1,3 +1,5 @@
+import { agentSignInCommandByName } from "@/data/runtimes";
+
 /** History fetching and a teammate's reply are independent kinds of progress. */
 export function transcriptState({ loading, hasTurns, hasStreamingText, error }: {
     loading: boolean;
@@ -62,9 +64,24 @@ const CODING_AGENT_FAILURES: { pattern: RegExp; text: string }[] = [
     },
 ];
 
+/* The Agent Host's own sentence for a signed-out agent ends "then press
+   Re-check", a button only its card has. Said here with the command, and
+   where Check again is. */
+const SIGNED_OUT = /^(.+?) is installed on this computer but not signed in/i;
+
 export function runFailure(message: string | null | undefined): RunFailure {
     const said = (message ?? "").trim();
     if (!said) return { text: "That run failed.", codingAgents: false };
+    const signedOut = SIGNED_OUT.exec(said);
+    if (signedOut) {
+        const name = signedOut[1].trim();
+        const command = agentSignInCommandByName(name);
+        const how = command ? `Run \`${command}\` in Terminal` : `Sign in to ${name} in Terminal`;
+        return {
+            text: `${name} isn’t signed in on this computer. ${how}, then press Check again in Coding agents settings and send your message again.`,
+            codingAgents: true,
+        };
+    }
     const known = CODING_AGENT_FAILURES.find(({ pattern }) => pattern.test(said));
     return known ? { text: known.text, codingAgents: true } : { text: said, codingAgents: false };
 }

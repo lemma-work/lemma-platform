@@ -27,9 +27,12 @@ pub mod method {
     pub const FILE_MOVE: &str = "file.move";
     pub const FILE_DELETE: &str = "file.delete";
     pub const SECRET_DELIVER: &str = "secret.deliver";
+    pub const PYTHON_ENSURE: &str = "python.ensure";
+    pub const PYTHON_EXECUTE: &str = "python.execute";
+    pub const PYTHON_DELETE: &str = "python.delete";
 
     /// Every method, for the contract test.
-    pub const ALL: [&str; 16] = [
+    pub const ALL: [&str; 19] = [
         WORKSPACE_OPEN,
         WORKSPACE_CLOSE,
         PROCESS_START,
@@ -46,6 +49,9 @@ pub mod method {
         FILE_MOVE,
         FILE_DELETE,
         SECRET_DELIVER,
+        PYTHON_ENSURE,
+        PYTHON_EXECUTE,
+        PYTHON_DELETE,
     ];
 }
 
@@ -223,6 +229,11 @@ pub struct HostExecutionStatus {
     /// inline instead, in chunks a frame can carry.
     #[serde(default)]
     pub transfers: bool,
+    /// The agent's browser on this computer (`host_browser`), reached at
+    /// `cdp_port` on loopback. Absent: this host runs none, and Lemma keeps
+    /// the browser where it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub browser: Option<crate::host_browser::BrowserStatus>,
 }
 
 impl HostExecutionStatus {
@@ -233,6 +244,7 @@ impl HostExecutionStatus {
             platform: platform().to_owned(),
             available: super::seatbelt::available(),
             transfers: true,
+            browser: None,
         }
     }
 }

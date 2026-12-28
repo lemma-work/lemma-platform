@@ -40,3 +40,22 @@ await build({
 copyFileSync(outFile, publicOutFile);
 console.log(`Built browser bundle (esbuild) at ${outFile}`);
 console.log(`Updated committed browser bundle at ${publicOutFile}`);
+
+// The private-app sign-in page's script. The backend inlines it into that page
+// (app/modules/apps/api/app_access_page.py), so it is minified and carries only
+// app-access.ts: the page used to load all of lemma-client.js for three calls.
+const gateOutFile = path.join(sdkDir, "dist", "browser", "lemma-app-access.js");
+const gatePublicOutFile = path.join(sdkDir, "public", "lemma-app-access.js");
+await build({
+  entryPoints: [path.join(sdkDir, "src", "app-access-gate.ts")],
+  bundle: true,
+  format: "iife",
+  globalName: "LemmaAppAccess",
+  platform: "browser",
+  target: "es2019",
+  minify: true,
+  legalComments: "none",
+  outfile: gateOutFile,
+});
+copyFileSync(gateOutFile, gatePublicOutFile);
+console.log(`Updated committed app-access bundle at ${gatePublicOutFile}`);

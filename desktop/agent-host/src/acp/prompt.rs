@@ -178,16 +178,14 @@ pub(crate) const SETUP_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// Bound one of those requests.
 pub(crate) async fn before_prompt_deadline<T>(
     what: &str,
-    request: impl Future<Output = Result<T, agent_client_protocol::schema::v1::Error>>,
-) -> Result<T, agent_client_protocol::schema::v1::Error> {
+    request: impl Future<Output = Result<T, agent_client_protocol::Error>>,
+) -> Result<T, agent_client_protocol::Error> {
     match tokio::time::timeout(SETUP_REQUEST_TIMEOUT, request).await {
         Ok(result) => result,
-        Err(_) => Err(
-            agent_client_protocol::schema::v1::Error::internal_error().data(format!(
-                "the agent did not answer {what} within {}s",
-                SETUP_REQUEST_TIMEOUT.as_secs()
-            )),
-        ),
+        Err(_) => Err(agent_client_protocol::Error::internal_error().data(format!(
+            "the agent did not answer {what} within {}s",
+            SETUP_REQUEST_TIMEOUT.as_secs()
+        ))),
     }
 }
 

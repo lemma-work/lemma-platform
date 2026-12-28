@@ -224,6 +224,14 @@ impl OperatorConfigStore {
             "LEMMA_LOCAL_OWNER_KEY".into(),
             self.owner_key(&config.install_id)?,
         );
+        // Desktop answers the SuperTokens Core API inside the backend
+        // (`identity/infrastructure/authcore/`) rather than running the Core
+        // container; the secret its keys derive from lives only in the vault.
+        environment.insert("AUTH_CORE".into(), "embedded".into());
+        environment.insert(
+            "AUTH_CORE_SECRET".into(),
+            self.auth_core_secret(&config.install_id)?,
+        );
         // One lookup, used for both the readiness flag and the provider key
         // below. `secret_presence` would answer the same question by reading
         // every secret this install has, and each of those is a separate vault

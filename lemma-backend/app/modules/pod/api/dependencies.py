@@ -19,8 +19,10 @@ from app.modules.pod.infrastructure.named_pods import NamedPods
 from app.modules.pod.infrastructure.open_pods import OpenPods
 from app.modules.pod.infrastructure.owned_pods import OwnedPods
 from app.modules.pod.services.pod_address_service import PodAddressService
-from app.modules.pod.infrastructure.pod_repositories import (
+from app.modules.pod.infrastructure.pod_join_request_repository import (
     PodJoinRequestRepository,
+)
+from app.modules.pod.infrastructure.pod_repositories import (
     PodRepository,
     PodMemberRepository,
 )

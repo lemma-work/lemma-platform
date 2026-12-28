@@ -51,6 +51,9 @@ pod.tables.public_rows("signups")   # what is open, and what could be
 pod.tables.close_public_rows("signups")
 ```
 
+From the CLI: `lemma tables public-rows open signups -c full_name -c email --audience anyone`
+(`show signups`, `close signups`, `list`).
+
 Every column the table needs (required, no default) must be open, or opening is
 refused with the reason. Open only what the form asks; never a column meant for
 the team (notes, status, owner).
@@ -59,8 +62,10 @@ the team (notes, status, owner).
 
 Forms reach the pod through its **web chat** (a web widget): its public key is
 the form's door, and its chat answers questions beside the form. Use the pod's
-existing one or make one: `pod.web_widgets.list()` / `pod.web_widgets.create({"name": "Website"})`.
-Each widget has `page_url` and `embed`.
+existing one or make one: `pod.web_widgets.list()` / `pod.web_widgets.create({"name": "Website"})`,
+or `lemma web-widgets list` / `lemma web-widgets create Website --answer anyone`.
+Each widget has `page_url` and `embed`; `lemma web-widgets update Website --origin https://example.com`
+sets where it may run.
 
 - **Fastest — share a link:** `{page_url}?table=signups`. Lemma draws the form from
   the open columns, with the chat beside it. Done in seconds; offer this first.

@@ -16,6 +16,7 @@ from app.modules.workspace.domain.sandbox import (
 )
 from app.modules.workspace.providers.base import (
     ProcessDescriptor,
+    ProviderBusy,
     ProviderGone,
     ProviderInstance,
     ProviderObject,
@@ -763,6 +764,25 @@ class TestAnUnreachableSandboxStopsBeingRetriedForever:
         assert desired_state == SandboxDesiredState.PRESENT.value, (
             "giving up early would stop compute that is probably still fine"
         )
+
+    async def test_a_sandbox_that_took_work_is_never_given_up_on(
+        self, sweeper, provider, service, sandbox_uow_factory
+    ) -> None:
+        """A busy refusal is an answer, not silence: however stale the idle
+        snapshot, the running sandbox is not recorded as released."""
+        sandbox = await _workspace(service)
+        await service.ensure(sandbox.id)
+        await self._age(sandbox_uow_factory, sandbox.id, seconds=7200)
+
+        async def _busy(instance, *, kind, deadline_at):
+            raise ProviderBusy("took work after the busy check")
+
+        provider.release = _busy  # type: ignore[method-assign]
+
+        assert await sweeper.release_idle(idle_after_seconds=600) == 0
+
+        _, desired_state = await self._last_used_at(sandbox_uow_factory, sandbox.id)
+        assert desired_state == SandboxDesiredState.PRESENT.value
 
 
 def _volume(*, name: str, sandbox_id: UUID | None, storage_generation: int | None):

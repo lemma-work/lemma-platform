@@ -20,6 +20,18 @@ describe("ConversationsNamespace.pendingInteractions", () => {
   });
 });
 
+describe("ConversationsNamespace.run", () => {
+  it("reads one run of a conversation in the bound pod", async () => {
+    const request = vi.fn(async () => ({ id: "run-1", status: "COMPLETED" }));
+    const http = { request } as unknown as HttpClient;
+    const conversations = new ConversationsNamespace(http, () => "pod-1");
+
+    await expect(conversations.run("conv-1", "run-1")).resolves.toEqual({ id: "run-1", status: "COMPLETED" });
+
+    expect(request).toHaveBeenCalledWith("GET", "/pods/pod-1/conversations/conv-1/runs/run-1");
+  });
+});
+
 function setup() {
   const request = vi.fn(async () => ({
     items: [],

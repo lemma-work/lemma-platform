@@ -7,6 +7,31 @@ import type { WorkflowRunResponse } from "../openapi_client/models/WorkflowRunRe
 import type { WorkflowRunStatus } from "../openapi_client/models/WorkflowRunStatus.js";
 import type { WorkflowUpdateRequest } from "../openapi_client/models/WorkflowUpdateRequest.js";
 import { WorkflowsService } from "../openapi_client/services/WorkflowsService.js";
+import { parseSSEJson, readSSE } from "../streams.js";
+
+/**
+ * One frame of a run's stream: the whole run and whether it has finished, or
+ * the server saying its read broke off (`error`, with a message).
+ */
+export type WorkflowRunStreamFrame =
+  | { type: "run" | "completed"; data: WorkflowRunResponse }
+  | { type: "error"; data: string };
+
+/**
+ * A run's stream ended before the run did: the server's read broke off, or the
+ * connection closed without a `completed` frame. The run itself goes on;
+ * watching again picks it up from how it stands then.
+ */
+export class WorkflowRunStreamInterruptedError extends Error {
+  override name = "WorkflowRunStreamInterruptedError";
+  constructor(
+    message: string,
+    /** The last state the stream delivered, if any. */
+    readonly lastRun?: WorkflowRunResponse,
+  ) {
+    super(message);
+  }
+}
 
 export class WorkflowsNamespace {
   constructor(
@@ -115,5 +140,49 @@ export class WorkflowsNamespace {
      */
     retry: (runId: string, podId = this.podId()) =>
       this.http.request<WorkflowRunResponse>("POST", `/pods/${podId}/workflow-runs/${runId}/retry`),
+
+    /**
+     * Server-sent events carrying a run's state as it advances: the raw body,
+     * for a caller that reads the frames itself (see `readSSE`). The first
+     * frame is the whole run and so is every later one, so reconnecting is a
+     * matter of replacing state. `watch` reads the frames for you.
+     */
+    stream: (runId: string, options: { podId?: string; signal?: AbortSignal } = {}) =>
+      this.http.stream(`/pods/${options.podId ?? this.podId()}/workflow-runs/${runId}/stream`, {
+        signal: options.signal,
+      }),
+
+    /**
+     * The run, each time it changes, starting with how it stands now. Ends
+     * after the run reaches a terminal status (the `completed` frame) or when
+     * `signal` aborts. Throws `WorkflowRunStreamInterruptedError` when the
+     * stream stops before either: watch again to carry on.
+     */
+    watch: (runId: string, options: { podId?: string; signal?: AbortSignal } = {}) =>
+      this.watchRun(runId, options),
   };
+
+  private async *watchRun(
+    runId: string,
+    options: { podId?: string; signal?: AbortSignal },
+  ): AsyncGenerator<WorkflowRunResponse, void, unknown> {
+    let last: WorkflowRunResponse | undefined;
+    for await (const event of readSSE(await this.runs.stream(runId, options))) {
+      const frame = parseSSEJson<WorkflowRunStreamFrame>(event);
+      if (!frame?.data) continue;
+      if (frame.type === "error") {
+        throw new WorkflowRunStreamInterruptedError(String(frame.data), last);
+      }
+      last = frame.data;
+      yield frame.data;
+      if (frame.type === "completed") return;
+    }
+    // Closed without a `completed` frame. The caller's own abort is a normal
+    // end; anything else left them holding a state that may still be moving.
+    if (options.signal?.aborted) return;
+    throw new WorkflowRunStreamInterruptedError(
+      "The run's stream closed before the run finished. Watch it again to continue.",
+      last,
+    );
+  }
 }

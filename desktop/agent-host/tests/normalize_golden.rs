@@ -13,7 +13,7 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use agent_client_protocol::schema::v1::SessionUpdate;
+use agent_client_protocol::v1::schema::SessionUpdate;
 use lemma_agent_host::normalize::{Dialect, Normalized, Normalizer, RunContext};
 use serde_json::{Value, json};
 

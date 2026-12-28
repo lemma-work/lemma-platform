@@ -25,6 +25,8 @@ from __future__ import annotations
 import re
 import unicodedata
 
+from app.core.email.undeliverable import is_undeliverable
+
 _ADJECTIVES = (
     "Amber",
     "Bright",
@@ -167,7 +169,10 @@ def first_name_from_address(email: str | None) -> str | None:
     """
     said = (email or "").strip()
     at = said.rfind("@")
-    if at < 1:
+    if at < 1 or is_undeliverable(said):
+        # A stand-in Lemma made up spells nobody's name: the Mac owner's
+        # `owner@…` named their workspace "Owner's workspace", which then
+        # never took the name they typed a moment later.
         return None
     first = _LOCAL_PART_SEPARATORS.split(said[:at].split("+")[0])[0]
     if len(first) < 2 or not first.isalpha():

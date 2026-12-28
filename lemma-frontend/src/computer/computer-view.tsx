@@ -17,7 +17,8 @@ import { useMachines } from "./environments-queries";
 import { STATUS_WORD } from "./environments";
 import { screenSay } from "./machine";
 import { useWorkspaceStatus } from "./queries";
-import { startupProgress } from "./startup";
+import { computerUnavailable, startupProgress } from "./startup";
+import { canBindConversationFolder, revealConversationFolder } from "@/desktop/folders";
 import { WorkspaceStartup } from "./startup-view";
 import { useBrowser, useConversationDirectory, useFileBody, useFiles, useFileStat, useOpenBrowserTab, wholeFile } from "./queries";
 import {
@@ -184,7 +185,9 @@ export function ComputerView({ podId, conversationId, visible, lead, trail }: {
     const asked = at ?? home.data ?? null;
     const workspace = useWorkspaceStatus(visible && onMine);
     const preparing = startupProgress(workspace.data) !== null;
-    const listing = useFiles(asked, wake, visible && onMine && !preparing);
+    /* Nothing to list on a computer the server cannot ask about. */
+    const unreachable = workspace.data?.state === "unavailable";
+    const listing = useFiles(asked, wake, visible && onMine && !preparing && !unreachable);
     const first = listing.data?.pages[0];
     const roots = rootsOf(first);
     /* The server's own word for where we are, because it resolved the path it
@@ -195,8 +198,10 @@ export function ComputerView({ podId, conversationId, visible, lead, trail }: {
        resting state and a second request to be told so again is one nobody
        needed. */
     const browser = useBrowser(visible && onMine && first !== undefined && !first.sleeping);
-    const state = machineState(first, browser.data, listing.isPending);
-    const say = screenSay(state, browser.data);
+    const browserState = browser.data?.state;
+    const state = machineState(first, browserState, listing.isPending && !unreachable);
+    const say = screenSay(state, browserState);
+    const unavailable = computerUnavailable(workspace.data, browser.data);
 
     const all = listing.data?.pages.flatMap((page) => page.entries ?? []) ?? [];
     const shown = ordered(noise ? all : all.filter((entry) => !isNoise(entry)));
@@ -267,7 +272,8 @@ export function ComputerView({ podId, conversationId, visible, lead, trail }: {
             {openFile ? <FileBody path={openFile} /> : (
                 <>
                     {preparing && <p className="computer-note" role="status">Your computer is still starting.</p>}
-                    {!preparing && listing.isPending && <LoadingRows label="Loading files" />}
+                    {unreachable && <p className="computer-note" role="status">There are no files to show from here.</p>}
+                    {!preparing && !unreachable && listing.isPending && <LoadingRows label="Loading files" />}
                     {listing.isError && (
                         <p className="computer-note" role="alert">
                             This computer could not be read.{" "}
@@ -388,10 +394,19 @@ export function ComputerView({ podId, conversationId, visible, lead, trail }: {
                 )}
                 <div className="cstage envs__stage">
                     {onMine && preparing && <WorkspaceStartup status={workspace.data} />}
-                    {onMine && !preparing && (
+                    {onMine && !preparing && unavailable && (
+                        <Unavailable
+                            detail={unavailable.detail}
+                            conversationId={conversationId}
+                            cwd={home.data ?? null}
+                            checking={workspace.isFetching || browser.isFetching}
+                            onCheck={() => { void workspace.refetch(); void browser.refetch(); }}
+                        />
+                    )}
+                    {onMine && !preparing && !unavailable && (
                         <Screen
                             state={state}
-                            browser={browser.data}
+                            browser={browserState}
                             conversationId={conversationId}
                             visible={visible}
                             busy={tab.busy}
@@ -419,6 +434,42 @@ export function ComputerView({ podId, conversationId, visible, lead, trail }: {
                 )}
             </div>
         </section>
+    );
+}
+
+/** No computer to show: the server's sentence, and where the work is instead.
+ *
+ *  On a Mac whose Linux sandbox is off, agents work in each conversation's
+ *  folder on the Mac itself, so that folder is offered rather than a retry
+ *  that cannot succeed. Checking again is still a click away, for a probe
+ *  that was only briefly out of reach. */
+function Unavailable({ detail, conversationId, cwd, checking, onCheck }: {
+    detail: string;
+    conversationId: string | null;
+    cwd: string | null;
+    checking: boolean;
+    onCheck: () => void;
+}) {
+    const folder = useMutation({ mutationFn: () => revealConversationFolder(conversationId, cwd) });
+    const canOpen = canBindConversationFolder() && Boolean(conversationId || cwd);
+    return (
+        <div className="computer-empty" role="status">
+            <TerminalIcon size={26} />
+            <p>{detail}</p>
+            {canOpen && (
+                <button className="btn btn--primary" disabled={folder.isPending} onClick={() => folder.mutate()}>
+                    <FolderIcon size={15} /> Open this conversation’s folder
+                </button>
+            )}
+            <button className="btn" disabled={checking} onClick={onCheck}>
+                {checking ? "Checking…" : "Check again"}
+            </button>
+            {folder.isError && (
+                <p className="computer-note" role="alert">
+                    {folder.error instanceof Error ? folder.error.message : "Couldn’t open the folder."}
+                </p>
+            )}
+        </div>
     );
 }
 

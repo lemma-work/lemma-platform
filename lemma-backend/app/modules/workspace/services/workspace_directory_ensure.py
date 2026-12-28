@@ -26,6 +26,7 @@ from app.core.bounded import BoundedDict
 from app.core.log.log import get_logger
 from app.core.request_context import create_inherited_task
 from app.modules.workspace.contracts import SandboxInfo
+from app.modules.workspace.domain.linux_sandbox import LinuxSandboxOff
 from app.modules.workspace.services.local_sandbox_client import LocalSandboxClient
 from app.sandbox_health import record_sandbox_reachable, record_sandbox_unreachable
 
@@ -293,6 +294,9 @@ class WorkspaceDirectoryEnsureMixin:
                 # credential, or cannot be reconciled at all, is not usable, and
                 # capability health has to say so. Only those: a path conflict
                 # is about this directory, not about the fabric.
+                # A VM switched off refuses by design: not a broken fabric.
+                if isinstance(exc, LinuxSandboxOff):
+                    raise
                 if reconciling or isinstance(exc, SandboxUnauthorized):
                     record_sandbox_unreachable()
                     logger.warning(

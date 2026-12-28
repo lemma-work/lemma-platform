@@ -23,6 +23,11 @@ export class OrganizationsNamespace {
     return this.client.request(() => OrganizationsService.orgGet(orgId));
   }
 
+  /** Join an organization your email domain may join without an invitation. */
+  join(orgId: string) {
+    return this.client.request(() => OrganizationsService.orgJoinAutoJoin(orgId));
+  }
+
   /**
    * Every organization you belong to, each with the pods you can see in it.
    *

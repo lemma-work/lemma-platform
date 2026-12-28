@@ -61,7 +61,9 @@ export function usePodAccess({
 
     try {
       const resolvedPodId = resolvePodId(client, podId);
-      const currentUser = await client.users.current();
+      // The auth check that enabled this hook read the user moments ago;
+      // asking again only delayed the membership lookup by a round trip.
+      const currentUser = (client.auth.recentUser() as User | null) ?? await client.users.current();
       setUser(currentUser);
 
       try {

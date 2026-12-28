@@ -1,6 +1,6 @@
 {
   "name": "lemma-sdk",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "engines": {
     "node": ">=22"
   },
@@ -87,6 +87,7 @@
     }
   },
   "dependencies": {
+    "browser-tabs-lock": "^1.3.0",
     "supertokens-web-js": "^0.16.0"
   },
   "devDependencies": {

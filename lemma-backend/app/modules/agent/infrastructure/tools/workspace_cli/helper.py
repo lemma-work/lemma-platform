@@ -5,9 +5,9 @@ from app.modules.workspace.contracts import (
     PythonExecutionResult,
 )
 
-CHARACTER_LIMIT_STDOUT = 30000
-CHARACTER_LIMIT_STDERR = 10000
-CHARACTER_LIMIT_OUTPUT = 10000
+CHARACTER_LIMIT_STDOUT = 100_000
+CHARACTER_LIMIT_STDERR = 100_000
+CHARACTER_LIMIT_OUTPUT = 100_000
 
 # CSI (colours, cursor moves), OSC (window title), and single-character escapes.
 # A PTY emits these constantly; to a model they are noise that costs tokens and

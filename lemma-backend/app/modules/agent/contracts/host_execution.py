@@ -17,6 +17,7 @@ from app.modules.agent.agent_host.api import (
     AgentHostOpError,
 )
 from app.modules.agent.agent_host.api import (
+    host_browser_for,
     host_execution_host_id,
     host_for_host_sandbox,
     is_paired_to_any_of,
@@ -30,6 +31,7 @@ __all__ = [
     "HOST_OFFLINE_MESSAGE",
     "AgentHostOpClient",
     "AgentHostOpError",
+    "host_browser_for",
     "host_execution_host_id",
     "host_folder_for",
     "host_for_host_sandbox",

@@ -38,6 +38,7 @@ have no effect. The names are replaced where they are actually looked up.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from typing import Any
 
 from app.core.log.log import get_logger
@@ -57,6 +58,11 @@ _unknown_kids: dict[str, float] = {}
 
 _original_get_latest_keys: Any = None
 _patched_modules: list[Any] = []
+
+#: When set (the embedded core), where keys come from instead of the SDK's
+#: fetch. Kept apart from `_original_get_latest_keys`, which is always the
+#: SDK's own, so a reset can still restore it.
+_key_source: Callable[..., object] | None = None
 
 
 class UnknownJwksKeyError(Exception):
@@ -93,7 +99,7 @@ def _guarded_get_latest_keys(config: Any, kid: str | None = None) -> Any:
     succeeded = False
     transport_failure = False
     try:
-        keys = _original_get_latest_keys(config, kid)
+        keys = (_key_source or _original_get_latest_keys)(config, kid)
         succeeded = True
     except _TRANSPORT_ERRORS:
         transport_failure = True
@@ -143,6 +149,29 @@ def install_jwks_guard() -> None:
             _patched_modules.append(module)
 
 
+def route_jwks_to_embedded_core(get_keys: Callable[..., object]) -> None:
+    """Answer key lookups from the embedded core instead of an HTTP fetch.
+
+    ``get_keys(config, kid)`` keeps ``get_latest_keys``' contract: the matching
+    keys, or a plain ``Exception`` when there are none. The negative cache
+    above stays in front of it, emptied: a kid one source did not know says
+    nothing about the other. Call after `install_jwks_guard`.
+    """
+    global _key_source
+
+    _key_source = get_keys
+    _unknown_kids.clear()
+
+
+def route_jwks_to_network() -> None:
+    """Undo `route_jwks_to_embedded_core`: fetch keys from the core again."""
+    global _key_source
+
+    if _key_source is not None:
+        _key_source = None
+        _unknown_kids.clear()
+
+
 def reset_jwks_guard_for_test() -> None:
     """Restore the original function and clear the negative cache."""
     global _original_get_latest_keys
@@ -150,4 +179,5 @@ def reset_jwks_guard_for_test() -> None:
         module.get_latest_keys = _original_get_latest_keys
     _patched_modules.clear()
     _original_get_latest_keys = None
+    route_jwks_to_network()
     _unknown_kids.clear()

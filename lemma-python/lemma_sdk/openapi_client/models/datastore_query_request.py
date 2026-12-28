@@ -17,8 +17,8 @@ class DatastoreQueryRequest:
         query (str): Read-only SQL query executed inside this datastore schema. A single SELECT statement only; mutating
             statements (INSERT, UPDATE, DELETE, ALTER, DROP, CREATE, TRUNCATE, ...) and cross-schema references are
             rejected. Joins, aggregates, and subqueries across tables are allowed, including RLS-enabled tables — rows of an
-            RLS table are scoped to the caller unless they administer it. Example: `SELECT id, amount FROM expenses WHERE
-            amount > 100 ORDER BY created_at DESC LIMIT 20`.
+            RLS table are scoped to the caller, pod admins included, unless the request passes `mode=ADMIN`. Example:
+            `SELECT id, amount FROM expenses WHERE amount > 100 ORDER BY created_at DESC LIMIT 20`.
     """
 
     query: str

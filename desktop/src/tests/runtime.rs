@@ -235,7 +235,9 @@ fn update_metadata_reads_runtime_artifacts_all_or_nothing() {
     );
     assert_eq!(whole.runtime_artifacts.len(), 2);
     let nowhere = std::path::Path::new("/nonexistent/lemma-runtime");
-    assert_eq!(whole.runtime_bytes_to_download(nowhere), Some(10));
+    assert_eq!(whole.runtime_bytes_to_download(nowhere, true), Some(10));
+    // A Mac without the Linux sandbox downloads no guest.
+    assert_eq!(whole.runtime_bytes_to_download(nowhere, false), Some(5));
 
     for partial in [
         json!({"host": entry("a")}),
@@ -247,7 +249,7 @@ fn update_metadata_reads_runtime_artifacts_all_or_nothing() {
             "darwin-aarch64",
         );
         assert!(metadata.runtime_artifacts.is_empty());
-        assert_eq!(metadata.runtime_bytes_to_download(nowhere), Some(10));
+        assert_eq!(metadata.runtime_bytes_to_download(nowhere, true), Some(10));
     }
 }
 

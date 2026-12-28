@@ -84,8 +84,10 @@ def carry_outcome(
         if _same(owned, block):
             return [f"same:{block['sentence']}"], []
         return [f"kept:{owned['sentence']}"], [
-            f"Kept what this pod already owns ('{owned['sentence']}'); the "
-            f"bundle's ('{block['sentence']}') was not set."
+            (
+                f"Kept what this pod already owns ('{owned['sentence']}'); the "
+                f"bundle's ('{block['sentence']}') was not set."
+            )
         ]
     try:
         client.pods.set_outcome(pod_id, build_request(OutcomeInput, block))
@@ -93,8 +95,10 @@ def carry_outcome(
     except LemmaAPIError as exc:
         if exc.status_code == 404:
             return [], [
-                "This server does not keep what a pod owns, so the bundle's "
-                f"('{block['sentence']}') was not set."
+                (
+                    "This server does not keep what a pod owns, so the bundle's "
+                    f"('{block['sentence']}') was not set."
+                )
             ]
         if "measure" not in block:
             return [], [f"What this bundle's pod owns was not set: {exc.message}"]
@@ -105,7 +109,9 @@ def carry_outcome(
     except LemmaAPIError as exc:
         return [], [f"What this bundle's pod owns was not set: {exc.message}"]
     return [f"set:{block['sentence']}"], [
-        f"Set what this pod owns ('{block['sentence']}') without its measure, "
-        f"which could not be read ({refusal}). Set it again with "
-        "`lemma pods owns set` once it reads."
+        (
+            f"Set what this pod owns ('{block['sentence']}') without its measure, "
+            f"which could not be read ({refusal}). Set it again with "
+            "`lemma pods owns set` once it reads."
+        )
     ]

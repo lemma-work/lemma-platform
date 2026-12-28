@@ -35,6 +35,7 @@ from .runtime_models import (
     WorkerReady,
     WorkerRequest,
     WorkerResponse,
+    runtime_abi,
 )
 from .types import JsonObject
 
@@ -268,12 +269,60 @@ def _end_run_output(
             pass
 
 
+class RevisionBuiltForAnotherRuntime(ValueError):
+    """An artifact whose dependencies were built for another platform."""
+
+
+def _exit_when_orphaned(runtime_pid: int | None) -> None:
+    """Kill this worker's process group once the runtime that started it dies.
+
+    A worker reads its requests from the runtime, so it notices the runtime
+    has gone only after the call it is running returns -- never, for a call
+    that does not. Its parent changes when the runtime dies; this checks.
+
+    Against the pid the runtime passed, not one read here: a runtime that died
+    before this line ran has already been replaced as the parent, and reading
+    it now would watch the replacement. Checked once before the artifact is
+    imported -- whose top level may never return -- and then every second.
+    """
+    parent = runtime_pid if runtime_pid is not None else os.getppid()
+
+    def orphaned() -> bool:
+        return os.getppid() != parent
+
+    def kill_group() -> None:
+        os.killpg(os.getpgid(0), signal.SIGKILL)
+
+    if orphaned():
+        kill_group()
+
+    def watch() -> None:
+        while True:
+            threading.Event().wait(1.0)
+            if orphaned():
+                kill_group()
+
+    threading.Thread(target=watch, name="parent-watch", daemon=True).start()
+
+
 class LoadedRevision:
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
         self.manifest = FunctionArtifactManifest.model_validate_json(
             (self.root / "manifest.json").read_bytes()
         )
+        expected_abi = runtime_abi()
+        if self.manifest.runtime_abi != expected_abi:
+            # Before anything is imported: a dependency's compiled extension
+            # built for another platform fails to load with a message about
+            # the extension, not about where the function was built.
+            raise RevisionBuiltForAnotherRuntime(
+                f"This revision was built for {self.manifest.runtime_abi}, and "
+                f"functions here run on {expected_abi}. A function's current "
+                "revision is rebuilt for where functions run when it is "
+                "called; an earlier revision run by reference runs only where "
+                "it was built."
+            )
         dependency_path = self.manifest.dependency_path
         if dependency_path is not None:
             dependencies = (self.root / dependency_path).resolve()
@@ -549,10 +598,11 @@ def _write_protocol(stream: BinaryIO, model: WorkerReady | WorkerResponse) -> No
     stream.flush()
 
 
-def serve(root: Path) -> int:
+def serve(root: Path, *, runtime_pid: int | None = None) -> int:
     protocol_out = sys.stdout.buffer
     # User/module output must never corrupt the stdout framing channel.
     sys.stdout = sys.stderr
+    _exit_when_orphaned(runtime_pid)
     try:
         revision = LoadedRevision(root)
     except BaseException as exc:
@@ -599,10 +649,16 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--serve", action="store_true", required=True)
     parser.add_argument("--artifact-root", type=Path)
+    parser.add_argument(
+        "--runtime-pid",
+        type=int,
+        default=None,
+        help="the runtime that started this worker; it is killed once that dies",
+    )
     args = parser.parse_args()
     if args.artifact_root is None:
         parser.error("--artifact-root is required")
-    raise SystemExit(serve(args.artifact_root))
+    raise SystemExit(serve(args.artifact_root, runtime_pid=args.runtime_pid))
 
 
 if __name__ == "__main__":

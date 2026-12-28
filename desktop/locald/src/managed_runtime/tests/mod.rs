@@ -56,10 +56,12 @@ pub(super) fn test_controller() -> (tempfile::TempDir, ManagedRuntimeController)
         last_clock_error: Mutex::new(None),
         sandbox_images: Mutex::new(SandboxImageStatus::default()),
         prepared_images: root.path().join("sandbox-images.json"),
-        pending_auth: Mutex::new(None),
         pending_images: Mutex::new(None),
         cancellation: lemma_desktop_process::Cancellation::default(),
         host_loopback: HostLoopbackState::default(),
+        native: None,
+        vm_active: AtomicBool::new(true),
+        linux_sandbox: root.path().join("linux-sandbox.json"),
         status: Mutex::new(Some(ManagedRuntimeStatus {
             endpoint_host: Some("192.168.64.10".into()),
             host_gateway: "192.168.64.1".into(),

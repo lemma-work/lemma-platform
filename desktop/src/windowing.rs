@@ -412,6 +412,18 @@ pub(crate) fn build_main_window_at(
                 }
             }
             tauri::webview::PageLoadEvent::Finished => {
+                let (_mode, app_base, api_base) = navigation_context(&handle);
+                if main_frame_belongs_elsewhere(payload.url(), &app_base, &api_base) {
+                    if let Err(error) = open_pod_app_window(&handle, payload.url().as_str()) {
+                        append_install_log(&format!(
+                            "could not move a page to its own window: {error}"
+                        ));
+                    }
+                    if let Ok(workspace) = tauri::Url::parse(&app_base) {
+                        let _ = window.navigate(workspace);
+                    }
+                    return;
+                }
                 if replacing {
                     let _ = window.show();
                     let _ = window.set_focus();

@@ -199,7 +199,7 @@ SCHEDULE_TYPES: Final = frozenset({"time", "webhook", "datastore"})
 #: its filter said no, it failed before reaching a target, the run cap or the
 #: daily fire cap held it back, or it tripped the failure breaker.
 SCHEDULE_RUN_OUTCOMES: Final = frozenset(
-    {"triggered", "filtered", "failed", "skipped", "breaker_tripped"}
+    {"triggered", "filtered", "failed", "skipped", "breaker_tripped", "owner_left_pod"}
 )
 #: How a started run ended (``lemma.schedule.run.duration``).
 _SCHEDULE_TERMINAL: Final = {

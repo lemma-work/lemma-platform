@@ -313,3 +313,55 @@ async def test_a_join_request_can_be_declined_or_withdrawn(
     assert asked.json()["status"] == "PENDING"
     mine = await async_client.get(f"/pods/{pod_id}/join-requests/me", headers=asker)
     assert mine.json()["id"] == asked.json()["id"]
+
+
+@pytest.mark.asyncio
+async def test_an_outsider_joins_at_most_three_strangers_pods_a_day_and_leaving_does_not_reset_it(
+    authenticated_client: AsyncClient,
+    async_client: AsyncClient,
+):
+    """Public self-joins count against the daily cap, and the count survives
+    leaving: the record is the approved join request, not the membership."""
+    from sqlalchemy import text
+
+    from app.core.infrastructure.db.session import async_session_maker
+
+    pods = []
+    for index in range(4):
+        org = await authenticated_client.post(
+            "/organizations", json={"name": f"Cap org {index} {uuid4().hex[:6]}"}
+        )
+        assert org.status_code in (200, 201), org.text
+        pod = await authenticated_client.post(
+            "/pods",
+            json={
+                "name": f"Open pod {index}",
+                "organization_id": org.json()["id"],
+                "config": {"join_policy": "PUBLIC"},
+            },
+        )
+        assert pod.status_code == 201, pod.text
+        pods.append(pod.json())
+
+    outsider, token = await _signup_user(async_client)
+    headers = {"Authorization": f"Bearer {token}"}
+    for pod in pods[:2]:
+        joined = await async_client.post(f"/pods/{pod['id']}/join", headers=headers)
+        assert joined.status_code in (200, 201), joined.text
+
+    # Leave the first organization: the membership goes, the join stays counted.
+    async with async_session_maker() as session:
+        await session.execute(
+            text(
+                "DELETE FROM organization_members"
+                " WHERE user_id = :user AND organization_id = :org"
+            ),
+            {"user": outsider["id"], "org": pods[0]["organization_id"]},
+        )
+        await session.commit()
+
+    third = await async_client.post(f"/pods/{pods[2]['id']}/join", headers=headers)
+    assert third.status_code in (200, 201), third.text
+    fourth = await async_client.post(f"/pods/{pods[3]['id']}/join", headers=headers)
+    assert fourth.status_code == 429, fourth.text
+    assert fourth.json()["code"] == "POD_JOIN_RATE_LIMITED"

@@ -45,15 +45,15 @@ def screen(monkeypatch):
     monkeypatch.setenv("COLUMNS", "240")
 
 
-def _invoke(runner, patch_run, json_state, module, args, **answers):
+def _invoke(runner, use_client, json_state, module, args, **answers):
     fake = Answers(**answers)
     client = SimpleNamespace(pod=lambda pod_id: SimpleNamespace(channels=fake))
-    patch_run(module, client=client, state=json_state)
+    use_client(client=client, state=json_state)
     return runner.invoke(app, ["channels", *args])
 
 
 def test_the_timeline_shows_who_said_what_and_when(
-    runner, patch_run, json_state, screen
+    runner, use_client, json_state, screen
 ):
     page = {
         "items": [
@@ -73,7 +73,7 @@ def test_the_timeline_shows_who_said_what_and_when(
 
     result = _invoke(
         runner,
-        patch_run,
+        use_client,
         json_state,
         channel_lines,
         ["messages", "list", CHANNEL],
@@ -93,14 +93,14 @@ def test_the_timeline_shows_who_said_what_and_when(
 
 
 def test_a_long_line_is_one_line_cut_short_unless_full(
-    runner, patch_run, json_state, screen
+    runner, use_client, json_state, screen
 ):
     words = "word " * 60
     page = {"items": [_line(1, f"first\nsecond {words}")], "has_more": False}
 
     result = _invoke(
         runner,
-        patch_run,
+        use_client,
         json_state,
         channel_lines,
         ["messages", "list", CHANNEL],
@@ -113,12 +113,12 @@ def test_a_long_line_is_one_line_cut_short_unless_full(
     assert "--full" in out
 
 
-def test_json_output_is_the_payload_untouched(runner, patch_run, json_state):
+def test_json_output_is_the_payload_untouched(runner, use_client, json_state):
     page = {"items": [_line(1, "hi")], "has_more": False}
 
     result = _invoke(
         runner,
-        patch_run,
+        use_client,
         json_state,
         channel_lines,
         ["messages", "list", CHANNEL, "--json"],
@@ -129,7 +129,7 @@ def test_json_output_is_the_payload_untouched(runner, patch_run, json_state):
     assert '"text": "hi"' in result.output
 
 
-def test_a_thread_starts_with_its_first_line(runner, patch_run, json_state, screen):
+def test_a_thread_starts_with_its_first_line(runner, use_client, json_state, screen):
     thread = {
         "root": _line(1, "Question for all", reply_count=1),
         "items": [_line(2, "An answer", thread_root_id="r")],
@@ -138,7 +138,7 @@ def test_a_thread_starts_with_its_first_line(runner, patch_run, json_state, scre
 
     result = _invoke(
         runner,
-        patch_run,
+        use_client,
         json_state,
         channel_lines,
         ["messages", "thread", CHANNEL, "m-1"],
@@ -149,7 +149,7 @@ def test_a_thread_starts_with_its_first_line(runner, patch_run, json_state, scre
     assert out.index("Question for all") < out.index("An answer")
 
 
-def test_the_inbox_says_what_waits_and_where(runner, patch_run, json_state, screen):
+def test_the_inbox_says_what_waits_and_where(runner, use_client, json_state, screen):
     channel = {"id": CHANNEL, "kind": "GROUP", "title": "[live] launch"}
     asking = _line(
         5,
@@ -162,7 +162,7 @@ def test_the_inbox_says_what_waits_and_where(runner, patch_run, json_state, scre
         "mentions": [{"channel": channel, "message": _line(6, "@you look")}],
     }
 
-    result = _invoke(runner, patch_run, json_state, channels, ["inbox"], inbox=inbox)
+    result = _invoke(runner, use_client, json_state, channels, ["inbox"], inbox=inbox)
 
     out = result.output
     assert "1 waiting on you" in out
@@ -172,7 +172,7 @@ def test_the_inbox_says_what_waits_and_where(runner, patch_run, json_state, scre
 
 
 def test_a_search_shows_the_snippet_and_its_channel(
-    runner, patch_run, json_state, screen
+    runner, use_client, json_state, screen
 ):
     found = {
         "items": [
@@ -187,7 +187,7 @@ def test_a_search_shows_the_snippet_and_its_channel(
     }
 
     result = _invoke(
-        runner, patch_run, json_state, channels, ["search", "invoices"], search=found
+        runner, use_client, json_state, channels, ["search", "invoices"], search=found
     )
 
     out = result.output
@@ -220,7 +220,7 @@ def test_a_malformed_id_says_what_an_id_is_not_a_python_error(runner):
     assert "badly formed" not in result.stderr
 
 
-def test_a_line_s_markup_prints_as_typed(runner, patch_run, json_state, screen):
+def test_a_line_s_markup_prints_as_typed(runner, use_client, json_state, screen):
     page = {
         "items": [
             _line(
@@ -234,7 +234,7 @@ def test_a_line_s_markup_prints_as_typed(runner, patch_run, json_state, screen):
 
     result = _invoke(
         runner,
-        patch_run,
+        use_client,
         json_state,
         channel_lines,
         ["messages", "list", CHANNEL],

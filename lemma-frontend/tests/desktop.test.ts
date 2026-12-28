@@ -573,6 +573,21 @@ test("who is signed in is told once per page, and an old shell's refusal is harm
     assert.deepEqual(told, ["me", null]);
 });
 
+test("a repeat tell waits for the first to be answered, so pairing never runs alongside it", async () => {
+    /* An older shell refuses a second Agent Host command while one runs, and
+       the pairing that arrived alongside "who is signed in" was dropped. */
+    let answer: () => void = () => {};
+    const host = { session: () => new Promise<void>((resolve) => { answer = resolve; }) };
+    const order: string[] = [];
+    const first = tellSession(WORKSPACE, "me", host).then(() => order.push("first"));
+    const second = tellSession(WORKSPACE, "me", host).then(() => order.push("second"));
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(order, [], "nothing settles before the shell answers");
+    answer();
+    await Promise.all([first, second]);
+    assert.deepEqual(order, ["first", "second"]);
+});
+
 /* ── conversation folders ──────────────────────────────────────────── */
 
 test("folders are only offered on a local install in the app", async () => {
@@ -644,6 +659,14 @@ test("a sandbox that was already warm says nothing", () => {
     assert.equal(sandboxImageNotice("downloading", { state: "failed", detail: "" }).kind, "unavailable");
     assert.equal(shouldKeepPolling("unsupported"), false);
     assert.equal(shouldKeepPolling("downloading"), true);
+});
+
+test("a Linux sandbox that is off is an ending, and says nothing", () => {
+    assert.equal(readSandboxImageStatus({ state: "off", detail: "" }).state, "off");
+    assert.equal(shouldKeepPolling("off"), false);
+    assert.equal(sandboxImageNotice(null, { state: "off", detail: "" }).kind, "none");
+    // Even straight after a download, turning the VM off is not "ready" or "failed".
+    assert.equal(sandboxImageNotice("downloading", { state: "off", detail: "" }).kind, "none");
 });
 
 test("a sandbox download says how far it has got, once it can measure it", () => {

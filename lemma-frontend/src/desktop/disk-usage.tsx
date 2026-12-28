@@ -42,7 +42,7 @@ export function DiskUsageRows() {
         <>
             <SettingRow
                 name="Disk space"
-                consequence={<>{`${line}. Free up space removes runtimes and sandbox images nothing uses and returns freed space to ${noun}.`}{outcome}</>}
+                consequence={<>{`${line}. Free up space removes old runtimes and Linux sandbox images nothing uses, and returns freed space to ${noun}.`}{outcome}</>}
             >
                 <button type="button" className="b b--s b--secondary" disabled={busy} onClick={() => { setSaid(null); freeUp.mutate(); }}>
                     {freeUp.isPending ? "Freeing up…" : "Free up space"}

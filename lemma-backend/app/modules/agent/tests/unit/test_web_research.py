@@ -274,8 +274,9 @@ def _patch_extraction(
 
 
 def _ctx(*, workspace_readable: bool = True) -> SimpleNamespace:
-    """The one thing `web_fetch` reads off the run: can it read a saved file."""
-    return SimpleNamespace(workspace_readable=workspace_readable)
+    """What `web_fetch` reads off the run: can it read a saved file, and
+    whether its commands run on a Mac (not here: the VM's browser renders)."""
+    return SimpleNamespace(workspace_readable=workspace_readable, host_workspace=None)
 
 
 def _patch_session(
@@ -1469,7 +1470,7 @@ class TestAnAgentThatCannotReadTheWorkspace:
         )
 
         content = result.pages[0].content or ""
-        assert len(content) < 50_000
+        assert len(content) < 110_000
         assert "not shown" in content
 
     @pytest.mark.asyncio
@@ -1506,3 +1507,85 @@ class TestAnAgentThatCannotReadTheWorkspace:
 
         assert refusal is not None
         assert "exec_command" not in refusal.message
+
+
+class TestARenderOnTheMac:
+    """With the browser on the Mac, the backend renders over CDP and writes
+    the files itself: no `save-webpage`, which is a Linux script."""
+
+    _HTML = (
+        "<html><head><title>Rendered</title></head><body><article><h1>Rendered"
+        "</h1>"
+        + "<p>A paragraph the page's script filled in after it loaded. </p>" * 12
+        + "</article></body></html>"
+    )
+
+    async def _capture(self, session, renderer, formats):
+        return await browser_capture.capture_with_browser(
+            session,
+            url="https://example.com/app",
+            out_dir="research",
+            formats=formats,
+            host_browser=SimpleNamespace(cdp_port=4242),
+            renderer=renderer,
+        )
+
+    async def test_the_page_and_its_screenshot_are_written_where_the_vm_writes_them(
+        self,
+    ):
+        from app.modules.workspace.services.host_browser.capture import RenderedPage
+
+        asked: list[list[str]] = []
+
+        async def renderer(_browser, url, *, formats, timeout):
+            asked.append(formats)
+            return RenderedPage(
+                url=url, title="Rendered", html=self._HTML, files={"png": b"\x89PNG"}
+            )
+
+        session = _FakeSession()
+        page = await self._capture(session, renderer, ["png"])
+
+        assert page.success, page.error
+        assert asked == [["png"]], "markdown comes from the HTML, not the browser"
+        assert page.files == {
+            "png": "research/example.com-app.png",
+            "markdown": "research/example.com-app.md",
+        }
+        assert session.files["research/example.com-app.png"] == b"\x89PNG"
+        markdown = session.files["research/example.com-app.md"].decode()
+        assert markdown.startswith("# Rendered\n\nSource: https://example.com/app")
+        assert "filled in after it loaded" in markdown
+        assert not any("save-webpage" in cmd for cmd in session.commands)
+
+    async def test_a_canvas_only_page_keeps_its_screenshot(self):
+        from app.modules.workspace.services.host_browser.capture import RenderedPage
+
+        async def renderer(_browser, url, *, formats, timeout):
+            return RenderedPage(
+                url=url,
+                title="Chart",
+                html="<html><body><canvas></canvas></body></html>",
+                files={"png": b"\x89PNG"},
+            )
+
+        session = _FakeSession()
+        page = await self._capture(session, renderer, ["png"])
+
+        assert page.files.get("png") == "research/example.com-app.png", page.error
+        assert session.files["research/example.com-app.png"] == b"\x89PNG"
+        markdown = session.files["research/example.com-app.md"].decode()
+        assert "Source: https://example.com/app" in markdown
+
+    async def test_a_render_that_failed_says_why(self):
+        from app.modules.workspace.services.host_browser.capture import RenderFailed
+
+        async def renderer(*_args, **_kwargs):
+            raise RenderFailed("The browser on this Mac could not render the page: x")
+
+        session = _FakeSession()
+        page = await self._capture(session, renderer, ["markdown"])
+
+        assert not page.success
+        assert "could not render" in (page.error or "")
+        assert session.files == {}

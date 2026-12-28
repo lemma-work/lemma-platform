@@ -21,6 +21,10 @@ const SCHEMA_RELEASE_FILE: &str = "schema-release";
 #[cfg(target_os = "macos")]
 pub(crate) const PRE_MIGRATION_DISK: &str = "runtime/macos/data.raw.before-migration";
 
+/// The file whose identity is the Mac's own PostgreSQL cluster.
+#[cfg(target_os = "macos")]
+pub(crate) const NATIVE_CLUSTER_MARKER: &str = "native/postgres/PG_VERSION";
+
 /// The data disk's identity, so a stamp cannot outlive the database it describes.
 ///
 /// Setup stamps live on the Mac and the database on the data disk. A disk
@@ -28,17 +32,27 @@ pub(crate) const PRE_MIGRATION_DISK: &str = "runtime/macos/data.raw.before-migra
 /// by hand -- came back empty while `setup-stamps.json` still said its
 /// migrations had run, and the backend started against no tables at all.
 /// Inode and birth time together name one file: a recreated disk gets new ones.
+///
+/// With PostgreSQL on the Mac the database is its cluster folder instead, named
+/// by `PG_VERSION`: `initdb` writes it once and nothing rewrites it, so a
+/// cluster created again gets a new one.
 #[cfg(target_os = "macos")]
 pub(crate) fn data_disk_identity(root: &Path) -> Option<String> {
     use std::os::unix::fs::MetadataExt;
-    let metadata = fs::metadata(root.join("runtime/macos/data.raw")).ok()?;
+    let cluster = root.join(NATIVE_CLUSTER_MARKER);
+    let (path, prefix) = if cluster.is_file() {
+        (cluster, "cluster")
+    } else {
+        (root.join("runtime/macos/data.raw"), "disk")
+    };
+    let metadata = fs::metadata(path).ok()?;
     let born = metadata
         .created()
         .ok()?
         .duration_since(std::time::UNIX_EPOCH)
         .ok()?
         .as_nanos();
-    Some(format!("disk-{}-{born}", metadata.ino()))
+    Some(format!("{prefix}-{}-{born}", metadata.ino()))
 }
 
 #[cfg(not(target_os = "macos"))]

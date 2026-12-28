@@ -135,13 +135,18 @@ Rules:
 - The deadline defaults to 2 minutes for an `API` function and 10 for a `JOB` (a
   deployment may change both; read `ctx.deadline`). Work longer than that belongs on
   a pod machine (`ctx.machines`, below).
-- A result is capped at 8 MiB of JSON; past that the run fails saying so. Return a
-  file path or record id for anything large.
+- A result is capped at 8 MiB of JSON; past that the run fails saying so. The input
+  travels in a ~1 MiB invocation body (413 past it). Pass a file path or record id
+  for anything large, either way.
 - Keep input/output models small and JSON-serializable. Return ids and compact
   summaries, not big record lists.
 - A function is only runnable once it reaches **`READY`**, which happens when it is
   imported *with code*. A function row created without `code` stays `DRAFT` and
   every run fails with *"Function has no ready executable revision"*.
+- Every import that changes the code builds a new **revision**. `lemma functions revisions list <name>`
+  shows them (the live one marked), `revisions get <name> r5` its code, and
+  `revisions promote <name> r5` rolls back with no rebuild, restoring that
+  revision's schemas too.
 
 ## Python package dependencies
 
@@ -233,7 +238,8 @@ Response shapes differ by operation:
 | Call | Returns | How to read it |
 | --- | --- | --- |
 | `records.create / get / update`, `table.create / get / update` | bare record dict | `record["id"]`, `record["status"]` |
-| `records.list`, `table.list` | `RecordListResponse` | `.to_dict()["items"]` |
+| `records.list`, `table.list` | `RecordListResponse` — **one page** (default `limit=20`) | `.to_dict()["items"]`; `.next_page_token` for the rest |
+| `records.list_all`, `table.list_all` | `list[dict]` — every matching row, paged for you | use directly |
 | `records.bulk_create / bulk_update / bulk_delete`, `table.bulk_*` | integer affected-row count | use directly |
 | `pod.query(sql)` | `DatastoreQueryResponse` | `.to_dict()["items"]` |
 | `connectors.execute(...)` | `OperationExecutionResponse` | `.to_dict()["result"]` |
@@ -266,7 +272,9 @@ t.delete(ticket_id)
 # them and dominates the whole function's runtime.
 t.bulk_create([{"title": f"Refund {i}", "status": "new"} for i in range(50)])
 
-# list with filters + sort
+# list with filters + sort -- ONE page (default limit 20; more rows are silently
+# cut, with next_page_token set). Anything that must be complete -- a report, an
+# export, a reconciliation -- uses list_all(table, filter=..., sort=...) instead.
 rows = pod.records.list(
     "tickets", limit=50,
     filter=[

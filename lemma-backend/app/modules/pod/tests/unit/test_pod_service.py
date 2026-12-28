@@ -542,6 +542,93 @@ async def test_update_pod_mirrors_default_runtime_profile_id(
     assert runtime.model_name == "claude-sonnet"
 
 
+async def _clear_default_through_the_api(
+    pod_service: PodService, pod: PodEntity, body: dict[str, object]
+) -> PodEntity:
+    """What ``PUT /pods/{id}`` does with a JSON body, request schema and all."""
+    from app.modules.pod.api.schemas.pod_schemas import PodUpdateRequest
+
+    request = PodUpdateRequest.model_validate(body)
+    entity = PodUpdateEntity(**request.model_dump(exclude_unset=True))
+    return await pod_service.update_pod(pod.id, entity, uuid4(), ctx=AsyncMock())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        # What the app's "Organization default" sends.
+        {"config": {"default_runtime": None, "default_profile_id": None}},
+        # The runtime alone: its legacy mirror must not keep the pin alive.
+        {"config": {"default_runtime": None}},
+    ],
+)
+async def test_a_null_default_runtime_hands_the_pod_back_to_the_organization(
+    pod_service: PodService,
+    pod_repository_mock: AsyncMock,
+    body: dict[str, object],
+):
+    """Picking the organization default again must unpin the pod.
+
+    Both nulls used to vanish on the way in -- the config serializer drops
+    empty runtimes -- so the merge saw no change and answered 200 with the
+    old model still pinned.
+    """
+    pod = PodEntity(
+        name="Test Pod",
+        organization_id=uuid4(),
+        user_id=uuid4(),
+        config=PodConfig(
+            default_runtime=AgentRuntimeConfig(
+                profile_id="system:lemma", model_name="minimax-m3.1-flash"
+            ),
+            default_profile_id="system:lemma",
+            join_policy=PodJoinPolicy.ORG_MEMBERS,
+        ),
+    )
+    pod_repository_mock.get.return_value = pod
+    pod_repository_mock.update.side_effect = lambda entity: entity
+
+    result = await _clear_default_through_the_api(pod_service, pod, body)
+
+    assert result.config.resolved_default_runtime() is None
+    # The rest of the config is untouched, and the stored blob carries no
+    # leftover nulls for the two keys.
+    assert result.config.join_policy == PodJoinPolicy.ORG_MEMBERS
+    stored = result.config.model_dump()
+    assert "default_runtime" not in stored
+    assert "default_profile_id" not in stored
+
+
+@pytest.mark.asyncio
+async def test_a_config_without_the_runtime_keys_keeps_the_pin(
+    pod_service: PodService,
+    pod_repository_mock: AsyncMock,
+):
+    """Leaving the keys out is not clearing them: only an explicit null is."""
+    pod = PodEntity(
+        name="Test Pod",
+        organization_id=uuid4(),
+        user_id=uuid4(),
+        config=PodConfig(
+            default_runtime=AgentRuntimeConfig(
+                profile_id="system:lemma", model_name="kimi-k3.1-pro"
+            ),
+            default_profile_id="system:lemma",
+        ),
+    )
+    pod_repository_mock.get.return_value = pod
+    pod_repository_mock.update.side_effect = lambda entity: entity
+
+    result = await _clear_default_through_the_api(
+        pod_service, pod, {"config": {"home_app": "board"}}
+    )
+
+    runtime = result.config.resolved_default_runtime()
+    assert runtime is not None
+    assert runtime.model_name == "kimi-k3.1-pro"
+
+
 @pytest.mark.asyncio
 async def test_update_pod_rejects_invalid_name(
     pod_service: PodService,

@@ -180,6 +180,9 @@ COPY --chown=appuser:appuser lemma-typescript/public/lemma-client.js /app/browse
 # Opt-in web components bundle served at /public/sdk/lemma-ui.js (<lemma-agent-task>
 # / <lemma-agent-thread>). settings.resolve_browser_ui_path() looks here first.
 COPY --chown=appuser:appuser lemma-typescript/public/lemma-ui.js /app/browser-sdk/lemma-ui.js
+# The private-app sign-in page's script, inlined into that page so it loads
+# none of the SDK. settings.resolve_app_access_script_path() looks here first.
+COPY --chown=appuser:appuser lemma-typescript/public/lemma-app-access.js /app/browser-sdk/lemma-app-access.js
 
 # Set environment variables
 ENV PATH="/app/.venv/bin:$PATH" \

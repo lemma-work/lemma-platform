@@ -319,6 +319,65 @@ def test_the_skill_override_names_the_tools_this_run_has(
     assert never not in override
 
 
+@pytest.mark.parametrize(
+    ("in_process", "native", "on_host", "browser_in_vm", "vm_off", "names", "never"),
+    [
+        # On the Mac with the Mac's browser: screenshots by relative path.
+        (False, True, False, False, False, "relative path", "/home/user/"),
+        (True, False, True, False, False, "relative path", "/home/user/"),
+        # The browser in the Linux sandbox: its home is where they go.
+        (True, False, True, True, False, "/home/user/", "relative path"),
+        # No Lemma machine at all: neither harness is sent to a command tool.
+        (True, False, False, False, True, "no `exec_command`", "through `exec"),
+        (
+            False,
+            False,
+            False,
+            False,
+            True,
+            "no\n`lemma_exec_command`",
+            "through `lemma",
+        ),
+    ],
+)
+def test_the_skill_override_follows_the_browser_and_the_linux_sandbox(
+    in_process: bool,
+    native: bool,
+    on_host: bool,
+    browser_in_vm: bool,
+    vm_off: bool,
+    names: str,
+    never: str,
+    monkeypatch,
+) -> None:
+    from app.modules.workspace.config import workspace_settings
+    from app.modules.workspace.contracts.host_execution import HostWorkspace
+
+    monkeypatch.setattr(
+        workspace_settings, "browser_in_linux_sandbox", bool(browser_in_vm)
+    )
+    monkeypatch.setattr(workspace_settings, "provider", "lemma_local")
+    monkeypatch.setattr(workspace_settings, "local_vm_enabled", bool(not vm_off))
+    deps = ToolContext(
+        user_id=uuid4(),
+        pod_id=uuid4(),
+        conversation_id=uuid4(),
+        supports_pause_signal=in_process,
+        host_runs_native_commands=native,
+        host_workspace=(
+            HostWorkspace(sandbox_id=uuid4(), root="/Users/me/lemma/c/x")
+            if on_host
+            else None
+        ),
+    )
+
+    override = skills_adapter.skill_runtime_override(deps)
+
+    assert override in skills_adapter.SKILL_RUNTIME_OVERRIDES
+    assert names in override
+    assert never not in override
+
+
 @pytest.mark.asyncio
 async def test_skill_download_releases_uow_before_storage_read():
     order: list[str] = []

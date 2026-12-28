@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from uuid import UUID, uuid4
 
 import pytest
@@ -29,10 +31,13 @@ from sandbox_runtime.errors import (
 )
 from sandbox_runtime.protocol import (
     ByteRange,
+    CreatePythonSessionRequest,
     EnvironmentVariable,
+    ExecutePythonRequest,
     FileKind,
     ProcessOutputChannel,
     ProcessState,
+    PythonExecutionState,
     StartProcessRequest,
     TerminalSize,
 )
@@ -47,20 +52,23 @@ from app.modules.workspace.domain.host_execution import (
 from app.modules.workspace.domain.sandbox import SandboxKind
 from app.modules.workspace.providers import naming
 from app.modules.workspace.providers.agent_host import (
+    MacNotConnected,
     AgentHostSandboxProvider,
     HostOpRefused,
 )
 from app.modules.workspace.providers.agent_host_ops import (
     INLINE_DATA_BYTES,
     OP_MAX_DATA_BYTES,
-    PYTHON_ON_HOST_SENTENCE,
     WRITE_CHUNK_BYTES,
+)
+from app.modules.workspace.providers.agent_host_python import (
+    PYTHON_ON_HOST_SENTENCE,
+    python_timeout_ms,
 )
 from app.modules.workspace.providers.base import (
     ProviderCapability,
     ProviderCreateSpec,
     ProviderInstance,
-    ProviderRejected,
 )
 
 ROOT = "/Users/owner/lemma/c/2026-09-25/abc12345"
@@ -244,7 +252,7 @@ async def test_a_host_that_answers_no_folder_is_refused(
     provider, transport, sandbox_id, conversation_id
 ):
     transport.answers["workspace.open"] = {"root": "relative"}
-    with pytest.raises(ProviderRejected, match="which folder"):
+    with pytest.raises(SandboxRejected, match="which folder"):
         await provider.open_workspace(
             sandbox_id,
             host_id=uuid4(),
@@ -324,9 +332,9 @@ async def test_inspect_asks_nothing_and_there_are_no_volumes_or_objects(
     assert transport.calls == []
 
 
-def test_capabilities_declare_secret_delivery_and_never_port_reach(provider):
+def test_capabilities_declare_secret_delivery_and_port_reach(provider):
     assert ProviderCapability.SECRET_DELIVERY in provider.capabilities
-    assert ProviderCapability.PORT_REACH not in provider.capabilities
+    assert ProviderCapability.PORT_REACH in provider.capabilities
 
 
 # ------------------------------------------------------------------ processes
@@ -683,23 +691,260 @@ async def test_a_write_retried_after_a_reopen_sends_its_data_again(
     assert transport.sent["file.write"] == [b"hi", b"hi"]
 
 
-# ---------------------------------------------------------------- not offered
+# -------------------------------------------------------------------- python
 
 
-async def test_python_sessions_say_to_use_python3_through_exec_command(
-    provider, instance
+@pytest.fixture
+def host_tools(tmp_path, monkeypatch):
+    """A host pack's CLI root with its workspace toolchain in it."""
+    from app.modules.workspace.config import workspace_settings
+
+    tools = tmp_path / "backend" / "tools"
+    (tools / "bin").mkdir(parents=True)
+    (tools / "bin" / "python3").write_text("#!/bin/sh\n")
+    (tools / "python_worker.py").write_text("")
+    monkeypatch.setattr(workspace_settings, "host_cli_root", str(tmp_path / "backend"))
+    return (str(tools / "bin" / "python3"), str(tools / "python_worker.py"))
+
+
+def _session(session_id: UUID):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(session_id=session_id, cwd=ROOT)
+
+
+async def test_a_python_session_runs_the_packs_worker_on_the_mac(
+    provider, instance, transport, host_tools
 ):
+    session_id = uuid4()
+    await provider.ensure_python_session(
+        instance,
+        CreatePythonSessionRequest(
+            session_id=session_id,
+            cwd=ROOT,
+            environment_keys=(),
+            deadline_at=_deadline(),
+        ),
+    )
+    assert transport.params("python.ensure") == [
+        {"session_id": str(session_id), "cwd": ROOT, "interpreter": list(host_tools)}
+    ]
+
+
+async def test_execute_python_sends_the_code_and_reads_the_workers_answer(
+    provider, instance, transport, host_tools
+):
+    session_id, operation_id = uuid4(), uuid4()
+    transport.answers["python.execute"] = {
+        "operation_id": str(operation_id),
+        "state": "succeeded",
+        "stdout": "hi\n",
+        "stderr": "",
+        "result": "42",
+        "error_name": None,
+        "error_message": None,
+        "traceback": None,
+        "output_truncated": False,
+    }
+    result = await provider.execute_python(
+        instance,
+        _session(session_id),
+        ExecutePythonRequest(
+            operation_id=operation_id,
+            code="print('hi'); 42",
+            environment=(EnvironmentVariable(name="A", value="b"),),
+            output_limit_bytes=2 * 1024 * 1024,
+            deadline_at=_deadline(),
+        ),
+    )
+    assert result.state is PythonExecutionState.SUCCEEDED
+    assert (result.stdout, result.result, result.operation_id) == (
+        "hi\n",
+        "42",
+        operation_id,
+    )
+    [sent] = transport.params("python.execute")
+    assert sent["cwd"] == ROOT and sent["interpreter"] == list(host_tools)
+    assert sent["environment"] == [{"name": "A", "value": "b"}]
+    # The answer rides the link inline, so the Mac is asked for no more.
+    assert sent["output_limit_bytes"] == INLINE_DATA_BYTES
+    # The code is stopped a moment before the op itself would time out.
+    assert 1_000 <= sent["timeout_ms"] < 30_000
+
+
+@pytest.mark.parametrize(
+    ("remaining_ms", "timeout_ms"),
+    [(30_000, 27_000), (2_000, 1_000), (500, 250), (150, None), (-5, None)],
+)
+def test_the_code_always_stops_before_the_op_does(remaining_ms, timeout_ms):
+    assert python_timeout_ms(remaining_ms) == timeout_ms
+
+
+async def test_a_call_with_no_time_left_is_timed_out_without_asking_the_mac(
+    provider, instance, transport, host_tools
+):
+    operation_id = uuid4()
+    result = await provider.execute_python(
+        instance,
+        _session(uuid4()),
+        ExecutePythonRequest(
+            operation_id=operation_id,
+            code="1",
+            environment=(),
+            output_limit_bytes=1024,
+            deadline_at=datetime.now(timezone.utc),
+        ),
+    )
+    assert result.state is PythonExecutionState.TIMED_OUT
+    assert result.operation_id == operation_id
+    assert transport.methods() == []
+
+
+async def test_a_timed_out_execution_is_a_result_not_an_error(
+    provider, instance, transport, host_tools
+):
+    operation_id = uuid4()
+    transport.answers["python.execute"] = {
+        "operation_id": str(operation_id),
+        "state": "timed_out",
+        "error_name": "TimeoutError",
+    }
+    result = await provider.execute_python(
+        instance,
+        _session(uuid4()),
+        ExecutePythonRequest(
+            operation_id=operation_id,
+            code="while True: pass",
+            environment=(),
+            output_limit_bytes=1024,
+            deadline_at=_deadline(),
+        ),
+    )
+    assert result.state is PythonExecutionState.TIMED_OUT
+    assert result.stdout == "" and result.error_name == "TimeoutError"
+
+
+async def test_code_too_large_for_one_op_is_refused_before_sending(
+    provider, instance, transport, host_tools
+):
+    with pytest.raises(SandboxRejected):
+        await provider.execute_python(
+            instance,
+            _session(uuid4()),
+            ExecutePythonRequest(
+                operation_id=uuid4(),
+                code="x" * (INLINE_DATA_BYTES + 1),
+                environment=(),
+                output_limit_bytes=1024,
+                deadline_at=_deadline(),
+            ),
+        )
+    assert transport.methods() == []
+
+
+async def test_deleting_a_python_session_asks_the_mac(provider, instance, transport):
+    await provider.delete_python_session(
+        instance, session_id="s1", deadline_at=_deadline()
+    )
+    assert transport.params("python.delete") == [{"session_id": "s1"}]
+
+
+async def test_without_a_host_pack_python_says_to_use_python3_through_exec_command(
+    provider, instance, transport, monkeypatch
+):
+    from app.modules.workspace.config import workspace_settings
+
+    monkeypatch.setattr(workspace_settings, "host_cli_root", None)
     with pytest.raises(SandboxCapabilityUnsupported) as raised:
-        await provider.execute_python(instance, None, None)
+        await provider.execute_python(
+            instance,
+            _session(uuid4()),
+            ExecutePythonRequest(
+                operation_id=uuid4(),
+                code="1",
+                environment=(),
+                output_limit_bytes=1024,
+                deadline_at=_deadline(),
+            ),
+        )
     assert str(raised.value) == PYTHON_ON_HOST_SENTENCE
     assert "python3" in str(raised.value) and "exec_command" in str(raised.value)
-    with pytest.raises(SandboxCapabilityUnsupported):
-        await provider.ensure_python_session(instance, None)
+    assert transport.methods() == []
 
 
-async def test_ports_are_not_reachable(provider, instance):
-    with pytest.raises(SandboxCapabilityUnsupported):
+# --------------------------------------------------------------------- ports
+
+
+class _ThisMac:
+    """This Mac's Agent Host config, as the Agent Host writes it when it
+    pairs: the real reader decides which hosts are local."""
+
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._host_ids: list[str] = []
+        self._write()
+
+    def add(self, host_id) -> None:
+        self._host_ids.append(str(host_id))
+        self._write()
+
+    def _write(self) -> None:
+        self._path.write_text(
+            json.dumps({"targets": [{"host_id": h} for h in self._host_ids]}),
+            encoding="utf-8",
+        )
+
+
+@pytest.fixture
+def this_mac(monkeypatch, tmp_path):
+    """Which Agent Hosts are this backend's own Mac's."""
+    from app.modules.workspace.config import workspace_settings
+
+    config = tmp_path / "agent-host.json"
+    mac = _ThisMac(config)
+    monkeypatch.setattr(
+        workspace_settings, "desktop_agent_host_config_path", str(config)
+    )
+    return mac
+
+
+async def test_a_port_is_reached_on_the_macs_own_loopback(
+    provider, instance, transport, this_mac, host_id
+):
+    this_mac.add(host_id)
+    endpoint = await provider.reach_port(instance, port=3000, deadline_at=_deadline())
+    assert endpoint.url == "http://127.0.0.1:3000"
+    assert endpoint.public is False and dict(endpoint.headers) == {}
+    # The backend is on that Mac: nothing to ask it.
+    assert transport.methods() == []
+    with pytest.raises(SandboxRejected):
+        await provider.reach_port(instance, port=0, deadline_at=_deadline())
+
+
+async def test_a_server_on_another_mac_is_refused_not_looked_for_here(
+    provider, instance, this_mac
+):
+    """This backend's loopback is its own Mac's. A server a paired Mac started
+    is not on it, and whatever answers on that port here is something else."""
+    this_mac.add(uuid4())
+    with pytest.raises(SandboxRejected, match="another Mac"):
         await provider.reach_port(instance, port=3000, deadline_at=_deadline())
+
+
+async def test_lemmas_own_listeners_are_never_reached_through_a_sandbox(
+    provider, instance, transport, monkeypatch, this_mac, host_id
+):
+    """A signed port grant reaches here without a preview's check: the refusal
+    has to hold here too."""
+    from app.core.config import settings
+
+    this_mac.add(host_id)
+
+    monkeypatch.setattr(settings, "api_url", "http://app.lemma.localhost:8711")
+    with pytest.raises(SandboxRejected, match="Lemma"):
+        await provider.reach_port(instance, port=8711, deadline_at=_deadline())
+    endpoint = await provider.reach_port(instance, port=3000, deadline_at=_deadline())
+    assert endpoint.url == "http://127.0.0.1:3000"
 
 
 # ------------------------------------------------------------------- failures
@@ -721,7 +966,7 @@ async def test_ports_are_not_reachable(provider, instance):
         ("timeout", SandboxOperationAmbiguous),
         ("link_lost", SandboxOperationAmbiguous),
         ("link_unavailable", SandboxUnavailable),
-        ("host_offline", SandboxRejected),
+        ("host_offline", MacNotConnected),
         ("invalid_request", SandboxRejected),
         ("io_error", SandboxRejected),
         ("something_new", SandboxRejected),

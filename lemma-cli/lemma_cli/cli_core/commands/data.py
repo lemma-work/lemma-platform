@@ -6,6 +6,7 @@ from typing import Any
 import typer
 from lemma_sdk.openapi_client.models.add_column_request import AddColumnRequest
 from lemma_sdk.openapi_client.models.create_table_request import CreateTableRequest
+from lemma_sdk.openapi_client.models.update_column_request import UpdateColumnRequest
 from lemma_sdk.openapi_client.models.update_table_request import UpdateTableRequest
 
 from ...cli_app.enums import (
@@ -22,7 +23,7 @@ from ...cli_app.record_io import (
 )
 from ..confirm import confirm_destructive
 from ..context import selected_pod
-from ..io import emit
+from ..io import emit, to_plain
 from ..payload import build_request, read_json
 from ..sdk import _ensure_pod_uuid, pod_client
 from ..state import fail, run_with_client, state_from_ctx
@@ -31,6 +32,10 @@ tables_app = typer.Typer(help="Table commands.")
 records_app = typer.Typer(help="Record commands.")
 query_app = typer.Typer(help="Query commands.")
 datastore_app = typer.Typer(help="Stream live datastore record changes.")
+public_rows_app = typer.Typer(
+    help="Let people outside the pod add rows to a table: the table behind a form."
+)
+tables_app.add_typer(public_rows_app, name="public-rows")
 
 
 @tables_app.command("init")
@@ -131,11 +136,12 @@ def create_table(
 
     The payload carries typed `columns`, a `primary_key_column`, optional
     `config`, and `enable_rls` (row-level security). `enable_rls` defaults to
-    true: each row is owned by its creator and non-admin members see only their
-    own rows (other users' rows return 404), while pod admins see all rows — use
-    this for per-user/personal data. Set `"enable_rls": false` for shared/
-    reference/team tables that all members read and mutate. RLS only scopes which
-    rows a non-admin can touch; writing any table still needs the POD_USER role.
+    true: each row is owned by its creator and every caller — pod admins
+    included — reads and changes only their own rows through the CLI (other
+    users' rows return 404) — use this for per-user/personal data. Set
+    `"enable_rls": false` for shared/reference/team tables that all members read
+    and mutate. RLS only scopes which rows a caller can touch; writing any table
+    still needs the POD_USER role.
 
     Column types: TEXT, INTEGER, FLOAT, BOOLEAN, DATE, DATETIME, JSON, UUID,
     ENUM (with "options"), FILE_PATH, USER, VECTOR, SERIAL. TIMESTAMP is read
@@ -268,6 +274,77 @@ def add_table_column(
     )
     if result is not None:
         emit(state, result)
+
+
+@tables_app.command(
+    "update-column",
+    epilog=(
+        "Examples:\n\n"
+        "  lemma tables update-column tickets priority --add-option urgent\n"
+        "  lemma tables update-column tickets customer_id --drop-foreign-key"
+    ),
+)
+def update_table_column(
+    ctx: typer.Context,
+    table: str = typer.Argument(..., help="Table name."),
+    name: str = typer.Argument(..., help="Column name."),
+    add_option: list[str] = typer.Option(
+        [], "--add-option", help="Option to add to an ENUM column (repeat)."
+    ),
+    drop_foreign_key: bool = typer.Option(
+        False,
+        "--drop-foreign-key",
+        help="Stop the column having to name a row of another table; values stay.",
+    ),
+    pod: str | None = typer.Option(None, "--pod"),
+) -> None:
+    """Change an existing column: add ENUM options, or drop its foreign key.
+
+    That is all a live column takes. Options are only added -- rows may hold the
+    old ones -- and a foreign key cannot be added. To rename a column or change
+    its type, required or default, add a new column and drop the old one.
+    """
+    if not add_option and not drop_foreign_key:
+        raise typer.BadParameter("Give --add-option and/or --drop-foreign-key.")
+    state = state_from_ctx(ctx)
+
+    def run(client, s):  # type: ignore[no-untyped-def]
+        tables = pod_client(client, s, pod).tables
+        change: dict[str, Any] = {}
+        if add_option:
+            current = _enum_options(to_plain(tables.get(table)), table, name)
+            change["options"] = current + [
+                option for option in dict.fromkeys(add_option) if option not in current
+            ]
+        if drop_foreign_key:
+            change["drop_foreign_key"] = True
+        return tables.update_column(
+            table,
+            name,
+            build_request(
+                UpdateColumnRequest,
+                change,
+                context=f"table {table} column {name}",
+                strict=True,
+            ),
+        )
+
+    result = run_with_client(ctx, run)
+    if result is not None:
+        emit(state, result)
+
+
+def _enum_options(detail: Any, table: str, column: str) -> list[str]:
+    """The options ``column`` of a table's detail has now; every one must be
+    sent again, since the API takes the whole list."""
+    columns = detail.get("columns") if isinstance(detail, dict) else None
+    for candidate in columns or []:
+        if isinstance(candidate, dict) and candidate.get("name") == column:
+            options = candidate.get("options") or (
+                candidate.get("type_params") or {}
+            ).get("options")
+            return [str(option) for option in options or []]
+    return fail(f"Table '{table}' has no column '{column}'.")
 
 
 @tables_app.command("drop-column")
@@ -517,7 +594,7 @@ def run_query(
     counts the rows that came back, not the rows that matched — the result is
     capped, and `truncated` says whether more exist. Joins, aggregates, and
     subqueries across tables are allowed, including RLS tables — rows of an RLS
-    table are scoped to you unless you administer it.
+    table are scoped to you, even if you administer the pod or the table.
     """
     state = state_from_ctx(ctx)
     result = run_with_client(
@@ -561,3 +638,107 @@ def watch_changes(
     from ..watch import watch_datastore_changes
 
     watch_datastore_changes(state, str(pod_id), table, since)
+
+
+@public_rows_app.command("list")
+def list_public_rows(
+    ctx: typer.Context,
+    pod: str | None = typer.Option(None, "--pod"),
+) -> None:
+    """List the pod's tables that take rows from outside, and from whom."""
+    state = state_from_ctx(ctx)
+    result = run_with_client(
+        ctx, lambda client, s: pod_client(client, s, pod).tables.list_public_rows()
+    )
+    if result is not None:
+        emit(state, result)
+
+
+@public_rows_app.command("show")
+def show_public_rows(
+    ctx: typer.Context,
+    table: str = typer.Argument(..., help="Table name."),
+    pod: str | None = typer.Option(None, "--pod"),
+) -> None:
+    """Show who outside may add rows to a table, and which columns could be open."""
+    state = state_from_ctx(ctx)
+    result = run_with_client(
+        ctx, lambda client, s: pod_client(client, s, pod).tables.public_rows(table)
+    )
+    if result is not None:
+        emit(state, result)
+
+
+_PUBLIC_AUDIENCES = ("anyone", "contacts")
+
+
+@public_rows_app.command(
+    "open",
+    epilog=(
+        "Examples:\n\n"
+        "  lemma tables public-rows open signups --column full_name --column email\n"
+        "  lemma tables public-rows open requests --audience contacts \\\n"
+        "      --column summary --column details --answers-per-day 200"
+    ),
+)
+def open_public_rows(
+    ctx: typer.Context,
+    table: str = typer.Argument(..., help="Table name."),
+    column: list[str] = typer.Option(
+        ...,
+        "--column",
+        "-c",
+        help="A column people outside may fill, in the order to ask (repeat).",
+    ),
+    audience: str = typer.Option(
+        "anyone",
+        "--audience",
+        help="anyone, or contacts (people who confirmed their email).",
+    ),
+    answers_per_day: int | None = typer.Option(
+        None,
+        "--answers-per-day",
+        min=1,
+        help="Most rows it takes a day. Left out, the current cap stays.",
+    ),
+    pod: str | None = typer.Option(None, "--pod"),
+) -> None:
+    """Open a table to rows from outside, writing only the columns named.
+
+    Every column the table needs (required, no default) must be open. Opening
+    again replaces the columns and audience. Then give it a page through a web
+    widget (`lemma web-widgets`).
+    """
+    if audience not in _PUBLIC_AUDIENCES:
+        raise typer.BadParameter(
+            f"--audience must be one of: {', '.join(_PUBLIC_AUDIENCES)}."
+        )
+    state = state_from_ctx(ctx)
+    result = run_with_client(
+        ctx,
+        lambda client, s: pod_client(client, s, pod).tables.open_public_rows(
+            table,
+            columns=list(column),
+            audience=audience,
+            answers_per_day=answers_per_day,
+        ),
+    )
+    if result is not None:
+        emit(state, result)
+
+
+@public_rows_app.command("close")
+def close_public_rows(
+    ctx: typer.Context,
+    table: str = typer.Argument(..., help="Table name."),
+    pod: str | None = typer.Option(None, "--pod"),
+    yes: bool = typer.Option(False, "--yes", "-y"),
+) -> None:
+    """Stop people outside adding rows to a table. Rows already in it stay."""
+    state = state_from_ctx(ctx)
+    confirm_destructive(f"Close table '{table}' to rows from outside?", yes)
+    run_with_client(
+        ctx,
+        lambda client, s: pod_client(client, s, pod).tables.close_public_rows(table),
+    )
+    emit(state, {"ok": True, "closed": table})

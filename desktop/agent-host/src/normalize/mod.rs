@@ -334,7 +334,7 @@ impl Normalizer {
     /// One ACP `session/update`, as the events it amounts to.
     pub fn session_update(
         &mut self,
-        update: &agent_client_protocol::schema::v1::SessionUpdate,
+        update: &agent_client_protocol::v1::schema::SessionUpdate,
     ) -> Vec<Normalized> {
         match serde_json::to_value(update) {
             Ok(value) => self.session_update_value(&value),

@@ -125,6 +125,22 @@ class TestFailureModes:
         with pytest.raises(UnsafeUrlError):
             await assert_safe_url("https://169.254.169.254/", policy=policy)
 
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "http://app.lemma.localhost:8080/",
+            "http://LOCALHOST./",
+            "https://deep.sub.localhost/",
+        ],
+    )
+    async def test_a_loopback_name_is_refused_even_when_it_does_not_resolve(self, url):
+        # A browser sends `*.localhost` to loopback whether or not DNS here
+        # resolves it, so failing open on DNS must not let the name through.
+        policy = GuardPolicy(allow_unresolvable=True, allow_http=True)
+        with pytest.raises(UnsafeUrlError) as excinfo:
+            await assert_safe_url(url, policy=policy)
+        assert excinfo.value.reason == "loopback_address"
+
 
 class TestSelfHostingEscapeHatch:
     async def test_private_targets_are_permitted_when_explicitly_enabled(self):

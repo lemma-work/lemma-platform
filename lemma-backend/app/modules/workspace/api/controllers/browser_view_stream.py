@@ -109,6 +109,12 @@ async def setup_rtc(
     """
     if transport != "rtc":
         return False, None
+    if target.local is not None:
+        # The browser on the person's Mac has no WebRTC peer; the pane
+        # switches to VNC on this, which the Mac's browser serves.
+        await refuse(websocket, CLOSE_USE_VNC)
+        await service.close()
+        return True, None
     rtc = await prepare_rtc(
         target,
         user_id=UUID(user_id),
@@ -133,9 +139,28 @@ async def carry_view(
     """
     if rtc is not None:
         return await serve_rtc_view(websocket, rtc)
+    if target.local is not None:
+        await target.local(websocket.send_bytes, _bytes_from(websocket))
+        return None
     async with await connect_upstream(target.url, headers=target.headers) as upstream:
         await bridge(websocket, upstream, name="workspace.browser_view")
     return getattr(upstream, "close_code", None)
+
+
+def _bytes_from(websocket: WebSocket):
+    """The viewer's next binary message, or `None` once it has gone."""
+
+    async def receive() -> bytes | None:
+        message = await websocket.receive()
+        if message["type"] == "websocket.disconnect":
+            return None
+        data = message.get("bytes")
+        if data is not None:
+            return data
+        text = message.get("text")
+        return text.encode() if text is not None else b""
+
+    return receive
 
 
 __all__ = [

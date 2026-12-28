@@ -470,7 +470,7 @@ async def test_a_row_whose_owner_may_not_run_the_agent_starts_nothing(
     assert run["metadata"]["skipped_because"] == RUN_PERSON_CANNOT_RUN
 
 
-async def test_a_schedule_whose_owner_left_the_pod_starts_nothing(
+async def test_a_schedule_whose_owner_left_the_pod_starts_nothing_and_turns_off(
     authenticated_client: AsyncClient,
     async_client: AsyncClient,
     fixed_test_org,
@@ -514,11 +514,77 @@ async def test_a_schedule_whose_owner_left_the_pod_starts_nothing(
     )
     assert run["status"] == ScheduleRunStatus.FILTERED.value
     assert run["metadata"]["skipped_because"] == OWNER_NOT_A_MEMBER
+    # And it is off, so it does not skip unseen at every later change.
+    after = await admin.get(f"/pods/{pod_id}/schedules/{schedule['id']}")
+    assert after.status_code == 200, after.text
+    assert after.json()["is_active"] is False
+    assert after.json()["paused_reason"] == "SCHEDULE_OWNER_LEFT_POD"
     conversations = await admin.get(
         f"/pods/{pod_id}/conversations", params={"agent_name": agent["name"]}
     )
     assert conversations.status_code == 200, conversations.text
     assert conversations.json()["items"] == []
+
+
+async def test_a_schedule_handed_on_after_an_unlocked_read_is_not_turned_off(
+    authenticated_client: AsyncClient,
+    async_client: AsyncClient,
+    fixed_test_org,
+    fixed_test_user,
+):
+    """The run starter reads the schedule without a lock, then turns it off
+    because its owner left. If an administrator hands it to a current member
+    in between, the lock must see the new owner -- not the copy the session
+    already holds -- and leave it running."""
+    from sqlalchemy import update
+
+    from app.core.infrastructure.db.session import async_session_maker
+    from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
+    from app.modules.schedule.infrastructure.models.schedule import Schedule
+    from app.modules.schedule.services.run_outcome_service import (
+        ScheduleRunOutcomeService,
+    )
+
+    admin = authenticated_client
+    pod_id = await _pod(admin, fixed_test_org["id"])
+    await _rls_table(admin, pod_id)
+    agent = await _agent(admin, pod_id)
+    heir, _ = await _member(
+        admin,
+        async_client,
+        org_id=fixed_test_org["id"],
+        pod_id=pod_id,
+        prefix="schedule-authority-heir",
+    )
+    created = await _datastore_schedule(
+        admin, pod_id, agent_name=agent["name"], instruction="Say hello."
+    )
+    schedule_id = UUID(created["id"])
+
+    async with async_session_maker() as session:
+        uow = SqlAlchemyUnitOfWork(session)
+        # Held, as ``start_reserved_run`` holds it: the identity map keeps
+        # only objects something still references.
+        model = await session.get(Schedule, schedule_id)
+        stale = model.to_entity()
+        assert str(stale.user_id) == fixed_test_user["id"]
+        async with async_session_maker() as other:
+            await other.execute(
+                update(Schedule)
+                .where(Schedule.id == schedule_id)
+                .values(user_id=UUID(heir["id"]))
+            )
+            await other.commit()
+
+        turned_off = await ScheduleRunOutcomeService(uow).turn_off_for_owner_who_left(
+            stale
+        )
+        await uow.commit()
+
+    assert turned_off is False
+    after = await admin.get(f"/pods/{pod_id}/schedules/{schedule_id}")
+    assert after.status_code == 200, after.text
+    assert after.json()["is_active"] is True
 
 
 async def test_a_member_watches_their_own_rows_and_never_sees_anyone_elses(

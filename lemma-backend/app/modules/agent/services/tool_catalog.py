@@ -254,8 +254,8 @@ def _seen_and_placed(
         and image_generation_available()
     ):
         specs.extend(workspace_cli.IMAGE_GENERATION_SPECS)
-    if surface is not ToolSurface.RERUN and ctx.host_execution_mode is not None:
-        specs = _for_host_execution(specs, native=ctx.host_execution_mode == "native")
+    if surface is not ToolSurface.RERUN:
+        specs = _placed(specs, ctx)
     # Answering what was asked of somebody is theirs to do, in their own
     # thread; a stranger's turn must not do it for them. Always there
     # otherwise, open question or not: a tool that comes and goes with the
@@ -326,6 +326,39 @@ def _for_host_execution(specs: list[ToolSpec], *, native: bool) -> list[ToolSpec
     if had_shell and not any(spec.toolset is ToolGroup.VM_BROWSER for spec in specs):
         specs = [*specs, *vm_browser.SPECS]
     return specs
+
+
+#: What reaches only a Lemma machine: its shell, its machines, a picture saved
+#: on it, the browser driven through it.
+_MACHINE_GROUPS = frozenset(
+    {
+        ToolGroup.WORKSPACE_CLI,
+        ToolGroup.MACHINES,
+        ToolGroup.IMAGE_GENERATION,
+        ToolGroup.VM_BROWSER,
+    }
+)
+
+
+def _placed(specs: list[ToolSpec], ctx: ToolContext) -> list[ToolSpec]:
+    """The tools of where the run's commands execute: the Mac, or nowhere."""
+    if ctx.host_execution_mode is not None:
+        return _for_host_execution(specs, native=ctx.host_execution_mode == "native")
+    if ctx.commands_withheld:
+        return _without_a_machine(specs)
+    return specs
+
+
+def _without_a_machine(specs: list[ToolSpec]) -> list[ToolSpec]:
+    """The tools of a run with no Lemma machine: Desktop's Linux sandbox is off
+    and the run's commands do not execute on the Mac -- a workflow, a schedule,
+    a channel, a sub-agent, or a person whose Mac is not connected.
+
+    Offering the command tools anyway left every call failing against a VM
+    that is not there. Without them the run is told it has no machine
+    (``prompt/directories``) and says so, rather than retrying.
+    """
+    return [spec for spec in specs if spec.toolset not in _MACHINE_GROUPS]
 
 
 __all__ = [

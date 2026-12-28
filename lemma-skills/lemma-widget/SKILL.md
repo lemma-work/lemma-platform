@@ -185,7 +185,8 @@ Passing more than one, or none, is rejected. Three more fields, the first two
 WIDGET-only (setting them on any other resource type is rejected):
 
 - `data` — JSON the widget reads as `lemma.data`, with `path` or `content`.
-  This is how a library widget gets its record (above).
+  This is how a library widget gets its record (above). At most 64 KB: one
+  record's worth, not a table — a widget that needs rows queries them.
 - `loading_messages` — up to **4** short lines shown while the widget renders.
 - `fallback` — one or two plain-text lines carrying the names and numbers that
   matter, for chat apps that cannot draw a widget (Slack, WhatsApp, Teams,

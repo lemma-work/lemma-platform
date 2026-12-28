@@ -13,6 +13,7 @@ from uuid import UUID
 from lemma_pod_bundle.apply_fields import (
     SCHEDULE_APPLY_FIELDS,
     is_past_one_time_schedule,
+    names_an_account,
     without_time_schedule_filter,
 )
 
@@ -59,7 +60,7 @@ async def apply_schedule(
             "was not imported."
         )
         return
-    if "account_id" in payload and not payload.get("pod_connector"):
+    if names_an_account(payload) and not payload.get("pod_connector"):
         # A bundle exported before pod connectors. The account, if the
         # importer gave one, becomes the pod connector serving it to them;
         # without one the schedule cannot listen, and is left out and said so
@@ -103,6 +104,9 @@ async def apply_schedule(
     # -- and which account that means for them -- is asked when the schedule
     # is created, exactly as for one made by hand.
     fields["pod_connector_slug"] = fields.pop("pod_connector", None)
+    # Off where it came from, so created off here: never live in a pod whose
+    # owner had turned it off, and no update (with its ownership rules) after.
+    fields["is_active"] = payload.get("is_active") is not False
     entity = ScheduleCreateEntity(user_id=user_id, pod_id=pod_id, **fields)
     await create_schedule(uow, entity, ctx=ctx)
     created.add(StepKind.SCHEDULE, step.name)

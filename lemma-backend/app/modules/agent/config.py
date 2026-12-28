@@ -427,6 +427,16 @@ class AgentSettings(BaseSettings):
         default="openai_compat",
         description="Server-provided Lemma system model profile provider type.",
     )
+    lemma_additional_system_model_types: str = Field(
+        default="",
+        description=(
+            "Comma-separated model types offered as built-in profiles of their "
+            "own beside the default one (LEMMA_DEFAULT_MODEL_TYPE), so agents "
+            "can pick from both. Only google_genai is supported: it adds "
+            "`system:google` from the LEMMA_GOOGLE_* settings. Opt-in, because "
+            "LEMMA_GOOGLE_API_KEY alone also serves other features."
+        ),
+    )
     lemma_google_api_key: Optional[SecretStr] = Field(
         default=None,
         description=(

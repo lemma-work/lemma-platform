@@ -42,7 +42,9 @@ async def _create_pod(owner_client: AsyncClient, org_id: str, name: str) -> str:
     return response.json()["id"]
 
 
-async def _default_pod_agent_headers(*, user_id: str, pod_id: str) -> dict[str, str]:
+async def _default_pod_agent_headers(
+    *, user_id: str, pod_id: str, session_id: str | None = None
+) -> dict[str, str]:
     """Headers for the pod's own assistant, shaped like the mint site's.
 
     ``workload_id`` is the assistant's ``agents`` row id, which *is* its pod's.
@@ -52,7 +54,7 @@ async def _default_pod_agent_headers(*, user_id: str, pod_id: str) -> dict[str, 
         workload_id=UUID(pod_id),
         workload_name=DEFAULT_POD_AGENT_NAME,
         pod_id=UUID(pod_id),
-        session_id=f"authz-hardening-e2e-{uuid4().hex}",
+        session_id=session_id or f"authz-hardening-e2e-{uuid4().hex}",
         invoked_by_user_id=UUID(user_id),
     )
     token = await get_user_token(UUID(user_id), delegation_claims=claims)
@@ -184,7 +186,8 @@ async def test_default_pod_agent_cannot_approve_join_request(
     fixed_test_org,
     fixed_test_user,
 ):
-    """A delegated workload is denied outright on join-request approval."""
+    """A delegated workload is refused join-request approval until its person
+    approves it."""
     org_id = fixed_test_org["id"]
     pod_id = await _create_pod(authenticated_client, org_id, "Agent Approve Pod")
 
@@ -203,5 +206,140 @@ async def test_default_pod_agent_cannot_approve_join_request(
         json={"org_role": "ORG_MEMBER", "pod_role": "POD_VIEWER"},
         headers=agent_headers,
     )
+    # Admitting a member is the person's own act: their agent is refused until
+    # they approve it, with a refusal the agent can turn into an approval card.
+    assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
+    assert response.json()["code"] == "PERSON_APPROVAL_REQUIRED"
+    assert response.json()["details"]["permission_ids"] == ["pod.member.manage"]
+
+
+@pytest.mark.asyncio
+async def test_default_pod_agent_approves_a_join_request_its_person_approved(
+    authenticated_client: AsyncClient,
+    async_client: AsyncClient,
+    fixed_test_org,
+    fixed_test_user,
+):
+    """Once the person allows member management for the conversation, their
+    assistant admits the requester -- in chat, not by sending them to Lemma."""
+    from app.core.authorization.session_approvals import record_session_approval
+
+    org_id = fixed_test_org["id"]
+    pod_id = await _create_pod(authenticated_client, org_id, "Agent Approved Pod")
+    requester = await signup_user(async_client, "agent-approved-req")
+    create = await async_client.post(
+        f"/pods/{pod_id}/join-requests", headers=auth_headers(requester)
+    )
+    assert create.status_code == status.HTTP_201_CREATED, create.text
+
+    session_id = f"authz-hardening-e2e-{uuid4().hex}"
+    await record_session_approval(
+        session_id=session_id,
+        person_user_id=UUID(fixed_test_user["id"]),
+        # The assistant's actor id: its row id, which is its pod's.
+        workload_actor_id=f"agent:{pod_id}",
+        permission_id="pod.member.manage",
+    )
+    response = await async_client.post(
+        f"/pods/{pod_id}/join-requests/{create.json()['id']}/approve",
+        json={"org_role": "ORG_MEMBER", "pod_role": "POD_VIEWER"},
+        headers=await _default_pod_agent_headers(
+            user_id=fixed_test_user["id"], pod_id=pod_id, session_id=session_id
+        ),
+    )
+
+    assert response.status_code == status.HTTP_200_OK, response.text
+
+
+@pytest.mark.asyncio
+async def test_an_agent_lists_its_own_organizations_people_and_no_other(
+    authenticated_client: AsyncClient,
+    async_client: AsyncClient,
+    fixed_test_org,
+    fixed_test_user,
+):
+    """So it can name, assign or mention a colleague -- in the organization its
+    pod belongs to, never another its person happens to be in."""
+    org_id = fixed_test_org["id"]
+    pod_id = await _create_pod(authenticated_client, org_id, "Agent People Pod")
+    headers = await _default_pod_agent_headers(
+        user_id=fixed_test_user["id"], pod_id=pod_id
+    )
+
+    own = await async_client.get(f"/organizations/{org_id}/members", headers=headers)
+    other = await async_client.get(f"/organizations/{uuid4()}/members", headers=headers)
+
+    assert own.status_code == status.HTTP_200_OK, own.text
+    assert any(m["user_id"] == fixed_test_user["id"] for m in own.json()["items"])
+    assert other.status_code == status.HTTP_403_FORBIDDEN, other.text
+    assert other.json()["code"] == "WORKLOAD_NOT_ALLOWED"
+
+
+@pytest.mark.asyncio
+async def test_an_agent_reads_its_permissions_only_in_its_own_organization(
+    authenticated_client: AsyncClient,
+    async_client: AsyncClient,
+    fixed_test_org,
+    fixed_test_user,
+):
+    """``/permissions/me`` builds an organization context, which refuses a
+    delegated token outside its pod's organization -- even one its person
+    owns."""
+    org_id = fixed_test_org["id"]
+    pod_id = await _create_pod(authenticated_client, org_id, "Agent Perms Pod")
+    made = await authenticated_client.post(
+        "/organizations", json={"name": f"Second {uuid4().hex[:6]}"}
+    )
+    assert made.status_code == status.HTTP_201_CREATED, made.text
+    headers = await _default_pod_agent_headers(
+        user_id=fixed_test_user["id"], pod_id=pod_id
+    )
+
+    own = await async_client.get(
+        f"/organizations/{org_id}/permissions/me", headers=headers
+    )
+    other = await async_client.get(
+        f"/organizations/{made.json()['id']}/permissions/me", headers=headers
+    )
+
+    assert own.status_code == status.HTTP_200_OK, own.text
+    assert other.status_code == status.HTTP_403_FORBIDDEN, other.text
+
+
+@pytest.mark.asyncio
+async def test_an_approval_in_one_pod_decides_nothing_in_another(
+    authenticated_client: AsyncClient,
+    async_client: AsyncClient,
+    fixed_test_org,
+    fixed_test_user,
+):
+    """The person runs both pods; their assistant in pod A, approved there,
+    still may not decide pod B's join requests."""
+    from app.core.authorization.session_approvals import record_session_approval
+
+    org_id = fixed_test_org["id"]
+    pod_a = await _create_pod(authenticated_client, org_id, "Agent Home Pod")
+    pod_b = await _create_pod(authenticated_client, org_id, "Agent Other Pod")
+    requester = await signup_user(async_client, "agent-cross-pod-req")
+    create = await async_client.post(
+        f"/pods/{pod_b}/join-requests", headers=auth_headers(requester)
+    )
+    assert create.status_code == status.HTTP_201_CREATED, create.text
+    session_id = f"authz-hardening-e2e-{uuid4().hex}"
+    await record_session_approval(
+        session_id=session_id,
+        person_user_id=UUID(fixed_test_user["id"]),
+        workload_actor_id=f"agent:{pod_a}",
+        permission_id="pod.member.manage",
+    )
+
+    response = await async_client.post(
+        f"/pods/{pod_b}/join-requests/{create.json()['id']}/approve",
+        json={"org_role": "ORG_MEMBER", "pod_role": "POD_VIEWER"},
+        headers=await _default_pod_agent_headers(
+            user_id=fixed_test_user["id"], pod_id=pod_a, session_id=session_id
+        ),
+    )
+
     assert response.status_code == status.HTTP_403_FORBIDDEN, response.text
     assert response.json()["code"] == "WORKLOAD_NOT_ALLOWED"

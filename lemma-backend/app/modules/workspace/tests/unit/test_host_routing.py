@@ -23,6 +23,11 @@ from app.modules.workspace.domain.host_execution import (
     pinned_host_for,
     run_pinned_host,
 )
+from app.modules.workspace.domain.host_functions import (
+    HOST_FUNCTION_PROVIDER,
+    host_function_sandbox_id,
+    is_host_function_sandbox_id,
+)
 from app.modules.workspace.domain.sandbox import SandboxKind
 from app.modules.workspace.host_workspace_session import (
     HostWorkspaceSession,
@@ -279,3 +284,59 @@ async def test_host_targets_follow_the_calling_run_not_the_conversations_latest(
     assert unpinned == HostTarget(
         host_id=latest_mac, conversation_id=conversation_id, root="/Users/o/latest"
     )
+
+
+# ------------------------------------------------ a pod's functions on the Mac
+
+
+@pytest.fixture
+def functions() -> RecordingProvider:
+    return RecordingProvider(HOST_FUNCTION_PROVIDER, ProviderStorageKind.SANDBOX_NATIVE)
+
+
+def test_a_host_function_sandbox_id_is_the_pods_own_and_unmistakable():
+    pod = uuid4()
+
+    assert host_function_sandbox_id(pod) == host_function_sandbox_id(pod)
+    assert host_function_sandbox_id(pod) != host_function_sandbox_id(uuid4())
+    assert host_function_sandbox_id(pod) != pod
+    assert is_host_function_sandbox_id(host_function_sandbox_id(pod))
+    assert not is_host_function_sandbox_id(pod)
+    assert not is_host_function_sandbox_id(uuid7())
+    # Two tags, two fabrics: neither id is mistaken for the other.
+    assert not is_host_sandbox_id(host_function_sandbox_id(pod))
+    assert not is_host_function_sandbox_id(host_sandbox_id(pod))
+
+
+async def test_a_pods_host_runtime_reaches_only_the_function_supervisor(
+    default, host, functions
+):
+    routing = HostRoutingProvider(default, host, functions)
+    on_mac = _instance(host_function_sandbox_id(uuid4()))
+    in_vm = _instance(uuid4())
+
+    await routing.inspect(on_mac.name, deadline_at=_deadline())
+    await routing.destroy(on_mac.name, deadline_at=_deadline())
+    await routing.inspect(in_vm.name, deadline_at=_deadline())
+
+    assert functions.calls == ["inspect", "destroy"]
+    assert default.calls == ["inspect"]
+    assert host.calls == []
+    assert (
+        provider_name_for(routing, host_function_sandbox_id(uuid4()))
+        == HOST_FUNCTION_PROVIDER
+    )
+
+
+async def test_sweeps_see_the_function_runtimes_and_close_stops_them(
+    default, functions
+):
+    """No Agent Host on a deployment that only runs functions on the Mac:
+    the routing provider then carries the function supervisor alone."""
+    routing = HostRoutingProvider(default, functions=functions)
+
+    await routing.list_objects(deadline_at=_deadline())
+    await routing.close()
+
+    assert default.calls == ["list_objects", "close"]
+    assert functions.calls == ["list_objects", "close"]

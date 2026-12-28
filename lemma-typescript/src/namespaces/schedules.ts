@@ -47,6 +47,14 @@ export class SchedulesNamespace {
     return this.client.request(() => SchedulesService.scheduleCreate(this.podId(), payload));
   }
 
+  /**
+   * What a schedule here can start on: the platform's own events, then every
+   * event on an MCP server behind one of the pod's connectors the caller may use.
+   */
+  events() {
+    return this.client.request(() => SchedulesService.scheduleEventList(this.podId()));
+  }
+
   get(scheduleId: string) {
     return this.client.request(() => SchedulesService.scheduleGet(this.podId(), scheduleId));
   }

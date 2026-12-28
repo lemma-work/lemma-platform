@@ -7,11 +7,11 @@
     "node": ">=24 <25"
   },
   "dependencies": {
-    "@llamaindex/liteparse": "2.8.0",
+    "@llamaindex/liteparse": "2.21.2",
     "@mozilla/readability": "0.6.0",
-    "agent-browser": "0.37.1",
+    "agent-browser": "0.44.0",
     "jsdom": "29.1.1",
-    "pnpm": "11.15.1",
-    "turndown": "7.2.4"
+    "pnpm": "11.29.0",
+    "turndown": "7.2.5"
   }
 }

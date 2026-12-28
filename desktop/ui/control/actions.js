@@ -44,7 +44,7 @@ export async function runDesktopAction(button) {
     if (action === "stop-all") {
       const stopEverything = await confirmAction(
         "Stop everything?",
-        "Stop the Lemma application and its private runtime? Workspace data is preserved.",
+        "Stop the Lemma application and its background services? Workspace data is preserved.",
         "Stop Everything",
       );
       if (!stopEverything) return;

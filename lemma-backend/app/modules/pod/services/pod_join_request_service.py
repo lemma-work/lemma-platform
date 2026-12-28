@@ -28,6 +28,7 @@ from app.modules.pod.domain.ports import (
     PodMemberRepositoryPort,
     PodRepositoryPort,
 )
+from app.modules.pod.services.pod_join_limits import cap_joins, record_self_join
 from app.modules.pod.services.pod_role_service import PodRoleService
 from app.modules.pod.domain.visibility import normalize_role_list
 from app.core.authorization.permissions import Permissions
@@ -226,6 +227,10 @@ class PodJoinRequestService:
                 raise PodConflictError("User is already a member of this pod")
 
         if self._policy_allows_self_join(pod.config.join_policy, org_member):
+            outsider = org_member is None
+            asked_at = await cap_joins(
+                self.pod_join_request_repository, org_member, requester_user_id, pod_id
+            )
             org_member, created_org_member = await self._ensure_org_membership_for_join(
                 pod=pod,
                 requester_user_id=requester_user_id,
@@ -236,33 +241,15 @@ class PodJoinRequestService:
                 org_member=org_member,
                 requester_user_id=requester_user_id,
             )
-
-            # Reuse a prior pending request (e.g. created while the pod was
-            # invite-only) instead of leaving it dangling.
-            existing_pending = (
-                await self.pod_join_request_repository.get_pending_by_pod_and_user(
-                    pod_id,
-                    requester_user_id,
-                )
-            )
-            join_request = existing_pending or PodJoinRequestEntity(
+            created_request = await record_self_join(
+                self.pod_join_request_repository,
                 pod_id=pod_id,
                 organization_id=pod.organization_id,
-                user_id=requester_user_id,
-            )
-            join_request.mark_approved(
-                approved_by_user_id=requester_user_id,
+                requester_user_id=requester_user_id,
                 org_role=org_member.role,
-                pod_role=PodRole.USER,
+                asked_at=asked_at,
+                outsider=outsider,
             )
-            if existing_pending is not None:
-                created_request = await self.pod_join_request_repository.update(
-                    join_request
-                )
-            else:
-                created_request = await self.pod_join_request_repository.create(
-                    join_request
-                )
             return created_request, created_org_member
 
         existing_pending = (
@@ -273,6 +260,10 @@ class PodJoinRequestService:
         )
         if existing_pending:
             return existing_pending, None
+        # After the pending check: a retry at the limit returns that request.
+        await cap_joins(
+            self.pod_join_request_repository, org_member, requester_user_id, pod_id
+        )
 
         entity = PodJoinRequestEntity(
             pod_id=pod_id,
@@ -305,6 +296,9 @@ class PodJoinRequestService:
 
         if org_member and org_member.role == OrganizationRole.ORG_OWNER:
             raise PodConflictError("Org owner has access to all pods by default")
+        asked_at = await cap_joins(
+            self.pod_join_request_repository, org_member, requester_user_id, pod_id
+        )
 
         org_member, created_org_member = await self._ensure_org_membership_for_join(
             pod=pod,
@@ -316,6 +310,16 @@ class PodJoinRequestService:
             org_member=org_member,
             requester_user_id=requester_user_id,
         )
+        if created_org_member is not None:
+            await record_self_join(
+                self.pod_join_request_repository,
+                pod_id=pod_id,
+                organization_id=pod.organization_id,
+                requester_user_id=requester_user_id,
+                org_role=org_member.role,
+                asked_at=asked_at,
+                outsider=True,
+            )
         return created, created_org_member
 
     async def join_default_pods(

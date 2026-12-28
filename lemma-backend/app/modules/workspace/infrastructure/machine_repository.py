@@ -16,6 +16,7 @@ from sqlalchemy import Select, and_, delete, func, select, update
 from sqlalchemy.orm import aliased
 
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.modules.workspace.domain.host_execution import HOST_SANDBOX_SLUG_PREFIX
 from app.modules.workspace.domain.machine import (
     Capabilities,
     Machine,
@@ -89,10 +90,16 @@ class MachineRepository:
         )
 
     async def list_for_user(self, user_id: UUID) -> tuple[Machine, ...]:
-        """A person's own machines: their default and what they connected."""
+        """A person's own machines: their default and what they connected.
+
+        Not a conversation's folder on their Mac (``host-<conversation>``): that
+        row is how My machine keeps one folder per conversation when it is this
+        Mac, as a run directory is inside the VM -- part of a machine, not one.
+        """
         return await self._select(
             SandboxModel.owner_kind == SandboxOwnerKind.USER.value,
             SandboxModel.owner_id == user_id,
+            SandboxModel.slug.not_like(f"{HOST_SANDBOX_SLUG_PREFIX}%"),
         )
 
     async def count_pod_machines(

@@ -292,7 +292,10 @@ pub(crate) async fn check_for_app_update(
     // both pages word an unknown size generically, and a zero only happens
     // when the host pack is unchanged too, which a release almost never is.
     status.runtime_download_bytes = metadata
-        .runtime_bytes_to_download(&runtime_install_root())
+        .runtime_bytes_to_download(
+            &runtime_install_root(),
+            crate::runtime_setup::guest_runtime_wanted(),
+        )
         .filter(|bytes| *bytes > 0);
     // No Windows exception: its data lives in a separate holder distribution,
     // and replacing the runtime already refuses to run until that holder says
@@ -443,9 +446,10 @@ pub(crate) async fn install_app_update(
     // Said before, not after: the workspace is unusable from the moment the
     // stack stops until the new runtime has downloaded on the next launch,
     // and that is a cost somebody deciding *when* to update needs to know.
-    let runtime_download = match lemma_update_metadata(&update.raw_json)
-        .runtime_bytes_to_download(&runtime_install_root())
-    {
+    let runtime_download = match lemma_update_metadata(&update.raw_json).runtime_bytes_to_download(
+        &runtime_install_root(),
+        crate::runtime_setup::guest_runtime_wanted(),
+    ) {
         Some(bytes) if bytes > 0 => format!(" (about {} MB)", bytes.div_ceil(1024 * 1024)),
         _ => String::new(),
     };

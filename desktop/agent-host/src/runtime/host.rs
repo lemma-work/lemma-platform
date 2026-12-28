@@ -329,11 +329,22 @@ impl HostRuntime {
         for (shutdown, _) in targets.values() {
             let _ = shutdown.send(true);
         }
-        for (target_id, (_, handle)) in targets {
-            if let Ok(Err(error)) = handle.join().await {
-                tracing::warn!(%target_id, %error, "target worker failed during shutdown");
+        let workers = async {
+            for (target_id, (_, handle)) in targets {
+                if let Ok(Err(error)) = handle.join().await {
+                    tracing::warn!(%target_id, %error, "target worker failed during shutdown");
+                }
             }
-        }
+        };
+        // Beside the workers, not after them: Chrome runs in a process group
+        // of its own, so locald's kill of this host's group when its grace
+        // runs out (`agent_host::process::terminate_process_tree`, 5 s) never
+        // reaches it. A browser stopped only once every run had wound down
+        // would outlive Lemma whenever a run took that long.
+        tokio::join!(
+            workers,
+            crate::host_browser::HostBrowser::stop_shared(&self.paths.root)
+        );
         Ok(())
     }
 

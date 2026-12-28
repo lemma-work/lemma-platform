@@ -17,7 +17,7 @@ The host runs:
 - one Next.js frontend;
 - `lemma-runtime` plus `lemma-vz` on macOS or WSL tooling on Windows.
 
-The private guest runs PostgreSQL, Redis, SuperTokens, containerd, and the sandbox runtime
+The private guest runs PostgreSQL, Redis, containerd, and the sandbox runtime
 sandboxes. There is no user-facing Docker/Podman dependency and no Kreuzberg
 container. PDF/document conversion runs in the backend.
 

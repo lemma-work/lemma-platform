@@ -48,6 +48,37 @@ Mac: drive the browser the person sees with `lemma_browser`, one
 Never use a native or computer-use browser instead.
 """
 
+# The same, where the browser is the Mac's own headless Chrome rather than the
+# Linux sandbox's: a screenshot lands in the working folder, and `/home/user/`
+# does not exist on a Mac.
+_NATIVE_HOST_MAC_BROWSER_SKILL_OVERRIDE = """
+
+## Local Lemma Workspace Override
+
+You are using this skill through Lemma's `lemma_*` MCP tools on the user's own
+Mac, where your own shell and file tools are the command tools: there is no
+`lemma_exec_command`. Run the skill's shell and `lemma` CLI examples in your own
+shell, in your working directory; the Lemma environment variables for the
+current user and pod are already set. Drive the browser the person sees with
+`lemma_browser`, one `agent-browser` command per call; a screenshot saved under
+a relative path lands in Lemma's folder for this conversation. Never use a
+native or computer-use browser instead.
+"""
+
+# A coding agent with no Lemma machine: Desktop's Linux sandbox is off, and
+# Lemma's command tools were not given to this run.
+_NATIVE_NO_MACHINE_SKILL_OVERRIDE = """
+
+## Local Lemma Workspace Override
+
+You are using this skill through Lemma's `lemma_*` MCP tools with no Lemma
+machine: the Linux sandbox is off on this computer, so there is no
+`lemma_exec_command` and no browser Lemma can drive for you. Run the skill's
+shell and `lemma` CLI examples in your own shell, in your working directory.
+Skip steps that need `agent-browser`, and say they need the Linux sandbox.
+Never use a native or computer-use browser instead.
+"""
+
 _IN_PROCESS_SKILL_OVERRIDE = """
 
 ## Local Lemma Workspace Override
@@ -71,6 +102,28 @@ the person sees with the `browser` tool, one `agent-browser` command per call,
 saving screenshots under `/home/user/`. Never use any other browser instead.
 """
 
+_IN_PROCESS_HOST_MAC_BROWSER_SKILL_OVERRIDE = """
+
+## Local Lemma Workspace Override
+
+Run this skill's shell and `lemma` CLI examples through `exec_command`, which
+runs on the user's own Mac with the Lemma environment variables for the current
+user and pod already set. Drive the browser the person sees with
+the `browser` tool, one `agent-browser` command per call; a screenshot saved
+under a relative path lands in your working folder. Never use any other
+browser instead.
+"""
+
+_IN_PROCESS_NO_MACHINE_SKILL_OVERRIDE = """
+
+## Local Lemma Workspace Override
+
+This run has no machine to run commands on: the Linux sandbox is off on this
+computer, so there is no `exec_command` and no browser. Use what the skill
+says about Lemma's own tools, skip its shell, CLI and `agent-browser` steps,
+and say that those need the Linux sandbox.
+"""
+
 #: Every form the block above takes, one per way a run reaches its commands.
 #: Each names only tools the run it is appended for actually has: a skill that
 #: sent an in-process run to `lemma_exec_command`, or a coding agent on the Mac
@@ -78,8 +131,12 @@ saving screenshots under `/home/user/`. Never use any other browser instead.
 SKILL_RUNTIME_OVERRIDES = (
     LOCAL_WORKSPACE_SKILL_OVERRIDE,
     _NATIVE_HOST_SKILL_OVERRIDE,
+    _NATIVE_HOST_MAC_BROWSER_SKILL_OVERRIDE,
+    _NATIVE_NO_MACHINE_SKILL_OVERRIDE,
     _IN_PROCESS_SKILL_OVERRIDE,
     _IN_PROCESS_HOST_SKILL_OVERRIDE,
+    _IN_PROCESS_HOST_MAC_BROWSER_SKILL_OVERRIDE,
+    _IN_PROCESS_NO_MACHINE_SKILL_OVERRIDE,
 )
 
 #: The heading that identifies the block above inside a stored tool result.
@@ -97,14 +154,29 @@ def skill_runtime_override(deps: ToolContext) -> str:
     """
     in_process = bool(getattr(deps, "supports_pause_signal", False))
     mode = getattr(deps, "host_execution_mode", None)
+    withheld = bool(getattr(deps, "commands_withheld", False))
+    # Doubles without the property keep the VM browser, as every run had it.
+    browser_in_vm = bool(getattr(deps, "browser_in_linux_sandbox", True))
     if in_process:
+        if mode == "sandbox":
+            return (
+                _IN_PROCESS_HOST_SKILL_OVERRIDE
+                if browser_in_vm
+                else _IN_PROCESS_HOST_MAC_BROWSER_SKILL_OVERRIDE
+            )
         return (
-            _IN_PROCESS_HOST_SKILL_OVERRIDE
-            if mode == "sandbox"
-            else _IN_PROCESS_SKILL_OVERRIDE
+            _IN_PROCESS_NO_MACHINE_SKILL_OVERRIDE
+            if withheld
+            else (_IN_PROCESS_SKILL_OVERRIDE)
         )
     if mode == "native":
-        return _NATIVE_HOST_SKILL_OVERRIDE
+        return (
+            _NATIVE_HOST_SKILL_OVERRIDE
+            if browser_in_vm
+            else _NATIVE_HOST_MAC_BROWSER_SKILL_OVERRIDE
+        )
+    if withheld:
+        return _NATIVE_NO_MACHINE_SKILL_OVERRIDE
     return LOCAL_WORKSPACE_SKILL_OVERRIDE
 
 

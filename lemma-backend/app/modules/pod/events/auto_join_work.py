@@ -32,8 +32,10 @@ from app.core.infrastructure.work import (
 from app.modules.identity.contracts.organization_facts import OrganizationMemberAdded
 from app.modules.identity.contracts.organizations import build_organization_membership
 from app.modules.pod.infrastructure.open_pods import OpenPods
-from app.modules.pod.infrastructure.pod_repositories import (
+from app.modules.pod.infrastructure.pod_join_request_repository import (
     PodJoinRequestRepository,
+)
+from app.modules.pod.infrastructure.pod_repositories import (
     PodMemberRepository,
     PodRepository,
 )

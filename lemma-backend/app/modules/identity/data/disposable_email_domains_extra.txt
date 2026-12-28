@@ -1,0 +1,5 @@
+# Blocked here though the upstream list (disposable_email_domains.txt) no longer
+# carries them; kept so a refresh never makes a blocked domain newly allowed.
+33mail.com
+spamgourmet.com
+tempmailaddress.com

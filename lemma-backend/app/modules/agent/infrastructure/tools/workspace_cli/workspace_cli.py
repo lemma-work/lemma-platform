@@ -42,6 +42,7 @@ from app.modules.agent.infrastructure.tools.workspace_cli.helper import (
 from app.modules.workspace.contracts import PythonExecutionResult
 from app.modules.agent.infrastructure.tools.workspace_cli.run_machine import (
     machine_from_session,
+    names_my_machine,
     place_on_machine,
     tag_for_run,
 )
@@ -50,6 +51,10 @@ from app.modules.agent.infrastructure.tools.workspace_cli.service_start import (
 )
 from app.modules.agent.infrastructure.tools.workspace_cli.process_visibility import (
     visible_processes,
+)
+from app.modules.workspace.contracts.linux_sandbox import (
+    LinuxSandboxOff,
+    linux_sandbox_off,
 )
 from app.modules.workspace.contracts.tooling import (
     retry_advice,
@@ -157,14 +162,13 @@ async def get_workspace_session(
         runtime = get_workspace_tool_runtime()
     machine = machine or machine_from_session(session_id)
     host_workspace = getattr(ctx, "host_workspace", None)
-    if (
-        host_workspace is not None
-        and machine is None
-        and not getattr(ctx, "machine", None)
+    if host_workspace is not None and names_my_machine(
+        machine or getattr(ctx, "machine", None)
     ):
-        # The user's Mac, chosen for this whole run; see
-        # `host_execution_selection`. Never the VM for this run, whatever the
-        # host is doing now -- a host that went away says so in the result.
+        # My machine is the user's Mac for this whole run; see
+        # `host_execution_selection` and `workspace/services/my_machine`.
+        # Never the VM for this run, whatever the host is doing now -- a host
+        # that went away says so in the result.
         return await runtime.get_host_session(
             user_id=ctx.user_id,
             pod_id=ctx.pod_id,
@@ -180,6 +184,10 @@ async def get_workspace_session(
             close_on_exit=close_on_exit,
             conversation_id=ctx.conversation_id,
         )
+    if linux_sandbox_off():
+        # Every machine but the Mac is in the VM, and the VM is off: refused
+        # before a run slot is taken, in words the agent can pass on.
+        raise LinuxSandboxOff()
     session_id, initial_cwd, machine_id = await place_on_machine(
         ctx, machine, session_id=session_id, initial_cwd=runtime_context.initial_cwd
     )
