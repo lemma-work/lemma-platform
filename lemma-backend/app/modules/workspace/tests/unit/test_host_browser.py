@@ -11,6 +11,7 @@ import base64
 import json
 import struct
 import zlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -76,6 +77,9 @@ class FakeChrome:
         self.html = "<html><head><title>Late</title></head><body>later</body></html>"
         self.navigate_error = ""
         self.documents: list[str] = []
+        #: Runs once Chrome has read its list of pages and before the client
+        #: has it: what changes here, that list does not say.
+        self.while_listing: Callable[[], None] = lambda: None
         self.port = 0
         self._server = None
         self._sockets: list[Any] = []
@@ -105,7 +109,9 @@ class FakeChrome:
             }
             return connection.respond(200, json.dumps(body))
         if path == "/json/list":
-            return connection.respond(200, json.dumps(self.targets))
+            listed = json.dumps(self.targets)
+            self.while_listing()
+            return connection.respond(200, listed)
         for action in ("activate", "close"):
             prefix = f"/json/{action}/"
             if path.startswith(prefix):
@@ -856,6 +862,28 @@ async def test_a_page_this_process_opened_is_never_the_front_page():
             release_page("T2")
             front = await front_page(cdp, chrome.port)
             assert front is not None and front.page["id"] == "T2"
+        finally:
+            release_page("T2")
+            await cdp.close()
+
+
+@pytest.mark.parametrize("change", [release_page, claim_page])
+async def test_a_render_that_ends_or_starts_during_the_listing_is_left_out(
+    change: Callable[[str], None],
+):
+    async with FakeChrome() as chrome:
+        chrome.targets.insert(0, _page("T2", "about:blank"))
+        # Chrome shows a page opened since: with none of these shown, the
+        # first one listed is the answer, which must not be the render's.
+        chrome.shown = "T3"
+        if change is release_page:
+            claim_page("T2")
+        chrome.while_listing = lambda: change("T2")
+        cdp = await Connection.open(chrome.port)
+        try:
+            front = await front_page(cdp, chrome.port, current="T1")
+            assert front is not None
+            assert (front.page["id"], front.shown) == ("T1", False)
         finally:
             release_page("T2")
             await cdp.close()
