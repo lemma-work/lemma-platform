@@ -37,7 +37,8 @@ export interface UseFunctionSessionResult {
    * Start a run and wait for it, updating the state as it goes. The latest
    * start wins: a second start stops the first one's wait, and unmounting
    * stops it too. A start cut short that way resolves with its run as last
-   * seen (unfinished) and no longer touches the state.
+   * seen (unfinished) and no longer touches the state. Putting another run on
+   * screen while it waits does not stop it, but its run is no longer shown.
    */
   start: (options?: {
     functionName?: string;
@@ -79,7 +80,7 @@ export function useFunctionSession({
   const [runId, setRunIdState] = useState<string | null>(externalRunId);
   const [run, setRun] = useState<FunctionRun | null>(null);
   const [status, setStatus] = useState<string | undefined>(undefined);
-  const [isPolling, setIsPolling] = useState(false);
+  const [polls, setPolls] = useState<readonly { runId: string }[]>([]);
   const [error, setError] = useState<Error | null>(null);
 
   const onRunRef = useRef(onRun);
@@ -93,6 +94,7 @@ export function useFunctionSession({
   // The latest `start`'s wait. A second `start` aborts the first one's, and
   // so does unmounting: only the latest start's run reaches the state.
   const startControllerRef = useRef<AbortController | null>(null);
+  const selectedRunIdRef = useRef<string | null>(externalRunId);
   /** The error shown for a read the server did not answer, until it does. */
   const unansweredRef = useRef<Error | null>(null);
 
@@ -103,21 +105,29 @@ export function useFunctionSession({
   }, []);
   useEffect(() => { onErrorRef.current = onError; }, [onError]);
 
-  const setRunId = useCallback((nextRunId: string | null) => {
-    setRunIdState(nextRunId);
-    if (!nextRunId) {
-      setRun(null);
-      setStatus(undefined);
-    }
+  const beginPolling = useCallback((polledRunId: string, signal: AbortSignal) => {
+    const poll = { runId: polledRunId };
+    const endPolling = () => setPolls((current) =>
+      current.includes(poll) ? current.filter((other) => other !== poll) : current);
+    setPolls((current) => [...current, poll]);
+    signal.addEventListener("abort", endPolling, { once: true });
+    return endPolling;
   }, []);
 
-  useEffect(() => {
-    setRunIdState((current) => current === externalRunId ? current : externalRunId);
-    if (!externalRunId) {
-      setRun(null);
-      setStatus(undefined);
-    }
-  }, [externalRunId]);
+  const holdRun = useCallback((nextRun: FunctionRun | null) => {
+    const nextStatus = normalizeRunStatus(nextRun?.status);
+    finishedRunIdRef.current = nextRun && isTerminalFunctionStatus(nextStatus) ? nextRun.id : null;
+    setRun(nextRun);
+    setStatus(nextStatus);
+  }, []);
+
+  const setRunId = useCallback((nextRunId: string | null) => {
+    selectedRunIdRef.current = nextRunId;
+    setRunIdState(nextRunId);
+    if (!nextRunId) holdRun(null);
+  }, [holdRun]);
+
+  useEffect(() => { setRunId(externalRunId); }, [externalRunId, setRunId]);
 
   /** Reads the run. `unanswered` is the server not having said anything about
    *  it, as against refusing, and `tell` whether that is news: a refusal
@@ -135,12 +145,7 @@ export function useFunctionSession({
       if (signal?.aborted) return { run: null, unanswered: null };
       read = true;
 
-      setRun(nextRun);
-      const nextStatus = normalizeRunStatus(nextRun.status);
-      if (isTerminalFunctionStatus(nextStatus)) {
-        finishedRunIdRef.current = id;
-      }
-      setStatus(nextStatus);
+      holdRun(nextRun);
       onRunRef.current?.(nextRun);
 
       return { run: nextRun, unanswered: null };
@@ -156,7 +161,7 @@ export function useFunctionSession({
       }
       return { run: null, unanswered };
     }
-  }, [clientRef, functionName, podId]);
+  }, [clientRef, functionName, holdRun, podId]);
 
   const refresh = useCallback(async (explicitRunId?: string | null): Promise<FunctionRun | null> => {
     const id = explicitRunId ?? runId;
@@ -214,26 +219,21 @@ export function useFunctionSession({
       // A later start, or unmounting, took over: this run no longer owns the
       // state, and writing it would mix two runs together.
       if (!current()) return;
-      const nextStatus = normalizeRunStatus(next.status);
-      if (isTerminalFunctionStatus(nextStatus)) {
-        finishedRunIdRef.current = next.id;
-      }
-      setRun(next);
-      setStatus(nextStatus);
+      if (selectedRunIdRef.current === next.id) holdRun(next);
       onRunRef.current?.(next);
     };
 
     if (!current()) return created;
     if (options.connect === false || isTerminalFunctionStatus(created.status)) {
-      setRunIdState(created.id);
+      setRunId(created.id);
       observe(created);
       return created;
     }
 
     waitingRunIdRef.current = created.id;
-    setRunIdState(created.id);
+    setRunId(created.id);
     observe(created);
-    setIsPolling(true);
+    const endPolling = beginPolling(created.id, controller.signal);
     try {
       return await scopedClient.functions.runs.wait(name, created.id, {
         maxPollIntervalMs: pollIntervalMs,
@@ -259,14 +259,12 @@ export function useFunctionSession({
       if (waitingRunIdRef.current === created.id) {
         waitingRunIdRef.current = null;
       }
-      if (current()) {
-        setIsPolling(false);
-      }
+      endPolling();
       if (startControllerRef.current === controller) {
         startControllerRef.current = null;
       }
     }
-  }, [clientRef, functionName, podId, pollIntervalMs]);
+  }, [beginPolling, clientRef, functionName, holdRun, podId, pollIntervalMs, setRunId]);
 
   useEffect(() => {
     // With polling on, the poll's first look is this fetch; doing both read
@@ -276,21 +274,9 @@ export function useFunctionSession({
     }
 
     const controller = new AbortController();
-    let cancelled = false;
-    (async () => {
-      try {
-        await refresh(runId);
-      } catch {
-        if (!cancelled) {
-          // refresh handles errors internally
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [autoPoll, refresh, runId]);
+    look(runId, { signal: controller.signal }).catch(() => undefined);
+    return () => controller.abort();
+  }, [autoPoll, look, runId]);
 
   useEffect(() => {
     if (!autoPoll || !runId || finishedRunIdRef.current === runId || waitingRunIdRef.current === runId) {
@@ -299,9 +285,9 @@ export function useFunctionSession({
 
     let active = true;
     const abortController = new AbortController();
+    const endPolling = beginPolling(runId, abortController.signal);
 
     const loop = async () => {
-      setIsPolling(true);
       let attempt = 0;
       let failures = 0;
 
@@ -335,28 +321,25 @@ export function useFunctionSession({
           throw sleepError;
         }
       }
-
-      setIsPolling(false);
     };
 
     void loop().catch((pollError) => {
       const normalized = normalizeError(pollError, "Failed while polling function run.");
       setError(normalized);
       onErrorRef.current?.(pollError);
-      setIsPolling(false);
-    });
+    }).finally(endPolling);
 
     return () => {
       active = false;
       abortController.abort();
     };
-  }, [autoPoll, look, pollIntervalMs, runId]);
+  }, [autoPoll, beginPolling, look, pollIntervalMs, runId]);
 
   return {
     runId,
     run,
     status,
-    isPolling,
+    isPolling: polls.some((poll) => poll.runId === runId),
     error,
     setRunId,
     start,
