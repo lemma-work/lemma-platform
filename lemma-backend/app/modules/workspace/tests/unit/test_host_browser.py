@@ -423,6 +423,13 @@ async def test_a_page_the_browser_cannot_open_is_a_reason_not_a_crash():
         assert chrome.params_of("Target.closeTarget"), "the tab is closed anyway"
 
 
+async def test_a_page_still_loading_at_the_deadline_is_a_reason():
+    async with FakeChrome() as chrome:
+        with pytest.raises(RenderFailed, match="did not finish"):
+            await render_page(chrome.port, "https://a.test/", formats=[], timeout=0.5)
+        assert [t["id"] for t in chrome.targets] == ["T1"], "the tab is closed anyway"
+
+
 async def test_a_redirect_to_this_macs_own_services_is_never_requested():
     """A public page that redirects to loopback: the redirect's request is
     failed before Chrome makes it. (Chrome then fails the navigation with
@@ -868,13 +875,16 @@ async def test_a_render_that_ends_or_starts_during_the_listing_is_left_out(
             await cdp.close()
 
 
-@pytest.mark.parametrize("closes", [True, False])
-async def test_a_renders_tab_is_left_out_until_chrome_has_closed_it(closes: bool):
+# The second deadline passes after the page is taken, while its tab closes.
+@pytest.mark.parametrize(("closes", "timeout"), [(True, 20), (False, 3.5)])
+async def test_a_renders_tab_is_left_out_until_chrome_has_closed_it(
+    closes: bool, timeout: float
+):
     async with FakeChrome() as chrome:
         chrome.shown = "T3"
         chrome.unloaded.clear()
         render = asyncio.create_task(
-            render_page(chrome.port, "https://late.test/", formats=[], timeout=20)
+            render_page(chrome.port, "https://late.test/", formats=[], timeout=timeout)
         )
         await _until(lambda: chrome.params_of("Target.closeTarget"))
         cdp = await Connection.open(chrome.port)

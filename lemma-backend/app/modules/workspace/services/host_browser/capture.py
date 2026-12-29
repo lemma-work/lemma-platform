@@ -102,11 +102,11 @@ async def render_page(
 
     ``allow`` decides each document request the tab makes (see the module).
     Raises `RenderFailed` when the browser cannot be reached, refuses the
-    address, or the whole render outlives ``timeout``.
+    address, or the page is not taken within ``timeout``.
     """
     try:
-        async with asyncio.timeout(timeout):
-            return await _render(port, url, formats, allow)
+        async with asyncio.timeout(timeout) as deadline:
+            return await _render(port, url, formats, allow, deadline)
     except TimeoutError as exc:
         raise RenderFailed(
             f"The browser did not finish this page within {int(timeout)}s -- "
@@ -173,13 +173,18 @@ async def _close_tab(cdp: Connection, target: str, gone: asyncio.Event | None) -
     pass for one of the agent's.
     """
     with suppress(CdpError, TimeoutError):
-        await cdp.call("Target.closeTarget", {"targetId": target})
-        if gone is not None:
-            await asyncio.wait_for(gone.wait(), timeout=CLOSE_SECONDS)
+        async with asyncio.timeout(CLOSE_SECONDS):
+            await cdp.call("Target.closeTarget", {"targetId": target})
+            if gone is not None:
+                await gone.wait()
 
 
 async def _render(
-    port: int, url: str, formats: list[str], allow: Callable[[str], Awaitable[bool]]
+    port: int,
+    url: str,
+    formats: list[str],
+    allow: Callable[[str], Awaitable[bool]],
+    deadline: asyncio.Timeout,
 ) -> RenderedPage:
     cdp = await Connection.open(port)
     target = ""
@@ -240,6 +245,10 @@ async def _render(
             files=files,
         )
     finally:
+        # The deadline is for taking the page. Closing its tab has a limit of
+        # its own, and running into the deadline there would lose what was taken.
+        if not deadline.expired():
+            deadline.reschedule(None)
         try:
             if target:
                 await _close_tab(cdp, target, gone)
