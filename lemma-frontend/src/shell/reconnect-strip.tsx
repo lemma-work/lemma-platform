@@ -19,15 +19,24 @@ import {
 /** How long "Back" stays once the page has been read again. */
 const BACK_MS = 2_000;
 
+/** How long a probe waits, as the SDK's own does. One that is never answered
+ *  says the server is not there, and another is sent after it. */
+const PROBE_TIMEOUT_MS = 10_000;
+
 async function probe(): Promise<boolean> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
     try {
         const response = await fetch(apiUrl().replace(/\/$/, "") + "/health/live", {
             credentials: "omit",
             cache: "no-store",
+            signal: controller.signal,
         });
         return healthAnswered(response.status);
     } catch {
         return false;
+    } finally {
+        clearTimeout(timer);
     }
 }
 

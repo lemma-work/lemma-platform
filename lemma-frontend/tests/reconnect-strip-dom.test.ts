@@ -32,7 +32,7 @@ for (const [key, value] of Object.entries({
 const settle = () => new Promise<void>((resolve) => { setImmediate(resolve); });
 
 async function page(run: (at: {
-    server: { up: boolean; reads: number; reconnected: number };
+    server: { up: boolean; silent: boolean; reads: number; reconnected: number };
     text: () => string;
     advance: (ms: number) => Promise<void>;
     ask: () => Promise<void>;
@@ -42,9 +42,13 @@ async function page(run: (at: {
     const { createRoot } = await import("react-dom/client");
     const { ReconnectStrip } = await import("../src/shell/reconnect-strip.tsx");
     const { RECONNECTED_EVENT } = await import("../src/shell/connection.ts");
-    const server = { up: true, reads: 0, reconnected: 0 };
+    const server = { up: true, silent: false, reads: 0, reconnected: 0 };
     const fetchWas = globalThis.fetch;
-    globalThis.fetch = (async () => {
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+        /* Taken and never answered: over only when the caller gives it up. */
+        if (server.silent) return new Promise((_, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        });
         if (!server.up) throw new TypeError("Failed to fetch");
         return new Response("{}", { status: 200 });
     }) as typeof fetch;
@@ -191,4 +195,32 @@ test("a page is not said to be up to date from the recovery before", () => page(
     for (let gone = 0; gone < 31_000 && !/Back/.test(text()); gone += 100) await advance(100);
     await advance(100);
     assert.match(text(), /Back.*success$/);
+}));
+
+test("a try that is never answered does not hold up the recovery", () => page(async ({ server, text, advance, ask }) => {
+    server.up = false;
+    await ask();
+    await advance(200);
+    server.silent = true;
+    await advance(2_000);
+    assert.match(text(), /Can’t reach Lemma.*Trying again….*error$/);
+    /* The connection that hung is left behind, and the server is well again. */
+    server.silent = false;
+    server.up = true;
+    await advance(15_000);
+    assert.equal(server.reconnected, 1);
+    assert.match(text(), /success$/);
+    assert.doesNotMatch(text(), /Can’t reach/);
+}));
+
+test("a server slow to say it is alive is given the time to", () => page(async ({ server, text, advance, ask }) => {
+    server.up = false;
+    await ask();
+    await advance(200);
+    server.silent = true;
+    for (let gone = 0; gone < 2_000 && !/Trying again…/.test(text()); gone += 100) await advance(100);
+    for (let gone = 0; gone < 9_000; gone += 100) {
+        assert.match(text(), /Trying again…/, `given up after ${gone} ms`);
+        await advance(100);
+    }
 }));

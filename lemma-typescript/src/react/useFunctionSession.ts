@@ -93,6 +93,10 @@ export function useFunctionSession({
   // The latest `start`'s wait. A second `start` aborts the first one's, and
   // so does unmounting: only the latest start's run reaches the state.
   const startControllerRef = useRef<AbortController | null>(null);
+  // The poll loop or `start` that `isPolling` speaks for: the latest to begin.
+  // One that was called off can end after the next has begun, and its end is
+  // not the end of the polling.
+  const pollerRef = useRef<AbortSignal | null>(null);
   /** The error shown for a read the server did not answer, until it does. */
   const unansweredRef = useRef<Error | null>(null);
 
@@ -102,6 +106,16 @@ export function useFunctionSession({
     startControllerRef.current = null;
   }, []);
   useEffect(() => { onErrorRef.current = onError; }, [onError]);
+
+  const beginPolling = useCallback((poller: AbortSignal) => {
+    pollerRef.current = poller;
+    setIsPolling(true);
+  }, []);
+  const endPolling = useCallback((poller: AbortSignal) => {
+    if (pollerRef.current !== poller) return;
+    pollerRef.current = null;
+    setIsPolling(false);
+  }, []);
 
   const setRunId = useCallback((nextRunId: string | null) => {
     setRunIdState(nextRunId);
@@ -233,7 +247,7 @@ export function useFunctionSession({
     waitingRunIdRef.current = created.id;
     setRunIdState(created.id);
     observe(created);
-    setIsPolling(true);
+    beginPolling(controller.signal);
     try {
       return await scopedClient.functions.runs.wait(name, created.id, {
         maxPollIntervalMs: pollIntervalMs,
@@ -259,14 +273,12 @@ export function useFunctionSession({
       if (waitingRunIdRef.current === created.id) {
         waitingRunIdRef.current = null;
       }
-      if (current()) {
-        setIsPolling(false);
-      }
+      endPolling(controller.signal);
       if (startControllerRef.current === controller) {
         startControllerRef.current = null;
       }
     }
-  }, [clientRef, functionName, podId, pollIntervalMs]);
+  }, [beginPolling, clientRef, endPolling, functionName, podId, pollIntervalMs]);
 
   useEffect(() => {
     // With polling on, the poll's first look is this fetch; doing both read
@@ -301,7 +313,7 @@ export function useFunctionSession({
     const abortController = new AbortController();
 
     const loop = async () => {
-      setIsPolling(true);
+      beginPolling(abortController.signal);
       let attempt = 0;
       let failures = 0;
 
@@ -335,22 +347,19 @@ export function useFunctionSession({
           throw sleepError;
         }
       }
-
-      setIsPolling(false);
     };
 
     void loop().catch((pollError) => {
       const normalized = normalizeError(pollError, "Failed while polling function run.");
       setError(normalized);
       onErrorRef.current?.(pollError);
-      setIsPolling(false);
-    });
+    }).finally(() => { endPolling(abortController.signal); });
 
     return () => {
       active = false;
       abortController.abort();
     };
-  }, [autoPoll, look, pollIntervalMs, runId]);
+  }, [autoPoll, beginPolling, endPolling, look, pollIntervalMs, runId]);
 
   return {
     runId,

@@ -1,4 +1,4 @@
-import { act, createElement } from "react";
+import { act, createElement, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LemmaClient } from "../client.js";
@@ -6,7 +6,12 @@ import type { GeneratedClientAdapter } from "../generated.js";
 import { FunctionsNamespace } from "../namespaces/functions.js";
 import { FunctionsService } from "../openapi_client/services/FunctionsService.js";
 import type { FunctionRun } from "../types.js";
-import { useFunctionRun, type UseFunctionRunResult } from "../react/index.js";
+import {
+  useFunctionRun,
+  useFunctionSession,
+  type UseFunctionRunResult,
+  type UseFunctionSessionResult,
+} from "../react/index.js";
 import { functionRunPollDelay } from "../run-utils.js";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -181,6 +186,135 @@ describe("starting runs from an app", () => {
 
     await expect(started).resolves.toMatchObject({ status: "RUNNING" });
     expect(reads).toBe(readsAtUnmount);
+  });
+});
+
+describe("whether a run is being polled", () => {
+  /** The hook on the run it is `show`n. Every run goes on until `finish`ed, and
+   *  the server takes `replyMs` to say so. */
+  async function session({ strict = false } = {}) {
+    vi.useFakeTimers();
+    const server = { replyMs: 100, starts: "" };
+    const finished = new Set<string>();
+    const run = (id: string) => ({ ...functionRun(finished.has(id) ? "COMPLETED" : "RUNNING"), id });
+    const answer = (id: string) =>
+      new Promise((resolve) => { setTimeout(() => resolve(run(id)), server.replyMs); });
+    const { client, start, get } = fakeClient(functionRun("PENDING"), () => functionRun("RUNNING"));
+    start.mockImplementation((() => answer(server.starts)) as never);
+    get.mockImplementation(((_pod: string, _name: string, id: string) => answer(id)) as never);
+
+    const hook = { current: null as UseFunctionSessionResult | null };
+    const Harness = ({ runId }: { runId: string | null }) => {
+      hook.current = useFunctionSession({ client, functionName: "save", runId });
+      return null;
+    };
+    const root = createRoot(document.createElement("div"));
+    roots.push(root);
+    return {
+      server,
+      get,
+      start,
+      now: () => hook.current!,
+      finish: (id: string) => { finished.add(id); },
+      show: (runId: string | null) => act(async () => {
+        const harness = createElement(Harness, { runId });
+        root.render(strict ? createElement(StrictMode, null, harness) : harness);
+      }),
+      begin: (id: string) => act(async () => {
+        server.starts = id;
+        hook.current!.start().catch(() => undefined);
+      }),
+      pass: async (ms: number) => {
+        for (let at = 0; at < ms; at += 50) await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+      },
+    };
+  }
+
+  it("is still so when the last look at the run before is answered", async () => {
+    const { server, now, finish, show, pass } = await session();
+    server.replyMs = 1_000;
+    await show("run-a");
+    await pass(500);
+    await show("run-b");
+    await pass(600);
+    expect(now()).toMatchObject({ runId: "run-b", isPolling: true });
+    finish("run-b");
+    await pass(10_000);
+    expect(now()).toMatchObject({ runId: "run-b", status: "COMPLETED", isPolling: false });
+  });
+
+  it("is still so when the run before was between two looks", async () => {
+    const { now, show, pass } = await session();
+    await show("run-a");
+    await pass(200);
+    await show("run-b");
+    await pass(50);
+    expect(now()).toMatchObject({ runId: "run-b", isPolling: true });
+  });
+
+  it("is so under StrictMode, which begins twice", async () => {
+    const { now, show, pass } = await session({ strict: true });
+    await show("run-a");
+    await pass(3_000);
+    expect(now()).toMatchObject({ runId: "run-a", isPolling: true });
+  });
+
+  it("is still so when a started run takes over from the one on screen", async () => {
+    const { now, finish, show, begin, pass } = await session();
+    await show("run-a");
+    await pass(200);
+    await begin("run-b");
+    await pass(200);
+    expect(now()).toMatchObject({ runId: "run-b", isPolling: true });
+    finish("run-b");
+    await pass(10_000);
+    expect(now()).toMatchObject({ runId: "run-b", status: "COMPLETED", isPolling: false });
+  });
+
+  it("is still so when a started run ends after another was put on screen", async () => {
+    const { now, finish, show, begin, pass } = await session();
+    await show(null);
+    await begin("run-a");
+    await pass(200);
+    await act(async () => { now().setRunId("run-b"); });
+    finish("run-a");
+    await pass(3_000);
+    expect(now()).toMatchObject({ runId: "run-b", isPolling: true });
+  });
+
+  it("is over once no run is on screen", async () => {
+    const { get, now, show, pass } = await session();
+    await show("run-a");
+    await pass(200);
+    await show(null);
+    await pass(200);
+    expect(now().isPolling).toBe(false);
+    get.mockClear();
+    await pass(10_000);
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("is over when the start that took over is finished at once", async () => {
+    const { now, finish, show, begin, pass } = await session();
+    await show(null);
+    await begin("run-a");
+    await pass(200);
+    expect(now().isPolling).toBe(true);
+    finish("run-b");
+    await begin("run-b");
+    await pass(10_000);
+    expect(now()).toMatchObject({ runId: "run-b", status: "COMPLETED", isPolling: false });
+  });
+
+  it("is over when the start that took over is refused", async () => {
+    const { start, now, show, begin, pass } = await session();
+    await show(null);
+    await begin("run-a");
+    await pass(200);
+    start.mockRejectedValue(new Error("Refused"));
+    await begin("run-b");
+    await pass(10_000);
+    expect(now().isPolling).toBe(false);
   });
 });
 
