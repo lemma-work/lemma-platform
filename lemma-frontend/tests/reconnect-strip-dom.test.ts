@@ -38,15 +38,18 @@ async function page(run: (at: {
     ask: () => Promise<void>;
     network: (online: boolean) => Promise<void>;
     tryNow: () => Promise<void>;
+    answer: () => Promise<void>;
 }) => Promise<void>) {
     const { createRoot } = await import("react-dom/client");
     const { ReconnectStrip } = await import("../src/shell/reconnect-strip.tsx");
     const { RECONNECTED_EVENT } = await import("../src/shell/connection.ts");
     const server = { up: true, silent: false, reads: 0, reconnected: 0 };
+    const unanswered: Array<(response: Response) => void> = [];
     const fetchWas = globalThis.fetch;
     globalThis.fetch = (async (_url: string, init?: RequestInit) => {
-        /* Taken and never answered: over only when the caller gives it up. */
-        if (server.silent) return new Promise((_, reject) => {
+        /* Taken and not answered: over when the caller gives it up, or `answer`. */
+        if (server.silent) return new Promise((resolve, reject) => {
+            unanswered.push(resolve);
             init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
         });
         if (!server.up) throw new TypeError("Failed to fetch");
@@ -76,6 +79,12 @@ async function page(run: (at: {
             server, advance,
             text: () => host.textContent ?? "",
             ask: () => act(async () => { void cache.invalidateQueries(); await settle(); }),
+            answer: () => act(async () => {
+                server.silent = false;
+                server.up = true;
+                for (const resolve of unanswered.splice(0)) resolve(new Response("{}", { status: 200 }));
+                await settle();
+            }),
             tryNow: () => act(async () => { host.querySelector("button")!.click(); await settle(); }),
             network: (online) => act(async () => { dom.window.dispatchEvent(new dom.window.Event(online ? "online" : "offline")); await settle(); }),
         });
@@ -213,7 +222,7 @@ test("a try that is never answered does not hold up the recovery", () => page(as
     assert.doesNotMatch(text(), /Can’t reach/);
 }));
 
-test("a server slow to say it is alive is given the time to", () => page(async ({ server, text, advance, ask }) => {
+test("a server slow to say it is alive is given the time to, and believed", () => page(async ({ server, text, advance, ask, answer }) => {
     server.up = false;
     await ask();
     await advance(200);
@@ -223,4 +232,9 @@ test("a server slow to say it is alive is given the time to", () => page(async (
         assert.match(text(), /Trying again…/, `given up after ${gone} ms`);
         await advance(100);
     }
+    await answer();
+    await advance(500);
+    assert.equal(server.reconnected, 1);
+    assert.match(text(), /success$/);
+    assert.doesNotMatch(text(), /Can’t reach/);
 }));

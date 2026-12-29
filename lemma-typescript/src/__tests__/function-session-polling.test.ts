@@ -189,47 +189,50 @@ describe("starting runs from an app", () => {
   });
 });
 
-describe("whether a run is being polled", () => {
-  /** The hook on the run it is `show`n. Every run goes on until `finish`ed, and
-   *  the server takes `replyMs` to say so. */
-  async function session({ strict = false } = {}) {
-    vi.useFakeTimers();
-    const server = { replyMs: 100, starts: "" };
-    const finished = new Set<string>();
-    const run = (id: string) => ({ ...functionRun(finished.has(id) ? "COMPLETED" : "RUNNING"), id });
-    const answer = (id: string) =>
-      new Promise((resolve) => { setTimeout(() => resolve(run(id)), server.replyMs); });
-    const { client, start, get } = fakeClient(functionRun("PENDING"), () => functionRun("RUNNING"));
-    start.mockImplementation((() => answer(server.starts)) as never);
-    get.mockImplementation(((_pod: string, _name: string, id: string) => answer(id)) as never);
+async function session({ strict = false } = {}) {
+  vi.useFakeTimers();
+  const server = { replyMs: 100, starts: "" };
+  const finished = new Set<string>();
+  const run = (id: string) => ({ ...functionRun(finished.has(id) ? "COMPLETED" : "RUNNING"), id });
+  const answer = (id: string) =>
+    new Promise((resolve) => { setTimeout(() => resolve(run(id)), server.replyMs); });
+  const { client, start, get } = fakeClient(functionRun("PENDING"), () => functionRun("RUNNING"));
+  start.mockImplementation((() => answer(server.starts)) as never);
+  get.mockImplementation(((_pod: string, _name: string, id: string) => answer(id)) as never);
 
-    const hook = { current: null as UseFunctionSessionResult | null };
-    const Harness = ({ runId }: { runId: string | null }) => {
-      hook.current = useFunctionSession({ client, functionName: "save", runId });
-      return null;
-    };
-    const root = createRoot(document.createElement("div"));
-    roots.push(root);
-    return {
-      server,
-      get,
-      start,
-      now: () => hook.current!,
-      finish: (id: string) => { finished.add(id); },
-      show: (runId: string | null) => act(async () => {
-        const harness = createElement(Harness, { runId });
-        root.render(strict ? createElement(StrictMode, null, harness) : harness);
-      }),
-      begin: (id: string) => act(async () => {
+  const hook = { current: null as UseFunctionSessionResult | null };
+  const Harness = ({ runId, autoPoll }: { runId: string | null; autoPoll: boolean }) => {
+    hook.current = useFunctionSession({ client, functionName: "save", runId, autoPoll });
+    return null;
+  };
+  const root = createRoot(document.createElement("div"));
+  roots.push(root);
+  return {
+    server,
+    get,
+    start,
+    now: () => hook.current!,
+    finish: (id: string) => { finished.add(id); },
+    show: (runId: string | null, { autoPoll = true } = {}) => act(async () => {
+      const harness = createElement(Harness, { runId, autoPoll });
+      root.render(strict ? createElement(StrictMode, null, harness) : harness);
+    }),
+    select: (runId: string | null) => act(async () => { hook.current!.setRunId(runId); }),
+    begin: async (id: string) => {
+      let ended: Promise<unknown> = Promise.resolve();
+      await act(async () => {
         server.starts = id;
-        hook.current!.start().catch(() => undefined);
-      }),
-      pass: async (ms: number) => {
-        for (let at = 0; at < ms; at += 50) await act(async () => { await vi.advanceTimersByTimeAsync(50); });
-      },
-    };
-  }
+        ended = hook.current!.start().catch((error: unknown) => error);
+      });
+      return () => ended;
+    },
+    pass: async (ms: number) => {
+      for (let at = 0; at < ms; at += 50) await act(async () => { await vi.advanceTimersByTimeAsync(50); });
+    },
+  };
+}
 
+describe("whether a run is being polled", () => {
   it("is still so when the last look at the run before is answered", async () => {
     const { server, now, finish, show, pass } = await session();
     server.replyMs = 1_000;
@@ -272,11 +275,11 @@ describe("whether a run is being polled", () => {
   });
 
   it("is still so when a started run ends after another was put on screen", async () => {
-    const { now, finish, show, begin, pass } = await session();
+    const { now, finish, show, select, begin, pass } = await session();
     await show(null);
     await begin("run-a");
     await pass(200);
-    await act(async () => { now().setRunId("run-b"); });
+    await select("run-b");
     finish("run-a");
     await pass(3_000);
     expect(now()).toMatchObject({ runId: "run-b", isPolling: true });
@@ -315,6 +318,89 @@ describe("whether a run is being polled", () => {
     await begin("run-b");
     await pass(10_000);
     expect(now().isPolling).toBe(false);
+  });
+});
+
+describe("the run on screen", () => {
+  it("is not said to be polled by a look nobody has answered, once it is taken off", async () => {
+    const { server, now, show, pass } = await session();
+    server.replyMs = 60_000;
+    await show("run-a");
+    await pass(200);
+    expect(now().isPolling).toBe(true);
+    await show(null);
+    expect(now().isPolling).toBe(false);
+  });
+
+  it("is not said to be polled by a look nobody has answered, once polling is off", async () => {
+    const { server, now, show, pass } = await session();
+    server.replyMs = 60_000;
+    await show("run-a");
+    await pass(200);
+    await show("run-a", { autoPoll: false });
+    expect(now().isPolling).toBe(false);
+  });
+
+  it("is not said to be polled for a started run that is no longer it, which still ends", async () => {
+    const { now, finish, show, select, begin, pass } = await session();
+    await show(null, { autoPoll: false });
+    const ended = await begin("run-a");
+    await pass(200);
+    expect(now().isPolling).toBe(true);
+    await select("run-b");
+    expect(now().isPolling).toBe(false);
+    await select("run-a");
+    expect(now().isPolling).toBe(true);
+    await select("run-b");
+    finish("run-a");
+    await pass(5_000);
+    await expect(ended()).resolves.toMatchObject({ id: "run-a", status: "COMPLETED" });
+  });
+
+  it("is not written over by a started run, though it was finished and seen before", async () => {
+    const { now, finish, show, select, begin, pass } = await session();
+    finish("run-b");
+    await show("run-b");
+    await pass(200);
+    await begin("run-a");
+    await pass(200);
+    expect(now().run).toMatchObject({ id: "run-a" });
+    await select("run-b");
+    finish("run-a");
+    await pass(5_000);
+    expect(now()).toMatchObject({ runId: "run-b", status: "COMPLETED", run: { id: "run-b" } });
+  });
+
+  it("is none after a started run was taken off", async () => {
+    const { now, show, select, begin, pass } = await session();
+    await show(null);
+    await begin("run-a");
+    await pass(200);
+    await select(null);
+    await pass(5_000);
+    expect(now()).toMatchObject({ runId: null, run: null, status: undefined });
+  });
+
+  it("is not written over by a late look at the one before, with polling off", async () => {
+    const { server, now, show, pass } = await session();
+    server.replyMs = 2_000;
+    await show("run-a", { autoPoll: false });
+    server.replyMs = 100;
+    await show("run-b", { autoPoll: false });
+    await pass(3_000);
+    expect(now()).toMatchObject({ runId: "run-b", run: { id: "run-b" } });
+  });
+
+  it("is read again when a finished one is put back", async () => {
+    const { now, finish, show, pass } = await session();
+    finish("run-a");
+    await show("run-a");
+    await pass(200);
+    await show(null);
+    expect(now().run).toBeNull();
+    await show("run-a");
+    await pass(200);
+    expect(now()).toMatchObject({ status: "COMPLETED", run: { id: "run-a" } });
   });
 });
 
