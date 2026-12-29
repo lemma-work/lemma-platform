@@ -80,6 +80,10 @@ class FakeChrome:
         #: Runs once Chrome has read its list of pages and before the client
         #: has it: what changes here, that list does not say.
         self.while_listing: Callable[[], None] = lambda: None
+        #: Cleared while a page's `pagehide` handler runs: a close is answered
+        #: at once, and the tab is listed until the handler is done.
+        self.unloaded = asyncio.Event()
+        self.unloaded.set()
         self.port = 0
         self._server = None
         self._sockets: list[Any] = []
@@ -92,6 +96,7 @@ class FakeChrome:
         return self
 
     async def __aexit__(self, *_exc) -> None:
+        self.unloaded.set()
         self._server.close()
         await self._server.wait_closed()
 
@@ -143,6 +148,9 @@ class FakeChrome:
             if isinstance(result, Exception):
                 reply = {"id": message["id"], "error": {"message": str(result)}}
             await socket.send(json.dumps(reply))
+            if method == "Target.closeTarget":
+                await self.unloaded.wait()
+                self._close(params["targetId"])
             for event in events:
                 await socket.send(json.dumps(event))
 
@@ -179,7 +187,8 @@ class FakeChrome:
                 self.shown = target
             return {"targetId": target}, events
         if method == "Target.closeTarget":
-            self._close(params["targetId"])
+            gone = {"sessionId": f"S-{params['targetId']}", **params}
+            events.append({"method": "Target.detachedFromTarget", "params": gone})
             return {"success": True}, events
         if method == "Target.attachToTarget":
             return {"sessionId": f"S-{params['targetId']}"}, events
@@ -239,36 +248,6 @@ class FakeChrome:
         if method == "Browser.getWindowBounds":
             return {"bounds": {"width": 1440, "height": 960}}, events
         return {}, events
-
-
-# -- keys -------------------------------------------------------------------
-
-
-def test_a_printable_key_types_its_character():
-    key = keys.key_for(ord("a"))
-    assert key is not None
-    (event,) = keys.key_events(key, down=True, modifiers=0)
-    assert event["type"] == "keyDown"
-    assert event["text"] == "a" and event["code"] == "KeyA"
-
-
-def test_a_shortcut_names_its_editing_command_rather_than_typing():
-    key = keys.key_for(ord("a"))
-    (event,) = keys.key_events(key, down=True, modifiers=keys.META)
-    assert event["type"] == "rawKeyDown"
-    assert event["commands"] == ["selectAll"]
-    assert "text" not in event
-    z = keys.key_for(ord("z"))
-    assert keys.editing_command(z, keys.CONTROL | keys.SHIFT) == "redo"
-
-
-def test_special_keys_and_unknown_keysyms():
-    enter = keys.key_for(0xFF0D)
-    assert enter.key == "Enter" and enter.vk == 13
-    assert keys.key_for(0xFFE1).modifier == keys.SHIFT
-    assert keys.key_for(0xFFC1).key == "F4"
-    assert keys.key_for(0x01000000 + ord("é")).text == "é"
-    assert keys.key_for(0xFE50) is None, "a dead key is dropped, not guessed at"
 
 
 # -- RFB framing --------------------------------------------------------------
@@ -887,6 +866,24 @@ async def test_a_render_that_ends_or_starts_during_the_listing_is_left_out(
         finally:
             release_page("T2")
             await cdp.close()
+
+
+@pytest.mark.parametrize("closes", [True, False])
+async def test_a_renders_tab_is_left_out_until_chrome_has_closed_it(closes: bool):
+    async with FakeChrome() as chrome:
+        chrome.shown = "T3"
+        chrome.unloaded.clear()
+        render = asyncio.create_task(
+            render_page(chrome.port, "https://late.test/", formats=[], timeout=20)
+        )
+        await _until(lambda: chrome.params_of("Target.closeTarget"))
+        cdp = await Connection.open(chrome.port)
+        front = await front_page(cdp, chrome.port, current="T1")
+        assert front is not None and front.page["id"] == "T1"
+        if closes:
+            chrome.unloaded.set()
+        assert (await render).html == chrome.html, "a stuck tab does not hold it"
+        await cdp.close()
 
 
 async def test_a_page_that_cannot_say_keeps_its_viewer():

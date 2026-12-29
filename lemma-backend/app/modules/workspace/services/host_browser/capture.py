@@ -52,6 +52,9 @@ from app.modules.workspace.services.host_browser.cdp import (
 SETTLE_SECONDS = 2.0
 #: How long a page may take to fire `load` before what it has is taken anyway.
 LOAD_SECONDS = 30.0
+#: How long a closed tab may take to go. Chrome cuts off a page's `pagehide`
+#: handlers well before this; it only bounds a browser that is stuck.
+CLOSE_SECONDS = 2.0
 #: A full-page screenshot taller than this is cut: Chrome refuses a bitmap
 #: past its texture limit, and nobody reads a 40,000-pixel picture.
 MAX_SCREENSHOT_HEIGHT = 16_384
@@ -150,11 +153,37 @@ def _guard_documents(
     return deciding
 
 
+def _watch_for_close(cdp: Connection, session: str) -> asyncio.Event:
+    """Set once the tab ``session`` is attached to is gone."""
+    gone = asyncio.Event()
+
+    def _on_detached(message: CdpObject) -> None:
+        if (message.get("params") or {}).get("sessionId") == session:
+            gone.set()
+
+    cdp.on("Target.detachedFromTarget", _on_detached)
+    return gone
+
+
+async def _close_tab(cdp: Connection, target: str, gone: asyncio.Event | None) -> None:
+    """Close ``target`` and wait until Chrome no longer lists it.
+
+    Chrome answers the close before the page's `pagehide` handlers have run,
+    and lists the tab until they have. Released on that answer, the tab would
+    pass for one of the agent's.
+    """
+    with suppress(CdpError, TimeoutError):
+        await cdp.call("Target.closeTarget", {"targetId": target})
+        if gone is not None:
+            await asyncio.wait_for(gone.wait(), timeout=CLOSE_SECONDS)
+
+
 async def _render(
     port: int, url: str, formats: list[str], allow: Callable[[str], Awaitable[bool]]
 ) -> RenderedPage:
     cdp = await Connection.open(port)
     target = ""
+    gone: asyncio.Event | None = None
     try:
         created = await cdp.call(
             "Target.createTarget", {"url": "about:blank", "background": True}
@@ -166,6 +195,7 @@ async def _render(
             "Target.attachToTarget", {"targetId": target, "flatten": True}
         )
         session = str(attached.get("sessionId") or "")
+        gone = _watch_for_close(cdp, session)
         loaded = asyncio.Event()
 
         def _on_load(message: CdpObject) -> None:
@@ -212,8 +242,7 @@ async def _render(
     finally:
         try:
             if target:
-                with suppress(CdpError):
-                    await cdp.call("Target.closeTarget", {"targetId": target})
+                await _close_tab(cdp, target, gone)
         finally:
             release_page(target)
             await cdp.close()
