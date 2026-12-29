@@ -274,7 +274,12 @@ class Connection:
         task = create_inherited_task(_send())
         task.add_done_callback(lambda done: done.exception())
 
-    async def close(self) -> None:
+    async def close(self, *, until: float | None = None) -> None:
+        """Close the socket, dropping it at ``until`` (the loop's time) if
+        Chrome has not answered the close by then."""
+        if until is not None:
+            left = until - asyncio.get_running_loop().time()
+            self._socket.close_timeout = max(0.0, left)
         with suppress(Exception):
             await self._socket.close()
         self._reader.cancel()

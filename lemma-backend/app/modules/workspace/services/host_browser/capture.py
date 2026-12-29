@@ -52,8 +52,9 @@ from app.modules.workspace.services.host_browser.cdp import (
 SETTLE_SECONDS = 2.0
 #: How long a page may take to fire `load` before what it has is taken anyway.
 LOAD_SECONDS = 30.0
-#: How long a closed tab may take to go. Chrome cuts off a page's `pagehide`
-#: handlers well before this; it only bounds a browser that is stuck.
+#: How long closing a render's tab, and then its connection, may take in all.
+#: Chrome cuts off a page's `pagehide` handlers well before this; it only
+#: bounds a browser that is stuck.
 CLOSE_SECONDS = 2.0
 #: A full-page screenshot taller than this is cut: Chrome refuses a bitmap
 #: past its texture limit, and nobody reads a 40,000-pixel picture.
@@ -165,15 +166,17 @@ def _watch_for_close(cdp: Connection, session: str) -> asyncio.Event:
     return gone
 
 
-async def _close_tab(cdp: Connection, target: str, gone: asyncio.Event | None) -> None:
-    """Close ``target`` and wait until Chrome no longer lists it.
+async def _close_tab(
+    cdp: Connection, target: str, gone: asyncio.Event | None, *, until: float
+) -> None:
+    """Close ``target`` and wait, up to ``until``, for Chrome to stop listing it.
 
     Chrome answers the close before the page's `pagehide` handlers have run,
     and lists the tab until they have. Released on that answer, the tab would
     pass for one of the agent's.
     """
     with suppress(CdpError, TimeoutError):
-        async with asyncio.timeout(CLOSE_SECONDS):
+        async with asyncio.timeout_at(until):
             await cdp.call("Target.closeTarget", {"targetId": target})
             if gone is not None:
                 await gone.wait()
@@ -245,16 +248,17 @@ async def _render(
             files=files,
         )
     finally:
-        # The deadline is for taking the page. Closing its tab has a limit of
-        # its own, and running into the deadline there would lose what was taken.
+        # The deadline is for taking the page. Cleaning up has a limit of its
+        # own: running into the deadline there would lose what was taken.
         if not deadline.expired():
             deadline.reschedule(None)
+        until = asyncio.get_running_loop().time() + CLOSE_SECONDS
         try:
             if target:
-                await _close_tab(cdp, target, gone)
+                await _close_tab(cdp, target, gone, until=until)
         finally:
             release_page(target)
-            await cdp.close()
+            await cdp.close(until=until)
 
 
 async def _evaluate(cdp: Connection, session: str, expression: str) -> CdpObject:

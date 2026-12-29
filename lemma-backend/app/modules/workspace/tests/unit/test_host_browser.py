@@ -81,7 +81,8 @@ class FakeChrome:
         #: has it: what changes here, that list does not say.
         self.while_listing: Callable[[], None] = lambda: None
         #: Cleared while a page's `pagehide` handler runs: a close is answered
-        #: at once, and the tab is listed until the handler is done.
+        #: at once, and the tab is listed until the handler is done. The
+        #: connection is not read meanwhile, as by a Chrome that is stuck.
         self.unloaded = asyncio.Event()
         self.unloaded.set()
         self.port = 0
@@ -149,7 +150,9 @@ class FakeChrome:
                 reply = {"id": message["id"], "error": {"message": str(result)}}
             await socket.send(json.dumps(reply))
             if method == "Target.closeTarget":
+                socket.transport.pause_reading()
                 await self.unloaded.wait()
+                socket.transport.resume_reading()
                 self._close(params["targetId"])
             for event in events:
                 await socket.send(json.dumps(event))
@@ -892,8 +895,8 @@ async def test_a_renders_tab_is_left_out_until_chrome_has_closed_it(
         assert front is not None and front.page["id"] == "T1"
         if closes:
             chrome.unloaded.set()
-        # A stuck tab holds the render for its own short limit, not for good.
-        rendered = await asyncio.wait_for(render, timeout=10)
+        # A stuck Chrome holds the render for one short limit, not for good.
+        rendered = await asyncio.wait_for(render, timeout=5)
         assert rendered.html == chrome.html
         await cdp.close()
 
