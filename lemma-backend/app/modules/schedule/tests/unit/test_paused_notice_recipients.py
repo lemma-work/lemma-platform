@@ -13,14 +13,21 @@ POD = uuid4()
 ADMINS = [uuid4(), uuid4()]
 
 
-def _pod(*members):
+def _pod(*members, closed=()):
     async def is_member(_uow, _pod_id, user_id):
         return user_id in members
 
     async def administrators(_uow, _pod_id):
         return ADMINS
 
-    return {"is_member": is_member, "administrators": administrators}
+    async def active_accounts(_uow, user_ids):
+        return [user_id for user_id in user_ids if user_id not in closed]
+
+    return {
+        "is_member": is_member,
+        "administrators": administrators,
+        "active_accounts": active_accounts,
+    }
 
 
 async def test_an_owner_still_in_the_pod_hears_it_themselves():
@@ -35,6 +42,16 @@ async def test_an_owner_who_left_is_replaced_by_the_administrators():
         ADMINS,
         True,
     )
+
+
+async def test_a_member_whose_account_is_closed_is_replaced_too():
+    pod = _pod(OWNER, closed=[OWNER])
+    assert await recipients(None, owner_id=OWNER, pod_id=POD, **pod) == (ADMINS, True)
+
+
+async def test_a_closed_account_with_no_pod_tells_nobody():
+    pod = _pod(closed=[OWNER])
+    assert await recipients(None, owner_id=OWNER, pod_id=None, **pod) == ([], False)
 
 
 async def test_a_schedule_with_no_pod_tells_its_owner():

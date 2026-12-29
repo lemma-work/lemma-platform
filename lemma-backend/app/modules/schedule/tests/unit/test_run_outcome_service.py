@@ -458,6 +458,21 @@ async def test_a_leavers_schedule_turns_off_saying_why():
 
 
 @pytest.mark.anyio
+async def test_a_closed_accounts_schedule_turns_off_saying_why():
+    service, _ = _service()
+    schedule = _schedule()
+    service.schedule_repository.get_for_update.return_value = schedule
+    service.schedule_repository.deactivate_if_active.return_value = True
+
+    assert await service.turn_off_for_inactive_owner(schedule) is True
+
+    service.schedule_repository.deactivate_if_active.assert_awaited_once_with(
+        schedule.id, reason="SCHEDULE_OWNER_INACTIVE"
+    )
+    service.work.add.assert_awaited_once()
+
+
+@pytest.mark.anyio
 async def test_a_schedule_handed_to_someone_else_since_is_left_running():
     """The caller read the schedule without a lock. If an administrator handed
     it to a current member in between, it is that member's now."""

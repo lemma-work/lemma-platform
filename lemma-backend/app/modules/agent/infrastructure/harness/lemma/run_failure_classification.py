@@ -32,6 +32,7 @@ from app.modules.agent.infrastructure.harness.lemma.retry import (
 from app.modules.agent.infrastructure.providers.transport_errors import (
     connection_failure_message,
     is_retryable_stream_error,
+    provider_address_refused,
     response_budget_expiry,
     response_budget_message,
 )
@@ -208,6 +209,11 @@ def _runtime_failure_message(exc: BaseException) -> str:
     expiry = response_budget_expiry(exc)
     if expiry is not None:
         return response_budget_message(expiry)
+    if provider_address_refused(exc):
+        return (
+            "This model's address leads to a private network, so Lemma did not "
+            f"connect to it. Give it a public address ({_SETTINGS})."
+        )
     if _ran_out_of_output_room(exc):
         return (
             "The model ran out of room to answer: it reached its output limit "

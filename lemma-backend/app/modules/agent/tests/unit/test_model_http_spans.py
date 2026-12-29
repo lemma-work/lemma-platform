@@ -18,6 +18,9 @@ from pathlib import Path
 
 import pytest
 from packaging.requirements import Requirement
+from opentelemetry.instrumentation._semconv import (
+    _OpenTelemetrySemanticConventionStability as semconv_choice,
+)
 from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -27,6 +30,7 @@ from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
 from opentelemetry.trace import SpanKind
 
 from app.core.observability import telemetry
+from app.core.net.pinned_transport import AddressCheck
 from app.modules.agent.infrastructure.providers import model_factory as factory
 
 pytestmark = pytest.mark.unit
@@ -78,17 +82,25 @@ def exporter(monkeypatch: pytest.MonkeyPatch) -> Iterator[InMemorySpanExporter]:
     )
     monkeypatch.setattr(telemetry, "_libraries_instrumented", False)
     monkeypatch.setenv("OTEL_SEMCONV_STABILITY_OPT_IN", "http")
+    # Read once per process, by whichever test instruments anything first.
+    monkeypatch.setattr(semconv_choice, "_initialized", False)
+    monkeypatch.setattr(semconv_choice, "_OTEL_SEMCONV_STABILITY_SIGNAL_MAPPING", {})
     try:
         yield spans
     finally:
         HTTPX2ClientInstrumentor().uninstrument()
 
 
+def _any_address(_host: str, _port: int, _address: object) -> None:
+    return None
+
+
+@pytest.mark.parametrize("check", [None, _any_address], ids=["operator", "guarded"])
 async def test_a_model_request_gets_a_client_span(
-    exporter: InMemorySpanExporter, provider_url: str
+    exporter: InMemorySpanExporter, provider_url: str, check: AddressCheck | None
 ) -> None:
     telemetry._instrument_libraries()
-    client = factory._build_provider_client()
+    client = factory._build_provider_client(check)
     try:
         response = await client.post(
             f"{provider_url}/v1/messages",

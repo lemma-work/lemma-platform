@@ -39,6 +39,8 @@ from app.modules.connectors.domain.file_input import MaterializedFile
 from app.modules.connectors.domain.results import BinaryContentResult
 
 from app.core.log.log import get_logger
+from app.core.net.pinned_transport import policy_address_check
+from app.core.net.pinned_transport2 import PinnedTransport2
 from app.core.net.url_guard import UnsafeUrlError, assert_safe_url
 from app.core.redaction import redact_text
 from app.modules.connectors.domain.errors import (
@@ -171,7 +173,7 @@ def _shared_pool() -> httpx2.AsyncHTTPTransport:
     loop = asyncio.get_running_loop()
     pool = _POOLS.get(loop)
     if pool is None:
-        pool = httpx2.AsyncHTTPTransport(limits=_POOL_LIMITS)
+        pool = PinnedTransport2(policy_address_check(), limits=_POOL_LIMITS)
         _POOLS[loop] = pool
     return pool
 

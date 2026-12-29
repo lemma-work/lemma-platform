@@ -274,12 +274,12 @@ class FileInputResolver:
     async def _from_url(self, ref: FileReference, *, path: str) -> MaterializedFile:
         from urllib.parse import urlsplit
 
-        from app.core.net.http_client import get_shared_http_client
+        from app.core.net.http_client import get_guarded_http_client
         from app.core.net.url_guard import UnsafeUrlError, fetch_guarded
 
         try:
             content = await fetch_guarded(
-                get_shared_http_client(),
+                get_guarded_http_client(),
                 str(ref.url),
                 max_bytes=connector_settings.connector_file_input_max_bytes,
                 timeout=60.0,

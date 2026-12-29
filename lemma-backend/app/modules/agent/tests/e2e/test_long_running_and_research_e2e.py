@@ -520,7 +520,7 @@ async def test_web_fetch_rejects_malformed_and_unsafe_urls_before_fetching(
     slow DNS answer burned five minutes of it.
 
     Reaching a loopback address needs the self-hosting hatch, and turning it on
-    makes the test say more rather than less: `_is_disallowed_address` keeps
+    makes the test say more rather than less: `disallowed_address` keeps
     link-local denied even with `allow_private` set, precisely because
     169.254.169.254 is the cloud metadata service and never a fetch target. So
     the metadata assertion below is now also a statement that opening the hatch

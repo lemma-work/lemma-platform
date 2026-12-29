@@ -187,3 +187,9 @@ ChatGPT from `mcp_access`. Here the pod is the subscriber:
 - **Calls to the server** are raw JSON-RPC POSTs
   (`infrastructure/adapters/mcp_events_client.py`) through the SSRF guard, with
   redirects refused, and the account's credentials as headers.
+- **Addresses are checked again at the connection.** Every HTTP call to an
+  address somebody supplied goes through `get_guarded_http_client` or a
+  `core/net/pinned_transport.py` transport, which resolves the name once,
+  refuses an internal address and connects to the one it checked, so a name
+  that changes its answer after `assert_safe_url` gains nothing. A deployment
+  with an outbound proxy leaves the lookup to the proxy.

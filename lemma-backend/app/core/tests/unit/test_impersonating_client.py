@@ -34,6 +34,8 @@ class _FakeResponse:
         self.status_code = status_code
         self.headers = headers
         self._chunks = chunks
+        #: The address curl says it connected to.
+        self.primary_ip = "93.184.215.14"
         self.consumed = 0
 
     async def aiter_content(self):
@@ -75,6 +77,33 @@ def _install(monkeypatch, session: _FakeSession) -> None:
 
 def _redirect(location: str) -> _FakeResponse:
     return _FakeResponse(302, {"location": location}, [])
+
+
+class TestTheAddressThatAnswered:
+    @pytest.mark.parametrize(
+        ("peer", "reason"),
+        [
+            ("10.0.0.5", "private_address"),
+            ("169.254.169.254", "link_local_address"),
+            ("", "unknown_address"),
+        ],
+    )
+    async def test_an_answer_from_inside_is_refused_unread(
+        self, monkeypatch, peer, reason
+    ):
+        """curl looks the name up again after the guard did, so the name may
+        have led somewhere else by then."""
+        response = _FakeResponse(200, {"content-type": "text/html"}, [b"secret"])
+        response.primary_ip = peer
+        _install(monkeypatch, _FakeSession({"https://example.com/a": response}))
+
+        with pytest.raises(UnsafeUrlError) as excinfo:
+            await fetch_guarded_impersonated(
+                "https://example.com/a", max_bytes=1000, timeout=5
+            )
+
+        assert excinfo.value.reason == reason
+        assert response.consumed == 0
 
 
 class TestRedirectsAreRevalidated:

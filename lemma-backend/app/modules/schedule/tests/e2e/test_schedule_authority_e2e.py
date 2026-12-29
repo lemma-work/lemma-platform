@@ -8,7 +8,8 @@
 * a trigger that sees only the rows its owner can read takes no more than
   reading them, and runs every change as its owner;
 * a run somebody retries runs as them, not as the first attempt's person;
-* a run whose person has left the pod, or may not run the target, runs nothing.
+* a run whose person has left the pod, may not run the target, or whose account
+  is closed, runs nothing.
 """
 
 from __future__ import annotations
@@ -18,12 +19,19 @@ from uuid import UUID, uuid4
 
 import pytest
 from httpx import AsyncClient
+from sqlalchemy import update
 
+from app.core.infrastructure.db.session import async_session_maker
+from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.modules.identity.infrastructure.models.user_models import User
 from app.modules.schedule.domain.schedule import ScheduleRunStatus
 from app.modules.schedule.infrastructure.models.run import ScheduleRun
 from app.modules.schedule.services.target_start import (
+    OWNER_ACCOUNT_INACTIVE,
     OWNER_NOT_A_MEMBER,
+    RUN_PERSON_ACCOUNT_INACTIVE,
     RUN_PERSON_CANNOT_RUN,
+    start_reserved_run,
 )
 from app.modules.test_support.e2e.waiters import eventually
 from app.modules.test_support.e2e_authz import (
@@ -526,6 +534,118 @@ async def test_a_schedule_whose_owner_left_the_pod_starts_nothing_and_turns_off(
     assert conversations.json()["items"] == []
 
 
+@pytest.mark.parametrize("closed_by", ["is_active", "is_deleted"])
+async def test_a_schedule_whose_owners_account_is_closed_starts_nothing_and_turns_off(
+    authenticated_client: AsyncClient,
+    async_client: AsyncClient,
+    fixed_test_org,
+    db_manager,
+    worker,
+    closed_by: str,
+):
+    """Closing an account leaves its pod memberships, so membership alone would
+    let the schedule keep running as somebody who can no longer sign in."""
+    _ = worker
+    admin = authenticated_client
+    pod_id = await _pod(admin, fixed_test_org["id"])
+    await _rls_table(admin, pod_id)
+    agent = await _agent(admin, pod_id)
+    owner, _ = await _member(
+        admin,
+        async_client,
+        org_id=fixed_test_org["id"],
+        pod_id=pod_id,
+        prefix="schedule-authority-closed",
+    )
+    schedule = await _datastore_schedule(
+        async_client,
+        pod_id,
+        headers=auth_headers(owner),
+        agent_name=agent["name"],
+        instruction="Say hello.",
+        run_as="SCHEDULE_OWNER",
+    )
+    async with db_manager.session_factory() as session, session.begin():
+        await session.execute(
+            update(User)
+            .where(User.id == UUID(owner["id"]))
+            .values({closed_by: closed_by == "is_deleted"})
+        )
+
+    await _write_row(admin, pod_id, "after-it-closed")
+
+    (run,) = await _runs(
+        admin,
+        pod_id,
+        schedule["id"],
+        done=lambda items: len(items) == 1 and items[0]["completed_at"],
+        label="the closed account's schedule run settled",
+    )
+    assert run["status"] == ScheduleRunStatus.FILTERED.value
+    assert run["metadata"]["skipped_because"] == OWNER_ACCOUNT_INACTIVE
+    after = await admin.get(f"/pods/{pod_id}/schedules/{schedule['id']}")
+    assert after.status_code == 200, after.text
+    assert after.json()["is_active"] is False
+    assert after.json()["paused_reason"] == "SCHEDULE_OWNER_INACTIVE"
+
+
+async def test_a_row_whose_owners_account_is_closed_only_skips(
+    authenticated_client: AsyncClient,
+    async_client: AsyncClient,
+    fixed_test_org,
+    db_manager,
+    worker,
+):
+    """The schedule is somebody else's and still theirs, so it stays on."""
+    _ = worker
+    admin = authenticated_client
+    pod_id = await _pod(admin, fixed_test_org["id"])
+    await _rls_table(admin, pod_id)
+    agent = await _agent(admin, pod_id)
+    schedule = await _datastore_schedule(
+        admin, pod_id, agent_name=agent["name"], instruction="Say hello."
+    )
+    user, _ = await _member(
+        admin,
+        async_client,
+        org_id=fixed_test_org["id"],
+        pod_id=pod_id,
+        prefix="schedule-authority-closed-row",
+        role="POD_USER",
+    )
+    run_id = uuid4()
+    async with db_manager.session_factory() as session, session.begin():
+        await session.execute(
+            update(User).where(User.id == UUID(user["id"])).values(is_active=False)
+        )
+        session.add(
+            ScheduleRun(
+                id=run_id,
+                schedule_id=UUID(schedule["id"]),
+                user_id=UUID(user["id"]),
+                source_event_id=f"closed-row-{run_id}",
+                status=ScheduleRunStatus.PROCESSING.value,
+                target_kind="AGENT",
+                payload={},
+            )
+        )
+    async with async_session_maker() as session:
+        uow = SqlAlchemyUnitOfWork(session)
+        await start_reserved_run(uow, run_id)
+        await uow.commit()
+
+    (run,) = await _runs(
+        admin,
+        pod_id,
+        schedule["id"],
+        done=lambda items: len(items) == 1 and items[0]["completed_at"],
+        label="the closed account's row run settled",
+    )
+    assert run["metadata"]["skipped_because"] == RUN_PERSON_ACCOUNT_INACTIVE
+    after = await admin.get(f"/pods/{pod_id}/schedules/{schedule['id']}")
+    assert after.json()["is_active"] is True
+
+
 async def test_a_schedule_handed_on_after_an_unlocked_read_is_not_turned_off(
     authenticated_client: AsyncClient,
     async_client: AsyncClient,
@@ -536,10 +656,7 @@ async def test_a_schedule_handed_on_after_an_unlocked_read_is_not_turned_off(
     because its owner left. If an administrator hands it to a current member
     in between, the lock must see the new owner -- not the copy the session
     already holds -- and leave it running."""
-    from sqlalchemy import update
 
-    from app.core.infrastructure.db.session import async_session_maker
-    from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
     from app.modules.schedule.infrastructure.models.schedule import Schedule
     from app.modules.schedule.services.run_outcome_service import (
         ScheduleRunOutcomeService,

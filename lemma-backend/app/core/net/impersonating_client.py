@@ -27,13 +27,15 @@ itself is not reimplemented -- only the loop is.
 
 from __future__ import annotations
 
+import ipaddress
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 
 from app.core.config import settings
 from app.core.log.log import get_logger
+from app.core.net.pinned_transport import behind_proxy, policy_address_check
 from app.core.net.url_guard import GuardPolicy, UnsafeUrlError, assert_safe_url
 
 if TYPE_CHECKING:
@@ -169,6 +171,27 @@ def web_page_policy() -> GuardPolicy:
     return replace(GuardPolicy.from_settings(), allow_http=True)
 
 
+def _refuse_internal_peer(url: str, peer: str, policy: GuardPolicy) -> None:
+    """Refuse a response from an address the policy does not allow.
+
+    curl looks the name up itself, after the guard did, and may be told a
+    different address. It reports the one it reached before any of the body is
+    read, so nothing from an internal host is returned to the caller.
+    """
+    if behind_proxy():
+        return
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    try:
+        address = ipaddress.ip_address(peer)
+    except ValueError:
+        raise UnsafeUrlError(
+            f"Could not tell which address answered for '{host}'.",
+            reason="unknown_address",
+        ) from None
+    policy_address_check(policy)(host, parts.port or 0, address)
+
+
 async def fetch_guarded_impersonated(
     url: str,
     *,
@@ -212,6 +235,7 @@ async def fetch_guarded_impersonated(
                 impersonate=_IMPERSONATE,
                 allow_redirects=False,
             ) as response:
+                _refuse_internal_peer(current, response.primary_ip, policy)
                 if response.status_code in _REDIRECT_STATUSES:
                     location = response.headers.get("location")
                     if not location:

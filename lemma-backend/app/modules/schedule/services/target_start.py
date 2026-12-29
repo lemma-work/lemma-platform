@@ -27,6 +27,7 @@ from app.core.domain.errors import DomainError
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.work import PermanentFailure
 from app.core.log.log import get_logger
+from app.modules.identity.contracts.profiles import active_user_ids
 from app.modules.schedule.domain.schedule import ScheduleEntity, ScheduleType
 from app.modules.schedule.infrastructure.models.run import ScheduleRun
 from app.modules.schedule.infrastructure.models.schedule import Schedule
@@ -47,6 +48,11 @@ logger = get_logger(__name__)
 TARGET_MISSING = "ScheduleTargetMissing"
 #: Why a run whose person has left the pod started nothing.
 OWNER_NOT_A_MEMBER = "owner_not_a_member"
+#: Why a run started nothing: the account it would act as has been deactivated
+#: or deleted. That person can do nothing in Lemma, so nothing runs as them,
+#: though deactivating an account leaves its pod memberships in place.
+OWNER_ACCOUNT_INACTIVE = "owner_account_inactive"
+RUN_PERSON_ACCOUNT_INACTIVE = "run_person_account_inactive"
 #: Why a run for someone other than the schedule's owner -- the owner of the
 #: row that fired it -- started nothing: they are not in the pod, or may not
 #: run the target. Never handed to the owner instead: that would run the
@@ -71,7 +77,9 @@ async def start_reserved_run(uow: SqlAlchemyUnitOfWork, run_id: UUID) -> None:
         await ledger.settle_skipped(run.id, metadata={"skipped_because": "inactive"})
         return
     owner_ctx = await _run_owner_context(uow, run, schedule)
-    skipped_because = await _why_not_startable(owner_ctx, run, schedule)
+    skipped_because = await _inactive_account(
+        uow, run, schedule
+    ) or await _why_not_startable(owner_ctx, run, schedule)
     if skipped_because is not None:
         # The authorizer would refuse the target's execute anyway, but as a
         # dead letter saying only "DomainError", counted against the breaker
@@ -85,6 +93,8 @@ async def start_reserved_run(uow: SqlAlchemyUnitOfWork, run_id: UUID) -> None:
             # failure, so the breaker never trips. Off once, and the pod's
             # administrators are told.
             await ScheduleRunOutcomeService(uow).turn_off_for_owner_who_left(schedule)
+        elif skipped_because == OWNER_ACCOUNT_INACTIVE:
+            await ScheduleRunOutcomeService(uow).turn_off_for_inactive_owner(schedule)
         return
     if schedule.workflow_id is not None:
         await _hand_to_workflow(uow, run, schedule)
@@ -108,6 +118,17 @@ async def _run_owner_context(
     return await create_authorization_data_service(uow).build_user_context(
         user_id=run.user_id, pod_id=schedule.pod_id
     )
+
+
+async def _inactive_account(
+    uow: SqlAlchemyUnitOfWork, run: ScheduleRun, schedule: ScheduleEntity
+) -> str | None:
+    """Why this run starts nothing when the account it runs as is closed."""
+    if run.user_id is None or await active_user_ids(uow.session, [run.user_id]):
+        return None
+    if run.user_id == schedule.user_id:
+        return OWNER_ACCOUNT_INACTIVE
+    return RUN_PERSON_ACCOUNT_INACTIVE
 
 
 async def _why_not_startable(

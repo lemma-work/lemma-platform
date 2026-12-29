@@ -40,6 +40,14 @@ see one member's own rows belongs in a table with row security, whose rows are
 that member's. The three types are TIME
 (cron, or once with `scheduled_at`), WEBHOOK and DATASTORE.
 
+A run starts nothing when the person it runs as cannot act: they are not in the
+pod, or their account is deactivated or deleted (`services/target_start.py`;
+closing an account leaves its memberships in place, so both are asked). The run
+settles as skipped with the reason. When that person is the schedule's owner the
+schedule is turned off too, as `SCHEDULE_OWNER_LEFT_POD` or
+`SCHEDULE_OWNER_INACTIVE`, and the pod's administrators are told; it stays off
+until somebody turns it back on.
+
 `GET /pods/{pod_id}/events` lists what a schedule can start on, in the MCP
 Events descriptor shape (`domain/event_catalog.py`): `time`, `record.*`, and the
 events of every MCP server the caller connected, each with the schedule type

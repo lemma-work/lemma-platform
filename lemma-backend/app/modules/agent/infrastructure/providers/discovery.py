@@ -17,6 +17,12 @@ from app.core.config import settings
 from app.core.exposure import exposure_settings, local_relaxations_allowed
 from app.core.log.log import get_logger
 from app.core.concurrency.offload import run_blocking
+from app.core.net.pinned_transport import (
+    AddressCheck,
+    IPAddress,
+    pinned_transport,
+)
+from app.core.net.url_guard import UnsafeUrlError, disallowed_address
 from app.modules.agent.infrastructure.providers.transport_errors import (
     local_model_server_name,
 )
@@ -27,6 +33,7 @@ from app.modules.agent.domain.errors import RuntimeProfileValidationError
 from app.modules.agent.domain.runtime_profiles import (
     RuntimeModelCapability,
     RuntimeModelCatalogEntry,
+    RuntimeProfileScope,
 )
 
 logger = get_logger(__name__)
@@ -359,9 +366,11 @@ async def _validate_public_base_url(url: str) -> None:
     Loopback is permitted in local/testing mode so development against a model
     server on localhost still works -- but not while the installation is shared,
     when "a member" is anybody who joined over the network, and never on a port
-    Lemma itself serves on. (Note: this validates at resolve time; it does not
-    pin the connection, so it is not fully DNS-rebinding-proof — it closes the
-    practical metadata/internal-service vector.)
+    Lemma itself serves on.
+
+    This says no when a provider is saved. ``provider_address_check`` holds
+    every later connection to the same rule, since the name may resolve
+    elsewhere by then.
     """
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
@@ -381,15 +390,50 @@ async def _validate_public_base_url(url: str) -> None:
         if ip.is_loopback and allow_loopback:
             continue
         _refuse_loopback_while_shared(ip)
-        if (
-            ip.is_private
-            or ip.is_loopback
-            or ip.is_link_local
-            or ip.is_reserved
-            or ip.is_multicast
-            or ip.is_unspecified
-        ):
+        if disallowed_address(ip):
             raise RuntimeProfileValidationError(_PUBLIC_URL_ERROR)
+
+
+def _names_loopback(host: str) -> bool:
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def provider_address_check(base_url: str, *, scope: object) -> AddressCheck | None:
+    """What a connection to this provider may reach; ``None`` for anything.
+
+    A system provider's address comes from the operator, who may well run it on
+    a private network. Everyone else's was typed by a user, so it is held to
+    the rule it was saved under, at each connection.
+
+    A model server on this computer keeps answering while the installation is
+    shared: it was added before, by name, and sharing only stops another being
+    added. A name that merely *resolves* to loopback gets no such allowance.
+    """
+    if scope == RuntimeProfileScope.SYSTEM:
+        return None
+    parsed = urlparse(base_url)
+
+    def check(host: str, port: int, address: IPAddress) -> None:
+        if address.is_loopback and settings.is_local_mode():
+            named = _names_loopback(host) and port not in lemma_service_ports()
+            if named or _loopback_allowed_for(parsed):
+                return
+        reason = disallowed_address(address)
+        if reason:
+            raise UnsafeUrlError(_PUBLIC_URL_ERROR, reason=reason)
+
+    return check
+
+
+def _listing_transport(url: str) -> httpx.AsyncBaseTransport | None:
+    # Listing is asked only for a provider somebody typed in.
+    check = provider_address_check(url, scope=None)
+    return pinned_transport(check) if check is not None else None
 
 
 async def _discover_models(request: _ListingRequest) -> list[DiscoveredModel]:
@@ -415,13 +459,17 @@ async def _list_models(request: _ListingRequest) -> list[DiscoveredModel]:
     """
     await _validate_public_base_url(request.url)
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(
+            timeout=10, transport=_listing_transport(request.url)
+        ) as client:
             response = await client.get(request.url, headers=request.headers)
         response.raise_for_status()
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code in (401, 403):
             raise ProviderKeyRejectedError(str(exc.response.status_code)) from exc
         raise ProviderListingError(str(exc.response.status_code)) from exc
+    except UnsafeUrlError as exc:
+        raise RuntimeProfileValidationError(_PUBLIC_URL_ERROR) from exc
     except (httpx.ConnectError, httpx.TimeoutException) as exc:
         raise ProviderUnreachableError(local_model_server_name(exc)) from exc
     except httpx.HTTPError as exc:
