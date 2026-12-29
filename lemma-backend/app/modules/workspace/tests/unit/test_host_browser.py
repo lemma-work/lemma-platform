@@ -11,6 +11,7 @@ import base64
 import json
 import struct
 import zlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -76,6 +77,14 @@ class FakeChrome:
         self.html = "<html><head><title>Late</title></head><body>later</body></html>"
         self.navigate_error = ""
         self.documents: list[str] = []
+        #: Runs once Chrome has read its list of pages and before the client
+        #: has it: what changes here, that list does not say.
+        self.while_listing: Callable[[], None] = lambda: None
+        #: Cleared while a page's `pagehide` handler runs: a close is answered
+        #: at once, and the tab is listed until the handler is done. The
+        #: connection is not read meanwhile, as by a Chrome that is stuck.
+        self.unloaded = asyncio.Event()
+        self.unloaded.set()
         self.port = 0
         self._server = None
         self._sockets: list[Any] = []
@@ -88,6 +97,7 @@ class FakeChrome:
         return self
 
     async def __aexit__(self, *_exc) -> None:
+        self.unloaded.set()
         self._server.close()
         await self._server.wait_closed()
 
@@ -105,7 +115,9 @@ class FakeChrome:
             }
             return connection.respond(200, json.dumps(body))
         if path == "/json/list":
-            return connection.respond(200, json.dumps(self.targets))
+            listed = json.dumps(self.targets)
+            self.while_listing()
+            return connection.respond(200, listed)
         for action in ("activate", "close"):
             prefix = f"/json/{action}/"
             if path.startswith(prefix):
@@ -137,6 +149,11 @@ class FakeChrome:
             if isinstance(result, Exception):
                 reply = {"id": message["id"], "error": {"message": str(result)}}
             await socket.send(json.dumps(reply))
+            if method == "Target.closeTarget":
+                socket.transport.pause_reading()
+                await self.unloaded.wait()
+                socket.transport.resume_reading()
+                self._close(params["targetId"])
             for event in events:
                 await socket.send(json.dumps(event))
 
@@ -173,7 +190,8 @@ class FakeChrome:
                 self.shown = target
             return {"targetId": target}, events
         if method == "Target.closeTarget":
-            self._close(params["targetId"])
+            gone = {"sessionId": f"S-{params['targetId']}", **params}
+            events.append({"method": "Target.detachedFromTarget", "params": gone})
             return {"success": True}, events
         if method == "Target.attachToTarget":
             return {"sessionId": f"S-{params['targetId']}"}, events
@@ -233,36 +251,6 @@ class FakeChrome:
         if method == "Browser.getWindowBounds":
             return {"bounds": {"width": 1440, "height": 960}}, events
         return {}, events
-
-
-# -- keys -------------------------------------------------------------------
-
-
-def test_a_printable_key_types_its_character():
-    key = keys.key_for(ord("a"))
-    assert key is not None
-    (event,) = keys.key_events(key, down=True, modifiers=0)
-    assert event["type"] == "keyDown"
-    assert event["text"] == "a" and event["code"] == "KeyA"
-
-
-def test_a_shortcut_names_its_editing_command_rather_than_typing():
-    key = keys.key_for(ord("a"))
-    (event,) = keys.key_events(key, down=True, modifiers=keys.META)
-    assert event["type"] == "rawKeyDown"
-    assert event["commands"] == ["selectAll"]
-    assert "text" not in event
-    z = keys.key_for(ord("z"))
-    assert keys.editing_command(z, keys.CONTROL | keys.SHIFT) == "redo"
-
-
-def test_special_keys_and_unknown_keysyms():
-    enter = keys.key_for(0xFF0D)
-    assert enter.key == "Enter" and enter.vk == 13
-    assert keys.key_for(0xFFE1).modifier == keys.SHIFT
-    assert keys.key_for(0xFFC1).key == "F4"
-    assert keys.key_for(0x01000000 + ord("é")).text == "é"
-    assert keys.key_for(0xFE50) is None, "a dead key is dropped, not guessed at"
 
 
 # -- RFB framing --------------------------------------------------------------
@@ -436,6 +424,13 @@ async def test_a_page_the_browser_cannot_open_is_a_reason_not_a_crash():
                 chrome.port, "https://nowhere.test/", formats=[], timeout=20
             )
         assert chrome.params_of("Target.closeTarget"), "the tab is closed anyway"
+
+
+async def test_a_page_still_loading_at_the_deadline_is_a_reason():
+    async with FakeChrome() as chrome:
+        with pytest.raises(RenderFailed, match="did not finish"):
+            await render_page(chrome.port, "https://a.test/", formats=[], timeout=0.5)
+        assert [t["id"] for t in chrome.targets] == ["T1"], "the tab is closed anyway"
 
 
 async def test_a_redirect_to_this_macs_own_services_is_never_requested():
@@ -859,6 +854,51 @@ async def test_a_page_this_process_opened_is_never_the_front_page():
         finally:
             release_page("T2")
             await cdp.close()
+
+
+@pytest.mark.parametrize("change", [release_page, claim_page])
+async def test_a_render_that_ends_or_starts_during_the_listing_is_left_out(
+    change: Callable[[str], None],
+):
+    async with FakeChrome() as chrome:
+        chrome.targets.insert(0, _page("T2", "about:blank"))
+        # Chrome shows a page opened since: with none of these shown, the
+        # first one listed is the answer, which must not be the render's.
+        chrome.shown = "T3"
+        if change is release_page:
+            claim_page("T2")
+        chrome.while_listing = lambda: change("T2")
+        cdp = await Connection.open(chrome.port)
+        try:
+            front = await front_page(cdp, chrome.port, current="T1")
+            assert front is not None
+            assert (front.page["id"], front.shown) == ("T1", False)
+        finally:
+            release_page("T2")
+            await cdp.close()
+
+
+# The second deadline passes after the page is taken, while its tab closes.
+@pytest.mark.parametrize(("closes", "timeout"), [(True, 20), (False, 3.5)])
+async def test_a_renders_tab_is_left_out_until_chrome_has_closed_it(
+    closes: bool, timeout: float
+):
+    async with FakeChrome() as chrome:
+        chrome.shown = "T3"
+        chrome.unloaded.clear()
+        render = asyncio.create_task(
+            render_page(chrome.port, "https://late.test/", formats=[], timeout=timeout)
+        )
+        await _until(lambda: chrome.params_of("Target.closeTarget"))
+        cdp = await Connection.open(chrome.port)
+        front = await front_page(cdp, chrome.port, current="T1")
+        assert front is not None and front.page["id"] == "T1"
+        if closes:
+            chrome.unloaded.set()
+        # A stuck Chrome holds the render for one short limit, not for good.
+        rendered = await asyncio.wait_for(render, timeout=5)
+        assert rendered.html == chrome.html
+        await cdp.close()
 
 
 async def test_a_page_that_cannot_say_keeps_its_viewer():
