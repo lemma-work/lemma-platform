@@ -892,7 +892,9 @@ async def test_a_renders_tab_is_left_out_until_chrome_has_closed_it(
         assert front is not None and front.page["id"] == "T1"
         if closes:
             chrome.unloaded.set()
-        assert (await render).html == chrome.html, "a stuck tab does not hold it"
+        # A stuck tab holds the render for its own short limit, not for good.
+        rendered = await asyncio.wait_for(render, timeout=10)
+        assert rendered.html == chrome.html
         await cdp.close()
 
 
