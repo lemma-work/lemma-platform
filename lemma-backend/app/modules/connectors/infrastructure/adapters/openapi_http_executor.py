@@ -201,9 +201,9 @@ class OpenApiHttpExecutor:
     def _http(self) -> httpx.AsyncClient:
         if self._client is not None:
             return self._client
-        from app.core.net.http_client import get_shared_http_client
+        from app.core.net.http_client import get_guarded_http_client
 
-        return get_shared_http_client()
+        return get_guarded_http_client()
 
     async def execute(
         self,

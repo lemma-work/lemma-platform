@@ -106,9 +106,15 @@ const WS_NOT_FOUND = 4404;
 const WS_TOO_MANY = 4429;
 const BASE_DELAY_MS = 500;
 const MAX_DELAY_MS = 30_000;
+/** How long a socket has to have been open for the next one to be dialled as
+ *  quickly as the first. `ready` alone is not enough: a server that says it and
+ *  then drops the socket would be dialled about twice a second for as long as
+ *  it did, with every subscription sent again each time. */
+const STEADY_AFTER_MS = 10_000;
 /** Past the per-user socket limit another tab has to close first; asking
  *  again every half second only adds to the count. */
 const TOO_MANY_DELAY_MS = 15_000;
+const TOO_MANY_MAX_DELAY_MS = 60_000;
 
 /** Full jitter: anywhere from nothing to the doubled ceiling, so a server
  *  restart does not have every tab reconnecting in step. */
@@ -189,6 +195,7 @@ export class LiveSocket {
     private final = false;
     private counter = 0;
     private reconnectTimer: unknown = null;
+    private steadyTimer: unknown = null;
     private idleTimer: unknown = null;
     private pingTimer: unknown = null;
     private pongTimer: unknown = null;
@@ -341,8 +348,11 @@ export class LiveSocket {
         }
         if (frame.type === "ready") {
             this.ready = true;
-            this.attempt = 0;
             this.refreshed = false;
+            this.steadyTimer = this.clock.setTimeout(() => {
+                this.steadyTimer = null;
+                this.attempt = 0;
+            }, STEADY_AFTER_MS);
             this.setStatus("open");
             for (const subscription of this.subscriptions.values()) this.send(subscription.frame());
             this.startPing();
@@ -404,6 +414,7 @@ export class LiveSocket {
     private closed(code: number): void {
         this.socket = null;
         this.ready = false;
+        this.stopSteady();
         this.stopPing();
         this.failCalls();
         if (this.final) return;
@@ -423,7 +434,9 @@ export class LiveSocket {
     private retry(tooMany: boolean): void {
         if (this.final) return;
         this.setStatus("reconnecting");
-        const delay = tooMany ? Math.max(TOO_MANY_DELAY_MS, reconnectDelay(this.attempt, this.random)) : reconnectDelay(this.attempt, this.random);
+        const delay = tooMany
+            ? Math.min(TOO_MANY_MAX_DELAY_MS, TOO_MANY_DELAY_MS * 2 ** this.attempt)
+            : reconnectDelay(this.attempt, this.random);
         this.attempt += 1;
         this.reconnectTimer = this.clock.setTimeout(() => {
             this.reconnectTimer = null;
@@ -504,6 +517,11 @@ export class LiveSocket {
         this.closed(1006);
     }
 
+    private stopSteady(): void {
+        if (this.steadyTimer !== null) this.clock.clearTimeout(this.steadyTimer);
+        this.steadyTimer = null;
+    }
+
     private stopPing(): void {
         if (this.pingTimer !== null) this.clock.clearInterval(this.pingTimer);
         this.pingTimer = null;
@@ -511,6 +529,7 @@ export class LiveSocket {
     }
 
     private teardown(): void {
+        this.stopSteady();
         this.stopPing();
         this.stopIdle();
         if (this.reconnectTimer !== null) this.clock.clearTimeout(this.reconnectTimer);

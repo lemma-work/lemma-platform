@@ -88,6 +88,15 @@ def render_schedule_paused_email(
                 "on by itself if the connection is restored."
             ),
         ),
+        "SCHEDULE_OWNER_INACTIVE": (
+            "was turned off because the account it runs as is no longer active",
+            (
+                "Lemma turned off this automation because it runs as someone "
+                "whose account is no longer active, so every run would have "
+                "done nothing. Someone else in the space can set it up again "
+                "as themselves, or delete it."
+            ),
+        ),
         "MCP_AUTHOR_LEFT_POD": (
             "was turned off because the person who set it up left the space",
             (
@@ -163,6 +172,12 @@ def render_schedule_paused_email(
                 "who is no longer in the space, so every run would have done "
                 "nothing."
             )
+        elif reason == "SCHEDULE_OWNER_INACTIVE":
+            explanation = (
+                "Lemma turned off this automation because it runs as someone "
+                "whose account is no longer active, so every run would have "
+                "done nothing."
+            )
         follow_up = "It was not shared with you, so it is not named here. It stays off."
     if reason == "consecutive_failures":
         details.insert(
@@ -178,7 +193,12 @@ def render_schedule_paused_email(
         footer=(
             (
                 "You are receiving this because you administer the space, and "
-                "the person who created this automation is no longer in it."
+                "the person who created this automation "
+                + (
+                    "no longer has an active account."
+                    if reason == "SCHEDULE_OWNER_INACTIVE"
+                    else "is no longer in it."
+                )
             )
             if to_administrator
             else "You are receiving this because you created this scheduled automation.",

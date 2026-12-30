@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import { parseForeignKeyReference, type ForeignKeyReference } from "../datastore-query.js";
 import type { ColumnSchema, Table } from "../types.js";
-import { normalizeError, resolvePodId } from "./utils.js";
+import { useSearchAsTyped } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
+import { normalizeError, pinPodClient, resolvePodId } from "./utils.js";
 
 /**
  * React hook that resolves a foreign-key column into dropdown options.
@@ -121,6 +123,7 @@ export function useForeignKeyOptions({
   enabled = true,
   autoLoad = true,
 }: UseForeignKeyOptionsOptions): UseForeignKeyOptionsResult {
+  const clientRef = useSameClient(client);
   const [table, setTable] = useState<Table | null>(null);
   const [column, setColumn] = useState<ColumnSchema | null>(null);
   const [reference, setReference] = useState<ForeignKeyReference | null>(null);
@@ -131,15 +134,17 @@ export function useForeignKeyOptions({
   const labelFieldsKey = useMemo(() => JSON.stringify(labelFields), [labelFields]);
   const stableLabelFields = useMemo(() => labelFields, [labelFieldsKey]);
 
+  const { typed, supersede } = useSearchAsTyped(search?.trim() ?? "");
+
   const refresh = useCallback(async (signal?: AbortSignal): Promise<ForeignKeyOption[]> => {
     if (!enabled) return [];
 
+    if (!signal) supersede();
     setIsLoading(true);
     setError(null);
 
     try {
-      const resolvedPodId = resolvePodId(client, podId);
-      const scopedClient = resolvedPodId === client.podId ? client : client.withPod(resolvedPodId);
+      const scopedClient = pinPodClient(clientRef.current, resolvePodId(clientRef.current, podId));
       const nextTable = await scopedClient.tables.get(tableName);
       if (signal?.aborted) return [];
       const nextColumn = nextTable.columns.find((entry) => entry.name === columnName) ?? null;
@@ -214,26 +219,16 @@ export function useForeignKeyOptions({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, columnName, enabled, labelField, limit, podId, search, stableLabelFields, tableName]);
+  }, [clientRef, columnName, enabled, labelField, limit, podId, search, stableLabelFields, supersede, tableName]);
 
   useEffect(() => {
     if (!enabled || !autoLoad) return;
-    const controller = new AbortController();
-    let cancelled = false;
-    (async () => {
-      try {
-        await refresh(controller.signal);
-      } catch {
-        if (!cancelled) {
-          setError(normalizeError(new Error("Failed to load foreign key options."), "Failed to load foreign key options."));
-        }
-      }
-    })();
+    setIsLoading(true);
+    const callOff = typed((signal) => { void refresh(signal); });
     return () => {
-      cancelled = true;
-      controller.abort();
+      if (callOff()) setIsLoading(false);
     };
-  }, [autoLoad, enabled, refresh]);
+  }, [autoLoad, enabled, refresh, typed]);
 
   return useMemo(() => ({
     table,

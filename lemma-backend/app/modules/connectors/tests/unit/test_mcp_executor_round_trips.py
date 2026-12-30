@@ -15,6 +15,7 @@ import pytest
 from fastmcp import Client, FastMCP
 from fastmcp.server.middleware import Middleware
 
+from app.modules.connectors.domain.errors import OperationExecutionValidationError
 from app.modules.connectors.infrastructure.adapters import mcp_executor
 from app.modules.connectors.infrastructure.adapters.mcp_executor import (
     McpExecutor,
@@ -196,3 +197,27 @@ class TestConnectionsArePooledCredentialsAreNot:
             "https://mcp.round-trips.example/mcp", {"Authorization": "Bearer t"}
         )
         assert client.transport.httpx_client_factory is mcp_executor._pooled_http_client
+
+
+class TestANameThatLeadsInsideByTheTimeItConnects:
+    @pytest.mark.asyncio
+    async def test_it_is_the_callers_error_and_says_why(self, monkeypatch):
+        """Public when the call is checked, internal when it connects. Reported
+        as an outage it would also count toward disabling the connector."""
+        answers = iter(["93.184.215.14"])
+
+        async def getaddrinfo(_self, _host, port, **_kwargs):
+            return [(2, 1, 6, "", (next(answers, "10.0.0.5"), port))]
+
+        monkeypatch.setattr(asyncio.BaseEventLoop, "getaddrinfo", getaddrinfo)
+        with pytest.raises(OperationExecutionValidationError) as refused:
+            await McpExecutor().execute(
+                connector_id="mcp",
+                operation_name="add",
+                execution={"kind": "mcp", "tool_name": "add"},
+                payload={"a": 1, "b": 2},
+                third_party_credentials=None,
+                connection_config=CONN,
+                deadline_seconds=5,
+            )
+        assert refused.value.details["reason"] == "private_address"

@@ -16,6 +16,7 @@ import json
 import os
 import ssl
 import sys
+import time
 
 from rich.console import Console
 
@@ -43,6 +44,10 @@ _OP_STYLE = {"insert": "green", "update": "yellow", "delete": "red"}
 # is missing, invalid or expired. Older servers refused the upgrade with an HTTP
 # 401/403 instead; both mean "refresh once, then give up".
 _CLOSE_UNAUTHENTICATED = 4401
+# How long a socket has to have been usable for the next one to be opened as
+# quickly as the first: a server that says `ready` and then ends the socket is
+# not to be dialled several times a second for as long as it does.
+_STEADY_AFTER_SECONDS = 10.0
 # Terminal closes no retry can fix: the caller has no access to the pod, or
 # the pod does not exist.
 _TERMINAL_CLOSES = {
@@ -173,6 +178,7 @@ async def _run(
             return
 
         auth_rejected = False
+        ready_at: float | None = None
         try:
             async with websockets.connect(
                 ws_url,
@@ -183,7 +189,7 @@ async def _run(
                     # The server accepts before it authenticates, so an open
                     # socket proves nothing; `ready` does.
                     if _handle_message(state, session, raw):
-                        attempt = 0
+                        ready_at = time.monotonic()
                         refreshed_since_connect = False
                         for frame in session.subscribe_frames():
                             await websocket.send(frame)
@@ -213,6 +219,11 @@ async def _run(
         except (OSError, WebSocketException) as exc:
             _err.print(f"[dim]Connection lost ({exc}); reconnecting…[/dim]")
 
+        if ready_at is not None and (
+            time.monotonic() - ready_at >= _STEADY_AFTER_SECONDS
+        ):
+            attempt = 0
+
         if auth_rejected:
             if (
                 not use_env
@@ -221,9 +232,13 @@ async def _run(
             ):
                 refreshed_since_connect = True
                 _err.print("[dim]Session refreshed; reconnecting…[/dim]")
-                continue
-            fail("Authentication failed. Run `lemma auth login` and try again.")
-            return
+                # At once only when the token was never taken: one that was, and
+                # then refused, waits its turn like any other drop.
+                if ready_at is None:
+                    continue
+            else:
+                fail("Authentication failed. Run `lemma auth login` and try again.")
+                return
 
         await asyncio.sleep(reconnect_delay(attempt))
         attempt += 1

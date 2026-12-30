@@ -1,5 +1,7 @@
 from uuid import UUID
 
+import pytest
+
 from app.modules.schedule.services.paused_email import (
     render_schedule_paused_email,
 )
@@ -108,3 +110,20 @@ def test_administrators_are_not_told_the_name_of_a_private_schedule():
         assert "or delete it" not in text
     assert subject.startswith("One of their automations was turned off")
     assert "It stays off." in rendered.text
+
+
+@pytest.mark.parametrize("withheld", [False, True])
+def test_a_schedule_whose_owners_account_is_closed_says_so(withheld):
+    subject, rendered = render_schedule_paused_email(
+        schedule_name="daily_digest",
+        schedule_id=SCHEDULE_ID,
+        consecutive_failures=0,
+        review_url="https://lemma.work",
+        reason="SCHEDULE_OWNER_INACTIVE",
+        to_administrator=True,
+        withheld=withheld,
+    )
+    assert "no longer active" in rendered.text
+    assert "no longer has an active account" in rendered.text
+    assert "left the space" not in subject + rendered.text
+    assert ("Daily Digest" in subject) is not withheld

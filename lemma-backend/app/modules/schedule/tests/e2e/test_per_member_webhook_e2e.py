@@ -548,6 +548,42 @@ async def test_leaving_the_pod_and_deleting_it_stop_the_subscriptions(
     assert provider.on(authors) == []
 
 
+async def test_a_closed_account_ends_only_its_own_instance(team: _Team, provider):
+    """Even its author's: a definition everybody turned on for themselves does
+    not stop for the others because the person who wrote it is gone."""
+    schedule, authors, joiners = await _both_on(team)
+    [authors_trigger], [joiners_trigger] = provider.on(authors), provider.on(joiners)
+    account = team.author["id"]
+    await execute("UPDATE users SET is_active = false WHERE id = :id", id=account)
+    try:
+        await _mail_arrives(authors_trigger, "evt-closed")
+        await _mail_arrives(joiners_trigger, "evt-open")
+        await run(WorkClass.AUTOMATION)
+        await run(WorkClass.AUTOMATION)
+    finally:
+        await execute("UPDATE users SET is_active = true WHERE id = :id", id=account)
+
+    async def ended(who: dict) -> str:
+        return await scalar(
+            "SELECT status FROM schedule_runs WHERE schedule_id = :id "
+            "AND user_id = :who",
+            id=schedule["id"],
+            who=who["id"],
+        )
+
+    assert (await ended(team.author), await ended(team.joiner)) == (
+        "FILTERED",
+        "DISPATCHED",
+    )
+    assert await _enrolment(schedule, team.author) is None
+    assert provider.on(authors) == []
+    assert (await _enrolment(schedule, team.joiner)).is_active
+    assert len(provider.on(joiners)) == 1
+    assert await scalar(
+        "SELECT is_active FROM schedules WHERE id = :id", id=schedule["id"]
+    )
+
+
 async def test_a_busy_inbox_reaches_only_its_own_ceiling(team: _Team, provider):
     schedule, authors, joiners = await _both_on(team)
     [authors_trigger], [joiners_trigger] = provider.on(authors), provider.on(joiners)

@@ -9389,6 +9389,8 @@ var LemmaClient = (() => {
   var REMEMBERED_KEY = "lemma:embedded";
   var ANSWER_TIMEOUT_MS = 2e4;
   var RENEW_BEFORE_MS = 6e4;
+  var RENEW_AT_MOST_EVERY_MS = 6e4;
+  var TOO_SHORT_TO_TIME_MS = 1e4;
   function isEmbeddedInHost() {
     if (typeof window === "undefined" || window.parent === window) return false;
     let marked = false;
@@ -9461,7 +9463,8 @@ var LemmaClient = (() => {
     renewBeforeExpiry() {
       clearTimeout(this.timer);
       if (!Number.isFinite(this.expiresAt)) return;
-      const wait = Math.max(0, this.expiresAt - Date.now() - RENEW_BEFORE_MS);
+      const left = this.expiresAt - Date.now();
+      const wait = left < TOO_SHORT_TO_TIME_MS ? RENEW_AT_MOST_EVERY_MS : Math.max(Math.min(RENEW_AT_MOST_EVERY_MS, left / 2), left - RENEW_BEFORE_MS);
       this.timer = setTimeout(() => {
         this.renew().catch(() => void 0);
       }, wait);
@@ -9486,16 +9489,22 @@ var LemmaClient = (() => {
     if (typeof status === "number") return isUnreachableStatus(status) ? "unreachable" : "absent";
     return error instanceof TypeError || candidate.name === "TypeError" || candidate.name === "NetworkError" ? "unreachable" : "absent";
   }
+  var PROBE_TIMEOUT_MS = 1e4;
   async function probeReachable(apiUrl, fetchImpl = fetch) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
     try {
       const response = await fetchImpl(`${apiUrl.replace(/\/$/, "")}/health/live`, {
         method: "GET",
         credentials: "omit",
-        cache: "no-store"
+        cache: "no-store",
+        signal: controller.signal
       });
       return !isUnreachableStatus(response.status);
     } catch {
       return false;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -9783,6 +9792,7 @@ var LemmaClient = (() => {
       return false;
     }
   }
+  var CHECK_TIMEOUT_MS = 3e4;
   var markerRecoveryTried = false;
   var AuthManager = class {
     /**
@@ -9807,11 +9817,17 @@ var LemmaClient = (() => {
       __publicField(this, "state", { status: "loading", user: null });
       __publicField(this, "listeners", /* @__PURE__ */ new Set());
       __publicField(this, "authCheckPromise", null);
+      __publicField(this, "checkOver", new AbortController());
       __publicField(this, "authRevision", 0);
       /** When `state.user` was read from `/users/me`, for `recentUser`. */
       __publicField(this, "userReadAt", 0);
       /** Bumped by every write to the user: a read begun before it is stale. */
       __publicField(this, "userGeneration", 0);
+      /** Stands for the person signed in: see `session`. */
+      __publicField(this, "currentSession", {});
+      /** Stands for whoever is signed in, and who that was last seen to be: see `person`. */
+      __publicField(this, "currentPerson", {});
+      __publicField(this, "personId", null);
       /** The `/users/me` read callers are sharing, across every client on this auth. */
       __publicField(this, "sharedUserRead", null);
       __publicField(this, "onUnauthorised", () => this.markUnauthenticated());
@@ -9903,6 +9919,28 @@ var LemmaClient = (() => {
       this.sharedUserRead = { generation: this.userGeneration, who, promise };
       return promise;
     }
+    /**
+     * An object that stands for the session as it is now, and gives way to
+     * another whenever somebody signs in, out, or is found to be someone else.
+     *
+     * What is kept from an answer is kept against this, never against the
+     * manager: one outlives a sign-out, and the next person to sign in would be
+     * shown what the last one was allowed to see.
+     */
+    get session() {
+      return this.currentSession;
+    }
+    /**
+     * An object that stands for the person signed in, and gives way to another
+     * once they sign out, or somebody else is found to be signed in.
+     *
+     * Unlike `session` it outlasts a refused request and a server that cannot
+     * be asked: a request that waits to be sent again still may be, as long as
+     * it would be sent in the same person's name.
+     */
+    get person() {
+      return this.currentPerson;
+    }
     /** True if currently authenticated (status === "authenticated"). */
     isAuthenticated() {
       return this.state.status === "authenticated";
@@ -9916,8 +9954,16 @@ var LemmaClient = (() => {
       this.listeners.forEach((l) => l(this.state));
     }
     setState(state) {
-      var _a2, _b;
-      if (state.status !== this.state.status || ((_a2 = state.user) == null ? void 0 : _a2.id) !== ((_b = this.state.user) == null ? void 0 : _b.id)) this.sharedUserRead = null;
+      var _a2, _b, _c;
+      if (state.status !== this.state.status || ((_a2 = state.user) == null ? void 0 : _a2.id) !== ((_b = this.state.user) == null ? void 0 : _b.id)) {
+        this.sharedUserRead = null;
+        this.currentSession = {};
+      }
+      const who = (_c = state.user) == null ? void 0 : _c.id;
+      if (who && who !== this.personId) {
+        if (this.personId !== null) this.currentPerson = {};
+        this.personId = who;
+      }
       this.state = state;
       this.notify();
     }
@@ -10192,6 +10238,42 @@ var LemmaClient = (() => {
       }
       return "absent";
     }
+    /**
+     * The answer to `ask`, or the failure of a server that did not answer: none
+     * came in time, or the session changed under the check and nobody waits for
+     * it any more. A check left out on a dead connection would otherwise hold up
+     * every one after it, since only one goes at a time.
+     */
+    async answered(ask) {
+      const over = this.checkOver.signal;
+      const asking = new AbortController();
+      const unanswered = new Promise((_, reject) => {
+        asking.signal.addEventListener("abort", () => reject(new TypeError("The session check was not answered")));
+      });
+      const giveUp = () => asking.abort();
+      const timer = setTimeout(giveUp, CHECK_TIMEOUT_MS);
+      over.addEventListener("abort", giveUp);
+      try {
+        return await Promise.race([ask(asking.signal), unanswered]);
+      } finally {
+        clearTimeout(timer);
+        over.removeEventListener("abort", giveUp);
+      }
+    }
+    /** Whoever was signed in is leaving, whatever the state said of them. */
+    endSession() {
+      this.sharedUserRead = null;
+      this.currentSession = {};
+      this.currentPerson = {};
+      this.personId = null;
+    }
+    /** What the check under way finds out is no longer wanted. */
+    endCheck() {
+      this.authRevision += 1;
+      this.authCheckPromise = null;
+      this.checkOver.abort();
+      this.checkOver = new AbortController();
+    }
     async performAuthCheck(revision) {
       const generation = this.userGeneration;
       const unauthenticated = () => revision === this.authRevision ? this.applyUnauthenticatedState() : this.state;
@@ -10204,7 +10286,7 @@ var LemmaClient = (() => {
       this.setState({ status: "loading", user: null });
       if (!this.isTokenMode && typeof window !== "undefined") {
         ensureCookieSessionSupport(this.apiUrl, this.onUnauthorised);
-        const local = await this.localSession();
+        const local = await this.answered(() => this.localSession()).catch((error) => refreshFailureKind(error));
         if (local === "unreachable") return unreachable();
         if (local === "absent") return unauthenticated();
       }
@@ -10217,20 +10299,22 @@ var LemmaClient = (() => {
       }
       if (revision !== this.authRevision) return this.state;
       try {
-        const response = await fetch(
-          `${this.apiUrl}/users/me`,
-          this.getRequestInit({ method: "GET" })
-        );
+        const { response, user } = await this.answered(async (signal) => {
+          const given = await fetch(
+            `${this.apiUrl}/users/me`,
+            this.getRequestInit({ method: "GET", signal })
+          );
+          return { response: given, user: given.ok ? await given.json() : null };
+        });
         if (response.status === 401) {
           return unauthenticated();
         }
         if (isUnreachableStatus(response.status)) {
           return unreachable();
         }
-        if (!response.ok) {
+        if (!user) {
           return unauthenticated();
         }
-        const user = await response.json();
         if (revision !== this.authRevision) return this.state;
         if (generation === this.userGeneration) this.userReadAt = Date.now();
         const next = { status: "authenticated", user };
@@ -10245,8 +10329,7 @@ var LemmaClient = (() => {
      * Does NOT redirect — call redirectToAuth() explicitly if desired.
      */
     markUnauthenticated() {
-      this.authRevision += 1;
-      this.authCheckPromise = null;
+      this.endCheck();
       this.applyUnauthenticatedState();
     }
     /**
@@ -10254,9 +10337,9 @@ var LemmaClient = (() => {
      * Returns true when the session is no longer active.
      */
     async signOut() {
-      this.authRevision += 1;
+      this.endCheck();
+      this.endSession();
       this.userGeneration += 1;
-      this.authCheckPromise = null;
       if (this.injectedToken) {
         this.clearInjectedToken();
         this.markUnauthenticated();
@@ -10281,6 +10364,7 @@ var LemmaClient = (() => {
       this.clearFrontendSessionMarkers();
       const isAuthenticated = await this.isAuthenticatedViaCookie();
       if (!isAuthenticated) {
+        this.endSession();
         this.markUnauthenticated();
       }
       return !isAuthenticated;
@@ -10438,6 +10522,42 @@ var LemmaClient = (() => {
     return applyJitter(nextBackoffDelay(attempt), random);
   }
 
+  // src/retry-budget.ts
+  var FULL = 40;
+  var REFILL = 0.5;
+  var RetryBudget = class {
+    constructor() {
+      __publicField(this, "left", FULL);
+    }
+    forRequest() {
+      let paid = 0;
+      return {
+        saw: (status) => {
+          if (RETRYABLE_STATUS.has(status)) return;
+          this.left = Math.min(FULL, this.left + Math.max(paid, REFILL));
+          paid = 0;
+        },
+        take: (status, retryAfter) => {
+          const asked2 = status === 429 && serverRetryAfterMs(retryAfter) !== null;
+          if (!asked2 && this.left <= FULL / 2) return false;
+          const price = Math.min(1, this.left);
+          this.left -= price;
+          paid += price;
+          return true;
+        }
+      };
+    }
+  };
+  var budgets = /* @__PURE__ */ new WeakMap();
+  function retryBudgetFor(auth) {
+    let budget = budgets.get(auth);
+    if (!budget) {
+      budget = new RetryBudget();
+      budgets.set(auth, budget);
+    }
+    return budget;
+  }
+
   // src/version.ts
   var SDK_VERSION = "0.11.0";
   var CLIENT_HEADER_NAME = "X-Lemma-Client";
@@ -10524,8 +10644,9 @@ var LemmaClient = (() => {
     }
   };
   var ServerError = class extends ApiError {
-    constructor() {
-      super(...arguments);
+    constructor(statusCode, message, code, details, rawResponse, retryAfterMs) {
+      super(statusCode, message, code, details, rawResponse);
+      __publicField(this, "retryAfterMs", retryAfterMs);
       __publicField(this, "name", "ServerError");
     }
   };
@@ -10624,7 +10745,7 @@ var LemmaClient = (() => {
       case 429:
         return new RateLimitError(message, code, details, rawResponse, retryAfterMsValue);
       default:
-        return status >= 500 ? new ServerError(status, message, code, details, rawResponse) : new ApiError(status, message, code, details, rawResponse);
+        return status >= 500 ? new ServerError(status, message, code, details, rawResponse, retryAfterMsValue) : new ApiError(status, message, code, details, rawResponse);
     }
   }
   var CONNECTOR_PROVIDER_CODE_PREFIX = "OPERATION_EXECUTION_";
@@ -10639,11 +10760,13 @@ var LemmaClient = (() => {
       __publicField(this, "maxRetries");
       __publicField(this, "clientHeader");
       __publicField(this, "appId");
+      __publicField(this, "budget");
       var _a2, _b;
       this.timeoutMs = (_a2 = options.timeoutMs) != null ? _a2 : DEFAULT_TIMEOUT_MS;
       this.maxRetries = (_b = options.maxRetries) != null ? _b : DEFAULT_MAX_RETRIES;
       this.clientHeader = clientHeaderValue(options.client);
       this.appId = options.appId;
+      this.budget = retryBudgetFor(auth);
     }
     getBaseUrl() {
       return this.apiUrl;
@@ -10725,7 +10848,7 @@ var LemmaClient = (() => {
         }
       } catch {
       }
-      const retryMs = response.status === 429 ? (_a2 = serverRetryAfterMs(response.headers.get("retry-after"))) != null ? _a2 : void 0 : void 0;
+      const retryMs = (_a2 = serverRetryAfterMs(response.headers.get("retry-after"))) != null ? _a2 : void 0;
       const error = apiErrorFromStatus(response.status, message, code, details, raw, retryMs);
       error.requestId = (_b = response.headers.get("x-request-id")) != null ? _b : void 0;
       return error;
@@ -10769,10 +10892,13 @@ var LemmaClient = (() => {
       var _a2;
       const url = this.buildUrl(path, options.params);
       await this.auth.ready();
+      const { person } = this.auth;
       let init = this.buildRequestInit(method, options);
       let renewed = false;
+      const repeats = this.budget.forRequest();
       for (let attempt = 0; ; attempt++) {
         const response = await this.fetchWithTimeout(url, init, options.signal);
+        repeats.saw(response.status);
         if (response.status === 401) {
           const error = await this.parseError(response);
           const sessionGone = isSessionRejection(error.statusCode, error.code);
@@ -10786,16 +10912,11 @@ var LemmaClient = (() => {
           }
           throw error;
         }
-        const retryDelay = retryDelayForStatus(
-          response.status,
-          method,
-          attempt,
-          this.maxRetries,
-          response.headers.get("retry-after")
-        );
-        if (retryDelay !== null) {
+        const retryAfter = response.headers.get("retry-after");
+        const retryDelay = retryDelayForStatus(response.status, method, attempt, this.maxRetries, retryAfter);
+        if (retryDelay !== null && repeats.take(response.status, retryAfter)) {
           await sleep(retryDelay, options.signal);
-          continue;
+          if (this.auth.person === person) continue;
         }
         if (!response.ok) {
           throw await this.failure(response);
@@ -10899,12 +11020,14 @@ var LemmaClient = (() => {
       __publicField(this, "statusText");
       __publicField(this, "body");
       __publicField(this, "request");
+      __publicField(this, "headers");
       this.name = "ApiError";
       this.url = response.url;
       this.status = response.status;
       this.statusText = response.statusText;
       this.body = response.body;
       this.request = request2;
+      this.headers = response.headers;
     }
   };
 
@@ -11020,124 +11143,6 @@ var LemmaClient = (() => {
     PASSWORD: void 0,
     HEADERS: void 0,
     ENCODE_PATH: void 0
-  };
-
-  // src/generated.ts
-  var DEFAULT_MAX_RETRIES2 = 2;
-  var DEFAULT_TIMEOUT_MS2 = 3e4;
-  function extractMessage(body, fallback) {
-    if (body && typeof body === "object" && typeof body.message === "string") {
-      return body.message;
-    }
-    return fallback;
-  }
-  function extractCode(body) {
-    if (body && typeof body === "object" && typeof body.code === "string") {
-      return body.code;
-    }
-    return void 0;
-  }
-  function extractDetails(body) {
-    if (body && typeof body === "object" && "details" in body) {
-      return body.details;
-    }
-    return void 0;
-  }
-  var GeneratedClientAdapter = class {
-    constructor(apiUrl, auth, options = {}) {
-      __publicField(this, "apiUrl", apiUrl);
-      __publicField(this, "auth", auth);
-      __publicField(this, "maxRetries");
-      __publicField(this, "timeoutMs");
-      __publicField(this, "clientHeader");
-      var _a2, _b;
-      this.maxRetries = (_a2 = options.maxRetries) != null ? _a2 : DEFAULT_MAX_RETRIES2;
-      this.timeoutMs = (_b = options.timeoutMs) != null ? _b : DEFAULT_TIMEOUT_MS2;
-      this.clientHeader = clientHeaderValue(options.client);
-    }
-    configure() {
-      var _a2;
-      OpenAPI.BASE = this.apiUrl;
-      OpenAPI.WITH_CREDENTIALS = true;
-      OpenAPI.CREDENTIALS = this.auth.isTokenMode ? "omit" : "include";
-      OpenAPI.TOKEN = (_a2 = this.auth.getBearerToken()) != null ? _a2 : void 0;
-      OpenAPI.HEADERS = async (options) => {
-        if (shouldSendClientHeader(this.apiUrl, options.method)) {
-          return { [CLIENT_HEADER_NAME]: this.clientHeader };
-        }
-        return {};
-      };
-    }
-    async request(operation) {
-      var _a2;
-      await this.auth.ready();
-      this.configure();
-      let renewed = false;
-      for (let attempt = 0; ; attempt++) {
-        try {
-          return await this.runWithTimeout(operation);
-        } catch (error) {
-          if (error instanceof ApiError2) {
-            if (isSessionRejection(error.status, extractCode(error.body))) {
-              if (!renewed && await this.auth.renewEmbeddedToken()) {
-                renewed = true;
-                this.configure();
-                continue;
-              }
-              this.auth.markUnauthenticated();
-            }
-            const retryDelay = retryDelayForStatus(
-              error.status,
-              (_a2 = error.request) == null ? void 0 : _a2.method,
-              attempt,
-              this.maxRetries,
-              null
-            );
-            if (retryDelay !== null) {
-              await sleep(retryDelay);
-              continue;
-            }
-            throw apiErrorFromStatus(
-              error.status,
-              extractMessage(error.body, error.message),
-              extractCode(error.body),
-              extractDetails(error.body),
-              error.body
-            );
-          }
-          throw error;
-        }
-      }
-    }
-    /**
-     * Enforce a per-attempt timeout on the generated client (which exposes no
-     * timeout of its own). The generated operation returns a CancelablePromise;
-     * on timeout we cancel it (aborting the underlying fetch) and surface a
-     * NetworkError, matching HttpClient.fetchWithTimeout. Non-cancelable or
-     * disabled-timeout cases fall through untouched.
-     */
-    async runWithTimeout(operation) {
-      const op = operation();
-      if (this.timeoutMs <= 0 || !(op instanceof CancelablePromise)) {
-        return op;
-      }
-      let timer;
-      try {
-        return await Promise.race([
-          op,
-          new Promise((_, reject) => {
-            timer = setTimeout(() => {
-              op.cancel();
-              reject(new NetworkError(`Request timed out after ${this.timeoutMs}ms`));
-            }, this.timeoutMs);
-          })
-        ]);
-      } finally {
-        if (timer) {
-          clearTimeout(timer);
-        }
-      }
-    }
   };
 
   // src/openapi_client/core/request.ts
@@ -11376,7 +11381,8 @@ var LemmaClient = (() => {
             ok: response.ok,
             status: response.status,
             statusText: response.statusText,
-            body: responseHeader != null ? responseHeader : responseBody
+            body: responseHeader != null ? responseHeader : responseBody,
+            headers: response.headers
           };
           catchErrorCodes(options, result);
           resolve2(result.body);
@@ -11385,6 +11391,136 @@ var LemmaClient = (() => {
         reject(error);
       }
     });
+  };
+
+  // src/generated.ts
+  var DEFAULT_MAX_RETRIES2 = 2;
+  var DEFAULT_TIMEOUT_MS2 = 3e4;
+  function extractMessage(body, fallback) {
+    if (body && typeof body === "object" && typeof body.message === "string") {
+      return body.message;
+    }
+    return fallback;
+  }
+  function extractCode(body) {
+    if (body && typeof body === "object" && typeof body.code === "string") {
+      return body.code;
+    }
+    return void 0;
+  }
+  function extractDetails(body) {
+    if (body && typeof body === "object" && "details" in body) {
+      return body.details;
+    }
+    return void 0;
+  }
+  var GeneratedClientAdapter = class {
+    constructor(apiUrl, auth, options = {}) {
+      __publicField(this, "apiUrl", apiUrl);
+      __publicField(this, "auth", auth);
+      __publicField(this, "maxRetries");
+      __publicField(this, "timeoutMs");
+      __publicField(this, "clientHeader");
+      __publicField(this, "budget");
+      var _a2, _b;
+      this.maxRetries = (_a2 = options.maxRetries) != null ? _a2 : DEFAULT_MAX_RETRIES2;
+      this.timeoutMs = (_b = options.timeoutMs) != null ? _b : DEFAULT_TIMEOUT_MS2;
+      this.clientHeader = clientHeaderValue(options.client);
+      this.budget = retryBudgetFor(auth);
+    }
+    configure() {
+      var _a2;
+      OpenAPI.BASE = this.apiUrl;
+      OpenAPI.WITH_CREDENTIALS = true;
+      OpenAPI.CREDENTIALS = this.auth.isTokenMode ? "omit" : "include";
+      OpenAPI.TOKEN = (_a2 = this.auth.getBearerToken()) != null ? _a2 : void 0;
+      OpenAPI.HEADERS = async (options) => {
+        if (shouldSendClientHeader(this.apiUrl, options.method)) {
+          return { [CLIENT_HEADER_NAME]: this.clientHeader };
+        }
+        return {};
+      };
+    }
+    async request(operation) {
+      var _a2, _b, _c, _d, _e;
+      await this.auth.ready();
+      const { person } = this.auth;
+      let renewed = false;
+      let send = operation;
+      const repeats = this.budget.forRequest();
+      for (let attempt = 0; ; attempt++) {
+        this.configure();
+        const sent = send();
+        try {
+          const answer = await this.withTimeout(sent);
+          repeats.saw(200);
+          return answer;
+        } catch (error) {
+          if (error instanceof ApiError2) {
+            repeats.saw(error.status);
+            if (sent instanceof CancelablePromise) send = () => request({ ...OpenAPI }, error.request);
+            if (isSessionRejection(error.status, extractCode(error.body))) {
+              if (!renewed && await this.auth.renewEmbeddedToken()) {
+                renewed = true;
+                continue;
+              }
+              this.auth.markUnauthenticated();
+            }
+            const retryAfter = (_a2 = error.headers) == null ? void 0 : _a2.get("retry-after");
+            const retryDelay = retryDelayForStatus(
+              error.status,
+              (_b = error.request) == null ? void 0 : _b.method,
+              attempt,
+              this.maxRetries,
+              retryAfter
+            );
+            if (retryDelay !== null && repeats.take(error.status, retryAfter)) {
+              await sleep(retryDelay);
+              if (this.auth.person === person) continue;
+            }
+            const refused = apiErrorFromStatus(
+              error.status,
+              extractMessage(error.body, error.message),
+              extractCode(error.body),
+              extractDetails(error.body),
+              error.body,
+              (_c = serverRetryAfterMs(retryAfter)) != null ? _c : void 0
+            );
+            refused.requestId = (_e = (_d = error.headers) == null ? void 0 : _d.get("x-request-id")) != null ? _e : void 0;
+            throw refused;
+          }
+          throw error;
+        }
+      }
+    }
+    /**
+     * Enforce a per-attempt timeout on the generated client (which exposes no
+     * timeout of its own). The generated operation returns a CancelablePromise;
+     * on timeout we cancel it (aborting the underlying fetch) and surface a
+     * NetworkError, matching HttpClient.fetchWithTimeout. Non-cancelable or
+     * disabled-timeout cases fall through untouched.
+     */
+    async withTimeout(op) {
+      if (this.timeoutMs <= 0 || !(op instanceof CancelablePromise)) {
+        return op;
+      }
+      let timer;
+      try {
+        return await Promise.race([
+          op,
+          new Promise((_, reject) => {
+            timer = setTimeout(() => {
+              op.cancel();
+              reject(new NetworkError(`Request timed out after ${this.timeoutMs}ms`));
+            }, this.timeoutMs);
+          })
+        ]);
+      } finally {
+        if (timer) {
+          clearTimeout(timer);
+        }
+      }
+    }
   };
 
   // src/openapi_client/services/AgentHostService.ts
@@ -23592,6 +23728,20 @@ var LemmaClient = (() => {
     const match = /^bytes (\d+)-\d+\/(\d+)$/.exec(contentRange.trim());
     return match !== null && Number(match[1]) + received < Number(match[2]);
   }
+  var POLL_BURST = 10;
+  var POLL_EVERY_MS = 1e3;
+  function pause(ms, signal) {
+    if (ms <= 0 || (signal == null ? void 0 : signal.aborted)) return Promise.resolve();
+    return new Promise((resolve2) => {
+      const done = () => {
+        clearTimeout(timer);
+        signal == null ? void 0 : signal.removeEventListener("abort", done);
+        resolve2();
+      };
+      const timer = setTimeout(done, ms);
+      signal == null ? void 0 : signal.addEventListener("abort", done);
+    });
+  }
   var STOPPED_STATES = /* @__PURE__ */ new Set(["succeeded", "failed", "cancelled", "timed_out"]);
   var MachineExecution = class {
     constructor(machines, ref, process2) {
@@ -23606,31 +23756,53 @@ var LemmaClient = (() => {
     [Symbol.asyncIterator]() {
       return this.events()[Symbol.asyncIterator]();
     }
-    /** Every event from after `after`, ending with the exit. */
-    async *events(after = 0) {
+    /**
+     * Every event from after `after`, ending with the exit -- or with no exit,
+     * from the moment `signal` is aborted. Give one to a reader that may lose
+     * interest while the process is quiet: leaving the loop only stops the
+     * asking when the next event comes.
+     */
+    async *events(after = 0, options = {}) {
       var _a2;
+      const { signal } = options;
       let sequence = after;
       const factory = this.machines.webSocketFactory();
-      if (factory) {
-        for await (const event of this.streamed(factory, sequence)) {
+      if (factory && !(signal == null ? void 0 : signal.aborted)) {
+        for await (const event of this.streamed(factory, sequence, signal)) {
+          if (signal == null ? void 0 : signal.aborted) return;
           if (event.type === "output") sequence = event.sequence;
           yield event;
           if (event.type === "exit") return;
         }
       }
-      for (; ; ) {
-        const page = await this.machines.processes.output(this.ref, this.id, {
-          after: sequence,
-          waitSeconds: this.machines.pollWaitSeconds
-        });
+      let left = POLL_BURST;
+      let at = Date.now();
+      while (!(signal == null ? void 0 : signal.aborted)) {
+        let page;
+        try {
+          page = await this.machines.processes.output(this.ref, this.id, {
+            after: sequence,
+            waitSeconds: this.machines.pollWaitSeconds,
+            signal
+          });
+        } catch (error) {
+          if (signal == null ? void 0 : signal.aborted) return;
+          throw error;
+        }
         for (const chunk of page.chunks) {
+          if (signal == null ? void 0 : signal.aborted) return;
           yield { type: "output", sequence: chunk.sequence, channel: chunk.channel, data: chunk.data };
         }
+        if (signal == null ? void 0 : signal.aborted) return;
         sequence = Math.max(sequence, page.next_sequence);
         if (page.exit_code != null || STOPPED_STATES.has(page.state)) {
           yield { type: "exit", state: page.state, exit_code: (_a2 = page.exit_code) != null ? _a2 : null };
           return;
         }
+        const now = Date.now();
+        left = Math.min(POLL_BURST, left + (now - at) / POLL_EVERY_MS) - 1;
+        at = now;
+        if (left < 0) await pause(-left * POLL_EVERY_MS, signal);
       }
     }
     /** The exit, having read (and dropped) all the output before it. */
@@ -23660,7 +23832,7 @@ var LemmaClient = (() => {
     kill() {
       return this.machines.processes.kill(this.ref, this.id);
     }
-    async *streamed(factory, after) {
+    async *streamed(factory, after, signal) {
       const queue = [];
       let closed = false;
       let wake = null;
@@ -23675,7 +23847,12 @@ var LemmaClient = (() => {
         return;
       }
       this.socket = socket;
+      const hangUp = () => {
+        if (this.socket === socket) this.socket = null;
+        if (socket.readyState === 0 || socket.readyState === 1) socket.close();
+      };
       socket.onmessage = (message) => {
+        if (signal == null ? void 0 : signal.aborted) return;
         try {
           const event = JSON.parse(String(message.data));
           if (event.type === "output" || event.type === "exit") queue.push(event);
@@ -23691,8 +23868,15 @@ var LemmaClient = (() => {
         closed = true;
         notify();
       };
+      const leave = () => {
+        closed = true;
+        queue.length = 0;
+        hangUp();
+        notify();
+      };
+      signal == null ? void 0 : signal.addEventListener("abort", leave, { once: true });
       try {
-        for (; ; ) {
+        while (!(signal == null ? void 0 : signal.aborted)) {
           const next = queue.shift();
           if (next) {
             yield next;
@@ -23705,8 +23889,8 @@ var LemmaClient = (() => {
           });
         }
       } finally {
-        this.socket = null;
-        if (socket.readyState === 0 || socket.readyState === 1) socket.close();
+        signal == null ? void 0 : signal.removeEventListener("abort", leave);
+        hangUp();
       }
     }
   };
@@ -23922,10 +24106,12 @@ var LemmaClient = (() => {
     get(ref, processId) {
       return this.machines.call("GET", processPath(ref, processId));
     }
-    /** A page of output after `after`, waiting up to `waitSeconds` for some. */
+    /** A page of output after `after`, waiting up to `waitSeconds` for some, or
+     *  until `signal` calls it off. */
     output(ref, processId, options = {}) {
       return this.machines.call("GET", `${processPath(ref, processId)}/output`, {
-        params: { after: options.after || void 0, wait_seconds: options.waitSeconds || void 0 }
+        params: { after: options.after || void 0, wait_seconds: options.waitSeconds || void 0 },
+        signal: options.signal
       });
     }
     input(ref, processId, input) {
@@ -24225,6 +24411,7 @@ var LemmaClient = (() => {
   var RECONNECT_BASE_DELAY_MS = 500;
   var RECONNECT_MAX_DELAY_MS = 3e4;
   var IDLE_CLOSE_MS = 1e3;
+  var STEADY_AFTER_MS = 1e4;
   var PING_INTERVAL_MS = 25e3;
   var WS_UNAUTHENTICATED = 4401;
   var WS_FORBIDDEN = 4403;
@@ -24307,8 +24494,11 @@ var LemmaClient = (() => {
       __publicField(this, "onDispose", onDispose);
       __publicField(this, "socket", null);
       __publicField(this, "ready", false);
+      __publicField(this, "readyAt", 0);
       __publicField(this, "attempt", 0);
       __publicField(this, "authRefreshed", false);
+      /** A refresh is out: the socket is opened again with what it returns. */
+      __publicField(this, "refreshing", false);
       /**
        * The token a refresh after 4401 returned, presented on the next connect.
        * `getAccessToken` alone may answer with the token the client was built
@@ -24335,7 +24525,7 @@ var LemmaClient = (() => {
       const subscription = new Subscription(`s${this.nextId++}`, options);
       this.subscriptions.set(subscription.id, subscription);
       subscription.setStatus(
-        this.attempt === 0 ? "connecting" : "reconnecting"
+        this.ready || this.attempt === 0 ? "connecting" : "reconnecting"
       );
       if (this.ready) this.send(subscription.subscribeFrame());
       else this.ensureConnecting();
@@ -24363,7 +24553,7 @@ var LemmaClient = (() => {
       }
     }
     ensureConnecting() {
-      if (this.socket || this.connecting || this.reconnectTimer != null || this.closed)
+      if (this.socket || this.connecting || this.refreshing || this.reconnectTimer != null || this.closed)
         return;
       void this.connect();
     }
@@ -24432,7 +24622,7 @@ var LemmaClient = (() => {
       }
       if (frame.type === "ready") {
         this.ready = true;
-        this.attempt = 0;
+        this.readyAt = Date.now();
         this.authRefreshed = false;
         for (const sub2 of this.subscriptions.values()) {
           sub2.cancelRetry();
@@ -24543,6 +24733,8 @@ var LemmaClient = (() => {
     }
     onClose(code) {
       this.socket = null;
+      if (this.ready && Date.now() - this.readyAt >= STEADY_AFTER_MS)
+        this.attempt = 0;
       this.ready = false;
       this.stopPing();
       for (const sub of this.subscriptions.values()) sub.cancelRetry();
@@ -24561,10 +24753,12 @@ var LemmaClient = (() => {
           return;
         }
         this.authRefreshed = true;
+        this.refreshing = true;
         this.auth.refreshAccessToken().then(
           (token) => {
+            this.refreshing = false;
             this.renewedToken = token || null;
-            this.scheduleReconnect();
+            this.scheduleReconnect({ renewed: true });
           },
           (error) => this.failAll(
             new Error(
@@ -24590,7 +24784,9 @@ var LemmaClient = (() => {
       }
       this.scheduleReconnect();
     }
-    scheduleReconnect() {
+    /** `renewed`: with a token just renewed, which is one to try however few
+     *  reconnects are allowed. */
+    scheduleReconnect({ renewed = false } = {}) {
       var _a2, _b;
       if (this.closed) return;
       if (((_b = (_a2 = this.auth).getState) == null ? void 0 : _b.call(_a2).status) === "unauthenticated") {
@@ -24599,7 +24795,7 @@ var LemmaClient = (() => {
       }
       for (const sub of [...this.subscriptions.values()]) {
         const max = sub.options.maxRetries;
-        if (max != null && this.attempt >= max) {
+        if (!renewed && max != null && this.attempt >= max) {
           this.end(sub, "max reconnect attempts reached");
         }
       }
