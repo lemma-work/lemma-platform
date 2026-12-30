@@ -29,8 +29,16 @@ from pydantic_ai.providers.openai import OpenAIProvider
 
 from app.core.bounded import BoundedDict
 from app.core.log.log import get_logger
+from app.core.net.pinned_transport import AddressCheck
+from app.core.net.pinned_transport2 import PinnedTransport2
 from app.modules.agent.config import agent_settings
-from app.modules.agent.domain.runtime_profiles import RuntimeProfileProtocol
+from app.modules.agent.domain.runtime_profiles import (
+    RuntimeProfileProtocol,
+    RuntimeProfileScope,
+)
+from app.modules.agent.infrastructure.providers.discovery import (
+    provider_address_check,
+)
 from app.modules.agent.infrastructure.providers.model_stream_budget import (
     ModelStreamBudgetTransport,
 )
@@ -125,7 +133,9 @@ async def _aclose_quietly(client: httpx2.AsyncClient) -> None:
         )
 
 
-def _client_cache_key(protocol: str, base_url: str, profile_id: str | None) -> str:
+def _client_cache_key(
+    protocol: str, base_url: str, profile_id: str | None, scope: object
+) -> str:
     """One pool per endpoint per runtime profile, named by nothing secret.
 
     The pooled client carries no credential: the API key and the profile's
@@ -134,8 +144,11 @@ def _client_cache_key(protocol: str, base_url: str, profile_id: str | None) -> s
     derived from one -- a digest of a secret is still the secret's, to anyone
     who can guess candidates. The profile keeps one tenant's traffic in its own
     pool, so a busy tenant cannot take every connection to a shared endpoint.
+    A system provider's pool may reach private addresses, so it is never one
+    another scope is handed.
     """
-    return f"{protocol}|{base_url}|{profile_id or 'unprofiled'}"
+    reach = "system" if scope == RuntimeProfileScope.SYSTEM else "public"
+    return f"{protocol}|{base_url}|{profile_id or 'unprofiled'}|{reach}"
 
 
 def _no_cookies() -> CookieJar:
@@ -148,7 +161,7 @@ def _no_cookies() -> CookieJar:
     return CookieJar(policy=DefaultCookiePolicy(allowed_domains=[]))
 
 
-def _build_provider_client() -> httpx2.AsyncClient:
+def _build_provider_client(check: AddressCheck | None = None) -> httpx2.AsyncClient:
     # Limits belong to the transport, not to the client. `AsyncClient._init_transport`
     # returns a transport passed to it *before* it ever looks at `limits`, so a
     # `limits=` beside a custom `transport=` is accepted and silently discarded:
@@ -157,12 +170,15 @@ def _build_provider_client() -> httpx2.AsyncClient:
     # nothing at all. Building the base transport here is what makes the setting
     # real. Retries belong to the metered model boundary so each dispatch
     # receives spending authority before reaching this transport.
-    pooled = httpx2.AsyncHTTPTransport(
-        limits=httpx2.Limits(
-            max_connections=agent_settings.agent_model_http_max_connections,
-            max_keepalive_connections=agent_settings.agent_model_http_max_connections,
-            keepalive_expiry=30.0,
-        ),
+    limits = httpx2.Limits(
+        max_connections=agent_settings.agent_model_http_max_connections,
+        max_keepalive_connections=agent_settings.agent_model_http_max_connections,
+        keepalive_expiry=30.0,
+    )
+    pooled = (
+        httpx2.AsyncHTTPTransport(limits=limits)
+        if check is None
+        else PinnedTransport2(check, limits=limits)
     )
     return httpx2.AsyncClient(
         # Split timeouts: the read timeout is per-chunk, so it is the "provider
@@ -188,17 +204,19 @@ def _build_provider_client() -> httpx2.AsyncClient:
 
 
 def get_provider_http_client(
-    *, protocol: str, base_url: str, profile_id: str | None
+    *, protocol: str, base_url: str, profile_id: str | None, scope: object
 ) -> httpx2.AsyncClient:
     """The shared client for one provider endpoint, created on first use.
 
     It holds no credential and no header: pass those to the SDK client built
     over it, which sends them with each request.
+
+    Unless ``scope`` is the system's, it connects to public addresses only.
     """
-    key = _client_cache_key(protocol, base_url, profile_id)
+    key = _client_cache_key(protocol, base_url, profile_id, scope)
     client = _provider_clients.get(key)
     if client is None or client.is_closed:
-        client = _build_provider_client()
+        client = _build_provider_client(provider_address_check(base_url, scope=scope))
         _provider_clients[key] = client
     return client
 
@@ -282,6 +300,7 @@ def _unmetered_model_from_runtime_profile(
     api_key, default_headers, profile_id = _provider_access(
         runtime_profile, config, runtime_credentials
     )
+    scope = runtime_profile.get("scope")
 
     if protocol == RuntimeProfileProtocol.OPENAI_COMPATIBLE:
         base_url = config.get("base_url")
@@ -293,7 +312,10 @@ def _unmetered_model_from_runtime_profile(
             default_headers=default_headers,
             # Disable SDK retries: each attempt must pass through metering.
             http_client=get_provider_http_client(
-                protocol="openai", base_url=base_url, profile_id=profile_id
+                protocol="openai",
+                base_url=base_url,
+                profile_id=profile_id,
+                scope=scope,
             ),
             max_retries=0,
         )
@@ -325,6 +347,7 @@ def _unmetered_model_from_runtime_profile(
                     protocol="anthropic",
                     base_url=resolved_base_url or "https://api.anthropic.com",
                     profile_id=profile_id,
+                    scope=scope,
                 ),
             )
         )
@@ -338,7 +361,7 @@ def _unmetered_model_from_runtime_profile(
         protocol,
         model_name_value,
         config=config,
-        scope=runtime_profile.get("scope"),
+        scope=scope,
         runtime_credentials=runtime_credentials,
         profile_id=profile_id,
     )
@@ -373,6 +396,7 @@ def _google_genai_model(
             protocol="google_genai",
             base_url=google_genai_endpoint(google_config),
             profile_id=profile_id,
+            scope=scope,
         ),
     )
 

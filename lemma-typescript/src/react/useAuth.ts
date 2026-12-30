@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react"; // peer dependency
 import type { LemmaClient } from "../client.js";
 import type { AuthState, BuildAuthUrlOptions } from "../auth.js";
-import { reconnectDelay } from "../reachability.js";
+import { recheckWhileUnreachable } from "../session-recheck.js";
 
 type RedirectToAuthOptions = Omit<BuildAuthUrlOptions, "redirectUri"> & { redirectUri?: string };
 
@@ -37,39 +37,16 @@ export function useAuth(client: LemmaClient): UseAuthResult {
 
     return unsubscribe;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [client]);
+  }, [client.auth]);
 
-  // Unreachable is not signed out: wait for the API to answer again, then ask
-  // about the session. The liveness probe gates the retry so an outage does
-  // not spend the refresh breaker's budget and trip it into a sign-out.
-  const unreachable = state.status === "unreachable";
-  useEffect(() => {
-    if (!unreachable) return;
-    let cancelled = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const attempt = (count: number) => {
-      timer = setTimeout(async () => {
-        if (cancelled) return;
-        if (await client.auth.isReachable()) {
-          if (!cancelled) void client.auth.checkAuth().catch(() => undefined);
-          return;
-        }
-        if (!cancelled) attempt(count + 1);
-      }, reconnectDelay(count));
-    };
-    attempt(0);
-    return () => {
-      cancelled = true;
-      if (timer !== undefined) clearTimeout(timer);
-    };
-  }, [client, unreachable]);
+  useEffect(() => recheckWhileUnreachable(client.auth), [client.auth]);
 
   return {
     status: state.status,
     user: state.user,
     isLoading: state.status === "loading",
     isAuthenticated: state.status === "authenticated",
-    isUnreachable: unreachable,
+    isUnreachable: state.status === "unreachable",
     redirectToAuth: (options?: RedirectToAuthOptions) => client.auth.redirectToAuth(options),
   };
 }

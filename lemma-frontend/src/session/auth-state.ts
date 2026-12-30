@@ -85,8 +85,21 @@ export function retryTransient(failureCount: number, error: unknown): boolean {
     return error instanceof TypeError || (error as { name?: unknown }).name === "TypeError";
 }
 
-export function transientRetryDelay(attempt: number): number {
-    return Math.min(1_000 * 2 ** attempt, 8_000);
+/** Between half the wait and all of it, so that pages which failed together do
+ *  not all ask again together. */
+export function transientRetryDelay(attempt: number, _error?: unknown, random: () => number = Math.random): number {
+    const wait = Math.min(1_000 * 2 ** attempt, 8_000);
+    return wait / 2 + random() * wait / 2;
+}
+
+/** Whether the server refused the request, rather than failing to answer it:
+ *  any 4xx, the rate limit included. Asking again gets the same answer, or
+ *  uses up more of the limit. */
+export function wasRefused(error: unknown): boolean {
+    if (!error || typeof error !== "object") return false;
+    const status = (error as { statusCode?: unknown }).statusCode;
+    if (typeof status === "number") return status >= 400 && status < 500;
+    return isUnauthorized(error) || isForbidden(error) || isMissing(error);
 }
 
 /** The SDK's three answers, plus the two this app adds.
@@ -149,10 +162,13 @@ export function entersTheApp(
     return direct === true;
 }
 
-/** How long the unreachable screen waits before looking again: 1 s, 2 s, 4 s
- *  ... capped at 30 s. Short at first because the usual cause is a restart. */
-export function unreachableRetryDelay(attempt: number): number {
-    return Math.min(1_000 * 2 ** Math.max(0, Math.min(attempt, 5)), 30_000);
+/** How long the unreachable screen waits before looking again: up to 1 s, 2 s,
+ *  4 s ... capped at 30 s. Short at first because the usual cause is a
+ *  restart; between half the wait and all of it, so that every page open does
+ *  not look in the same instant. */
+export function unreachableRetryDelay(attempt: number, random: () => number = Math.random): number {
+    const wait = Math.min(1_000 * 2 ** Math.max(0, Math.min(attempt, 5)), 30_000);
+    return wait / 2 + random() * wait / 2;
 }
 
 export function doorFor(badToken: boolean, alreadySent: boolean): "token" | "stalled" | "send" {

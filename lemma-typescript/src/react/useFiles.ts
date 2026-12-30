@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { DatastoreFileSummary } from "../types.js";
+import { useNextPage } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseFilesOptions {
@@ -39,11 +41,14 @@ export function useFiles({
   directoryPath = "/",
   parentId,
 }: UseFilesOptions): UseFilesResult {
+  const clientRef = useSameClient(client);
   const [files, setFiles] = useState<DatastoreFileSummary[]>([]);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+
+  const { nextPage, restart } = useNextPage({ clientRef, podId, enabled }, directoryPath, parentId, nextPageToken);
 
   const refresh = useCallback(async (
     overrides: {
@@ -56,11 +61,12 @@ export function useFiles({
   ): Promise<DatastoreFileSummary[]> => {
     if (!enabled) return [];
 
+    restart();
     setIsLoading(true);
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.files.list({
         limit: overrides.limit ?? limit,
         pageToken: overrides.pageToken ?? pageToken,
@@ -80,22 +86,24 @@ export function useFiles({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, directoryPath, enabled, limit, pageToken, parentId, podId]);
+  }, [clientRef, directoryPath, enabled, limit, pageToken, parentId, podId, restart]);
 
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<DatastoreFileSummary[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) return [];
 
     setIsLoadingMore(true);
-    setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
-      const response = await scopedClient.files.list({
-        limit: overrides.limit ?? limit,
-        pageToken: nextPageToken,
-        directoryPath,
-        parentId,
+      const response = await nextPage((from) => {
+        setError(null);
+        return from.files.list({
+          limit: overrides.limit ?? limit,
+          pageToken: nextPageToken,
+          directoryPath,
+          parentId,
+        });
       });
+      if (!response) return [];
       const moreFiles = response.items ?? [];
       setFiles((previous) => [...previous, ...moreFiles]);
       setNextPageToken(response.next_page_token ?? null);
@@ -106,7 +114,7 @@ export function useFiles({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, directoryPath, enabled, isLoading, isLoadingMore, limit, nextPageToken, parentId, podId]);
+  }, [directoryPath, enabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, parentId]);
 
   useEffect(() => {
     if (!enabled) {

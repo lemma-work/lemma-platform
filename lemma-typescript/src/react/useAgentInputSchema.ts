@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { JsonSchemaLike } from "../schema-form.js";
 import type { Agent } from "../types.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseAgentInputSchemaOptions {
@@ -28,6 +29,7 @@ export function useAgentInputSchema({
   enabled = true,
   autoLoad = true,
 }: UseAgentInputSchemaOptions): UseAgentInputSchemaResult {
+  const clientRef = useSameClient(client);
   const [agent, setAgent] = useState<Agent | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -47,7 +49,7 @@ export function useAgentInputSchema({
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const nextAgent = await scopedClient.agents.get(trimmedAgentName);
       if (signal?.aborted) return null;
       setAgent(nextAgent);
@@ -61,7 +63,7 @@ export function useAgentInputSchema({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, isEnabled, podId, trimmedAgentName]);
+  }, [clientRef, isEnabled, podId, trimmedAgentName]);
 
   useEffect(() => {
     if (!isEnabled) {

@@ -45,25 +45,27 @@ export interface UseFunctionRunResult
 
 export function useFunctionRun(options: UseFunctionRunOptions): UseFunctionRunResult {
   const session = useFunctionSession(options);
+  // `session` is a new object on every render; its functions are not.
+  const { start: startSession, listHistory } = session;
 
   const start = useCallback(async (
     input?: Record<string, unknown>,
     startOptions: { functionName?: string; connect?: boolean } = {},
   ): Promise<FunctionRun> => {
-    return session.start({
+    return startSession({
       functionName: startOptions.functionName,
       input,
       connect: startOptions.connect,
     });
-  }, [session]);
+  }, [startSession]);
 
   const listRuns = useCallback(async (listOptions: {
     functionName?: string;
     limit?: number;
     pageToken?: string;
   } = {}): Promise<FunctionRunSummary[]> => {
-    return session.listHistory(listOptions);
-  }, [session]);
+    return listHistory(listOptions);
+  }, [listHistory]);
 
   return useMemo(() => {
     const normalizedStatus = normalizeRunStatus(session.status);

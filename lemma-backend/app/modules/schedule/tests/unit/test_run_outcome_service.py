@@ -458,6 +458,21 @@ async def test_a_leavers_schedule_turns_off_saying_why():
 
 
 @pytest.mark.anyio
+async def test_a_closed_accounts_schedule_turns_off_saying_why():
+    service, _ = _service()
+    schedule = _schedule()
+    service.schedule_repository.get_for_update.return_value = schedule
+    service.schedule_repository.deactivate_if_active.return_value = True
+
+    assert await service.turn_off_for_inactive_owner(schedule) is True
+
+    service.schedule_repository.deactivate_if_active.assert_awaited_once_with(
+        schedule.id, reason="SCHEDULE_OWNER_INACTIVE"
+    )
+    service.work.add.assert_awaited_once()
+
+
+@pytest.mark.anyio
 async def test_a_schedule_handed_to_someone_else_since_is_left_running():
     """The caller read the schedule without a lock. If an administrator handed
     it to a current member in between, it is that member's now."""
@@ -470,4 +485,40 @@ async def test_a_schedule_handed_to_someone_else_since_is_left_running():
     assert await service.turn_off_for_owner_who_left(stale) is False
 
     service.schedule_repository.deactivate_if_active.assert_not_awaited()
+    service.work.add.assert_not_awaited()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("already_said", [False, True])
+async def test_a_one_shot_that_already_fired_still_says_why_it_ran_nothing(
+    already_said,
+):
+    """Firing turned it off, so there is nothing left to turn off, and without
+    this it reads as a one-shot that ran."""
+    service, uow = _service()
+    schedule = _schedule().model_copy(
+        update={
+            "schedule_type": ScheduleType.TIME,
+            "config": {"scheduled_at": "2030-01-01T09:00:00Z"},
+            "is_active": False,
+        }
+    )
+    service.schedule_repository.get_for_update.return_value = schedule
+    uow.session.scalar = AsyncMock(return_value=None if already_said else schedule.id)
+
+    assert await service.turn_off_for_inactive_owner(schedule) is not already_said
+
+    assert service.work.add.await_count == (0 if already_said else 1)
+
+
+@pytest.mark.anyio
+async def test_a_recurring_schedule_somebody_turned_off_is_left_as_it_was():
+    service, uow = _service()
+    uow.session.scalar = AsyncMock()
+    schedule = _schedule().model_copy(update={"is_active": False})
+    service.schedule_repository.get_for_update.return_value = schedule
+
+    assert await service.turn_off_for_inactive_owner(schedule) is False
+
+    uow.session.scalar.assert_not_awaited()
     service.work.add.assert_not_awaited()

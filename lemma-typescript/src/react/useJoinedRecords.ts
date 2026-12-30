@@ -5,7 +5,9 @@ import {
   parseForeignKeyReference,
   type JoinedRecordsQueryDefinition,
 } from "../datastore-query.js";
-import { normalizeError, resolvePodId, stringifyComparable } from "./utils.js";
+import { useAutoLoad } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
+import { normalizeError, pinPodClient, resolvePodClient, resolvePodId, stringifyComparable } from "./utils.js";
 
 /**
  * A simplified join descriptor. The hook auto-resolves the join condition
@@ -86,8 +88,7 @@ async function buildShorthandQuery(
   baseTableName: string,
   shorthandJoins: JoinedRecordsShorthandJoin[],
 ): Promise<JoinedRecordsQueryDefinition> {
-  const resolvedPodId = resolvePodId(client, podId);
-  const scopedClient = resolvedPodId === client.podId ? client : client.withPod(resolvedPodId);
+  const scopedClient = resolvePodClient(client, resolvePodId(client, podId));
   const baseTable = await scopedClient.tables.get(baseTableName.trim());
 
   const joins = await Promise.all(shorthandJoins.map(async (entry) => {
@@ -129,11 +130,12 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
   enabled = true,
   autoLoad = true,
 }: UseJoinedRecordsOptions): UseJoinedRecordsResult<TRecord> {
+  const clientRef = useSameClient(client);
   const [records, setRecords] = useState<TRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [sql, setSql] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const { load: autoLoader, isLoading, begin, stop } = useAutoLoad("useJoinedRecords");
 
   const hasShorthand = !query && !!baseTable && !!shorthandJoins?.length;
   const queryKey = stringifyComparable(query);
@@ -145,34 +147,33 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
   // effect below and turned one mount into a query per render.
   const stableShorthandJoins = useMemo(() => shorthandJoins, [shorthandKey]);
 
+
   const refresh = useCallback(async (signal?: AbortSignal): Promise<TRecord[]> => {
     if (!enabled) {
       setRecords([]);
       setTotal(0);
       setSql("");
       setError(null);
-      setIsLoading(false);
+      stop();
       return [];
     }
 
-    setIsLoading(true);
+    const over = begin();
     setError(null);
 
     try {
-      const resolvedPodId = resolvePodId(client, podId);
-      const scopedClient = resolvedPodId === client.podId ? client : client.withPod(resolvedPodId);
+      const scopedClient = pinPodClient(clientRef.current, resolvePodId(clientRef.current, podId));
 
       let resolvedQuery = stableQuery;
 
       if (hasShorthand && baseTable && stableShorthandJoins) {
-        resolvedQuery = await buildShorthandQuery(client, podId, baseTable, stableShorthandJoins);
+        resolvedQuery = await buildShorthandQuery(scopedClient, podId, baseTable, stableShorthandJoins);
       }
 
       if (!resolvedQuery) {
         setRecords([]);
         setTotal(0);
         setSql("");
-        setIsLoading(false);
         return [];
       }
 
@@ -193,9 +194,9 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
       setError(normalized);
       return [];
     } finally {
-      if (!signal?.aborted) setIsLoading(false);
+      over();
     }
-  }, [client, enabled, hasShorthand, baseTable, podId, stableShorthandJoins, stableQuery]);
+  }, [clientRef, enabled, hasShorthand, baseTable, podId, stableShorthandJoins, stableQuery]);
 
   useEffect(() => {
     if (!enabled) {
@@ -203,27 +204,13 @@ export function useJoinedRecords<TRecord extends Record<string, unknown> = Recor
       setTotal(0);
       setSql("");
       setError(null);
-      setIsLoading(false);
+      stop();
       return;
     }
 
     if (!autoLoad) return;
-    const controller = new AbortController();
-    let cancelled = false;
-    (async () => {
-      try {
-        await refresh(controller.signal);
-      } catch {
-        if (!cancelled) {
-          setError(normalizeError(new Error("Failed to load joined records."), "Failed to load joined records."));
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [autoLoad, enabled, refresh]);
+    return autoLoader((signal) => { void refresh(signal); });
+  }, [autoLoad, autoLoader, enabled, refresh]);
 
   return useMemo(() => ({
     records,

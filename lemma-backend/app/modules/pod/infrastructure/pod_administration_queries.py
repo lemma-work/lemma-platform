@@ -25,7 +25,7 @@ from app.core.authorization.models import (
     RoleModel,
     RolePermissionModel,
 )
-from app.modules.identity.contracts.orm import OrganizationMember
+from app.modules.identity.contracts.orm import OrganizationMember, User
 from app.modules.pod.infrastructure.models import PodMember
 
 
@@ -112,7 +112,9 @@ async def members_who_can(
     """``(pod member id, user id)`` of members holding ``permission_id``, ``limit`` at most.
 
     A read for telling them something, not a guard: no lock, unlike
-    ``count_members_who_can``, and so free to be distinct in SQL.
+    ``count_members_who_can``, and so free to be distinct in SQL. Members whose
+    account is closed are left out here, before ``limit``: nobody can tell them
+    anything, and they would take the place of somebody who can act.
     """
     stmt = (
         select(PodMember.id, OrganizationMember.user_id)
@@ -120,6 +122,7 @@ async def members_who_can(
             OrganizationMember,
             OrganizationMember.id == PodMember.organization_member_id,
         )
+        .join(User, User.id == OrganizationMember.user_id)
         .join(
             RoleAssignmentModel,
             sa_and(
@@ -132,6 +135,8 @@ async def members_who_can(
         .where(
             PodMember.pod_id == pod_id,
             RolePermissionModel.permission_id == permission_id,
+            User.is_active.is_(True),
+            User.is_deleted.is_(False),
         )
         .distinct()
         .order_by(PodMember.id)
