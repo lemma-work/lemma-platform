@@ -9,9 +9,12 @@ from __future__ import annotations
 
 import ipaddress
 
+import httpcore2
 import httpx2
 import pytest
 from openai import APIConnectionError
+from pydantic_ai.direct import model_request
+from pydantic_ai.messages import ModelRequest
 
 from app.core.exposure import exposure_settings
 from app.core.net.pinned_transport2 import PinnedTransport2
@@ -139,21 +142,42 @@ async def test_a_refused_address_is_not_retried_and_says_why(hosted):
     assert "127.0.0.1" not in message
 
 
-async def test_a_provider_saved_with_http_is_sent_nothing_and_says_why(hosted):
-    """Saved before https was required. The address itself is fine, so only the
-    scheme stops it, and it has to before the key goes out."""
-    from openai import AsyncOpenAI
+@pytest.mark.parametrize("protocol", ["OPENAI_COMPATIBLE", "ANTHROPIC_COMPATIBLE"])
+@pytest.mark.parametrize("scheme", ["http", "https"])
+async def test_a_profile_saved_with_http_opens_no_connection_and_says_why(
+    hosted, monkeypatch, protocol, scheme
+):
+    """Saved before https was required, and used as a run uses it. The address
+    is fine, so only the scheme can stop it. The https case shows a connection
+    would have been seen."""
+    opened: list[tuple[str, int]] = []
 
-    url = "http://93.184.215.14/v1"
-    client = AsyncOpenAI(
-        api_key="test",
-        base_url=url,
-        max_retries=0,
-        http_client=factory._build_provider_client(_check(url)),
+    async def connect_tcp(_self, host, port, **_kwargs):
+        opened.append((host, port))
+        raise httpcore2.ConnectError("no network in this test")
+
+    monkeypatch.setattr(httpcore2.AnyIOBackend, "connect_tcp", connect_tcp)
+    model = factory.connection_check_model(
+        runtime_profile={
+            "protocol": protocol,
+            "scope": "ORGANIZATION",
+            "profile_id": f"saved-{protocol}-{scheme}",
+            "provider_model_name": "some-model",
+            "config": {"base_url": f"{scheme}://93.184.215.14/v1"},
+        },
+        runtime_credentials={"api_key": "test"},
     )
-    # Raised by the check, which runs before there is a socket to send on.
-    with pytest.raises((UnsafeUrlError, APIConnectionError)) as failed:
-        await client.models.list()
+    assert model is not None
 
+    try:
+        with pytest.raises(Exception) as failed:
+            await model_request(model, [ModelRequest.user_text_prompt("hello")])
+    finally:
+        await factory.close_agent_provider_clients()
+
+    if scheme == "https":
+        assert opened == [("93.184.215.14", 443)]
+        return
+    assert opened == []
     assert is_retryable_stream_error(failed.value) is False
-    assert "https" in classify_run_failure(failed.value).message
+    assert "address uses http" in classify_run_failure(failed.value).message
