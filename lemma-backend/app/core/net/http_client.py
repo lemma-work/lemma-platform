@@ -17,7 +17,11 @@ from __future__ import annotations
 import httpx
 
 from app.core.config import settings
-from app.core.net.pinned_transport import pinned_transport, policy_address_check
+from app.core.net.pinned_transport import (
+    pinned_transport,
+    policy_address_check,
+    proxy_mounts,
+)
 
 _client: httpx.AsyncClient | None = None
 _guarded_client: httpx.AsyncClient | None = None
@@ -39,6 +43,7 @@ def _build_client(*, guarded: bool = False) -> httpx.AsyncClient:
         transport=(
             pinned_transport(policy_address_check(), limits=limits) if guarded else None
         ),
+        mounts=proxy_mounts(limits=limits) if guarded else None,
         # Split so a slow upstream body cannot masquerade as a connect failure,
         # and so pool starvation surfaces quickly instead of hanging. Callers
         # override the read timeout per request from their kind's deadline.

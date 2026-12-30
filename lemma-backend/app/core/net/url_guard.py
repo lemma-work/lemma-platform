@@ -166,6 +166,19 @@ async def _resolve_all(
 
 async def assert_safe_url(url: str, *, policy: GuardPolicy | None = None) -> str:
     """Validate ``url`` as an outbound target, or raise :class:`UnsafeUrlError`."""
+    await checked_addresses(url, policy=policy)
+    return url
+
+
+async def checked_addresses(
+    url: str, *, policy: GuardPolicy | None = None
+) -> list[ipaddress._BaseAddress]:
+    """``assert_safe_url``, answering with the addresses it accepted.
+
+    For a client that can be told where to connect, so it does not look the
+    name up again. Empty only for a name that resolves nowhere where the policy
+    allows that.
+    """
     policy = policy or GuardPolicy.from_settings()
     parsed = urlsplit(url.strip())
 
@@ -219,7 +232,7 @@ async def assert_safe_url(url: str, *, policy: GuardPolicy | None = None) -> str
                 "the public internet.",
                 reason=reason,
             )
-    return url
+    return resolved
 
 
 def _same_origin(left: str, right: str) -> bool:

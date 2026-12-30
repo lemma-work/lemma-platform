@@ -22,6 +22,11 @@ from app.core.infrastructure.redis.client import get_redis
 from app.core.config import reveal_secret, settings
 from app.modules.agent_surfaces.domain.credentials import TelegramCredentials
 from app.core.log.log import get_logger
+from app.core.net.pinned_transport import (
+    pinned_transport,
+    policy_address_check,
+    proxy_mounts,
+)
 from app.modules.agent_surfaces.platforms.telegram.client import (
     ALLOWED_UPDATES,
     normalize_bot_base_url,
@@ -89,7 +94,9 @@ class TelegramPollingReceiverRunner:
         # network latency or a slow Telegram response doesn't surface as a
         # noisy ReadTimeout warning. Connect timeout stays short.
         async with httpx.AsyncClient(
-            timeout=httpx.Timeout(timeout=60.0, connect=10.0)
+            timeout=httpx.Timeout(timeout=60.0, connect=10.0),
+            transport=pinned_transport(policy_address_check()),
+            mounts=proxy_mounts(),
         ) as client:
             await self._telegram_api(
                 client,

@@ -25,10 +25,10 @@ import ipaddress
 import socket
 import time
 from collections.abc import Callable, Iterable
-from urllib.request import getproxies
 
 import httpcore
 import httpx
+from httpx._utils import get_environment_proxies
 
 from app.core.net.url_guard import GuardPolicy, UnsafeUrlError, disallowed_address
 
@@ -155,13 +155,6 @@ class PinnedTransport(httpx.AsyncHTTPTransport):
         )
 
 
-def behind_proxy() -> bool:
-    """Whether outbound traffic goes through a proxy, which then does the
-    lookup and the connecting, so an address seen here is the proxy's."""
-    proxies = getproxies()
-    return any(proxies.get(scheme) for scheme in ("http", "https", "all"))
-
-
 _DEFAULT_LIMITS = httpx.Limits(
     max_connections=100, max_keepalive_connections=20, keepalive_expiry=5.0
 )
@@ -169,16 +162,30 @@ _DEFAULT_LIMITS = httpx.Limits(
 
 def pinned_transport(
     check: AddressCheck, *, limits: httpx.Limits = _DEFAULT_LIMITS
-) -> httpx.AsyncBaseTransport | None:
+) -> httpx.AsyncBaseTransport:
     """A transport for a client that calls addresses somebody else supplied.
 
-    ``None`` where the deployment sends its traffic through a proxy, so
-    ``httpx.AsyncClient(transport=...)`` keeps using it: the proxy does the
-    lookup and the connection then, and a transport given here would bypass it.
+    Pass ``mounts=proxy_mounts()`` beside it: a client given a transport no
+    longer reads the deployment's proxy settings itself.
     """
-    if behind_proxy():
-        return None
     return PinnedTransport(check, limits=limits)
+
+
+def proxy_mounts(
+    *, limits: httpx.Limits = _DEFAULT_LIMITS
+) -> dict[str, httpx.AsyncBaseTransport | None]:
+    """The routes the environment sends through a proxy, as ``httpx`` reads them.
+
+    The proxy does the lookup and the connecting there, so there is no address
+    to check. ``None`` is a ``NO_PROXY`` host. That, and every scheme with no
+    proxy of its own, connects directly and so through the client's transport.
+    """
+    return {
+        pattern: None
+        if proxy is None
+        else httpx.AsyncHTTPTransport(proxy=proxy, limits=limits)
+        for pattern, proxy in get_environment_proxies().items()
+    }
 
 
 __all__ = [
@@ -186,8 +193,8 @@ __all__ = [
     "IPAddress",
     "PinnedTransport",
     "SocketOptions",
-    "behind_proxy",
     "connect_checked",
     "pinned_transport",
     "policy_address_check",
+    "proxy_mounts",
 ]

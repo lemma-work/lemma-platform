@@ -17,26 +17,28 @@ headed Chrome against these same URLs on the fallback path. It just stops us
 starting a browser to read an article.
 
 Redirects are followed *here*, one hop at a time, with
-:func:`app.core.net.url_guard.assert_safe_url` re-run on every hop, because a
+:func:`app.core.net.url_guard.checked_addresses` re-run on every hop, because a
 public URL answering ``302 -> 169.254.169.254`` is the obvious way past a check
 that only looked at what the caller typed. That is the same contract
 :func:`app.core.net.url_guard.fetch_guarded` provides for httpx; it could not be
 reused directly because it is written against ``httpx.Response``. The validation
 itself is not reimplemented -- only the loop is.
+
+curl is told which address to use on each hop: one the guard just accepted. Left
+to look the name up again it could be given a different answer.
 """
 
 from __future__ import annotations
 
-import ipaddress
 from collections.abc import Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 from urllib.parse import urljoin, urlsplit
 
 from app.core.config import settings
 from app.core.log.log import get_logger
-from app.core.net.pinned_transport import behind_proxy, policy_address_check
-from app.core.net.url_guard import GuardPolicy, UnsafeUrlError, assert_safe_url
+from app.core.net.url_guard import GuardPolicy, UnsafeUrlError, checked_addresses
 
 if TYPE_CHECKING:
     from curl_cffi.requests import AsyncSession
@@ -49,6 +51,9 @@ logger = get_logger(__name__)
 # every process start put the import budget over its tolerance. `url_guard` defers
 # httpx for the same reason.
 _session: "AsyncSession | None" = None
+
+#: Where the fetch running in this context may connect: curl's RESOLVE entries.
+_pinned: ContextVar[tuple[str, ...]] = ContextVar("impersonated_pin", default=())
 
 # The fingerprint to wear. "chrome" tracks the newest Chrome curl_cffi knows,
 # which is the point: a pinned old version is itself a tell.
@@ -142,12 +147,36 @@ def get_impersonating_client() -> "AsyncSession":
     away connection reuse and is what ``check_io_hygiene``'s
     ``process-lifetime-construction`` rule exists to catch.
     """
-    from curl_cffi.requests import AsyncSession
 
     global _session
     if _session is None:
-        _session = AsyncSession(max_clients=settings.outbound_http_max_connections)
+        _session = _pinning_session_type()(
+            max_clients=settings.outbound_http_max_connections
+        )
     return _session
+
+
+def _pinning_session_type() -> "type[AsyncSession]":
+    """A session that gives each request the pin of the fetch making it.
+
+    curl_cffi takes curl options for a whole session, not for one HTTP request,
+    and this session serves every fetch at once. It reads them as it sets a
+    request up, in the task that asked, so a context variable keeps them apart.
+    """
+    from curl_cffi import CurlOpt
+    from curl_cffi.requests import AsyncSession
+
+    class PinningSession(AsyncSession):
+        @property
+        def curl_options(self) -> dict[CurlOpt, object]:
+            pinned = _pinned.get()
+            return {CurlOpt.RESOLVE: list(pinned)} if pinned else {}
+
+        @curl_options.setter
+        def curl_options(self, _options: object) -> None:
+            """Set by the base class as it is built; there are no others."""
+
+    return PinningSession
 
 
 async def close_impersonating_client() -> None:
@@ -171,25 +200,27 @@ def web_page_policy() -> GuardPolicy:
     return replace(GuardPolicy.from_settings(), allow_http=True)
 
 
-def _refuse_internal_peer(url: str, peer: str, policy: GuardPolicy) -> None:
-    """Refuse a response from an address the policy does not allow.
+async def _pin_to_checked_address(url: str, policy: GuardPolicy) -> tuple[str, ...]:
+    """Check ``url``, and curl's entry for connecting where it was checked.
 
-    curl looks the name up itself, after the guard did, and may be told a
-    different address. It reports the one it reached before any of the body is
-    read, so nothing from an internal host is returned to the caller.
+    ``Host`` and the certificate check stay on the name. ``+`` lets the entry
+    age out of curl's cache; every fetch supplies its own. Where the traffic
+    goes through a proxy, the proxy does the lookup and curl ignores this.
     """
-    if behind_proxy():
-        return
     parts = urlsplit(url)
     host = parts.hostname or ""
-    try:
-        address = ipaddress.ip_address(peer)
-    except ValueError:
-        raise UnsafeUrlError(
-            f"Could not tell which address answered for '{host}'.",
-            reason="unknown_address",
-        ) from None
-    policy_address_check(policy)(host, parts.port or 0, address)
+    addresses = await checked_addresses(url, policy=policy)
+    if not addresses:
+        # Allowed only under test and on a developer's machine. Nothing was
+        # checked, so curl must not go and find an address of its own.
+        raise PageUnreachableError(f"Could not resolve host '{host}'.")
+    if ":" in host:
+        return ()  # An IPv6 literal: there is no name to look up.
+    port = parts.port or (443 if parts.scheme == "https" else 80)
+    answers = ",".join(
+        dict.fromkeys(f"[{a}]" if a.version == 6 else str(a) for a in addresses)
+    )
+    return (f"+{host}:{port}:{answers}",)
 
 
 async def fetch_guarded_impersonated(
@@ -201,6 +232,7 @@ async def fetch_guarded_impersonated(
     max_redirects: int = 3,
     policy: GuardPolicy | None = None,
     error_max_bytes: int | None = None,
+    session: "AsyncSession | None" = None,
 ) -> FetchedBody:
     """GET ``url`` as Chrome, re-validating every hop and capping the body.
 
@@ -221,11 +253,11 @@ async def fetch_guarded_impersonated(
     """
     from curl_cffi.requests.errors import RequestsError
 
-    session = get_impersonating_client()
+    session = session or get_impersonating_client()
     policy = policy or web_page_policy()
     current = url
     for _ in range(max_redirects + 1):
-        await assert_safe_url(current, policy=policy)
+        pin = _pinned.set(await _pin_to_checked_address(current, policy))
         try:
             async with session.stream(
                 "GET",
@@ -235,7 +267,6 @@ async def fetch_guarded_impersonated(
                 impersonate=_IMPERSONATE,
                 allow_redirects=False,
             ) as response:
-                _refuse_internal_peer(current, response.primary_ip, policy)
                 if response.status_code in _REDIRECT_STATUSES:
                     location = response.headers.get("location")
                     if not location:
@@ -291,4 +322,6 @@ async def fetch_guarded_impersonated(
                 )
         except RequestsError as exc:
             raise PageUnreachableError(str(exc)) from exc
+        finally:
+            _pinned.reset(pin)
     raise UnsafeUrlError("Too many redirects.", reason="too_many_redirects")

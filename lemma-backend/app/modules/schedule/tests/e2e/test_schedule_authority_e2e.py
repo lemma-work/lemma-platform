@@ -22,6 +22,7 @@ from httpx import AsyncClient
 from sqlalchemy import update
 
 from app.core.infrastructure.db.session import async_session_maker
+from app.core.authorization.permissions import Permissions
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.identity.infrastructure.models.user_models import User
 from app.modules.schedule.domain.schedule import ScheduleRunStatus
@@ -644,6 +645,122 @@ async def test_a_row_whose_owners_account_is_closed_only_skips(
     assert run["metadata"]["skipped_because"] == RUN_PERSON_ACCOUNT_INACTIVE
     after = await admin.get(f"/pods/{pod_id}/schedules/{schedule['id']}")
     assert after.json()["is_active"] is True
+
+
+async def test_a_one_shot_whose_owners_account_is_closed_says_why_it_ran_nothing(
+    authenticated_client: AsyncClient,
+    async_client: AsyncClient,
+    fixed_test_org,
+    db_manager,
+):
+    """Firing already turned it off, so there was nothing left to turn off, and
+    it read as a one-shot that ran."""
+    from app.modules.schedule.infrastructure.models.schedule import Schedule
+
+    admin = authenticated_client
+    pod_id = await _pod(admin, fixed_test_org["id"])
+    await _rls_table(admin, pod_id)
+    agent = await _agent(admin, pod_id)
+    owner, _ = await _member(
+        admin,
+        async_client,
+        org_id=fixed_test_org["id"],
+        pod_id=pod_id,
+        prefix="schedule-authority-one-shot",
+    )
+    schedule = await _datastore_schedule(
+        async_client,
+        pod_id,
+        headers=auth_headers(owner),
+        agent_name=agent["name"],
+        instruction="Say hello.",
+        run_as="SCHEDULE_OWNER",
+    )
+    run_id = uuid4()
+    async with db_manager.session_factory() as session, session.begin():
+        await session.execute(
+            update(User).where(User.id == UUID(owner["id"])).values(is_active=False)
+        )
+        # As firing leaves a one-shot: spent, with its run waiting to start.
+        await session.execute(
+            update(Schedule)
+            .where(Schedule.id == UUID(schedule["id"]))
+            .values(
+                schedule_type="TIME",
+                config={"scheduled_at": "2030-01-01T09:00:00Z"},
+                is_active=False,
+            )
+        )
+        session.add(
+            ScheduleRun(
+                id=run_id,
+                schedule_id=UUID(schedule["id"]),
+                user_id=UUID(owner["id"]),
+                source_event_id=f"cron:{schedule['id']}:{run_id}",
+                status=ScheduleRunStatus.PROCESSING.value,
+                target_kind="AGENT",
+                payload={},
+            )
+        )
+    async with async_session_maker() as session:
+        uow = SqlAlchemyUnitOfWork(session)
+        await start_reserved_run(uow, run_id)
+        await uow.commit()
+
+    async with db_manager.session_factory() as session:
+        after = await session.get(Schedule, UUID(schedule["id"]))
+    assert after.is_active is False
+    assert after.paused_reason == "SCHEDULE_OWNER_INACTIVE"
+
+
+async def test_a_closed_administrator_does_not_take_an_open_ones_place(
+    authenticated_client: AsyncClient,
+    async_client: AsyncClient,
+    fixed_test_org,
+    db_manager,
+):
+    """Only so many administrators are told, so the closed accounts have to go
+    before the count, not after it."""
+    from app.modules.pod.infrastructure.pod_administration_queries import (
+        members_who_can,
+    )
+
+    admin = authenticated_client
+    pod_id = await _pod(admin, fixed_test_org["id"])
+    other, _ = await _member(
+        admin,
+        async_client,
+        org_id=fixed_test_org["id"],
+        pod_id=pod_id,
+        prefix="schedule-authority-admin",
+        role="POD_ADMIN",
+    )
+
+    async def told(limit: int) -> list[UUID]:
+        async with db_manager.session_factory() as session:
+            found = await members_who_can(
+                session,
+                pod_id=UUID(pod_id),
+                permission_id=Permissions.POD_MEMBER_MANAGE,
+                limit=limit,
+            )
+        return [user_id for _member_id, user_id in found]
+
+    first, second = await told(2)
+    # Whichever comes first is the one to close: a filter after the limit
+    # would then find nobody.
+    async with db_manager.session_factory() as session, session.begin():
+        await session.execute(
+            update(User).where(User.id == first).values(is_active=False)
+        )
+    try:
+        assert UUID(other["id"]) in (first, second)
+        assert await told(1) == [second]
+    finally:
+        async with db_manager.session_factory() as session, session.begin():
+            await session.execute(
+                update(User).where(User.id == first).values(is_active=True)
+            )
 
 
 async def test_a_schedule_handed_on_after_an_unlocked_read_is_not_turned_off(

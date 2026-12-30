@@ -21,6 +21,7 @@ from app.core.net.pinned_transport import (
     AddressCheck,
     IPAddress,
     pinned_transport,
+    proxy_mounts,
 )
 from app.core.net.url_guard import UnsafeUrlError, disallowed_address
 from app.modules.agent.infrastructure.providers.transport_errors import (
@@ -259,6 +260,9 @@ def _anthropic_models_url(base_url: str) -> str:
 
 
 _PUBLIC_URL_ERROR = "base_url must be a public http(s) URL"
+_HTTPS_ONLY_ERROR = (
+    "base_url must use https: the API key and every prompt are sent to it."
+)
 _SHARED_LOOPBACK_ERROR = (
     "Models on this computer can't be added while Lemma is shared: other "
     "people's requests would reach your computer. Turn sharing off to add it."
@@ -364,7 +368,7 @@ async def _validate_public_base_url(url: str) -> None:
     schemes and any host that resolves to a loopback/private/link-local/reserved
     address (e.g. ``http://169.254.169.254/`` cloud metadata, ``http://10.x``).
     Loopback is permitted in local/testing mode so development against a model
-    server on localhost still works -- but not while the installation is shared,
+    server on localhost still works, and only there may it be plain http -- but not while the installation is shared,
     when "a member" is anybody who joined over the network, and never on a port
     Lemma itself serves on.
 
@@ -392,6 +396,8 @@ async def _validate_public_base_url(url: str) -> None:
         _refuse_loopback_while_shared(ip)
         if disallowed_address(ip):
             raise RuntimeProfileValidationError(_PUBLIC_URL_ERROR)
+        if parsed.scheme != "https":
+            raise RuntimeProfileValidationError(_HTTPS_ONLY_ERROR)
 
 
 def _names_loopback(host: str) -> bool:
@@ -460,7 +466,9 @@ async def _list_models(request: _ListingRequest) -> list[DiscoveredModel]:
     await _validate_public_base_url(request.url)
     try:
         async with httpx.AsyncClient(
-            timeout=10, transport=_listing_transport(request.url)
+            timeout=10,
+            transport=_listing_transport(request.url),
+            mounts=proxy_mounts(),
         ) as client:
             response = await client.get(request.url, headers=request.headers)
         response.raise_for_status()

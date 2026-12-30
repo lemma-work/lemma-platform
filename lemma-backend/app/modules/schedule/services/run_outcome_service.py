@@ -18,10 +18,12 @@ from app.modules.schedule.domain.schedule import (
     ScheduleRunStatus,
     ScheduleType,
 )
+from app.modules.schedule.domain.time_cursor import is_one_shot
 from app.modules.schedule.repositories.schedule_repository import ScheduleRepository
 from app.modules.schedule.repositories.schedule_run_repository import (
     ScheduleRunRepository,
 )
+from app.modules.schedule.repositories.spent_one_shot import explain_spent_one_shot
 from app.core.log.log import get_logger
 from app.core.observability.product_metrics import (
     record_schedule_run,
@@ -303,9 +305,15 @@ class ScheduleRunOutcomeService:
         current = await self.schedule_repository.get_for_update(schedule.id)
         if current is None or current.user_id != schedule.user_id:
             return False
-        if not await self.schedule_repository.deactivate_if_active(
-            schedule.id, reason=reason
-        ):
+        if not current.is_active and _is_one_shot(current):
+            told = await explain_spent_one_shot(
+                self.uow.session, schedule.id, reason=reason
+            )
+        else:
+            told = await self.schedule_repository.deactivate_if_active(
+                schedule.id, reason=reason
+            )
+        if not told:
             return False
         await stage_paused_notice(
             self.uow,
@@ -345,6 +353,10 @@ class ScheduleRunOutcomeService:
             consecutive_failures=count,
         )
         return True
+
+
+def _is_one_shot(schedule: ScheduleEntity) -> bool:
+    return schedule.schedule_type == ScheduleType.TIME and is_one_shot(schedule.config)
 
 
 def _target_kind_of(schedule: ScheduleEntity) -> str:

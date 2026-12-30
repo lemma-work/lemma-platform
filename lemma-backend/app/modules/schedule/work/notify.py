@@ -37,10 +37,7 @@ async def _administrators(uow: object, pod_id: UUID) -> list[UUID]:
         pod_administrators,
     )
 
-    admins = await pod_administrators(uow, pod_id)
-    ids = [admin.user_id for admin in admins]
-    active = await _active_accounts(uow, ids)
-    return [user_id for user_id in ids if user_id in active]
+    return [admin.user_id for admin in await pod_administrators(uow, pod_id)]
 
 
 async def _active_accounts(uow: object, user_ids: Collection[UUID]) -> Collection[UUID]:

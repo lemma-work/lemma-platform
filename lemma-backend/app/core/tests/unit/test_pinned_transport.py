@@ -12,6 +12,7 @@ import socket
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 
+import httpcore
 import httpx
 import httpx2
 import pytest
@@ -20,7 +21,6 @@ from app.core.net import http_client
 from app.core.net.pinned_transport import (
     IPAddress,
     PinnedTransport,
-    pinned_transport,
     policy_address_check,
 )
 from app.core.net.pinned_transport2 import PinnedTransport2
@@ -175,15 +175,45 @@ async def test_a_name_that_does_not_resolve_is_the_stacks_own_error(
             await client.get("http://nowhere.example/")
 
 
-async def test_a_deployment_behind_a_proxy_keeps_its_proxy(monkeypatch):
-    monkeypatch.setenv("HTTPS_PROXY", "http://proxy.example:3128")
-    assert pinned_transport(policy_address_check(STRICT)) is None
+@pytest.fixture
+def proxy_env(monkeypatch):
+    """The proxy settings a deployment might have, starting from none."""
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY"):
+        monkeypatch.delenv(name, raising=False)
+        monkeypatch.delenv(name.lower(), raising=False)
+    # `getproxies` falls back to the machine's own settings when it finds none.
+    monkeypatch.setenv("NO_PROXY", "direct.example")
+    return monkeypatch.setenv
 
 
-async def test_the_guarded_client_is_pinned_and_the_shared_one_is_not(monkeypatch):
-    monkeypatch.setattr(
-        "app.core.net.pinned_transport.getproxies", lambda: dict[str, str]()
-    )
+async def _guarded_transport(url: str) -> httpx.AsyncBaseTransport:
+    await http_client.close_shared_http_client()
+    try:
+        return http_client.get_guarded_http_client()._transport_for_url(httpx.URL(url))
+    finally:
+        await http_client.close_shared_http_client()
+
+
+async def test_a_deployment_behind_a_proxy_keeps_its_proxy(proxy_env):
+    proxy_env("HTTPS_PROXY", "http://proxy.example:3128")
+    transport = await _guarded_transport("https://models.example/")
+    assert not isinstance(transport, PinnedTransport)
+    assert isinstance(transport._pool, httpcore.AsyncHTTPProxy)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "http://models.example/",  # only https has a proxy
+        "https://direct.example/",  # NO_PROXY
+    ],
+)
+async def test_what_a_proxy_does_not_carry_is_still_pinned(proxy_env, url):
+    proxy_env("HTTPS_PROXY", "http://proxy.example:3128")
+    assert isinstance(await _guarded_transport(url), PinnedTransport)
+
+
+async def test_the_guarded_client_is_pinned_and_the_shared_one_is_not(proxy_env):
     await http_client.close_shared_http_client()
     guarded = http_client.get_guarded_http_client()
     assert isinstance(guarded._transport, PinnedTransport)

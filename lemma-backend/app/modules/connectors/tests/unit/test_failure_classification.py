@@ -74,7 +74,7 @@ def refusing_server():
     hand-built result handed to `_map_result`. The stand-in this replaces
     certified a path production never took: fastmcp's `call_tool` defaults to
     `raise_on_error=True`, so a refusing tool raised `ToolError` -- which
-    `_is_transport_failure` accepts -- long before `_map_result` was reached.
+    `is_transport_failure` accepts -- long before `_map_result` was reached.
     The classification tested green while every MCP tool error in production
     was reported as a provider outage.
     """

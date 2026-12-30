@@ -104,3 +104,9 @@ async def test_a_private_address_is_refused_even_under_test(monkeypatch):
     monkeypatch.setattr(discovery.settings, "environment", "testing")
     with pytest.raises(RuntimeProfileValidationError):
         await discovery._validate_public_base_url("http://10.0.0.5/v1/models")
+
+
+async def test_a_provider_on_the_internet_must_use_https(local_install):
+    with pytest.raises(RuntimeProfileValidationError, match="https"):
+        await discovery._validate_public_base_url("http://93.184.215.14/v1")
+    await discovery._validate_public_base_url("https://93.184.215.14/v1")
