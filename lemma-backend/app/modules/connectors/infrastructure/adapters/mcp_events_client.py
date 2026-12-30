@@ -19,7 +19,7 @@ from collections.abc import Callable
 import httpx
 from pydantic import JsonValue, SecretStr
 
-from app.core.net.http_client import get_shared_http_client
+from app.core.net.http_client import get_guarded_http_client
 from app.core.net.url_guard import UnsafeUrlError, assert_safe_url, request_guarded
 from app.modules.connectors.domain.mcp_events import MCP_EVENTS_PROTOCOL
 
@@ -104,7 +104,7 @@ class McpEventsClient:
         try:
             await assert_safe_url(self._server_url)
             response = await request_guarded(
-                self._http or get_shared_http_client(),
+                self._http or get_guarded_http_client(),
                 "POST",
                 self._server_url,
                 headers={

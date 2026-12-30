@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { DatastoreQueryResponse } from "../types.js";
+import { useAutoLoad } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseDatastoreQueryOptions {
@@ -29,10 +31,11 @@ export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<
   enabled = true,
   autoLoad = true,
 }: UseDatastoreQueryOptions): UseDatastoreQueryResult<TRow> {
+  const clientRef = useSameClient(client);
   const [response, setResponse] = useState<DatastoreQueryResponse | null>(null);
   const [sql, setSql] = useState("");
-  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const { load: autoLoader, isLoading, begin, stop } = useAutoLoad("useDatastoreQuery");
   const trimmedQuery = typeof query === "string" ? query.trim() : "";
   const isEnabled = enabled && trimmedQuery.length > 0;
 
@@ -40,8 +43,9 @@ export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<
     setResponse(null);
     setSql("");
     setError(null);
-    setIsLoading(false);
+    stop();
   }, []);
+
 
   const refresh = useCallback(async (
     overrides: { query?: string | null } = {},
@@ -56,12 +60,12 @@ export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<
       return [];
     }
 
-    setIsLoading(true);
+    const over = begin();
     setError(null);
     setSql(nextQuery);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const nextResponse = await scopedClient.datastore.query(nextQuery);
       if (signal?.aborted) return [];
       setResponse(nextResponse);
@@ -72,19 +76,17 @@ export function useDatastoreQuery<TRow extends Record<string, unknown> = Record<
       setResponse(null);
       return [];
     } finally {
-      if (!signal?.aborted) setIsLoading(false);
+      over();
     }
-  }, [client, enabled, podId, reset, trimmedQuery]);
+  }, [clientRef, enabled, podId, reset, trimmedQuery]);
 
   useEffect(() => {
     if (!isEnabled || !autoLoad) {
       if (!isEnabled) reset();
       return;
     }
-    const controller = new AbortController();
-    void refresh({}, controller.signal);
-    return () => controller.abort();
-  }, [autoLoad, isEnabled, refresh, reset]);
+    return autoLoader((signal) => { void refresh({}, signal); });
+  }, [autoLoad, autoLoader, isEnabled, refresh, reset]);
 
   return useMemo(() => ({
     response,

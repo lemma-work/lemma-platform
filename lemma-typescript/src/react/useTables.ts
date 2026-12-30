@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { TableSummary } from "../types.js";
+import { useNextPage } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseTablesOptions {
@@ -31,12 +33,15 @@ export function useTables({
   limit = 100,
   pageToken,
 }: UseTablesOptions): UseTablesResult {
+  const clientRef = useSameClient(client);
   const [tables, setTables] = useState<TableSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+
+  const { nextPage, restart } = useNextPage({ clientRef, podId, enabled }, nextPageToken);
 
   const refresh = useCallback(async (overrides: { limit?: number; pageToken?: string } = {}, signal?: AbortSignal): Promise<TableSummary[]> => {
     if (!enabled) {
@@ -48,11 +53,12 @@ export function useTables({
       return [];
     }
 
+    restart();
     setIsLoading(true);
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.tables.list({
         limit: overrides.limit ?? limit,
         pageToken: overrides.pageToken ?? pageToken,
@@ -72,7 +78,7 @@ export function useTables({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, enabled, limit, pageToken, podId]);
+  }, [clientRef, enabled, limit, pageToken, podId, restart]);
 
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<TableSummary[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) {
@@ -80,14 +86,16 @@ export function useTables({
     }
 
     setIsLoadingMore(true);
-    setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
-      const response = await scopedClient.tables.list({
-        limit: overrides.limit ?? limit,
-        pageToken: nextPageToken,
+      const response = await nextPage((from) => {
+        setError(null);
+        return from.tables.list({
+          limit: overrides.limit ?? limit,
+          pageToken: nextPageToken,
+        });
       });
+      if (!response) return [];
       const moreTables = response.items ?? [];
       setTables((previous) => [...previous, ...moreTables]);
       setTotal((response as { total?: number }).total ?? tables.length + moreTables.length);
@@ -100,7 +108,7 @@ export function useTables({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, enabled, isLoading, isLoadingMore, limit, nextPageToken, podId, tables.length]);
+  }, [enabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, tables.length]);
 
   useEffect(() => {
     if (!enabled) {

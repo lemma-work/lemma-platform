@@ -24,7 +24,7 @@ import httpx
 
 from app.core.concurrency.offload import run_blocking
 from app.core.log.log import get_logger
-from app.core.net.http_client import get_shared_http_client
+from app.core.net.http_client import get_guarded_http_client
 from app.core.net.impersonating_client import (
     FetchedBody,
     HttpStatusError,
@@ -231,7 +231,7 @@ async def _fetch_page(url: str) -> FetchedBody:
     # The kill switch: the plain client, still guarded and still under the same
     # policy, for backing the new dependency out without a redeploy.
     body = await fetch_guarded(
-        get_shared_http_client(),
+        get_guarded_http_client(),
         url,
         max_bytes=MAX_HTML_BYTES,
         timeout=_FETCH_TIMEOUT_SECONDS,

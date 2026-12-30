@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import { buildJoinedRecordsQuery, parseForeignKeyReference } from "../datastore-query.js";
 import type { Table } from "../types.js";
-import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
+import { useAutoLoad } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
+import { normalizeError, pinPodClient, stringifyComparable } from "./utils.js";
 
 /**
  * React hook for fetching base-table rows with their FK-related data
@@ -140,13 +142,14 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
   enabled = true,
   autoLoad = true,
 }: UseRelatedRecordsOptions): UseRelatedRecordsResult<TRow> {
+  const clientRef = useSameClient(client);
   const [records, setRecords] = useState<TRow[]>([]);
   const [columns, setColumns] = useState<RelatedRecordsColumn[]>([]);
   const [sql, setSql] = useState("");
   const [includes, setIncludes] = useState<RelatedRecordsResolvedInclude[]>([]);
   const [baseTable, setBaseTable] = useState<Table | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const { load: autoLoader, isLoading, begin, stop } = useAutoLoad("useRelatedRecords");
 
   const trimmedTableName = tableName.trim();
   const includeKey = stringifyComparable(include);
@@ -154,6 +157,7 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
   const stableInclude = useMemo(() => include, [includeKey]);
   const stableBaseFields = useMemo(() => baseFields, [baseFieldsKey]);
   const isEnabled = enabled && trimmedTableName.length > 0 && stableInclude.length > 0;
+
 
   const refresh = useCallback(async (signal?: AbortSignal): Promise<TRow[]> => {
     if (!isEnabled) {
@@ -163,15 +167,15 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
       setIncludes([]);
       setBaseTable(null);
       setError(null);
-      setIsLoading(false);
+      stop();
       return [];
     }
 
-    setIsLoading(true);
+    const over = begin();
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = pinPodClient(clientRef.current, podId);
       const nextBaseTable = await scopedClient.tables.get(trimmedTableName);
       if (signal?.aborted) return [];
 
@@ -299,9 +303,9 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
       setError(normalized);
       return [];
     } finally {
-      if (!signal?.aborted) setIsLoading(false);
+      over();
     }
-  }, [client, isEnabled, limit, offset, podId, stableBaseFields, stableInclude, trimmedTableName]);
+  }, [clientRef, isEnabled, limit, offset, podId, stableBaseFields, stableInclude, trimmedTableName]);
 
   useEffect(() => {
     if (!isEnabled) {
@@ -311,27 +315,13 @@ export function useRelatedRecords<TRow extends Record<string, unknown> = Record<
       setIncludes([]);
       setBaseTable(null);
       setError(null);
-      setIsLoading(false);
+      stop();
       return;
     }
 
     if (!autoLoad) return;
-    const controller = new AbortController();
-    let cancelled = false;
-    (async () => {
-      try {
-        await refresh(controller.signal);
-      } catch {
-        if (!cancelled) {
-          setError(normalizeError(new Error("Failed to load related records."), "Failed to load related records."));
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [autoLoad, isEnabled, refresh]);
+    return autoLoader((signal) => { void refresh(signal); });
+  }, [autoLoad, autoLoader, isEnabled, refresh]);
 
   return useMemo(() => ({
     records,

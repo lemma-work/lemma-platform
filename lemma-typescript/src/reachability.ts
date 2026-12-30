@@ -46,6 +46,10 @@ export function reconnectDelay(attempt: number): number {
   return Math.min(1_000 * 2 ** exponent, 30_000);
 }
 
+/** How long the probe waits. A server that takes longer to say it is alive
+ *  counts as not answering, and one that never says is asked again. */
+const PROBE_TIMEOUT_MS = 10_000;
+
 /**
  * Whether the API answers at all, from its liveness probe.
  *
@@ -59,14 +63,19 @@ export async function probeReachable(
   apiUrl: string,
   fetchImpl: typeof fetch = fetch,
 ): Promise<boolean> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), PROBE_TIMEOUT_MS);
   try {
     const response = await fetchImpl(`${apiUrl.replace(/\/$/, "")}/health/live`, {
       method: "GET",
       credentials: "omit",
       cache: "no-store",
+      signal: controller.signal,
     });
     return !isUnreachableStatus(response.status);
   } catch {
     return false;
+  } finally {
+    clearTimeout(timer);
   }
 }
