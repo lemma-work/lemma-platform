@@ -31,6 +31,7 @@ from pydantic_ai.exceptions import (
 
 from app.modules.agent.domain.tools import AgentInputRequired
 from app.core.domain.errors import DomainError
+from app.core.net.url_guard import UnsafeUrlError
 
 __all__ = [
     "RETRYABLE_STATUS_CODES",
@@ -40,6 +41,8 @@ __all__ = [
     "connection_failure_message",
     "local_model_server_down_message",
     "local_model_server_name",
+    "NOT_HTTPS",
+    "provider_address_refused",
     "response_budget_expiry",
     "response_budget_message",
     "retry_after_seconds",
@@ -144,6 +147,22 @@ def response_budget_message(exc: ModelResponseBudgetExceeded) -> str:
     )
 
 
+#: ``UnsafeUrlError.reason`` for a provider whose URL is plain http.
+NOT_HTTPS = "scheme_not_allowed"
+
+
+def provider_address_refused(exc: BaseException) -> str | None:
+    """Why Lemma refused to connect to the provider's address, if it did."""
+    current: BaseException | None = exc
+    for _ in range(8):
+        if current is None:
+            return None
+        if isinstance(current, UnsafeUrlError):
+            return current.reason
+        current = current.__cause__ or current.__context__
+    return None
+
+
 def _provider_connection_error(exc: BaseException) -> bool:
     """True for the provider SDKs' own "couldn't reach the API" wrappers.
 
@@ -161,6 +180,9 @@ def is_retryable_stream_error(exc: BaseException) -> bool:
     # Has its own, stricter policy in `drive_with_retry`: an over-long answer
     # is not a transient failure, and re-sending it unchanged repeats it.
     if response_budget_expiry(exc) is not None:
+        return False
+    # Ours, not the network's: the same address is refused again.
+    if provider_address_refused(exc):
         return False
 
     if isinstance(exc, ModelHTTPError):

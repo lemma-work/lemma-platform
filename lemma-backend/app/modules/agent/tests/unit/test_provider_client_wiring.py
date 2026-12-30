@@ -33,9 +33,15 @@ from app.modules.agent.infrastructure.providers.model_stream_budget import (
 )
 
 
-@pytest.fixture
-def client() -> httpx2.AsyncClient:
-    return factory._build_provider_client()
+def _any_address(_host: str, _port: int, _address: object) -> None:
+    return None
+
+
+@pytest.fixture(params=[None, _any_address], ids=["operator", "guarded"])
+def client(request: pytest.FixtureRequest) -> httpx2.AsyncClient:
+    """Both kinds of pool: the guarded one builds its own, so its limits and
+    timeouts are its own to get wrong."""
+    return factory._build_provider_client(request.param)
 
 
 def _pool(client: httpx2.AsyncClient) -> httpcore2.AsyncConnectionPool:
@@ -105,6 +111,7 @@ def test_the_anthropic_sdk_accepts_the_pooled_client() -> None:
         protocol="anthropic",
         base_url="https://api.anthropic.example.test",
         profile_id="profile-wiring",
+        scope="ORGANIZATION",
     )
 
     sdk = AsyncAnthropic(api_key="test", http_client=pooled, max_retries=0)
@@ -117,6 +124,7 @@ def test_the_openai_sdk_accepts_the_pooled_client() -> None:
         protocol="openai",
         base_url="https://openai.example.test/v1",
         profile_id="profile-wiring",
+        scope="ORGANIZATION",
     )
 
     sdk = AsyncOpenAI(api_key="test", http_client=pooled, max_retries=0)
@@ -153,6 +161,7 @@ def test_the_factory_builds_each_sdk_over_the_pooled_client(
             "protocol": protocol,
             "provider_model_name": "a-1",
             "profile_id": "profile-wiring",
+            "scope": "ORGANIZATION",
             "config": {"base_url": base_url},
         },
         runtime_credentials={"api_key": "test"},
@@ -160,7 +169,10 @@ def test_the_factory_builds_each_sdk_over_the_pooled_client(
 
     assert isinstance(model, (AnthropicModel, OpenAIChatModel))
     assert model.client._client is factory.get_provider_http_client(
-        protocol=pool_protocol, base_url=base_url, profile_id="profile-wiring"
+        protocol=pool_protocol,
+        base_url=base_url,
+        profile_id="profile-wiring",
+        scope="ORGANIZATION",
     )
 
 

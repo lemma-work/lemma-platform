@@ -1,8 +1,9 @@
 """``schedule.paused_notice``: email that the platform paused a schedule.
 
-To its owner while they are in the schedule's pod. Once they have left, the
-owner can do nothing about it, so the pod's administrators are told instead:
-otherwise the one person mailed is the one person who cannot act.
+To its owner while they are in the schedule's pod with an open account. After
+that the owner can do nothing about it, so the pod's administrators are told
+instead: otherwise the one person mailed is the one person who cannot act. An
+administrator whose own account is closed is not told either.
 
 A schedule they cannot open stays private in that notice: administrators read
 someone else's PERSONAL schedule never, and a RESTRICTED one only with a grant
@@ -12,7 +13,7 @@ PUBLIC. They still learn that one of the leaver's automations stopped.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Collection
 from uuid import UUID
 
 from app.core.authorization.context import ResourceVisibility
@@ -22,6 +23,7 @@ from app.modules.schedule.work.kinds import PausedNotice
 
 IsMember = Callable[[object, UUID, UUID], Awaitable[bool]]
 Administrators = Callable[[object, UUID], Awaitable[list[UUID]]]
+ActiveAccounts = Callable[[object, Collection[UUID]], Awaitable[Collection[UUID]]]
 
 
 async def _is_member(uow: object, pod_id: UUID, user_id: UUID) -> bool:
@@ -32,12 +34,16 @@ async def _is_member(uow: object, pod_id: UUID, user_id: UUID) -> bool:
 
 async def _administrators(uow: object, pod_id: UUID) -> list[UUID]:
     from app.modules.pod.contracts.members import (
-        MAX_ADMINISTRATORS_TOLD,
         pod_administrators,
     )
 
-    admins = await pod_administrators(uow, pod_id)
-    return [admin.user_id for admin in admins[:MAX_ADMINISTRATORS_TOLD]]
+    return [admin.user_id for admin in await pod_administrators(uow, pod_id)]
+
+
+async def _active_accounts(uow: object, user_ids: Collection[UUID]) -> Collection[UUID]:
+    from app.modules.identity.contracts.profiles import active_user_ids
+
+    return await active_user_ids(uow.session, user_ids)
 
 
 async def recipients(
@@ -47,9 +53,13 @@ async def recipients(
     pod_id: UUID | None,
     is_member: IsMember = _is_member,
     administrators: Administrators = _administrators,
+    active_accounts: ActiveAccounts = _active_accounts,
 ) -> tuple[list[UUID], bool]:
     """Who hears about the pause, and whether they hear as administrators."""
-    if pod_id is None or await is_member(uow, pod_id, owner_id):
+    active = owner_id in await active_accounts(uow, [owner_id])
+    if pod_id is None:
+        return ([owner_id] if active else []), False
+    if active and await is_member(uow, pod_id, owner_id):
         return [owner_id], False
     return await administrators(uow, pod_id), True
 

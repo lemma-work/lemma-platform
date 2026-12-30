@@ -18,16 +18,19 @@ from app.modules.schedule.domain.schedule import (
     ScheduleRunStatus,
     ScheduleType,
 )
+from app.modules.schedule.domain.time_cursor import is_one_shot
 from app.modules.schedule.repositories.schedule_repository import ScheduleRepository
 from app.modules.schedule.repositories.schedule_run_repository import (
     ScheduleRunRepository,
 )
+from app.modules.schedule.repositories.spent_one_shot import explain_spent_one_shot
 from app.core.log.log import get_logger
 from app.core.observability.product_metrics import (
     record_schedule_run,
     record_schedule_run_duration,
 )
 from app.modules.schedule.services.paused_notice import (
+    OWNER_INACTIVE,
     OWNER_LEFT_POD,
     stage_paused_notice,
 )
@@ -282,12 +285,35 @@ class ScheduleRunOutcomeService:
         may have handed it to a current member since, and that schedule is
         theirs to keep running.
         """
+        return await self._turn_off_for_owner(
+            schedule, reason=OWNER_LEFT_POD, outcome="owner_left_pod"
+        )
+
+    async def turn_off_for_inactive_owner(self, schedule: ScheduleEntity) -> bool:
+        """Turn off a schedule whose owner's account is closed, once.
+
+        As for an owner who left: it stays off if the account is reopened,
+        until somebody turns it back on.
+        """
+        return await self._turn_off_for_owner(
+            schedule, reason=OWNER_INACTIVE, outcome="owner_inactive"
+        )
+
+    async def _turn_off_for_owner(
+        self, schedule: ScheduleEntity, *, reason: str, outcome: str
+    ) -> bool:
         current = await self.schedule_repository.get_for_update(schedule.id)
         if current is None or current.user_id != schedule.user_id:
             return False
-        if not await self.schedule_repository.deactivate_if_active(
-            schedule.id, reason=OWNER_LEFT_POD
-        ):
+        if not current.is_active and _is_one_shot(current):
+            told = await explain_spent_one_shot(
+                self.uow.session, schedule.id, reason=reason
+            )
+        else:
+            told = await self.schedule_repository.deactivate_if_active(
+                schedule.id, reason=reason
+            )
+        if not told:
             return False
         await stage_paused_notice(
             self.uow,
@@ -295,11 +321,15 @@ class ScheduleRunOutcomeService:
             user_id=schedule.user_id,
             pod_id=schedule.pod_id,
             schedule_type=schedule.schedule_type,
-            reason=OWNER_LEFT_POD,
+            reason=reason,
             work=self.work,
         )
-        record_schedule_run(schedule.schedule_type, "owner_left_pod")
-        logger.info("schedule.owner_left_pod.turned_off", schedule_id=str(schedule.id))
+        record_schedule_run(schedule.schedule_type, outcome)
+        logger.info(
+            "schedule.owner_gone.turned_off",
+            schedule_id=str(schedule.id),
+            reason=reason,
+        )
         return True
 
     async def _deactivate(self, schedule: ScheduleEntity, count: int) -> bool:
@@ -323,6 +353,10 @@ class ScheduleRunOutcomeService:
             consecutive_failures=count,
         )
         return True
+
+
+def _is_one_shot(schedule: ScheduleEntity) -> bool:
+    return schedule.schedule_type == ScheduleType.TIME and is_one_shot(schedule.config)
 
 
 def _target_kind_of(schedule: ScheduleEntity) -> str:

@@ -23,6 +23,8 @@ from app.modules.schedule.work.kinds import (
 
 #: Why a schedule was turned off: the person it runs as left its pod.
 OWNER_LEFT_POD = "SCHEDULE_OWNER_LEFT_POD"
+#: Or their account was deactivated or deleted.
+OWNER_INACTIVE = "SCHEDULE_OWNER_INACTIVE"
 
 
 async def stage_paused_notice(

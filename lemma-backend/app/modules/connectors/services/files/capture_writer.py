@@ -49,12 +49,12 @@ def _inline(candidate: BinaryCandidate, data: bytes) -> dict[str, Any]:
 
 async def _fetch(candidate: BinaryCandidate) -> bytes:
     """Download a URL-backed candidate, guarded and capped."""
-    from app.core.net.http_client import get_shared_http_client
+    from app.core.net.http_client import get_guarded_http_client
     from app.core.net.url_guard import UnsafeUrlError, fetch_guarded
 
     try:
         return await fetch_guarded(
-            get_shared_http_client(),
+            get_guarded_http_client(),
             candidate.url or "",
             max_bytes=connector_settings.connector_response_max_bytes,
             timeout=60.0,

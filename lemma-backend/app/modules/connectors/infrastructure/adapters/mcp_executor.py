@@ -31,16 +31,23 @@ from dataclasses import dataclass
 from typing import Any, Callable, Protocol
 from urllib.parse import urlparse
 
-import httpx
 import httpx2
-from fastmcp.exceptions import FastMCPError, McpError, ToolError
+from fastmcp.exceptions import ToolError
 
 from app.modules.connectors.domain.file_input import MaterializedFile
 from app.modules.connectors.domain.results import BinaryContentResult
 
 from app.core.log.log import get_logger
+from app.core.net.pinned_transport import policy_address_check
+from app.core.net.pinned_transport2 import PinnedTransport2
 from app.core.net.url_guard import UnsafeUrlError, assert_safe_url
 from app.core.redaction import redact_text
+from app.modules.connectors.infrastructure.adapters.mcp_failures import (
+    MCP_TRANSPORT_ERRORS,
+    flatten_message,
+    is_transport_failure,
+    refused_address,
+)
 from app.modules.connectors.domain.errors import (
     OperationExecutionInfrastructureError,
     OperationExecutionValidationError,
@@ -53,52 +60,11 @@ logger = get_logger(__name__)
 _UPSTREAM_MESSAGE_LIMIT = 2000
 
 
-# What a call to a remote MCP server can realistically fail with: the server
-# rejecting it (fastmcp/mcp), the connection failing (httpx/httpx2/OSError), or
-# our own deadline firing. Anything outside this set is a bug in this process
-# and should surface as one rather than being reported as an upstream fault.
-#
-# Both http trees, because fastmcp 4's client speaks httpx2 and the two share
-# no base class: `httpx2.ConnectError` is neither an `httpx.ConnectError` nor
-# an `OSError`, and `httpx2.ReadTimeout` is not a `TimeoutError`. Listing only
-# one of them turned a refused connection and an expired deadline into
-# unhandled 500s. `usage/infrastructure/provider_retries.py` pairs them the
-# same way, for the same reason.
-_MCP_TRANSPORT_ERRORS: tuple[type[BaseException], ...] = (
-    FastMCPError,
-    McpError,
-    httpx.HTTPError,
-    httpx2.HTTPError,
-    OSError,
-    TimeoutError,
-    ValueError,
-)
-
-
-def _is_transport_failure(exc: BaseException, *, depth: int = 0) -> bool:
-    """Whether ``exc`` is the upstream failing rather than a bug in this process.
-
-    fastmcp buries the real cause twice over. It runs its transport under an
-    anyio task group, so a refusal arrives inside an ``ExceptionGroup``; and it
-    re-raises connect failures as a bare ``RuntimeError`` with the original only
-    attached as ``__cause__``. Matching on the raised type alone therefore misses
-    both, which is how connection errors escaped as unhandled 500s instead of
-    clean domain failures. Rather than catching ``RuntimeError`` wholesale --
-    which would swallow our own bugs -- this follows the chain and only accepts
-    it when a genuine transport error is underneath.
-    """
-    if depth > 5:
-        return False
-    if isinstance(exc, BaseExceptionGroup):
-        return bool(exc.exceptions) and all(
-            _is_transport_failure(inner, depth=depth + 1) for inner in exc.exceptions
-        )
-    if isinstance(exc, _MCP_TRANSPORT_ERRORS):
-        return True
-    for nested in (exc.__cause__, exc.__context__):
-        if nested is not None and _is_transport_failure(nested, depth=depth + 1):
-            return True
-    return False
+def _unsafe_target(exc: UnsafeUrlError) -> OperationExecutionValidationError:
+    return OperationExecutionValidationError(
+        f"Refusing to call an unsafe MCP target: {exc}",
+        details={"reason": exc.reason},
+    )
 
 
 def _as_tool_arguments(value: Any) -> Any:
@@ -115,13 +81,6 @@ def _as_tool_arguments(value: Any) -> Any:
     if isinstance(value, list):
         return [_as_tool_arguments(item) for item in value]
     return value
-
-
-def _flatten_message(exc: BaseException) -> str:
-    """Readable text for an error that may be a nested group."""
-    if isinstance(exc, BaseExceptionGroup):
-        return "; ".join(_flatten_message(inner) for inner in exc.exceptions)
-    return str(exc)
 
 
 # (server_url, headers) -> an async-context-manager MCP client exposing
@@ -171,7 +130,7 @@ def _shared_pool() -> httpx2.AsyncHTTPTransport:
     loop = asyncio.get_running_loop()
     pool = _POOLS.get(loop)
     if pool is None:
-        pool = httpx2.AsyncHTTPTransport(limits=_POOL_LIMITS)
+        pool = PinnedTransport2(policy_address_check(), limits=_POOL_LIMITS)
         _POOLS[loop] = pool
     return pool
 
@@ -433,10 +392,7 @@ class McpExecutor:
         try:
             await assert_safe_url(str(server_url))
         except UnsafeUrlError as exc:
-            raise OperationExecutionValidationError(
-                f"Refusing to call an unsafe MCP target: {exc}",
-                details={"reason": exc.reason},
-            ) from exc
+            raise _unsafe_target(exc) from exc
         tool_name = (execution or {}).get("tool_name") or operation_name
         headers = build_mcp_headers(connection_config, third_party_credentials)
 
@@ -456,7 +412,7 @@ class McpExecutor:
                 await apply_session_setup(client, connection_config)
                 # `raise_on_error=False` is load-bearing. fastmcp defaults it to
                 # True, so a tool answering `isError` raised `ToolError` -- a
-                # `FastMCPError`, which `_is_transport_failure` accepts -- before
+                # `FastMCPError`, which `is_transport_failure` accepts -- before
                 # `_map_result` could ever see the result. Every tool-level
                 # refusal was therefore reported as a provider outage, and the
                 # classification below was unreachable code that a test calling
@@ -470,7 +426,7 @@ class McpExecutor:
             # Belt and braces: `raise_on_error=False` covers the direct path,
             # but a transport that wraps a tool error still must not be read as
             # the server being down.
-            message = _flatten_message(exc)
+            message = flatten_message(exc)
             raise OperationExecutionValidationError(
                 "",
                 details={
@@ -481,12 +437,15 @@ class McpExecutor:
                     "upstream_message": redact_text(message)[:_UPSTREAM_MESSAGE_LIMIT],
                 },
             ) from exc
-        except (*_MCP_TRANSPORT_ERRORS, BaseExceptionGroup, RuntimeError) as exc:
-            if not _is_transport_failure(exc):
+        except (*MCP_TRANSPORT_ERRORS, BaseExceptionGroup, RuntimeError) as exc:
+            refused = refused_address(exc)
+            if refused is not None:
+                raise _unsafe_target(refused) from exc
+            if not is_transport_failure(exc):
                 # A group carrying something we do not recognise is a bug in this
                 # process, not an upstream fault; let it surface as itself.
                 raise
-            message = _flatten_message(exc)
+            message = flatten_message(exc)
             raise OperationExecutionInfrastructureError(
                 f"MCP tool '{tool_name}' failed: {message}",
                 details={
