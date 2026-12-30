@@ -189,8 +189,10 @@ async def checked_addresses(
             f"(expected {' or '.join(allowed_schemes)}).",
             reason="scheme_not_allowed",
         )
-    if parsed.username or parsed.password:
-        # Credentials in a URL end up in logs and redirect headers.
+    if "@" in parsed.netloc:
+        # Credentials in a URL end up in logs and redirect headers. An empty
+        # pair carries none, but it is one more thing readers of a URL may
+        # disagree about, and no real address has one.
         raise UnsafeUrlError(
             "URL may not embed credentials.", reason="credentials_in_url"
         )

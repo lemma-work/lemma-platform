@@ -231,6 +231,20 @@ class TestTheConnectionIsPinned:
         assert refused.value.reason == "invalid_host"
         assert session.requested == []
 
+    @pytest.mark.parametrize("userinfo", ["@", ":@", "me@", "me:secret@"])
+    @pytest.mark.parametrize("redirected", [False, True])
+    async def test_anything_before_the_host_is_refused(self, userinfo, redirected):
+        """Even when empty: it kept the name from being put in curl's form."""
+        url = f"http://{userinfo}bücher.example/"
+        session = _FakeSession({"https://example.com/a": _redirect(url)})
+        start = "https://example.com/a" if redirected else url
+
+        with pytest.raises(UnsafeUrlError) as refused:
+            await _fetch(session, start, max_bytes=1000)
+
+        assert refused.value.reason == "credentials_in_url"
+        assert session.requested == (["https://example.com/a"] if redirected else [])
+
     async def test_a_name_that_resolves_nowhere_is_never_handed_to_curl(self, resolver):
         resolver([[]])
         session = _FakeSession({})
