@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { instructionsFor } from "../src/areas/files/web/page-chat";
 import * as editorPage from "../src/areas/files/web/editor-page.generated";
 import * as pdfPage from "../src/areas/files/web/pdf-page.generated";
@@ -47,6 +47,19 @@ describe("the pages built for WebViews", () => {
             expect(stamp(page.INPUTS)).toBe(page.STAMP);
         });
     }
+
+    /* The web's editor asks nothing of the file while signed out, so a client
+       that cannot say would leave an agent's writing unseen on the phone. */
+    it("the editor's client says there is a session, and asks the app about the file", async () => {
+        const posted: string[] = [];
+        vi.stubGlobal("window", { ReactNativeWebView: { postMessage: (data: string) => posted.push(data) } });
+        const { lemma } = await import("../webview/src/editor/shim/client");
+        const client = lemma("pod");
+        expect(client.auth.getState().status).toBe("authenticated");
+        void client.files.get("/pages/Plan.md");
+        await vi.waitFor(() => expect(posted.map((data) => JSON.parse(data))).toMatchObject([{ type: "call", method: "fileDetail", args: ["/pages/Plan.md"] }]));
+        vi.unstubAllGlobals();
+    });
 
     it("the editor page holds no address it could reach the API by", () => {
         expect(editorPage.HTML).not.toMatch(/api\.lemma\.work|localhost:8761/);

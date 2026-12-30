@@ -26,7 +26,7 @@ from contextvars import ContextVar
 
 import httpx
 
-from app.core.net.http_client import get_shared_http_client
+from app.core.net.http_client import get_guarded_http_client, get_shared_http_client
 
 # What a request body may carry: JSON, form fields, or upload parts, as httpx
 # takes them.
@@ -41,9 +41,17 @@ _bound_client: ContextVar[httpx.AsyncClient | None] = ContextVar(
 )
 
 
-def outbound_client() -> httpx.AsyncClient:
-    """The client platform calls go through: a bound one, else the shared one."""
-    return _bound_client.get() or get_shared_http_client()
+def outbound_client(*, operator_address: bool = False) -> httpx.AsyncClient:
+    """The client platform calls go through: a bound one, else a shared one.
+
+    Guarded unless told otherwise, because an account may name its own API base
+    and an attachment's address comes from the message: neither may lead to an
+    internal host. ``operator_address`` is for one the deployment's own settings
+    name, which may be on its private network.
+    """
+    return _bound_client.get() or (
+        get_shared_http_client() if operator_address else get_guarded_http_client()
+    )
 
 
 @contextmanager
@@ -120,5 +128,7 @@ class TimedHttp:
 
 
 @asynccontextmanager
-async def outbound_http(timeout: Timeout) -> AsyncIterator[TimedHttp]:
-    yield TimedHttp(outbound_client(), timeout)
+async def outbound_http(
+    timeout: Timeout, *, operator_address: bool = False
+) -> AsyncIterator[TimedHttp]:
+    yield TimedHttp(outbound_client(operator_address=operator_address), timeout)

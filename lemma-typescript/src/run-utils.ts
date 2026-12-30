@@ -1,4 +1,5 @@
 import type { FunctionRunStatus, WorkflowRunStatus } from "./openapi_client/index.js";
+import { reconnectDelay } from "./reachability.js";
 
 export type AnyRunStatus = FunctionRunStatus | WorkflowRunStatus | (string & {});
 
@@ -173,6 +174,14 @@ export function applyJitter(delayMs: number, random: () => number = Math.random)
   }
   const half = delayMs / 2;
   return Math.round(half + random() * half);
+}
+
+/** How long to leave something the server could not be asked about, the
+ *  `failures`-th time running (0-based): longer each time, and never less than
+ *  the server asked for. */
+export function unansweredWait(error: unknown, failures: number): number {
+  const asked = (error as { retryAfterMs?: unknown } | null | undefined)?.retryAfterMs;
+  return Math.max(applyJitter(reconnectDelay(failures)), typeof asked === "number" ? asked : 0);
 }
 
 /**

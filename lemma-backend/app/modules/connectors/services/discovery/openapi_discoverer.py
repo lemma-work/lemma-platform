@@ -26,10 +26,10 @@ async def _default_fetch_spec(
     check) and the body is cut off at the configured ceiling rather than being
     buffered in full.
     """
-    from app.core.net.http_client import get_shared_http_client
+    from app.core.net.http_client import get_guarded_http_client
 
     raw = await fetch_guarded(
-        get_shared_http_client(),
+        get_guarded_http_client(),
         url,
         max_bytes=connector_settings.connector_spec_max_bytes,
         timeout=_FETCH_TIMEOUT_SECONDS,

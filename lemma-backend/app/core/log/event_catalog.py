@@ -1217,7 +1217,7 @@ EVENT_CATALOG: dict[str, EventSpec] = {
     'schedule.fire_cap.paused': EventSpec('warning', frozenset({'pod_id', 'schedule_id'})),
     'schedule.mcp_listening.reconciled': EventSpec('info', frozenset({'orphan_count', 'turned_off_count'})),
     'schedule.mcp_listening.turned_off': EventSpec('info', frozenset({'reason', 'schedule_id'})),
-    'schedule.owner_left_pod.turned_off': EventSpec('info', frozenset({'schedule_id'})),
+    'schedule.owner_gone.turned_off': EventSpec('info', frozenset({'reason', 'schedule_id'})),
     'schedule.pod_deleted.schedules_deleted': EventSpec('info', frozenset({'count', 'pod_id'})),
     'schedule.repository.config_match_saturated.degraded': EventSpec('warning', frozenset({'limit', 'schedule_type'})),
     'schedule.run_cap.fire_skipped': EventSpec('info', frozenset({'max_concurrent_runs', 'schedule_id'})),

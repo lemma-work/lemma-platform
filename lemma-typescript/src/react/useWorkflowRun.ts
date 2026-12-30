@@ -45,29 +45,31 @@ export function useWorkflowRun({
     ...options,
     flowName: workflowName,
   });
+  // `session` is a new object on every render; its functions are not.
+  const { start: startSession, listHistory } = session;
 
   const start = useCallback(async (
     inputs?: WorkflowRunInputs,
     startOptions: { workflowName?: string; connect?: boolean } = {},
   ): Promise<FlowRun> => {
-    return session.start({
+    return startSession({
       flowName: resolveWorkflowName(workflowName, startOptions.workflowName),
       inputs,
       connect: startOptions.connect,
     });
-  }, [session, workflowName]);
+  }, [startSession, workflowName]);
 
   const listRuns = useCallback(async (listOptions: {
     workflowName?: string;
     limit?: number;
     pageToken?: string;
   } = {}): Promise<WorkflowRunSummary[]> => {
-    return session.listHistory({
+    return listHistory({
       flowName: resolveWorkflowName(workflowName, listOptions.workflowName),
       limit: listOptions.limit,
       pageToken: listOptions.pageToken,
     });
-  }, [session, workflowName]);
+  }, [listHistory, workflowName]);
 
   return useMemo(() => {
     const { isFinished, isWaitingForInput, output, finalOutput } = selectWorkflowOutputs(session.run);

@@ -4,6 +4,7 @@
  */
 
 import type { AuthManager } from "./auth.js";
+import { retryBudgetFor, type RetryBudget } from "./retry-budget.js";
 import { retryDelayForStatus, serverRetryAfterMs, sleep } from "./run-utils.js";
 import {
   APP_HEADER_NAME,
@@ -86,8 +87,13 @@ export class RateLimitError extends ApiError {
     super(429, message, code, details, rawResponse);
   }
 }
-/** 5xx — server-side error. */
-export class ServerError extends ApiError { override name = "ServerError"; }
+/** 5xx — server-side error; `retryAfterMs` is the server-advised wait if provided. */
+export class ServerError extends ApiError {
+  override name = "ServerError";
+  constructor(statusCode: number, message: string, code?: string, details?: unknown, rawResponse?: unknown, public readonly retryAfterMs?: number) {
+    super(statusCode, message, code, details, rawResponse);
+  }
+}
 
 /** What `FunctionRunFailedError` reads from a run. */
 export interface FailedFunctionRun {
@@ -235,7 +241,7 @@ export function apiErrorFromStatus(
     case 429: return new RateLimitError(message, code, details, rawResponse, retryAfterMsValue);
     default:
       return status >= 500
-        ? new ServerError(status, message, code, details, rawResponse)
+        ? new ServerError(status, message, code, details, rawResponse, retryAfterMsValue)
         : new ApiError(status, message, code, details, rawResponse);
   }
 }
@@ -261,6 +267,7 @@ export class HttpClient {
   private readonly maxRetries: number;
   private readonly clientHeader: string;
   private readonly appId?: string;
+  private readonly budget: RetryBudget;
 
   constructor(
     private readonly apiUrl: string,
@@ -271,6 +278,7 @@ export class HttpClient {
     this.maxRetries = options.maxRetries ?? DEFAULT_MAX_RETRIES;
     this.clientHeader = clientHeaderValue(options.client);
     this.appId = options.appId;
+    this.budget = retryBudgetFor(auth);
   }
 
   getBaseUrl(): string {
@@ -365,10 +373,7 @@ export class HttpClient {
       // non-JSON error body
     }
 
-    const retryMs =
-      response.status === 429
-        ? serverRetryAfterMs(response.headers.get("retry-after")) ?? undefined
-        : undefined;
+    const retryMs = serverRetryAfterMs(response.headers.get("retry-after")) ?? undefined;
     const error = apiErrorFromStatus(response.status, message, code, details, raw, retryMs);
     error.requestId = response.headers.get("x-request-id") ?? undefined;
     return error;
@@ -425,11 +430,14 @@ export class HttpClient {
   ): Promise<T> {
     const url = this.buildUrl(path, options.params);
     await this.auth.ready();
+    const { person } = this.auth;
     let init = this.buildRequestInit(method, options);
     let renewed = false;
+    const repeats = this.budget.forRequest();
 
     for (let attempt = 0; ; attempt++) {
       const response = await this.fetchWithTimeout(url, init, options.signal);
+      repeats.saw(response.status);
 
       // A framed app holds a short-lived token from the view around it; when
       // the session is refused, ask that view once for another before giving
@@ -449,16 +457,11 @@ export class HttpClient {
         throw error;
       }
 
-      const retryDelay = retryDelayForStatus(
-        response.status,
-        method,
-        attempt,
-        this.maxRetries,
-        response.headers.get("retry-after"),
-      );
-      if (retryDelay !== null) {
+      const retryAfter = response.headers.get("retry-after");
+      const retryDelay = retryDelayForStatus(response.status, method, attempt, this.maxRetries, retryAfter);
+      if (retryDelay !== null && repeats.take(response.status, retryAfter)) {
         await sleep(retryDelay, options.signal);
-        continue;
+        if (this.auth.person === person) continue;
       }
 
       if (!response.ok) {

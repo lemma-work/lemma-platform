@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { RecordSort, Table } from "../types.js";
-import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
+import { useAutoLoad } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
+import { normalizeError, pinPodClient, stringifyComparable } from "./utils.js";
 
 /**
  * React hook for fetching records from a referencing table that point back
@@ -112,13 +114,14 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
   enabled = true,
   autoLoad = true,
 }: UseReferencingRecordsOptions): UseReferencingRecordsResult<TRow> {
+  const clientRef = useSameClient(client);
   const [referencedTable, setReferencedTable] = useState<Table | null>(null);
   const [columns, setColumns] = useState<ReferencingRecordsColumn[]>([]);
   const [records, setRecords] = useState<TRow[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const { load: autoLoader, isLoading, begin, stop } = useAutoLoad("useReferencingRecords");
 
   const trimmedTable = table.trim();
   const trimmedRecordId = typeof recordId === "string" ? recordId.trim() : "";
@@ -128,6 +131,7 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
   const stableSort = useMemo(() => sort, [sortKey]);
   const isEnabled = enabled && trimmedTable.length > 0 && trimmedRecordId.length > 0;
 
+
   const refresh = useCallback(async (signal?: AbortSignal): Promise<TRow[]> => {
     if (!isEnabled) {
       setReferencedTable(null);
@@ -136,15 +140,15 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
       setTotal(0);
       setNextPageToken(null);
       setError(null);
-      setIsLoading(false);
+      stop();
       return [];
     }
 
-    setIsLoading(true);
+    const over = begin();
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = pinPodClient(clientRef.current, podId);
 
       const tableResponse = await scopedClient.tables.get(trimmedTable);
       if (signal?.aborted) return [];
@@ -183,10 +187,10 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
       setError(normalized);
       return [];
     } finally {
-      if (!signal?.aborted) setIsLoading(false);
+      over();
     }
   }, [
-    client,
+    clientRef,
     foreignKey,
     isEnabled,
     limit,
@@ -206,27 +210,13 @@ export function useReferencingRecords<TRow extends Record<string, unknown> = Rec
       setTotal(0);
       setNextPageToken(null);
       setError(null);
-      setIsLoading(false);
+      stop();
       return;
     }
 
     if (!autoLoad) return;
-    const controller = new AbortController();
-    let cancelled = false;
-    (async () => {
-      try {
-        await refresh(controller.signal);
-      } catch {
-        if (!cancelled) {
-          setError(normalizeError(new Error("Failed to load referencing records."), "Failed to load referencing records."));
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [autoLoad, isEnabled, refresh]);
+    return autoLoader((signal) => { void refresh(signal); });
+  }, [autoLoad, autoLoader, isEnabled, refresh]);
 
   return useMemo(() => ({
     referencedTable,

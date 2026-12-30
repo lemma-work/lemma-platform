@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { User } from "../types.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError } from "./utils.js";
 
 export interface UseCurrentUserOptions {
@@ -21,6 +22,7 @@ export function useCurrentUser({
   enabled = true,
   autoLoad = true,
 }: UseCurrentUserOptions): UseCurrentUserResult {
+  const clientRef = useSameClient(client);
   const [user, setUser] = useState<User | null>(() => (enabled && autoLoad ? (client.auth.recentUser() as User | null) : null));
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -37,7 +39,7 @@ export function useCurrentUser({
     setError(null);
 
     try {
-      const nextUser = await client.users.current();
+      const nextUser = await clientRef.current.users.current();
       if (signal?.aborted) return null;
       setUser(nextUser);
       return nextUser;
@@ -50,7 +52,7 @@ export function useCurrentUser({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, enabled]);
+  }, [clientRef, enabled]);
 
   useEffect(() => {
     if (!enabled) {
@@ -62,7 +64,7 @@ export function useCurrentUser({
 
     if (!autoLoad) return;
     // Mounted with the auth check's answer still fresh: that is this read.
-    const known = client.auth.recentUser() as User | null;
+    const known = clientRef.current.auth.recentUser() as User | null;
     if (known) {
       setUser(known);
       setError(null);
@@ -84,7 +86,7 @@ export function useCurrentUser({
       cancelled = true;
       controller.abort();
     };
-  }, [autoLoad, client, enabled, refresh]);
+  }, [autoLoad, clientRef, enabled, refresh]);
 
   return useMemo(() => ({
     user,

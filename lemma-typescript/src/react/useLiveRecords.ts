@@ -5,6 +5,67 @@ import { useWatchChanges } from "./useWatchChanges.js";
 import { applyDatastoreChange, makeRecordComparator } from "./datastoreChangeReducer.js";
 import { stringifyComparable } from "./utils.js";
 
+/** After the first change, so that a burst is one query. */
+const SETTLE_MS = 150;
+/** Between one query's answer and the next query. */
+const REFETCH_EVERY_MS = 1_500;
+
+/**
+ * Runs a list's query again when it is wanted: one at a time, never closer
+ * together than the pace, and always once after the last change. A table being
+ * written to steadily asks for it several times a second, on every page that
+ * shows it, for as long as the writing goes on. While the page is hidden it
+ * waits, and is run once when somebody is looking again.
+ */
+class Refetcher {
+  private wanted = false;
+  private stopped = false;
+  private running = false;
+  private lastAt = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(private readonly refetch: () => Promise<unknown>) {}
+
+  start(): () => void {
+    this.stopped = false;
+    const shown = () => this.schedule();
+    const page = typeof document === "undefined" ? null : document;
+    page?.addEventListener?.("visibilitychange", shown);
+    return () => {
+      this.stopped = true;
+      page?.removeEventListener?.("visibilitychange", shown);
+      if (this.timer) clearTimeout(this.timer);
+      this.timer = null;
+    };
+  }
+
+  want(): void {
+    this.wanted = true;
+    this.schedule();
+  }
+
+  private schedule(): void {
+    if (!this.wanted || this.stopped || this.running || this.timer) return;
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.run();
+    }, Math.max(SETTLE_MS, this.lastAt + REFETCH_EVERY_MS - Date.now()));
+  }
+
+  private async run(): Promise<void> {
+    this.wanted = false;
+    this.running = true;
+    try {
+      await this.refetch();
+    } finally {
+      this.running = false;
+      this.lastAt = Date.now();
+      this.schedule();
+    }
+  }
+}
+
 export interface UseLiveRecordsOptions<
   TRecord extends Record<string, unknown> = Record<string, unknown>,
 > extends UseRecordsOptions {
@@ -75,20 +136,9 @@ export function useLiveRecords<TRecord extends Record<string, unknown> = Record<
   // Debounced refetch for reconcile:"refetch" — coalesces change bursts into one query.
   const refreshRef = useRef(base.refresh);
   refreshRef.current = base.refresh;
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    },
-    [],
-  );
-
-  const scheduleRefresh = () => {
-    if (timerRef.current) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => {
-      void refreshRef.current();
-    }, 150);
-  };
+  const [refetcher] = useState(() => new Refetcher(() => refreshRef.current()));
+  useEffect(() => refetcher.start(), [refetcher]);
+  const scheduleRefresh = () => refetcher.want();
 
   const { status } = useWatchChanges({
     client: recordsOptions.client,

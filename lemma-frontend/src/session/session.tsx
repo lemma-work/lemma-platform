@@ -51,8 +51,9 @@ export interface Session {
      *  the server has already ended the session, so there is nothing to
      *  confirm, and a browser left believing the person is here is worse. */
     leave: (destination: string) => Promise<void>;
-    /** Ask about the session again, after the API did not answer. */
-    retry: () => void;
+    /** Ask about the session again, after the API did not answer; done when
+     *  there is an answer, or still none. */
+    retry: () => Promise<void>;
     /** Whether the API answers at all -- its liveness probe, not a session
      *  check, so waiting on it cannot spend the refresh budget. */
     reachable: () => Promise<boolean>;
@@ -202,8 +203,8 @@ export function useSession(): Session {
         await leaveOnPurpose(destination, { forget: forgetHere, go });
     }, [client, forgetHere, go]);
 
-    const retry = useCallback(() => {
-        if (client) void client.auth.checkAuth().catch(() => undefined);
+    const retry = useCallback(async () => {
+        await client?.auth.checkAuth().catch(() => undefined);
     }, [client]);
     const reachable = useCallback(
         async () => (client ? client.auth.isReachable() : false),
@@ -263,9 +264,13 @@ export interface Retrying {
  *  repeats: every session check can cost a refresh, and a page that spent
  *  them on an outage would trip the refresh breaker and sign itself out.
  *
+ *  The probe answering is not the session check answering: a server that has
+ *  lost its database says yes to the first and fails the second. So a look
+ *  counts until the check itself gets through, and the wait keeps growing.
+ *
  *  The countdown is the back-off's own: the seconds shown are the seconds
  *  until the probe runs. */
-function useRetrying(retry: () => void, reachable: () => Promise<boolean>): Retrying {
+function useRetrying(retry: () => Promise<void>, reachable: () => Promise<boolean>): Retrying {
     const [attempt, setAttempt] = useState(0);
     const [due, setDue] = useState(() => Date.now() + unreachableRetryDelay(0));
     const [looking, setLooking] = useState(false);
@@ -277,12 +282,9 @@ function useRetrying(retry: () => void, reachable: () => Promise<boolean>): Retr
         const timer = setTimeout(async () => {
             if (cancelled) return;
             setLooking(true);
-            const answered = await reachable();
+            if (await reachable() && !cancelled) await retry();
+            /* Answered, and this screen is gone. */
             if (cancelled) return;
-            if (answered) {
-                retry();
-                return;
-            }
             setLooking(false);
             setDue(Date.now() + unreachableRetryDelay(attempt + 1));
             setAttempt(attempt + 1);
@@ -299,12 +301,15 @@ function useRetrying(retry: () => void, reachable: () => Promise<boolean>): Retr
     }, []);
     return {
         seconds: looking ? null : Math.max(1, Math.ceil((due - now) / 1000)),
-        tryNow: retry,
+        tryNow: () => {
+            setLooking(true);
+            void retry().then(() => setLooking(false));
+        },
     };
 }
 
 function Unreachable({ retry, reachable, render }: {
-    retry: () => void;
+    retry: () => Promise<void>;
     reachable: () => Promise<boolean>;
     render?: (retrying: Retrying) => ReactNode;
 }) {
@@ -499,6 +504,12 @@ export function SessionGate({ children, starting, unreachable, staysOnSignOut = 
        while drawing, and only ever to the person the session just named. */
     const last = useRef<Person | null>(null);
     if (session.status === "in" && session.user) last.current = session.user;
+    /* Whether the API has stopped answering and not answered since. Asking
+       again is a wait on the same outage: the screen for it stays, with its
+       count, and the page behind it -- every query it makes -- is not drawn
+       again for the length of each look. */
+    const waiting = useRef(false);
+    if (session.status !== "loading") waiting.current = session.status === "unreachable";
     const door = session.status === "out" ? doorFor(hasToken(), sent.recent()) : null;
     /* A token the API refused is not fixed by signing in again, so it keeps
        its own screen even mid-use. */
@@ -525,6 +536,10 @@ export function SessionGate({ children, starting, unreachable, staysOnSignOut = 
         return <SetupScreen />;
     }
 
+    if (waiting.current) {
+        return <Unreachable retry={session.retry} reachable={session.reachable} render={unreachable} />;
+    }
+
     /* The page somebody is using stays on screen while the session is asked
        about again, and while it is on its way out on purpose. Drawn with the
        same tree whatever happens, so that nothing under it is mounted again. */
@@ -547,10 +562,6 @@ export function SessionGate({ children, starting, unreachable, staysOnSignOut = 
     if (session.status === "loading") {
         const words = "Checking you’re signed in";
         return starting ? starting(words) : <PageLoading label={words} />;
-    }
-
-    if (session.status === "unreachable") {
-        return <Unreachable retry={session.retry} reachable={session.reachable} render={unreachable} />;
     }
 
     if (session.status === "out") {

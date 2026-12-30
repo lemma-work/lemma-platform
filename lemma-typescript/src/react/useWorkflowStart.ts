@@ -9,6 +9,7 @@ import type {
   WorkflowRunInputs,
   WorkflowRunSummary,
 } from "../types.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 import {
   useFlowSession,
@@ -74,6 +75,7 @@ export function useWorkflowStart({
   onRun,
   onError,
 }: UseWorkflowStartOptions): UseWorkflowStartResult {
+  const clientRef = useSameClient(client);
   const [workflow, setWorkflow] = useState<Workflow | null>(null);
   const [workflowError, setWorkflowError] = useState<Error | null>(null);
   const [isLoadingWorkflow, setIsLoadingWorkflow] = useState(false);
@@ -91,6 +93,7 @@ export function useWorkflowStart({
     onRun,
     onError,
   });
+  const { start: startSession, resume: resumeSession, listHistory: listSessionHistory } = session;
 
   const refreshWorkflow = useCallback(async (): Promise<Workflow | null> => {
     if (!isEnabled) {
@@ -104,7 +107,7 @@ export function useWorkflowStart({
     setWorkflowError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const nextWorkflow = await scopedClient.workflows.get(workflowName);
       setWorkflow(nextWorkflow);
       return nextWorkflow;
@@ -115,7 +118,7 @@ export function useWorkflowStart({
     } finally {
       setIsLoadingWorkflow(false);
     }
-  }, [client, isEnabled, podId, workflowName]);
+  }, [clientRef, isEnabled, podId, workflowName]);
 
   useEffect(() => {
     if (!isEnabled) {
@@ -130,12 +133,12 @@ export function useWorkflowStart({
   }, [autoLoad, isEnabled, refreshWorkflow]);
 
   const listHistory = useCallback((options: { limit?: number; pageToken?: string } = {}) => {
-    return session.listHistory({
+    return listSessionHistory({
       flowName: workflowName,
       limit: options.limit,
       pageToken: options.pageToken,
     });
-  }, [session, workflowName]);
+  }, [listSessionHistory, workflowName]);
 
   const start = useCallback(async (
     inputs: WorkflowRunInputs = {},
@@ -151,9 +154,9 @@ export function useWorkflowStart({
     setWorkflowError(null);
 
     try {
-      // Runs take no start inputs; session.start submits `inputs` to the
+      // Runs take no start inputs; startSession submits `inputs` to the
       // entry form when the created run waits on one.
-      const created = await session.start({
+      const created = await startSession({
         flowName: workflowName,
         inputs,
       });
@@ -163,7 +166,7 @@ export function useWorkflowStart({
         && created.id
         && isWaitingOnForm(created)
       ) {
-        return session.resume({ runId: created.id, inputs });
+        return resumeSession({ runId: created.id, inputs });
       }
 
       return created;
@@ -174,7 +177,7 @@ export function useWorkflowStart({
     } finally {
       setIsStarting(false);
     }
-  }, [hasWorkflowName, refreshWorkflow, session, workflow, workflowName]);
+  }, [hasWorkflowName, resumeSession, startSession, workflowName]);
 
   return useMemo(() => {
     const formNode = findFirstFormNode(workflow);

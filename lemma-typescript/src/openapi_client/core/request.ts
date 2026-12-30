@@ -313,6 +313,7 @@ export const request = <T>(config: OpenAPIConfig, options: ApiRequestOptions): C
                     status: response.status,
                     statusText: response.statusText,
                     body: responseHeader ?? responseBody,
+                    headers: response.headers,
                 };
 
                 catchErrorCodes(options, result);

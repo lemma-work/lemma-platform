@@ -15,7 +15,7 @@ from dataclasses import dataclass
 import httpx
 from pydantic import SecretStr
 
-from app.core.net.http_client import get_shared_http_client
+from app.core.net.http_client import get_guarded_http_client
 from app.core.net.url_guard import UnsafeUrlError, assert_safe_url, request_guarded
 from app.core.webhooks.signatures import standard_webhook_signature
 
@@ -58,7 +58,7 @@ async def send_signed(
     }
     try:
         response = await request_guarded(
-            get_shared_http_client(),
+            get_guarded_http_client(),
             "POST",
             url,
             headers=headers,

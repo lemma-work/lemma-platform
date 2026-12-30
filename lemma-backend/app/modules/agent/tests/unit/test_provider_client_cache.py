@@ -99,16 +99,25 @@ def test_the_client_cache_stays_bounded_and_reuses_live_entries() -> None:
     limit = factory._MAX_PROVIDER_CLIENTS
 
     first = factory.get_provider_http_client(
-        protocol="openai_compat", base_url="https://a.test", profile_id="p"
+        protocol="openai_compat",
+        base_url="https://a.test",
+        profile_id="p",
+        scope="ORGANIZATION",
     )
     again = factory.get_provider_http_client(
-        protocol="openai_compat", base_url="https://a.test", profile_id="p"
+        protocol="openai_compat",
+        base_url="https://a.test",
+        profile_id="p",
+        scope="ORGANIZATION",
     )
     assert first is again, "a warm entry must be reused, not rebuilt"
 
     for i in range(limit + 10):
         factory.get_provider_http_client(
-            protocol="openai_compat", base_url=f"https://host-{i}.test", profile_id="p"
+            protocol="openai_compat",
+            base_url=f"https://host-{i}.test",
+            profile_id="p",
+            scope="ORGANIZATION",
         )
 
     assert len(factory._provider_clients) <= limit

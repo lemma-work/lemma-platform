@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { FileSearchResponse, FileSearchResultSchema, SearchMethod } from "../types.js";
+import { useSearchAsTyped } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseFileSearchOptions {
@@ -38,10 +40,13 @@ export function useFileSearch({
   scopePath,
   scopeMode,
 }: UseFileSearchOptions): UseFileSearchResult {
+  const clientRef = useSameClient(client);
   const [response, setResponse] = useState<FileSearchResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const trimmedQuery = query.trim();
+
+  const { typed, supersede } = useSearchAsTyped(trimmedQuery);
 
   const reset = useCallback(() => {
     setResponse(null);
@@ -53,6 +58,7 @@ export function useFileSearch({
     overrides: { query?: string; limit?: number; searchMethod?: SearchMethod; scopePath?: string; scopeMode?: "DIRECT" | "SUBTREE" } = {},
     signal?: AbortSignal,
   ): Promise<FileSearchResponse | null> => {
+    if (!signal) supersede();
     const nextQuery = (overrides.query ?? trimmedQuery).trim();
     if (!enabled || nextQuery.length < minQueryLength) {
       reset();
@@ -63,7 +69,7 @@ export function useFileSearch({
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const nextResponse = await scopedClient.files.search(nextQuery, {
         limit: overrides.limit ?? limit,
         searchMethod: overrides.searchMethod ?? searchMethod,
@@ -81,7 +87,7 @@ export function useFileSearch({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, enabled, limit, minQueryLength, podId, reset, scopeMode, scopePath, searchMethod, trimmedQuery]);
+  }, [clientRef, enabled, limit, minQueryLength, podId, reset, scopeMode, scopePath, searchMethod, supersede, trimmedQuery]);
 
   useEffect(() => {
     if (!enabled || !autoLoad) return;
@@ -90,10 +96,12 @@ export function useFileSearch({
       return;
     }
 
-    const controller = new AbortController();
-    void search({}, controller.signal);
-    return () => controller.abort();
-  }, [autoLoad, enabled, minQueryLength, reset, search, trimmedQuery]);
+    setIsLoading(true);
+    const callOff = typed((signal) => { void search({}, signal); });
+    return () => {
+      if (callOff()) setIsLoading(false);
+    };
+  }, [autoLoad, enabled, minQueryLength, reset, search, trimmedQuery, typed]);
 
   return useMemo(() => ({
     response,

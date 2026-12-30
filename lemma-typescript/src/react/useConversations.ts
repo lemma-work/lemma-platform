@@ -220,7 +220,7 @@ export function useConversations({
       return;
     }
 
-    setConversations([]);
+    setConversations((current) => (current.length === 0 ? current : []));
     setTotal(0);
     setNextPageToken(null);
     setSelectedConversationId(initialConversationId);

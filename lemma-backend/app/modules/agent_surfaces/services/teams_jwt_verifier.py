@@ -208,7 +208,7 @@ class TeamsJwtVerifier:
         if cached is not None:
             return cached
 
-        async with outbound_http(10) as client:
+        async with outbound_http(10, operator_address=True) as client:
             response = await client.get(url)
             if response.status_code != 200:
                 raise SurfaceWebhookAuthenticationError(

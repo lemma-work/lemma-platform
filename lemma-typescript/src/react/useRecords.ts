@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { ListRecordsOptions } from "../types.js";
+import { useAutoLoad, useNextPage } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 
 export interface UseRecordsOptions extends ListRecordsOptions {
@@ -37,12 +39,13 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
   enabled = true,
   autoLoad = true,
 }: UseRecordsOptions): UseRecordsResult<TRecord> {
+  const clientRef = useSameClient(client);
   const [records, setRecords] = useState<TRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const { load: autoLoader, isLoading, begin, stop } = useAutoLoad("useRecords");
 
   const trimmedTableName = tableName.trim();
   const isEnabled = enabled && trimmedTableName.length > 0;
@@ -51,21 +54,25 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
   const stableFilters = useMemo(() => filters, [filtersKey]);
   const stableSort = useMemo(() => sort, [sortKey]);
 
+
+  const { nextPage, restart } = useNextPage({ clientRef, podId, enabled: isEnabled }, trimmedTableName, filtersKey, sortKey, offset, nextPageToken, records.length);
+
   const refresh = useCallback(async (overrides: Partial<ListRecordsOptions> = {}, signal?: AbortSignal): Promise<TRecord[]> => {
     if (!isEnabled) {
       setRecords([]);
       setTotal(0);
       setNextPageToken(null);
       setError(null);
-      setIsLoading(false);
+      stop();
       return [];
     }
 
-    setIsLoading(true);
+    restart();
+    const over = begin();
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.records.list(trimmedTableName, {
         filters: overrides.filters ?? stableFilters,
         sort: overrides.sort ?? stableSort,
@@ -86,15 +93,16 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
       setError(normalized);
       return [];
     } finally {
-      if (!signal?.aborted) setIsLoading(false);
+      over();
     }
   }, [
-    client,
+    clientRef,
     isEnabled,
     limit,
     offset,
     pageToken,
     podId,
+    restart,
     stableFilters,
     stableSort,
     trimmedTableName,
@@ -110,17 +118,19 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
     }
 
     setIsLoadingMore(true);
-    setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
-      const response = await scopedClient.records.list(trimmedTableName, {
-        filters: stableFilters,
-        sort: stableSort,
-        limit: overrides.limit ?? limit,
-        pageToken: overrides.pageToken ?? nextPageToken ?? undefined,
-        offset: overrides.offset ?? (nextPageToken ? undefined : (offset ?? 0) + loadedCount),
+      const response = await nextPage((from) => {
+        setError(null);
+        return from.records.list(trimmedTableName, {
+          filters: stableFilters,
+          sort: stableSort,
+          limit: overrides.limit ?? limit,
+          pageToken: overrides.pageToken ?? nextPageToken ?? undefined,
+          offset: overrides.offset ?? (nextPageToken ? undefined : (offset ?? 0) + loadedCount),
+        });
       });
+      if (!response) return [];
       const moreRecords = (response.items ?? []) as TRecord[];
       setRecords((previous) => [...previous, ...moreRecords]);
       setTotal((response as { total?: number }).total ?? loadedCount + moreRecords.length);
@@ -133,7 +143,7 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, isEnabled, isLoading, isLoadingMore, limit, nextPageToken, offset, podId, records.length, stableFilters, stableSort, total, trimmedTableName]);
+  }, [isEnabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, offset, records.length, stableFilters, stableSort, total, trimmedTableName]);
 
   useEffect(() => {
     if (!isEnabled) {
@@ -141,28 +151,14 @@ export function useRecords<TRecord extends Record<string, unknown> = Record<stri
       setTotal(0);
       setNextPageToken(null);
       setError(null);
-      setIsLoading(false);
+      stop();
       setIsLoadingMore(false);
       return;
     }
 
     if (!autoLoad) return;
-    const controller = new AbortController();
-    let cancelled = false;
-    (async () => {
-      try {
-        await refresh({}, controller.signal);
-      } catch {
-        if (!cancelled) {
-          setError(normalizeError(new Error("Failed to load records."), "Failed to load records."));
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [autoLoad, isEnabled, refresh]);
+    return autoLoader((signal) => { void refresh({}, signal); });
+  }, [autoLoad, autoLoader, isEnabled, refresh]);
 
   return useMemo(() => ({
     records,
