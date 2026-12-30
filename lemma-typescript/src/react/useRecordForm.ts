@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import {
   buildRecordFormValues,
@@ -6,6 +6,7 @@ import {
   type RecordSchemaField,
 } from "../record-form.js";
 import type { FunctionRun } from "../types.js";
+import { useBeforeLayout, useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 import {
   useRecordSchema,
@@ -110,6 +111,12 @@ export function useRecordForm({
   onSubmitSuccess,
   onError,
 }: UseRecordFormOptions): UseRecordFormResult {
+  const clientRef = useSameClient(client);
+  // Read when something is asked for: a caller writes these inline, and a new
+  // one on every render is not a reason to read the record again.
+  const callbacks = useRef({ submitFunctionInput, onSubmitSuccess, onError });
+  useBeforeLayout(() => { callbacks.current = { submitFunctionInput, onSubmitSuccess, onError }; });
+
   const schema = useRecordSchema({
     client,
     podId,
@@ -167,9 +174,10 @@ export function useRecordForm({
 
     setIsLoadingRecord(true);
     setRecordError(null);
+    const { onError: failed } = callbacks.current;
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.records.get(tableName, recordId);
       const nextRecord = response ?? null;
       setRecord(nextRecord);
@@ -177,12 +185,12 @@ export function useRecordForm({
     } catch (refreshError) {
       const normalized = normalizeError(refreshError, "Failed to load record.");
       setRecordError(normalized);
-      onError?.(refreshError);
+      failed?.(refreshError);
       return null;
     } finally {
       setIsLoadingRecord(false);
     }
-  }, [client, enabled, onError, podId, recordId, tableName]);
+  }, [clientRef, enabled, podId, recordId, tableName]);
 
   useEffect(() => {
     if (!enabled) {
@@ -287,13 +295,16 @@ export function useRecordForm({
 
     setIsSubmitting(true);
     setRecordError(null);
+    // Who submitted is who is told how it went: by then the form may be another
+    // record's.
+    const { submitFunctionInput: toInput, onSubmitSuccess: succeeded, onError: failed } = callbacks.current;
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
 
       if (submitVia === "function") {
         const functionName = submitFunctionName ?? tableName;
-        const functionInput = submitFunctionInput ? submitFunctionInput(payload.data) : payload.data;
+        const functionInput = toInput ? toInput(payload.data) : payload.data;
         const run = await scopedClient.functions.runs.create(functionName, { input: functionInput });
         const nextRecord = (run.output_data as Record<string, unknown> | undefined) ?? { id: run.id, ...functionInput };
         setRecord(nextRecord);
@@ -301,7 +312,7 @@ export function useRecordForm({
           ...(nextRecord ?? {}),
           ...stableInitialValues,
         });
-        onSubmitSuccess?.(nextRecord ?? {}, run);
+        succeeded?.(nextRecord ?? {}, run);
         return nextRecord;
       }
 
@@ -314,17 +325,17 @@ export function useRecordForm({
         ...(nextRecord ?? {}),
         ...stableInitialValues,
       });
-      onSubmitSuccess?.(nextRecord ?? {}, response);
+      succeeded?.(nextRecord ?? {}, response);
       return nextRecord;
     } catch (submitError) {
       const normalized = normalizeError(submitError, "Failed to save record.");
       setRecordError(normalized);
-      onError?.(submitError);
+      failed?.(submitError);
       return null;
     } finally {
       setIsSubmitting(false);
     }
-  }, [client, hydrateValues, mode, onError, onSubmitSuccess, podId, recordId, schemaTable, stableInitialValues, submitFunctionInput, submitFunctionName, submitVia, tableName, values]);
+  }, [clientRef, hydrateValues, mode, podId, recordId, schemaTable, stableInitialValues, submitFunctionName, submitVia, tableName, values]);
 
   const isDirty = useMemo(() => {
     return stringifyComparable(values) !== stringifyComparable(baselineValues);

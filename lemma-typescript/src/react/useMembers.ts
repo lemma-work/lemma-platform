@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { PodMember } from "../types.js";
+import { useNextPage } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodId } from "./utils.js";
 
 export interface UseMembersOptions {
@@ -31,6 +33,7 @@ export function useMembers({
   limit = 100,
   pageToken,
 }: UseMembersOptions): UseMembersResult {
+  const clientRef = useSameClient(client);
   const [members, setMembers] = useState<PodMember[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -38,15 +41,18 @@ export function useMembers({
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [error, setError] = useState<Error | null>(null);
 
+  const { nextPage, restart } = useNextPage({ clientRef, podId, enabled }, nextPageToken);
+
   const refresh = useCallback(async (overrides: { limit?: number; pageToken?: string } = {}, signal?: AbortSignal): Promise<PodMember[]> => {
     if (!enabled) return [];
 
+    restart();
     setIsLoading(true);
     setError(null);
 
     try {
-      const resolvedPodId = resolvePodId(client, podId);
-      const response = await client.podMembers.list(resolvedPodId, {
+      const resolvedPodId = resolvePodId(clientRef.current, podId);
+      const response = await clientRef.current.podMembers.list(resolvedPodId, {
         limit: overrides.limit ?? limit,
         pageToken: overrides.pageToken ?? pageToken,
       });
@@ -65,7 +71,7 @@ export function useMembers({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, enabled, limit, pageToken, podId]);
+  }, [clientRef, enabled, limit, pageToken, podId, restart]);
 
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<PodMember[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) {
@@ -73,14 +79,16 @@ export function useMembers({
     }
 
     setIsLoadingMore(true);
-    setError(null);
 
     try {
-      const resolvedPodId = resolvePodId(client, podId);
-      const response = await client.podMembers.list(resolvedPodId, {
-        limit: overrides.limit ?? limit,
-        pageToken: nextPageToken,
+      const response = await nextPage((from) => {
+        setError(null);
+        return from.podMembers.list(resolvePodId(from, podId), {
+          limit: overrides.limit ?? limit,
+          pageToken: nextPageToken,
+        });
       });
+      if (!response) return [];
       const moreMembers = response.items ?? [];
       setMembers((previous) => [...previous, ...moreMembers]);
       setTotal(response.total ?? members.length + moreMembers.length);
@@ -93,7 +101,7 @@ export function useMembers({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, enabled, isLoading, isLoadingMore, limit, members.length, nextPageToken, podId]);
+  }, [enabled, isLoading, isLoadingMore, limit, members.length, nextPage, nextPageToken, podId]);
 
   useEffect(() => {
     if (!enabled || !autoLoad) return;

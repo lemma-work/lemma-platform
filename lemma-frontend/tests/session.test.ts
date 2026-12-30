@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isForbidden, isUnauthorized, retryTransient, sessionStatus, transientRetryDelay, TRANSIENT_RETRIES, unreachableRetryDelay } from "../src/session/auth-state.ts";
+import { isForbidden, isUnauthorized, retryTransient, sessionStatus, transientRetryDelay, TRANSIENT_RETRIES, unreachableRetryDelay, wasRefused } from "../src/session/auth-state.ts";
 
 test("only a 401 means the server is saying 'not you'", () => {
     assert.equal(isUnauthorized({ statusCode: 401 }), true);
@@ -95,6 +95,16 @@ test("a query is retried through a server restart, never after a real answer", (
     assert.equal(retryTransient(0, { statusCode: 500 }), false, "a server error is an answer too");
     assert.equal(retryTransient(TRANSIENT_RETRIES, new TypeError("Failed to fetch")), false);
     assert.ok(transientRetryDelay(10) <= 8_000);
+    assert.equal(transientRetryDelay(0, null, () => 0), 500, "never at once, and never all together");
+});
+
+test("a request the server refused is not sent again; one it could not answer is", () => {
+    for (const statusCode of [400, 401, 403, 404, 409, 429]) assert.equal(wasRefused({ statusCode }), true, String(statusCode));
+    assert.equal(wasRefused({ name: "UnauthorizedError" }), true);
+    assert.equal(wasRefused({ statusCode: 503 }), false);
+    assert.equal(wasRefused({ statusCode: 500 }), false);
+    assert.equal(wasRefused(new TypeError("Failed to fetch")), false);
+    assert.equal(wasRefused(null), false);
 });
 
 test("an API that did not answer is not a signed-out person", () => {
@@ -106,5 +116,8 @@ test("an API that did not answer is not a signed-out person", () => {
 });
 
 test("the unreachable screen looks again quickly, then backs off to thirty seconds", () => {
-    assert.deepEqual([0, 1, 2, 3, 4, 5, 9].map(unreachableRetryDelay), [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
+    const waits = (random: number) => [0, 1, 2, 3, 4, 5, 9].map((attempt) => unreachableRetryDelay(attempt, () => random));
+    assert.deepEqual(waits(1), [1_000, 2_000, 4_000, 8_000, 16_000, 30_000, 30_000]);
+    // Pages that lost the server together do not all look together.
+    assert.deepEqual(waits(0), [500, 1_000, 2_000, 4_000, 8_000, 15_000, 15_000]);
 });

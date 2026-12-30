@@ -71,9 +71,10 @@ class ScheduleDetailResponse:
         paused_by_user_id (None | Unset | UUID): Who paused it, when a person did. Absent for a platform pause.
         paused_reason (None | str | Unset): Why the platform paused this schedule: `fire_cap` (it fired more than its
             daily ceiling), `consecutive_failures`, `fire_failed` (a scheduled run could not be started),
-            `SCHEDULE_OWNER_LEFT_POD`, `STEWARD_LEFT` (a team schedule's runner left), `MCP_AUTHOR_LEFT_POD`,
-            `MCP_SUBSCRIPTION_LAPSED`, `MCP_CONNECTOR_UNRESOLVED`, `SOURCE_GONE`, `ORG_STOOD_DOWN`, or another system
-            reason. Absent while it runs, or when a person paused it (see `paused_by_user_id`). Reactivating clears it.
+            `SCHEDULE_OWNER_LEFT_POD`, `SCHEDULE_OWNER_INACTIVE` (that person's account is closed), `STEWARD_LEFT` (a team
+            schedule's runner left), `MCP_AUTHOR_LEFT_POD`, `MCP_SUBSCRIPTION_LAPSED`, `MCP_CONNECTOR_UNRESOLVED`,
+            `SOURCE_GONE`, `ORG_STOOD_DOWN`, or another system reason. Absent while it runs, or when a person paused it (see
+            `paused_by_user_id`). Reactivating clears it.
         pod_connector (None | str | Unset): The pod connector it listens through, by slug.
         workflow_name (None | str | Unset):
     """

@@ -3,7 +3,7 @@
 import { useMemo } from "react";
 import { useInfiniteQuery, useQuery, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { pollWhenDown, useLiveStatus } from "@/live/pod-live";
-import { isForbidden, isMissing } from "@/session/auth-state";
+import { wasRefused } from "@/session/auth-state";
 import { channelApi } from "./api";
 import { joinPages, joinThread, type Channel, type ChannelDetail, type LinePage, type Page, type ThreadPage } from "./model";
 import type { ListFilter } from "./views";
@@ -24,7 +24,7 @@ export const deliveriesKey = (podId: string, channelId: string, lineId: string) 
  *  socket is down. While it is up, the socket says what changed. */
 export const READ_EVERY_MS = 10_000;
 
-const settled = (count: number, error: unknown) => !isMissing(error) && !isForbidden(error) && count < 3;
+const settled = (count: number, error: unknown) => !wasRefused(error) && count < 3;
 
 /** The pod's channels, most recently active first, a page at a time. `poll`
  *  overrides the fallback, for a sheet waiting on a group to arrive. */

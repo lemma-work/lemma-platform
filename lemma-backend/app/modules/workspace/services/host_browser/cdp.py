@@ -182,7 +182,13 @@ async def front_page(
     say (a dialog is open on it), so a viewer does not hop between pages.
     With no page shown, the first one Chrome lists, unshown.
     """
-    pages = [page for page in await page_targets(port) if page["id"] not in _OWN_PAGES]
+    # Claims from before the listing and after it: a render that ends while
+    # Chrome answers is still in the list but no longer claimed, and one that
+    # starts is claimed only by the time the list is here.
+    own = set(_OWN_PAGES)
+    listed = await page_targets(port)
+    own |= _OWN_PAGES
+    pages = [page for page in listed if page["id"] not in own]
     if not pages:
         return None
     for page in sorted(pages, key=lambda page: page["id"] != current):
@@ -268,7 +274,12 @@ class Connection:
         task = create_inherited_task(_send())
         task.add_done_callback(lambda done: done.exception())
 
-    async def close(self) -> None:
+    async def close(self, *, until: float | None = None) -> None:
+        """Close the socket, dropping it at ``until`` (the loop's time) if
+        Chrome has not answered the close by then."""
+        if until is not None:
+            left = until - asyncio.get_running_loop().time()
+            self._socket.close_timeout = max(0.0, left)
         with suppress(Exception):
             await self._socket.close()
         self._reader.cancel()

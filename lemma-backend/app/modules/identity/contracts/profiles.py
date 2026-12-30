@@ -13,6 +13,7 @@ future field part of this surface by default.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from uuid import UUID
 
@@ -48,4 +49,18 @@ async def user_profile(session, user_id: UUID) -> UserProfileRef | None:
     )
 
 
-__all__ = ["UserProfileRef", "user_profile"]
+async def active_user_ids(session, user_ids: Collection[UUID]) -> frozenset[UUID]:
+    """Which of these accounts are open: neither deactivated nor deleted."""
+    if not user_ids:
+        return frozenset()
+    rows = await session.scalars(
+        select(User.id).where(
+            User.id.in_(user_ids),
+            User.is_active.is_(True),
+            User.is_deleted.is_(False),
+        )
+    )
+    return frozenset(rows)
+
+
+__all__ = ["UserProfileRef", "active_user_ids", "user_profile"]

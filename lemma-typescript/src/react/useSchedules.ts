@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { Schedule, ScheduleType } from "../types.js";
+import { useNextPage } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseSchedulesOptions {
@@ -39,12 +41,15 @@ export function useSchedules({
   limit = 100,
   pageToken = null,
 }: UseSchedulesOptions): UseSchedulesResult {
+  const clientRef = useSameClient(client);
   const [schedules, setSchedules] = useState<Schedule[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+
+  const { nextPage, restart } = useNextPage({ clientRef, podId, enabled }, scheduleType, isActive, agentName, workflowName, nextPageToken);
 
   const refresh = useCallback(async (
     overrides: { limit?: number; pageToken?: string | null } = {},
@@ -59,11 +64,12 @@ export function useSchedules({
       return [];
     }
 
+    restart();
     setIsLoading(true);
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.schedules.list({
         scheduleType,
         isActive,
@@ -86,7 +92,7 @@ export function useSchedules({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [agentName, client, enabled, isActive, limit, pageToken, podId, scheduleType, workflowName]);
+  }, [agentName, clientRef, enabled, isActive, limit, pageToken, podId, restart, scheduleType, workflowName]);
 
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<Schedule[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) {
@@ -94,18 +100,20 @@ export function useSchedules({
     }
 
     setIsLoadingMore(true);
-    setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
-      const response = await scopedClient.schedules.list({
-        scheduleType,
-        isActive,
-        agentName,
-        workflowName,
-        limit: overrides.limit ?? limit,
-        pageToken: nextPageToken,
+      const response = await nextPage((from) => {
+        setError(null);
+        return from.schedules.list({
+          scheduleType,
+          isActive,
+          agentName,
+          workflowName,
+          limit: overrides.limit ?? limit,
+          pageToken: nextPageToken,
+        });
       });
+      if (!response) return [];
       const moreSchedules = response.items ?? [];
       setSchedules((previous) => [...previous, ...moreSchedules]);
       setTotal((response as { total?: number }).total ?? schedules.length + moreSchedules.length);
@@ -120,14 +128,13 @@ export function useSchedules({
     }
   }, [
     agentName,
-    client,
     enabled,
     isActive,
     isLoading,
     isLoadingMore,
     limit,
+    nextPage,
     nextPageToken,
-    podId,
     scheduleType,
     schedules.length,
     workflowName,

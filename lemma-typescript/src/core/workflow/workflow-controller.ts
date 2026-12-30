@@ -7,7 +7,8 @@
 // form-field derivation, poll heuristics) that apps compose into their own
 // timelines and forms. The React hooks are thin adapters over this.
 import type { LemmaClient } from "../../client.js";
-import { isTerminalWorkflowStatus, normalizeRunStatus, sleep } from "../../run-utils.js";
+import { refreshFailureKind } from "../../reachability.js";
+import { isTerminalWorkflowStatus, normalizeRunStatus, sleep, unansweredWait } from "../../run-utils.js";
 import {
   buildSchemaFormFields,
   type JsonSchemaLike,
@@ -163,6 +164,32 @@ export function shouldPollWorkflowRun(run: FlowRun | null | undefined): boolean 
   return true;
 }
 
+// --- how often a run is looked at -------------------------------------------
+
+/** The least time between two looks, whatever the caller asks for. */
+const MIN_POLL_MS = 500;
+/** The most a run that is working waits for its next look. */
+const QUIET_POLL_MS = 10_000;
+/** How often a run waiting on a person is looked at. Nothing it does by itself
+ *  moves it on, but the form may be answered somewhere else. */
+const PERSON_POLL_MS = 15_000;
+/** Looks that found nothing new before the wait starts to grow. */
+const QUIET_LOOKS = 15;
+
+/** The wait before the next look, `quiet` being how many in a row found
+ *  nothing new. */
+function pollWait(everyMs: number | undefined, run: FlowRun, quiet: number): number {
+  const base = Math.max(MIN_POLL_MS, everyMs ?? 2_000);
+  if (!shouldPollWorkflowRun(run)) return Math.max(base, PERSON_POLL_MS);
+  const grown = base * 1.5 ** Math.min(20, Math.max(0, quiet - QUIET_LOOKS));
+  return Math.max(base, Math.min(QUIET_POLL_MS, grown));
+}
+
+/** What a look would have to change to be news. */
+function progressOf(run: FlowRun): string {
+  return [run.status, run.current_node_id, run.updated_at, run.step_history?.length, run.active_wait?.node_id].join("|");
+}
+
 // --- the controller ---------------------------------------------------------
 
 export class WorkflowController {
@@ -170,6 +197,12 @@ export class WorkflowController {
   private state: WorkflowSessionState;
   private readonly listeners = new Set<() => void>();
   private pollAbort: AbortController | null = null;
+  /** The owner has gone, so what was still being asked for then is not to
+   *  start polling. Until it is back: React runs the same controller again
+   *  after a remount. */
+  private gone = false;
+  /** The error shown for a read the server did not answer, until it does. */
+  private unanswered: Error | null = null;
 
   constructor(options: WorkflowControllerOptions) {
     this.options = options;
@@ -185,6 +218,7 @@ export class WorkflowController {
   // -- store ------------------------------------------------------------------
 
   subscribe = (listener: () => void): (() => void) => {
+    this.gone = false;
     this.listeners.add(listener);
     return () => {
       this.listeners.delete(listener);
@@ -217,7 +251,7 @@ export class WorkflowController {
   // -- polling ----------------------------------------------------------------
 
   private ensurePolling(): void {
-    if (this.options.autoPoll === false) return;
+    if (this.gone || this.options.autoPoll === false) return;
     if (!this.state.runId) return;
     if (this.pollAbort) return; // already polling
     this.startPolling();
@@ -229,40 +263,60 @@ export class WorkflowController {
     this.patch({ isPolling: true });
 
     void (async () => {
+      let quiet = 0;
+      let failures = 0;
+      let seen: string | null = null;
       try {
         while (!abort.signal.aborted) {
           const id = this.state.runId;
           if (!id) break;
-          const latest = await this.refresh(id);
-          if (!latest) break;
+          const { run: latest, unanswered } = await this.look(id, { tell: failures === 0, signal: abort.signal });
+          if (!latest) {
+            if (!unanswered) break;
+            // The server could not be asked. The run goes on without it.
+            const wait = unansweredWait(unanswered.error, failures);
+            failures += 1;
+            await sleep(wait, abort.signal);
+            continue;
+          }
+          if (failures > 0 && this.state.error === this.unanswered) this.patch({ error: null });
+          failures = 0;
           const latestStatus = normalizeRunStatus(latest.status);
           if (latestStatus && isTerminalWorkflowStatus(latestStatus)) break;
-          try {
-            await sleep(this.options.pollIntervalMs ?? 2000, abort.signal);
-          } catch (sleepError) {
-            if (sleepError instanceof Error && sleepError.name === "AbortError") break;
-            throw sleepError;
-          }
+          const progress = progressOf(latest);
+          quiet = progress === seen ? quiet + 1 : 0;
+          seen = progress;
+          await sleep(pollWait(this.options.pollIntervalMs, latest, quiet), abort.signal);
         }
       } catch (pollError) {
+        if (abort.signal.aborted) return;
         const normalized = normalizeError(pollError, "Failed while polling flow run.");
         this.patch({ error: normalized });
         this.options.onError?.(pollError);
       } finally {
-        if (this.pollAbort === abort) this.pollAbort = null;
-        this.patch({ isPolling: false });
+        if (this.pollAbort === abort) this.stopPolling();
       }
     })();
   }
 
+  /** For a run that has just been set going: the next look may have been put
+   *  some way off, by a run that was waiting on a person. */
+  private pollAnew(): void {
+    this.stopPolling();
+    this.ensurePolling();
+  }
+
   private stopPolling(): void {
-    this.pollAbort?.abort();
+    if (!this.pollAbort) return;
+    this.pollAbort.abort();
     this.pollAbort = null;
+    this.patch({ isPolling: false });
   }
 
   // -- lifecycle --------------------------------------------------------------
 
   setRunId = (nextRunId: string | null): void => {
+    this.gone = false;
     this.stopPolling();
     if (!nextRunId) {
       this.patch({ runId: null, run: null, status: undefined });
@@ -278,8 +332,9 @@ export class WorkflowController {
 
   /** Abort polling and drop listeners. Call when the owner unmounts. */
   destroy = (): void => {
-    this.stopPolling();
+    this.gone = true;
     this.listeners.clear();
+    this.stopPolling();
   };
 
   // -- operations -------------------------------------------------------------
@@ -287,17 +342,37 @@ export class WorkflowController {
   refresh = async (explicitRunId?: string | null): Promise<FlowRun | null> => {
     const id = explicitRunId ?? this.state.runId;
     if (!id) return null;
+    return (await this.look(id)).run;
+  };
+
+  /** Reads the run. `unanswered` is the server not having said anything about
+   *  it, as against refusing, and `tell` whether that is news: a refusal
+   *  always is. What comes back once `signal` is aborted is not this run's
+   *  state any more, and is dropped. */
+  private look = async (
+    id: string,
+    { tell = true, signal }: { tell?: boolean; signal?: AbortSignal } = {},
+  ): Promise<{ run: FlowRun | null; unanswered: { error: unknown } | null }> => {
+    let read = false;
     try {
       const resolvedPodId = resolvePodId(this.client, this.scope.podId);
       const nextRun = await this.client.workflows.runs.get(id, resolvedPodId);
+      if (signal?.aborted) return { run: null, unanswered: null };
+      read = true;
       this.patch({ run: nextRun, status: normalizeRunStatus(nextRun.status) });
       this.options.onRun?.(nextRun);
-      return nextRun;
+      return { run: nextRun, unanswered: null };
     } catch (refreshError) {
-      const normalized = normalizeError(refreshError, "Failed to fetch flow run.");
-      this.patch({ error: normalized });
-      this.options.onError?.(refreshError);
-      return null;
+      if (signal?.aborted) return { run: null, unanswered: null };
+      // Once the run has been read, what failed is the caller's own `onRun`.
+      const unanswered = !read && refreshFailureKind(refreshError) === "unreachable" ? { error: refreshError } : null;
+      if (tell || !unanswered) {
+        const normalized = normalizeError(refreshError, "Failed to fetch flow run.");
+        if (unanswered) this.unanswered = normalized;
+        this.patch({ error: normalized });
+        this.options.onError?.(refreshError);
+      }
+      return { run: null, unanswered };
     }
   };
 
@@ -347,10 +422,10 @@ export class WorkflowController {
     this.patch({ run: created, runId: created.id ?? null, status: normalizeRunStatus(created.status) });
     this.options.onRun?.(created);
 
-    if (options.connect !== false && created.id) {
+    if (options.connect !== false && created.id && !this.gone) {
       await this.refresh(created.id);
     }
-    this.ensurePolling();
+    this.pollAnew();
     return created;
   };
 
@@ -379,10 +454,10 @@ export class WorkflowController {
     this.patch({ run: resumed, runId: resumed.id ?? id, status: normalizeRunStatus(resumed.status) });
     this.options.onRun?.(resumed);
 
-    if (options.connect !== false) {
+    if (options.connect !== false && !this.gone) {
       await this.refresh(resumed.id ?? id);
     }
-    this.ensurePolling();
+    this.pollAnew();
     return resumed;
   };
 

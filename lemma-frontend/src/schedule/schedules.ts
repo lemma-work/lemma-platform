@@ -155,6 +155,7 @@ export const PAUSE_WHY: Record<string, string> = {
     SCHEDULE_VALIDATION_ERROR: "Stopped because its timing never fires again.",
     SCHEDULE_ONE_TIME_MISSED: "Stopped because its one-time run was missed.",
     SCHEDULE_OWNER_LEFT_POD: "Turned off because the person it runs as left the space.",
+    SCHEDULE_OWNER_INACTIVE: "Turned off because the account it runs as is no longer active.",
     STEWARD_LEFT: "Paused because the person it ran as left the space. Change what it does to take it over; it then runs as you.",
     NEEDS_YOUR_SETUP: "Changed in a way that needs your say. Look it over, then turn it back on.",
     MCP_AUTHOR_LEFT_POD: "Turned off because the person whose connection it listened through left the space.",
@@ -171,6 +172,7 @@ export function pauseShortOf(reason: string): string {
     if (reason === "SCHEDULE_OWNER_LEFT_POD" || reason === "STEWARD_LEFT" || reason === "MCP_AUTHOR_LEFT_POD") {
         return "Paused: its runner left";
     }
+    if (reason === "SCHEDULE_OWNER_INACTIVE") return "Off: its runner's account is closed";
     if (reason === "NEEDS_YOUR_SETUP") return "Needs your say";
     return "Turned off by Lemma";
 }

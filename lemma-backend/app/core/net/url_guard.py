@@ -16,11 +16,11 @@ Two things make this harder than matching on the hostname:
   inside the HTTP client hides that hop entirely, which is why the shared client
   has redirects off and callers follow them here, re-checking each time.
 
-This does not close the gap between validating a name and using it: DNS can
-change in between (a rebind). Execution re-checks rather than trusting the
-install-time result, which narrows the window to a single request; closing it
-completely needs the resolved IP pinned into the connection, which the transport
-does not expose cleanly.
+The checks here say no early and say why. They do not close the gap between
+checking a name and connecting to it, because DNS can answer differently the
+second time (a rebind). ``pinned_transport`` closes it, by connecting only to an
+address it has just checked: use ``get_guarded_http_client`` for a request to an
+address somebody else supplied.
 """
 
 from __future__ import annotations
@@ -98,7 +98,7 @@ class GuardPolicy:
         )
 
 
-def _is_disallowed_address(
+def disallowed_address(
     ip: ipaddress._BaseAddress, *, allow_private: bool = False
 ) -> str | None:
     """Return the reason this address is off-limits, or None if it is fine.
@@ -166,6 +166,19 @@ async def _resolve_all(
 
 async def assert_safe_url(url: str, *, policy: GuardPolicy | None = None) -> str:
     """Validate ``url`` as an outbound target, or raise :class:`UnsafeUrlError`."""
+    await checked_addresses(url, policy=policy)
+    return url
+
+
+async def checked_addresses(
+    url: str, *, policy: GuardPolicy | None = None
+) -> list[ipaddress._BaseAddress]:
+    """``assert_safe_url``, answering with the addresses it accepted.
+
+    For a client that can be told where to connect, so it does not look the
+    name up again. Empty only for a name that resolves nowhere where the policy
+    allows that.
+    """
     policy = policy or GuardPolicy.from_settings()
     parsed = urlsplit(url.strip())
 
@@ -176,8 +189,10 @@ async def assert_safe_url(url: str, *, policy: GuardPolicy | None = None) -> str
             f"(expected {' or '.join(allowed_schemes)}).",
             reason="scheme_not_allowed",
         )
-    if parsed.username or parsed.password:
-        # Credentials in a URL end up in logs and redirect headers.
+    if "@" in parsed.netloc:
+        # Credentials in a URL end up in logs and redirect headers. An empty
+        # pair carries none, but it is one more thing readers of a URL may
+        # disagree about, and no real address has one.
         raise UnsafeUrlError(
             "URL may not embed credentials.", reason="credentials_in_url"
         )
@@ -210,7 +225,7 @@ async def assert_safe_url(url: str, *, policy: GuardPolicy | None = None) -> str
         host, port, allow_unresolvable=policy.allow_unresolvable
     )
     for address in resolved:
-        reason = _is_disallowed_address(address, allow_private=policy.allow_private)
+        reason = disallowed_address(address, allow_private=policy.allow_private)
         if reason:
             # The address itself is not echoed back: it is infrastructure detail
             # about wherever this happens to be deployed.
@@ -219,7 +234,7 @@ async def assert_safe_url(url: str, *, policy: GuardPolicy | None = None) -> str
                 "the public internet.",
                 reason=reason,
             )
-    return url
+    return resolved
 
 
 def _same_origin(left: str, right: str) -> bool:
@@ -402,7 +417,7 @@ async def assert_safe_host(
         host, port, allow_unresolvable=policy.allow_unresolvable
     )
     for address in resolved:
-        reason = _is_disallowed_address(address, allow_private=policy.allow_private)
+        reason = disallowed_address(address, allow_private=policy.allow_private)
         if reason:
             raise UnsafeUrlError(
                 f"Host '{host}' resolves to an address that is not routable on "

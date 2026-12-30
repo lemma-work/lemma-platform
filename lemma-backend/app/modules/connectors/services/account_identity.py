@@ -15,6 +15,11 @@ from typing import Any
 import httpx
 
 from app.core.log.log import get_logger
+from app.core.net.pinned_transport import (
+    pinned_transport,
+    policy_address_check,
+    proxy_mounts,
+)
 
 logger = get_logger(__name__)
 
@@ -112,7 +117,11 @@ async def _telegram_identity(creds: dict) -> AccountIdentity:
     base = _str(creds.get("api_base_url")) or _TELEGRAM_API_BASE
     url = f"{base.rstrip('/')}{token}/getMe"
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
+        async with httpx.AsyncClient(
+            timeout=10,
+            transport=pinned_transport(policy_address_check()),
+            mounts=proxy_mounts(),
+        ) as client:
             response = await client.post(url)
             response.raise_for_status()
             result = (response.json() or {}).get("result") or {}

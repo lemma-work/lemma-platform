@@ -226,7 +226,7 @@ def test_a_token_from_the_environment_never_refreshes(monkeypatch, tmp_path) -> 
     assert attempts["n"] == 1
 
 
-def _closing_server(monkeypatch, *, code: int, give_up_after: int):
+def _closing_server(monkeypatch, *, code: int, give_up_after: int, ready: bool = False):
     """Stub `websockets` so every handshake is accepted, then closed with *code*.
 
     The shape the server now uses for a rejected session: an HTTP 401 never
@@ -241,16 +241,24 @@ def _closing_server(monkeypatch, *, code: int, give_up_after: int):
     attempts = {"n": 0}
 
     class _Socket:
+        said_ready = not ready
+
         async def __aenter__(self):
             return self
 
         async def __aexit__(self, *_exc):
             return False
 
+        async def send(self, _frame):
+            return None
+
         def __aiter__(self):
             return self
 
         async def __anext__(self):
+            if not self.said_ready:
+                self.said_ready = True
+                return json.dumps({"type": "ready"})
             raise ConnectionClosedError(Close(code, "rejected"), None)
 
     def _connect(*_args, **_kwargs):
@@ -318,6 +326,35 @@ def test_a_forbidden_or_not_found_close_stops_without_retrying(
 
     assert excinfo.value.exit_code != 0
     assert attempts["n"] == 1
+
+
+@pytest.mark.parametrize(
+    ("steady_after", "waited"), [(10.0, [0.5, 1.0, 2.0]), (0.0, [0.5] * 3)]
+)
+def test_only_a_socket_that_was_usable_for_a_while_starts_the_wait_again(
+    monkeypatch, tmp_path, steady_after, waited
+) -> None:
+    """`ready` and then a close, over and over, is a server that is failing."""
+    import asyncio
+
+    from lemma_cli.cli_core import watch as watch_module
+
+    waits: list[float] = []
+
+    async def note(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr("random.uniform", lambda _least, most: most)
+    monkeypatch.setattr("asyncio.sleep", note)
+    monkeypatch.setattr(watch_module, "_STEADY_AFTER_SECONDS", steady_after)
+    _closing_server(monkeypatch, code=1011, give_up_after=3, ready=True)
+
+    with pytest.raises(KeyboardInterrupt):
+        asyncio.run(
+            watch_module._run(_rotated_session_state(tmp_path), "POD", None, None)
+        )
+
+    assert waits == waited
 
 
 # --- TLS -----------------------------------------------------------------------

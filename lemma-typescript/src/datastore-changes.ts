@@ -139,6 +139,11 @@ const RECONNECT_BASE_DELAY_MS = 500;
 const RECONNECT_MAX_DELAY_MS = 30_000;
 /** A socket with no subscriptions closes after this, so a remount reuses it. */
 const IDLE_CLOSE_MS = 1_000;
+/** How long a socket has to have been usable for the next one to be opened as
+ *  quickly as the first. `ready` alone is not enough: a server that says it and
+ *  then ends the socket would be dialled about twice a second for as long as it
+ *  did, with every subscription sent again each time. */
+const STEADY_AFTER_MS = 10_000;
 /** Keepalive, under the idle timeout of common proxies. */
 const PING_INTERVAL_MS = 25_000;
 /** Close code for a missing, invalid or expired session: refresh and retry. */
@@ -252,8 +257,11 @@ class Subscription {
 export class LiveConnection {
     private socket: WebSocket | null = null;
     private ready = false;
+    private readyAt = 0;
     private attempt = 0;
     private authRefreshed = false;
+    /** A refresh is out: the socket is opened again with what it returns. */
+    private refreshing = false;
     /**
      * The token a refresh after 4401 returned, presented on the next connect.
      * `getAccessToken` alone may answer with the token the client was built
@@ -289,7 +297,7 @@ export class LiveConnection {
         const subscription = new Subscription(`s${this.nextId++}`, options);
         this.subscriptions.set(subscription.id, subscription);
         subscription.setStatus(
-            this.attempt === 0 ? "connecting" : "reconnecting",
+            this.ready || this.attempt === 0 ? "connecting" : "reconnecting",
         );
         if (this.ready) this.send(subscription.subscribeFrame());
         else this.ensureConnecting();
@@ -323,6 +331,7 @@ export class LiveConnection {
         if (
             this.socket ||
             this.connecting ||
+            this.refreshing ||
             this.reconnectTimer != null ||
             this.closed
         )
@@ -398,10 +407,10 @@ export class LiveConnection {
         }
         if (frame.type === "ready") {
             // Not `onopen`: the server accepts before it authenticates, so only
-            // `ready` says the session was taken. Backoff resets here too, so a
-            // server that accepts and then drops the socket is not hammered.
+            // `ready` says the session was taken. The backoff is reset when the
+            // socket closes, by how long it had been usable (`onClose`).
             this.ready = true;
-            this.attempt = 0;
+            this.readyAt = Date.now();
             this.authRefreshed = false;
             for (const sub of this.subscriptions.values()) {
                 sub.cancelRetry(); // re-sent now; a pending retry would duplicate it
@@ -529,6 +538,8 @@ export class LiveConnection {
 
     private onClose(code: number): void {
         this.socket = null;
+        if (this.ready && Date.now() - this.readyAt >= STEADY_AFTER_MS)
+            this.attempt = 0;
         this.ready = false;
         this.stopPing();
         for (const sub of this.subscriptions.values()) sub.cancelRetry();
@@ -547,10 +558,12 @@ export class LiveConnection {
                 return;
             }
             this.authRefreshed = true;
+            this.refreshing = true;
             this.auth.refreshAccessToken().then(
                 (token) => {
+                    this.refreshing = false;
                     this.renewedToken = token || null;
-                    this.scheduleReconnect();
+                    this.scheduleReconnect({ renewed: true });
                 },
                 (error: unknown) =>
                     this.failAll(
@@ -582,7 +595,9 @@ export class LiveConnection {
         this.scheduleReconnect();
     }
 
-    private scheduleReconnect(): void {
+    /** `renewed`: with a token just renewed, which is one to try however few
+     *  reconnects are allowed. */
+    private scheduleReconnect({ renewed = false } = {}): void {
         if (this.closed) return;
         if (this.auth.getState?.().status === "unauthenticated") {
             this.failAll(new Error("Datastore change stream: signed out"));
@@ -590,7 +605,7 @@ export class LiveConnection {
         }
         for (const sub of [...this.subscriptions.values()]) {
             const max = sub.options.maxRetries;
-            if (max != null && this.attempt >= max) {
+            if (!renewed && max != null && this.attempt >= max) {
                 this.end(sub, "max reconnect attempts reached");
             }
         }

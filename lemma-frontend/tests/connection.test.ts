@@ -6,6 +6,7 @@ import {
     healthAnswered,
     isTransportFailure,
     probeDelay,
+    rereadDelay,
     suspect,
 } from "../src/shell/connection.ts";
 
@@ -46,11 +47,18 @@ test("one failed request does not show the strip; a failed probe does", () => {
 
 test("recovery after the strip was shown refetches, and the backoff is capped", () => {
     let connection = afterProbe(suspect(CONNECTED), false).next;
-    const delays = [probeDelay(connection)];
+    const delays = [probeDelay(connection, () => 1)];
     for (let i = 0; i < 5; i++) {
         connection = afterProbe(connection, false).next;
-        delays.push(probeDelay(connection));
+        delays.push(probeDelay(connection, () => 1));
+        assert.equal(probeDelay(connection, () => 0), delays.at(-1)! / 2);
     }
     assert.deepEqual(delays, [1_000, 2_000, 4_000, 5_000, 5_000, 5_000]);
     assert.deepEqual(afterProbe(connection, true), { next: CONNECTED, recovered: true });
+});
+
+test("the page is read whole after a recovery, but not again for each one that follows", () => {
+    assert.equal(rereadDelay(null, 5_000), 0, "the first at once");
+    assert.equal(rereadDelay(10_000, 15_000), 25_000);
+    assert.equal(rereadDelay(10_000, 60_000), 0);
 });

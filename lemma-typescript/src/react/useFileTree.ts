@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { DirectoryTreeNode, DirectoryTreeResponse } from "../types.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseFileTreeOptions {
@@ -31,6 +32,7 @@ export function useFileTree({
   rootPath = "/",
   filesPerDirectory = 3,
 }: UseFileTreeOptions): UseFileTreeResult {
+  const clientRef = useSameClient(client);
   const [response, setResponse] = useState<DirectoryTreeResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -53,7 +55,7 @@ export function useFileTree({
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const nextResponse = await scopedClient.files.tree({
         rootPath: overrides.rootPath ?? rootPath,
         filesPerDirectory: overrides.filesPerDirectory ?? filesPerDirectory,
@@ -69,7 +71,7 @@ export function useFileTree({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, enabled, filesPerDirectory, podId, rootPath]);
+  }, [clientRef, enabled, filesPerDirectory, podId, rootPath]);
 
   useEffect(() => {
     if (!enabled) {

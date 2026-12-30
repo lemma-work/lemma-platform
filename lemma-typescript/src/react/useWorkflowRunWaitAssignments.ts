@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { WorkflowRunWait } from "../types.js";
+import { useNextPage } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseWorkflowRunWaitAssignmentsOptions {
@@ -31,12 +33,15 @@ export function useWorkflowRunWaitAssignments({
   limit = 100,
   pageToken = null,
 }: UseWorkflowRunWaitAssignmentsOptions): UseWorkflowRunWaitAssignmentsResult {
+  const clientRef = useSameClient(client);
   const [assignments, setAssignments] = useState<WorkflowRunWait[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+
+  const { nextPage, restart } = useNextPage({ clientRef, podId, enabled }, nextPageToken);
 
   const refresh = useCallback(async (
     overrides: { limit?: number; pageToken?: string | null } = {},
@@ -51,11 +56,12 @@ export function useWorkflowRunWaitAssignments({
       return [];
     }
 
+    restart();
     setIsLoading(true);
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.workflows.runs.waitingAssignedToMe({
         limit: overrides.limit ?? limit,
         pageToken: overrides.pageToken ?? pageToken ?? undefined,
@@ -74,7 +80,7 @@ export function useWorkflowRunWaitAssignments({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, enabled, limit, pageToken, podId]);
+  }, [clientRef, enabled, limit, pageToken, podId, restart]);
 
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<WorkflowRunWait[]> => {
     if (!enabled || !nextPageToken || isLoading || isLoadingMore) {
@@ -82,14 +88,16 @@ export function useWorkflowRunWaitAssignments({
     }
 
     setIsLoadingMore(true);
-    setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
-      const response = await scopedClient.workflows.runs.waitingAssignedToMe({
-        limit: overrides.limit ?? limit,
-        pageToken: nextPageToken,
+      const response = await nextPage((from) => {
+        setError(null);
+        return from.workflows.runs.waitingAssignedToMe({
+          limit: overrides.limit ?? limit,
+          pageToken: nextPageToken,
+        });
       });
+      if (!response) return [];
       const moreAssignments = response.items ?? [];
       setAssignments((previous) => [...previous, ...moreAssignments]);
       setTotal((response as { total?: number }).total ?? assignments.length + moreAssignments.length);
@@ -102,7 +110,7 @@ export function useWorkflowRunWaitAssignments({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [assignments.length, client, enabled, isLoading, isLoadingMore, limit, nextPageToken, podId]);
+  }, [assignments.length, enabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken]);
 
   useEffect(() => {
     if (!enabled) {

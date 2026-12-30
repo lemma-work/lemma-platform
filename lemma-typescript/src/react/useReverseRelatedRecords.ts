@@ -2,7 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import { parseForeignKeyReference } from "../datastore-query.js";
 import type { RecordSort, Table } from "../types.js";
-import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
+import { useAutoLoad } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
+import { normalizeError, pinPodClient, stringifyComparable } from "./utils.js";
 
 /**
  * React hook for finding records in *other* tables that reference a given
@@ -104,6 +106,37 @@ function pickDefaultFields(table: Table, foreignKey: string): string[] {
   return next.slice(0, 6);
 }
 
+/** How long one reading of the tables serves every hook that wants it. */
+const TABLES_FRESH_MS = 60_000;
+/** Kept against the session, so that nobody is answered with what somebody
+ *  signed in before them was allowed to see. */
+const tablesRead = new WeakMap<object, Map<string, { at: number; tables: Promise<Table[]> }>>();
+
+/**
+ * Every table with its columns, to find the foreign keys that point somewhere.
+ *
+ * The list is lean, so this is a request for each table, and the answer is the
+ * same for every record: a page of rows each asking what refers to it shares
+ * one reading. It is a pod's, as the session sees it, whichever client asks.
+ */
+function readTables(client: LemmaClient, limit: number, fresh: boolean): Promise<Table[]> {
+  const session = client.auth?.session ?? client;
+  const read = tablesRead.get(session) ?? new Map<string, { at: number; tables: Promise<Table[]> }>();
+  tablesRead.set(session, read);
+  const key = stringifyComparable([client.podId, limit]);
+  const known = read.get(key);
+  if (known && !fresh && Date.now() - known.at < TABLES_FRESH_MS) return known.tables;
+  const tables = client.tables.list({ limit }).then((response) => (
+    Promise.all((response.items ?? []).map((entry) => client.tables.get(entry.name)))
+  ));
+  const reading = { at: Date.now(), tables };
+  read.set(key, reading);
+  tables.catch(() => {
+    if (read.get(key) === reading) read.delete(key);
+  });
+  return tables;
+}
+
 export function useReverseRelatedRecords<TRow extends Record<string, unknown> = Record<string, unknown>>({
   client,
   podId,
@@ -118,6 +151,7 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
   enabled = true,
   autoLoad = true,
 }: UseReverseRelatedRecordsOptions): UseReverseRelatedRecordsResult<TRow> {
+  const clientRef = useSameClient(client);
   const [parentTable, setParentTable] = useState<Table | null>(null);
   const [relatedTable, setRelatedTable] = useState<Table | null>(null);
   const [parentRecord, setParentRecord] = useState<Record<string, unknown> | null>(null);
@@ -127,8 +161,8 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
   const [records, setRecords] = useState<TRow[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
+  const { load: autoLoader, isLoading, begin, stop } = useAutoLoad("useReverseRelatedRecords");
 
   const trimmedTableName = tableName.trim();
   const trimmedRecordId = typeof recordId === "string" ? recordId.trim() : "";
@@ -140,7 +174,8 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
   const stableSort = useMemo(() => sort, [sortKey]);
   const isEnabled = enabled && trimmedTableName.length > 0 && trimmedRecordId.length > 0;
 
-  const refresh = useCallback(async (signal?: AbortSignal): Promise<TRow[]> => {
+
+  const load = useCallback(async (signal?: AbortSignal, fresh = false): Promise<TRow[]> => {
     if (!isEnabled) {
       setParentTable(null);
       setRelatedTable(null);
@@ -152,27 +187,19 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
       setTotal(0);
       setNextPageToken(null);
       setError(null);
-      setIsLoading(false);
+      stop();
       return [];
     }
 
-    setIsLoading(true);
+    const over = begin();
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
-      const [tablesResponse, parentRecordResponse] = await Promise.all([
-        scopedClient.tables.list({ limit: tablesLimit }),
+      const scopedClient = pinPodClient(clientRef.current, podId);
+      const [listedTables, parentRecordResponse] = await Promise.all([
+        readTables(scopedClient, tablesLimit, fresh),
         scopedClient.records.get(trimmedTableName, trimmedRecordId),
       ]);
-
-      if (signal?.aborted) return [];
-
-      // The tables list returns lean summaries (no columns); fetch each table's
-      // full schema to discover foreign-key relations pointing at the parent.
-      const listedTables = await Promise.all(
-        (tablesResponse.items ?? []).map((entry) => scopedClient.tables.get(entry.name)),
-      );
 
       if (signal?.aborted) return [];
 
@@ -270,10 +297,10 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
       setError(normalized);
       return [];
     } finally {
-      if (!signal?.aborted) setIsLoading(false);
+      over();
     }
   }, [
-    client,
+    clientRef,
     isEnabled,
     limit,
     offset,
@@ -298,27 +325,15 @@ export function useReverseRelatedRecords<TRow extends Record<string, unknown> = 
       setTotal(0);
       setNextPageToken(null);
       setError(null);
-      setIsLoading(false);
+      stop();
       return;
     }
 
     if (!autoLoad) return;
-    const controller = new AbortController();
-    let cancelled = false;
-    (async () => {
-      try {
-        await refresh(controller.signal);
-      } catch {
-        if (!cancelled) {
-          setError(normalizeError(new Error("Failed to load reverse-related records."), "Failed to load reverse-related records."));
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [autoLoad, isEnabled, refresh]);
+    return autoLoader((signal) => { void load(signal); });
+  }, [autoLoad, autoLoader, isEnabled, load]);
+
+  const refresh = useCallback(() => load(undefined, true), [load]);
 
   return useMemo(() => ({
     parentTable,

@@ -28,6 +28,7 @@ import { quoted } from "@/docs/doc-ask";
 import { isForbidden } from "@/session/auth-state";
 import { joinFrontmatter, splitFrontmatter } from "@/skills/skill-frontmatter";
 import { SAVE_AFTER_MS, describeSave, sayLocked, type SaveState } from "./document-save";
+import { keepLooking } from "./file-watch";
 import { useDocAsk } from "@/docs/doc-ask";
 import { ChatIcon } from "@/ui/icons";
 import { usePaneVisible } from "@/shell/pane-visible";
@@ -476,7 +477,9 @@ export function DocumentEditor({ podId, path, text }: { podId: string; path: str
        On screen means this pane in front as well as the browser tab: a page
        left open behind another stops asking, and asks at once on the way
        back. The last stamp outlives the pause in a ref, so that first ask
-       can still tell an edit made while it was hidden.
+       can still tell an edit made while it was hidden. One left alone is
+       looked at less often, and one the server refuses less often still
+       (`file-watch.ts`).
 
        A stamp that is the fingerprint of something this editor wrote is our
        own save: the editor and the file cache already hold those words, and
@@ -486,23 +489,20 @@ export function DocumentEditor({ podId, path, text }: { podId: string; path: str
     useEffect(() => {
         if (!asPage || source.label !== "live" || !visible) return;
         let stopped = false;
-        const tick = async () => {
-            if (document.hidden) return;
-            try {
-                const meta = (await lemma(podId).files.get(path)) as { content_sha256?: string | null; updated_at?: string | null };
-                if (stopped) return;
-                const stamp = meta.content_sha256 ?? meta.updated_at ?? null;
-                const last = lastStamp.current?.path === path ? lastStamp.current.stamp : null;
-                const ours = meta.content_sha256 != null && ourStamps.current.includes(meta.content_sha256);
-                if (last !== null && stamp !== last && !ours) void cache.invalidateQueries({ queryKey: ["file", podId, path] });
-                lastStamp.current = { path, stamp };
-            } catch {
-                /* The next tick asks again. */
-            }
-        };
-        void tick();
-        const timer = setInterval(() => void tick(), 4000);
-        return () => { stopped = true; clearInterval(timer); };
+        const stopLooking = keepLooking(async () => {
+            const client = lemma(podId);
+            if (document.hidden || client.auth.getState().status === "unauthenticated") return "skipped";
+            const meta = (await client.files.get(path)) as { content_sha256?: string | null; updated_at?: string | null };
+            if (stopped) return "skipped";
+            const stamp = meta.content_sha256 ?? meta.updated_at ?? null;
+            const last = lastStamp.current?.path === path ? lastStamp.current.stamp : null;
+            const ours = meta.content_sha256 != null && ourStamps.current.includes(meta.content_sha256);
+            const moved = last !== null && stamp !== last;
+            if (moved && !ours) void cache.invalidateQueries({ queryKey: ["file", podId, path] });
+            lastStamp.current = { path, stamp };
+            return moved ? "changed" : "same";
+        });
+        return () => { stopped = true; stopLooking(); };
     }, [asPage, cache, path, podId, visible]);
 
     /* Typing stops, the file is written. No button, because a button on a
