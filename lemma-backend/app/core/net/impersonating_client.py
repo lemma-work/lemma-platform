@@ -30,11 +30,14 @@ to look the name up again it could be given a different answer.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
+
+import idna
 
 from app.core.config import settings
 from app.core.log.log import get_logger
@@ -58,6 +61,8 @@ _pinned: ContextVar[tuple[str, ...]] = ContextVar("impersonated_pin", default=()
 # The fingerprint to wear. "chrome" tracks the newest Chrome curl_cffi knows,
 # which is the point: a pinned old version is itself a tell.
 _IMPERSONATE = "chrome"
+
+_HOST_NAME = re.compile(r"[a-z0-9._-]+")
 
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
 
@@ -200,6 +205,34 @@ def web_page_policy() -> GuardPolicy:
     return replace(GuardPolicy.from_settings(), allow_http=True)
 
 
+def _with_ascii_host(url: str) -> str:
+    """``url`` with its host in the one form every reader agrees on.
+
+    curl turns an international name into punycode before looking it up, so a
+    pin under the name as written would never match, and curl would look it up
+    itself. The host left here is plain letters, digits, dots and hyphens (or
+    an IPv6 literal): nothing the check could read one way and curl another.
+    """
+    parts = urlsplit(url.strip())
+    host = parts.hostname or ""
+    if not host or "@" in parts.netloc:
+        return url  # The guard refuses both, and says which.
+    try:
+        name = host if host.isascii() else idna.encode(host, uts46=True).decode()
+        port = parts.port
+    except (idna.IDNAError, ValueError) as exc:
+        raise UnsafeUrlError("URL has an invalid host.", reason="invalid_host") from exc
+    if ":" in name:
+        netloc = f"[{name}]"
+    elif _HOST_NAME.fullmatch(name):
+        netloc = name
+    else:
+        raise UnsafeUrlError("URL has an invalid host.", reason="invalid_host")
+    if port is not None:
+        netloc = f"{netloc}:{port}"
+    return urlunsplit(parts._replace(netloc=netloc))
+
+
 async def _pin_to_checked_address(url: str, policy: GuardPolicy) -> tuple[str, ...]:
     """Check ``url``, and curl's entry for connecting where it was checked.
 
@@ -257,6 +290,7 @@ async def fetch_guarded_impersonated(
     policy = policy or web_page_policy()
     current = url
     for _ in range(max_redirects + 1):
+        current = _with_ascii_host(current)
         pin = _pinned.set(await _pin_to_checked_address(current, policy))
         try:
             async with session.stream(

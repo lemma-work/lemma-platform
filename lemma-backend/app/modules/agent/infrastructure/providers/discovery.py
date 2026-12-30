@@ -25,6 +25,7 @@ from app.core.net.pinned_transport import (
 )
 from app.core.net.url_guard import UnsafeUrlError, disallowed_address
 from app.modules.agent.infrastructure.providers.transport_errors import (
+    NOT_HTTPS,
     local_model_server_name,
 )
 from app.modules.agent.services.context_budget import (
@@ -416,6 +417,8 @@ def provider_address_check(base_url: str, *, scope: object) -> AddressCheck | No
     a private network. Everyone else's was typed by a user, so it is held to
     the rule it was saved under, at each connection.
 
+    Plain http is refused here too, for a provider saved before the rule.
+
     A model server on this computer keeps answering while the installation is
     shared: it was added before, by name, and sharing only stops another being
     added. A name that merely *resolves* to loopback gets no such allowance.
@@ -432,6 +435,9 @@ def provider_address_check(base_url: str, *, scope: object) -> AddressCheck | No
         reason = disallowed_address(address)
         if reason:
             raise UnsafeUrlError(_PUBLIC_URL_ERROR, reason=reason)
+        if parsed.scheme != "https":
+            # Saved before https was required. Nothing has been sent yet.
+            raise UnsafeUrlError(_HTTPS_ONLY_ERROR, reason=NOT_HTTPS)
 
     return check
 

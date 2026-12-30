@@ -41,6 +41,7 @@ __all__ = [
     "connection_failure_message",
     "local_model_server_down_message",
     "local_model_server_name",
+    "NOT_HTTPS",
     "provider_address_refused",
     "response_budget_expiry",
     "response_budget_message",
@@ -146,16 +147,20 @@ def response_budget_message(exc: ModelResponseBudgetExceeded) -> str:
     )
 
 
-def provider_address_refused(exc: BaseException) -> bool:
-    """Whether Lemma refused to connect, because of where the address led."""
+#: ``UnsafeUrlError.reason`` for a provider whose URL is plain http.
+NOT_HTTPS = "scheme_not_allowed"
+
+
+def provider_address_refused(exc: BaseException) -> str | None:
+    """Why Lemma refused to connect to the provider's address, if it did."""
     current: BaseException | None = exc
     for _ in range(8):
         if current is None:
-            return False
+            return None
         if isinstance(current, UnsafeUrlError):
-            return True
+            return current.reason
         current = current.__cause__ or current.__context__
-    return False
+    return None
 
 
 def _provider_connection_error(exc: BaseException) -> bool:

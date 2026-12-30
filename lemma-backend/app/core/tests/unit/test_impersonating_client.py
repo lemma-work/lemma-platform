@@ -68,6 +68,16 @@ class _FakeSession:
         yield response
 
 
+@pytest.fixture(autouse=True)
+def _names_resolve(monkeypatch):
+    """Every name is public, whatever network the suite runs on."""
+
+    async def getaddrinfo(_self, _host, port, **_kwargs):
+        return [(2, 1, 6, "", ("93.184.215.14", port))]
+
+    monkeypatch.setattr(asyncio.BaseEventLoop, "getaddrinfo", getaddrinfo)
+
+
 async def _fetch(session: _FakeSession, url: str, **kwargs):
     return await fetch_guarded_impersonated(url, timeout=5, session=session, **kwargs)
 
@@ -138,11 +148,13 @@ class TestTheConnectionIsPinned:
 
     async def test_fetches_at_the_same_time_keep_their_own_addresses(self, resolver):
         policy = GuardPolicy(allow_private=True, allow_http=True)
+        names = [f"site{n}.invalid" for n in range(8)]
+        all_waiting = asyncio.Barrier(len(names))
 
         async def answer(reader, writer):
             head = await reader.readuntil(b"\r\n\r\n")
             name = head.lower().split(b"host: ")[1].split(b":")[0]
-            await asyncio.sleep(0.05)
+            await all_waiting.wait()
             writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n" % len(name))
             writer.write(name)
             await writer.drain()
@@ -152,7 +164,6 @@ class TestTheConnectionIsPinned:
         server = await asyncio.start_server(answer, "127.0.0.1", 0)
         async with server:
             port = server.sockets[0].getsockname()[1]
-            names = [f"site{n}.invalid" for n in range(8)]
             try:
                 pages = await asyncio.gather(
                     *(
@@ -168,6 +179,57 @@ class TestTheConnectionIsPinned:
             finally:
                 await close_impersonating_client()
         assert [page.body.decode() for page in pages] == names
+
+    @pytest.mark.parametrize("host", ["bücher.invalid", "BÜCHER.invalid."])
+    async def test_an_international_name_is_pinned_too(self, resolver, host):
+        """curl looks these up in punycode: a pin under any other spelling is
+        ignored, and curl goes and finds an address of its own."""
+        seen: list[bytes] = []
+
+        async def answer(reader, writer):
+            head = await reader.readuntil(b"\r\n\r\n")
+            seen.append(head)
+            if b"GET /moved" in head:
+                body = b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"
+            else:
+                body = (
+                    f"HTTP/1.1 302 Found\r\nLocation: http://straße.invalid:{port}"
+                    "/moved\r\nContent-Length: 0\r\n\r\n"
+                ).encode()
+            writer.write(body)
+            await writer.drain()
+            writer.close()
+
+        asked = resolver([["127.0.0.1"]])
+        server = await asyncio.start_server(answer, "127.0.0.1", 0)
+        async with server:
+            port = server.sockets[0].getsockname()[1]
+            try:
+                page = await fetch_guarded_impersonated(
+                    f"http://{host}:{port}/",
+                    max_bytes=1000,
+                    timeout=5,
+                    policy=GuardPolicy(allow_private=True, allow_http=True),
+                )
+            finally:
+                await close_impersonating_client()
+
+        assert page.body == b"ok"
+        assert [name.rstrip(".") for name in asked] == [
+            "xn--bcher-kva.invalid",
+            "xn--strae-oqa.invalid",
+        ]
+        assert len(seen) == 2
+
+    @pytest.mark.parametrize(
+        "url", ["https://ex%61mple.com/", "https://exa\\mple.com/", "https://a..ü/"]
+    )
+    async def test_a_host_readers_may_disagree_about_is_refused(self, url):
+        session = _FakeSession({})
+        with pytest.raises(UnsafeUrlError) as refused:
+            await _fetch(session, url, max_bytes=1000)
+        assert refused.value.reason == "invalid_host"
+        assert session.requested == []
 
     async def test_a_name_that_resolves_nowhere_is_never_handed_to_curl(self, resolver):
         resolver([[]])

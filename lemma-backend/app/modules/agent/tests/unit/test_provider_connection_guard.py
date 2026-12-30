@@ -137,3 +137,23 @@ async def test_a_refused_address_is_not_retried_and_says_why(hosted):
     message = classify_run_failure(failed.value).message
     assert "private network" in message
     assert "127.0.0.1" not in message
+
+
+async def test_a_provider_saved_with_http_is_sent_nothing_and_says_why(hosted):
+    """Saved before https was required. The address itself is fine, so only the
+    scheme stops it, and it has to before the key goes out."""
+    from openai import AsyncOpenAI
+
+    url = "http://93.184.215.14/v1"
+    client = AsyncOpenAI(
+        api_key="test",
+        base_url=url,
+        max_retries=0,
+        http_client=factory._build_provider_client(_check(url)),
+    )
+    # Raised by the check, which runs before there is a socket to send on.
+    with pytest.raises((UnsafeUrlError, APIConnectionError)) as failed:
+        await client.models.list()
+
+    assert is_retryable_stream_error(failed.value) is False
+    assert "https" in classify_run_failure(failed.value).message

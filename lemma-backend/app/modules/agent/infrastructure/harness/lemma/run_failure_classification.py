@@ -30,6 +30,7 @@ from app.modules.agent.infrastructure.harness.lemma.retry import (
     HarnessDriverCancelled,
 )
 from app.modules.agent.infrastructure.providers.transport_errors import (
+    NOT_HTTPS,
     connection_failure_message,
     is_retryable_stream_error,
     provider_address_refused,
@@ -209,7 +210,14 @@ def _runtime_failure_message(exc: BaseException) -> str:
     expiry = response_budget_expiry(exc)
     if expiry is not None:
         return response_budget_message(expiry)
-    if provider_address_refused(exc):
+    refused = provider_address_refused(exc)
+    if refused == NOT_HTTPS:
+        return (
+            "This model's address uses http, so Lemma did not connect to it: "
+            "your messages and its API key would be sent unencrypted. Give it "
+            f"an https address ({_SETTINGS})."
+        )
+    if refused is not None:
         return (
             "This model's address leads to a private network, so Lemma did not "
             f"connect to it. Give it a public address ({_SETTINGS})."
