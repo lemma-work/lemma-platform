@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import { FunctionRunFailedError } from "../http.js";
+import { refreshFailureKind } from "../reachability.js";
 import {
   functionRunPollDelay,
   isTerminalFunctionStatus,
   normalizeRunStatus,
   sleep,
+  unansweredWait,
 } from "../run-utils.js";
 import type { FunctionRun, FunctionRunSummary } from "../types.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient, resolvePodId } from "./utils.js";
 
 export interface UseFunctionSessionOptions {
@@ -34,7 +37,8 @@ export interface UseFunctionSessionResult {
    * Start a run and wait for it, updating the state as it goes. The latest
    * start wins: a second start stops the first one's wait, and unmounting
    * stops it too. A start cut short that way resolves with its run as last
-   * seen (unfinished) and no longer touches the state.
+   * seen (unfinished) and no longer touches the state. Putting another run on
+   * screen while it waits does not stop it, but its run is no longer shown.
    */
   start: (options?: {
     functionName?: string;
@@ -72,10 +76,11 @@ export function useFunctionSession({
   onRun,
   onError,
 }: UseFunctionSessionOptions): UseFunctionSessionResult {
+  const clientRef = useSameClient(client);
   const [runId, setRunIdState] = useState<string | null>(externalRunId);
   const [run, setRun] = useState<FunctionRun | null>(null);
   const [status, setStatus] = useState<string | undefined>(undefined);
-  const [isPolling, setIsPolling] = useState(false);
+  const [polls, setPolls] = useState<readonly { runId: string }[]>([]);
   const [error, setError] = useState<Error | null>(null);
 
   const onRunRef = useRef(onRun);
@@ -89,6 +94,9 @@ export function useFunctionSession({
   // The latest `start`'s wait. A second `start` aborts the first one's, and
   // so does unmounting: only the latest start's run reaches the state.
   const startControllerRef = useRef<AbortController | null>(null);
+  const selectedRunIdRef = useRef<string | null>(externalRunId);
+  /** The error shown for a read the server did not answer, until it does. */
+  const unansweredRef = useRef<Error | null>(null);
 
   useEffect(() => { onRunRef.current = onRun; }, [onRun]);
   useEffect(() => () => {
@@ -97,47 +105,68 @@ export function useFunctionSession({
   }, []);
   useEffect(() => { onErrorRef.current = onError; }, [onError]);
 
-  const setRunId = useCallback((nextRunId: string | null) => {
-    setRunIdState(nextRunId);
-    if (!nextRunId) {
-      setRun(null);
-      setStatus(undefined);
-    }
+  const beginPolling = useCallback((polledRunId: string, signal: AbortSignal) => {
+    const poll = { runId: polledRunId };
+    const endPolling = () => setPolls((current) =>
+      current.includes(poll) ? current.filter((other) => other !== poll) : current);
+    setPolls((current) => [...current, poll]);
+    signal.addEventListener("abort", endPolling, { once: true });
+    return endPolling;
   }, []);
 
-  useEffect(() => {
-    setRunIdState((current) => current === externalRunId ? current : externalRunId);
-    if (!externalRunId) {
-      setRun(null);
-      setStatus(undefined);
+  const holdRun = useCallback((nextRun: FunctionRun | null) => {
+    const nextStatus = normalizeRunStatus(nextRun?.status);
+    finishedRunIdRef.current = nextRun && isTerminalFunctionStatus(nextStatus) ? nextRun.id : null;
+    setRun(nextRun);
+    setStatus(nextStatus);
+  }, []);
+
+  const setRunId = useCallback((nextRunId: string | null) => {
+    selectedRunIdRef.current = nextRunId;
+    setRunIdState(nextRunId);
+    if (!nextRunId) holdRun(null);
+  }, [holdRun]);
+
+  useEffect(() => { setRunId(externalRunId); }, [externalRunId, setRunId]);
+
+  /** Reads the run. `unanswered` is the server not having said anything about
+   *  it, as against refusing, and `tell` whether that is news: a refusal
+   *  always is. What comes back once `signal` is aborted is not the state of
+   *  the run being followed, and is dropped. */
+  const look = useCallback(async (
+    id: string,
+    { tell = true, signal }: { tell?: boolean; signal?: AbortSignal } = {},
+  ): Promise<{ run: FunctionRun | null; unanswered: { error: unknown } | null }> => {
+    let read = false;
+    try {
+      const scopedClient = resolvePodClient(clientRef.current, resolvePodId(clientRef.current, podId));
+      const name = resolveFunctionName(functionName);
+      const nextRun = await scopedClient.functions.runs.get(name, id);
+      if (signal?.aborted) return { run: null, unanswered: null };
+      read = true;
+
+      holdRun(nextRun);
+      onRunRef.current?.(nextRun);
+
+      return { run: nextRun, unanswered: null };
+    } catch (refreshError) {
+      if (signal?.aborted) return { run: null, unanswered: null };
+      // Once the run has been read, what failed is the caller's own `onRun`.
+      const unanswered = !read && refreshFailureKind(refreshError) === "unreachable" ? { error: refreshError } : null;
+      if (tell || !unanswered) {
+        const normalized = normalizeError(refreshError, "Failed to fetch function run.");
+        if (unanswered) unansweredRef.current = normalized;
+        setError(normalized);
+        onErrorRef.current?.(refreshError);
+      }
+      return { run: null, unanswered };
     }
-  }, [externalRunId]);
+  }, [clientRef, functionName, holdRun, podId]);
 
   const refresh = useCallback(async (explicitRunId?: string | null): Promise<FunctionRun | null> => {
     const id = explicitRunId ?? runId;
-    if (!id) return null;
-
-    try {
-      const scopedClient = resolvePodClient(client, resolvePodId(client, podId));
-      const name = resolveFunctionName(functionName);
-      const nextRun = await scopedClient.functions.runs.get(name, id);
-
-      setRun(nextRun);
-      const nextStatus = normalizeRunStatus(nextRun.status);
-      if (isTerminalFunctionStatus(nextStatus)) {
-        finishedRunIdRef.current = id;
-      }
-      setStatus(nextStatus);
-      onRunRef.current?.(nextRun);
-
-      return nextRun;
-    } catch (refreshError) {
-      const normalized = normalizeError(refreshError, "Failed to fetch function run.");
-      setError(normalized);
-      onErrorRef.current?.(refreshError);
-      return null;
-    }
-  }, [client, functionName, podId, runId]);
+    return id ? (await look(id)).run : null;
+  }, [look, runId]);
 
   const listHistory = useCallback(async (options: {
     functionName?: string;
@@ -145,7 +174,7 @@ export function useFunctionSession({
     pageToken?: string;
   } = {}): Promise<FunctionRunSummary[]> => {
     try {
-      const scopedClient = resolvePodClient(client, resolvePodId(client, podId));
+      const scopedClient = resolvePodClient(clientRef.current, resolvePodId(clientRef.current, podId));
       const name = resolveFunctionName(functionName, options.functionName);
       const response = await scopedClient.functions.runs.list(name, {
         limit: options.limit,
@@ -159,7 +188,7 @@ export function useFunctionSession({
       onErrorRef.current?.(listError);
       return [];
     }
-  }, [client, functionName, podId]);
+  }, [clientRef, functionName, podId]);
 
   const start = useCallback(async (options: {
     functionName?: string;
@@ -174,7 +203,7 @@ export function useFunctionSession({
 
     setError(null);
 
-    const scopedClient = resolvePodClient(client, resolvePodId(client, podId));
+    const scopedClient = resolvePodClient(clientRef.current, resolvePodId(clientRef.current, podId));
     const name = resolveFunctionName(functionName, options.functionName);
 
     // Queued, not run inside this request: a run longer than the client's
@@ -190,26 +219,21 @@ export function useFunctionSession({
       // A later start, or unmounting, took over: this run no longer owns the
       // state, and writing it would mix two runs together.
       if (!current()) return;
-      const nextStatus = normalizeRunStatus(next.status);
-      if (isTerminalFunctionStatus(nextStatus)) {
-        finishedRunIdRef.current = next.id;
-      }
-      setRun(next);
-      setStatus(nextStatus);
+      if (selectedRunIdRef.current === next.id) holdRun(next);
       onRunRef.current?.(next);
     };
 
     if (!current()) return created;
     if (options.connect === false || isTerminalFunctionStatus(created.status)) {
-      setRunIdState(created.id);
+      setRunId(created.id);
       observe(created);
       return created;
     }
 
     waitingRunIdRef.current = created.id;
-    setRunIdState(created.id);
+    setRunId(created.id);
     observe(created);
-    setIsPolling(true);
+    const endPolling = beginPolling(created.id, controller.signal);
     try {
       return await scopedClient.functions.runs.wait(name, created.id, {
         maxPollIntervalMs: pollIntervalMs,
@@ -235,14 +259,12 @@ export function useFunctionSession({
       if (waitingRunIdRef.current === created.id) {
         waitingRunIdRef.current = null;
       }
-      if (current()) {
-        setIsPolling(false);
-      }
+      endPolling();
       if (startControllerRef.current === controller) {
         startControllerRef.current = null;
       }
     }
-  }, [client, functionName, podId, pollIntervalMs]);
+  }, [beginPolling, clientRef, functionName, holdRun, podId, pollIntervalMs, setRunId]);
 
   useEffect(() => {
     // With polling on, the poll's first look is this fetch; doing both read
@@ -252,21 +274,9 @@ export function useFunctionSession({
     }
 
     const controller = new AbortController();
-    let cancelled = false;
-    (async () => {
-      try {
-        await refresh(runId);
-      } catch {
-        if (!cancelled) {
-          // refresh handles errors internally
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-      controller.abort();
-    };
-  }, [autoPoll, refresh, runId]);
+    look(runId, { signal: controller.signal }).catch(() => undefined);
+    return () => controller.abort();
+  }, [autoPoll, look, runId]);
 
   useEffect(() => {
     if (!autoPoll || !runId || finishedRunIdRef.current === runId || waitingRunIdRef.current === runId) {
@@ -275,15 +285,18 @@ export function useFunctionSession({
 
     let active = true;
     const abortController = new AbortController();
+    const endPolling = beginPolling(runId, abortController.signal);
 
     const loop = async () => {
-      setIsPolling(true);
       let attempt = 0;
+      let failures = 0;
 
       while (active) {
-        const latest = await refresh(runId);
-        if (!latest) {
-          break;
+        const { run: latest, unanswered } = await look(runId, { tell: failures === 0, signal: abortController.signal });
+        if (!latest && !unanswered) break;
+        if (latest && failures > 0) {
+          setError((shown) => (shown === unansweredRef.current ? null : shown));
+          failures = 0;
         }
         const latestStatus = normalizeRunStatus(latest?.status);
 
@@ -292,8 +305,15 @@ export function useFunctionSession({
         }
 
         try {
-          await sleep(functionRunPollDelay(attempt, pollIntervalMs), abortController.signal);
-          attempt += 1;
+          if (!unanswered) {
+            await sleep(functionRunPollDelay(attempt, pollIntervalMs), abortController.signal);
+            attempt += 1;
+          } else {
+            // The server could not be asked. The run goes on without it.
+            const wait = unansweredWait(unanswered.error, failures);
+            failures += 1;
+            await sleep(wait, abortController.signal);
+          }
         } catch (sleepError) {
           if (sleepError instanceof Error && sleepError.name === "AbortError") {
             break;
@@ -301,28 +321,25 @@ export function useFunctionSession({
           throw sleepError;
         }
       }
-
-      setIsPolling(false);
     };
 
     void loop().catch((pollError) => {
       const normalized = normalizeError(pollError, "Failed while polling function run.");
       setError(normalized);
       onErrorRef.current?.(pollError);
-      setIsPolling(false);
-    });
+    }).finally(endPolling);
 
     return () => {
       active = false;
       abortController.abort();
     };
-  }, [autoPoll, pollIntervalMs, refresh, runId]);
+  }, [autoPoll, beginPolling, look, pollIntervalMs, runId]);
 
   return {
     runId,
     run,
     status,
-    isPolling,
+    isPolling: polls.some((poll) => poll.runId === runId),
     error,
     setRunId,
     start,

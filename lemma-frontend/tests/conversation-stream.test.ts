@@ -169,3 +169,16 @@ test("a socket that is down sends the caller to SSE at once, without waiting out
     assert.equal(socketCarries("connecting"), true);
     assert.equal(socketCarries("open"), true);
 });
+
+test("a reader that leaves before the socket answers leaves no subscription, and is not sent to SSE", async () => {
+    const fake = fakeLive({ silent: true });
+    const leaving = new AbortController();
+    const stream = socketRunStream(deps(fake.live), { conversationId: "conv-1", signal: leaving.signal });
+    leaving.abort();
+    await assert.rejects(stream, (error: Error) => error.name === "AbortError" && !(error instanceof SocketUnavailable));
+    assert.equal(fake.closed(), true);
+
+    const late = fakeLive();
+    await assert.rejects(socketRunStream(deps(late.live), { conversationId: "conv-1", signal: leaving.signal }), { name: "AbortError" });
+    assert.equal(late.closed(), true);
+});

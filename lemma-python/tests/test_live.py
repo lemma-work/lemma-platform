@@ -7,6 +7,7 @@ import json
 import pytest
 from websockets.asyncio.server import ServerConnection, serve
 
+from lemma_sdk import live
 from lemma_sdk.live import (
     LiveAccessError,
     LiveChange,
@@ -16,6 +17,7 @@ from lemma_sdk.live import (
     LiveSession,
     LiveTopicEvent,
     live_ws_url,
+    reconnect_delay,
     watch_changes,
 )
 
@@ -207,6 +209,68 @@ async def test_watch_changes_resumes_from_its_cursor_after_a_drop() -> None:
     assert connections[1][0]["since"] == "c.2"
 
 
+async def _watch_a_server_that_drops_at_once(
+    monkeypatch: pytest.MonkeyPatch, *, code: int, connections: int
+) -> list[float]:
+    """The longest each wait could have been, over ``connections`` accepted and
+    dropped. The draw is the only thing decided here: it comes out at nothing."""
+    waited: list[float] = []
+    left = [code] * connections + [4403]
+
+    def least(low: float, high: float) -> float:
+        waited.append(high)
+        return low
+
+    async def handler(ws: ServerConnection) -> None:
+        close = left.pop(0)
+        if close != 4403:
+            await ws.send(json.dumps({"type": "ready", "connection": "c"}))
+        await ws.close(close)
+
+    monkeypatch.setattr("random.uniform", least)
+    async with serve(handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        with pytest.raises(LiveAccessError):
+            async for _ in watch_changes(
+                base_url=f"http://127.0.0.1:{port}",
+                pod_id="P",
+                token=lambda: "T",
+                refresh=lambda: True,
+                table="t",
+            ):
+                pass
+    return waited
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code", [1011, 4401])
+async def test_a_socket_taken_and_dropped_at_once_is_waited_for_longer_each_time(
+    monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    waited = await _watch_a_server_that_drops_at_once(
+        monkeypatch, code=code, connections=4
+    )
+    assert waited == [0.5, 1.0, 2.0, 4.0]
+
+
+@pytest.mark.asyncio
+async def test_a_socket_that_had_been_usable_is_opened_again_without_the_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(live, "_STEADY_AFTER_SECONDS", 0.0)
+    waited = await _watch_a_server_that_drops_at_once(
+        monkeypatch, code=1011, connections=4
+    )
+    assert waited == [0.5] * 4
+
+
+def test_the_wait_has_a_limit_however_many_connections_were_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("random.uniform", lambda _low, high: high)
+    assert [reconnect_delay(attempt) for attempt in (6, 1_024, 10**6)] == [30.0] * 3
+
+
 @pytest.mark.asyncio
 async def test_watch_changes_refreshes_once_then_stops_on_forbidden() -> None:
     closes = [4401, 4403]
@@ -230,6 +294,28 @@ async def test_watch_changes_refreshes_once_then_stops_on_forbidden() -> None:
             ):
                 pass
     assert refreshes == [True]
+
+
+@pytest.mark.asyncio
+async def test_a_renewed_token_is_tried_even_when_no_reconnects_are_allowed() -> None:
+    closes = [4401, 4403]
+
+    async def handler(ws: ServerConnection) -> None:
+        await ws.send(json.dumps({"type": "ready", "connection": "c"}))
+        await ws.close(closes.pop(0))
+
+    async with serve(handler, "127.0.0.1", 0) as server:
+        port = server.sockets[0].getsockname()[1]
+        with pytest.raises(LiveAccessError):
+            async for _ in watch_changes(
+                base_url=f"http://127.0.0.1:{port}",
+                pod_id="P",
+                token=lambda: "T",
+                refresh=lambda: True,
+                max_reconnects=0,
+            ):
+                pass
+    assert closes == []
 
 
 def test_session_keeps_an_unavailable_subscription_and_retries_it() -> None:

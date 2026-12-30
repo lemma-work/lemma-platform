@@ -29,6 +29,7 @@ import contextlib
 import json
 import random
 import ssl
+import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Literal
@@ -49,6 +50,11 @@ CLOSE_NOT_FOUND = 4404
 
 _RECONNECT_BASE_DELAY_SECONDS = 0.5
 _RECONNECT_MAX_DELAY_SECONDS = 30.0
+#: How long a socket has to have been usable for the next one to be opened as
+#: quickly as the first. ``ready`` alone is not enough: a server that says it and
+#: then ends the socket would be dialled several times a second for as long as it
+#: did.
+_STEADY_AFTER_SECONDS = 10.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -310,10 +316,14 @@ def _subscribe_frame(subscription: _Subscription) -> str:
 
 
 def reconnect_delay(attempt: int) -> float:
-    """Full-jitter exponential backoff, capped."""
+    """Full-jitter exponential backoff, capped.
+
+    So is the exponent, long after the delay is: a watch may go on for ever,
+    and a float does not.
+    """
     ceiling = min(
         _RECONNECT_MAX_DELAY_SECONDS,
-        _RECONNECT_BASE_DELAY_SECONDS * (2 ** max(0, attempt)),
+        _RECONNECT_BASE_DELAY_SECONDS * (2 ** min(max(0, attempt), 16)),
     )
     return random.uniform(0.0, ceiling)
 
@@ -419,6 +429,8 @@ async def _watch(
     refreshed = False
     while session.active:
         close_code: int | None = None
+        ready_at: float | None = None
+        renewed = False
         retries: set[asyncio.Task[None]] = set()
         try:
             async with websockets.connect(
@@ -435,7 +447,7 @@ async def _watch(
                 async for raw in websocket:
                     ready, events = session.handle(raw)
                     if ready:
-                        attempt, refreshed = 0, False
+                        ready_at, refreshed = time.monotonic(), False
                         for task in list(retries):
                             task.cancel()
                         retries.clear()
@@ -456,14 +468,23 @@ async def _watch(
         finally:
             for task in list(retries):
                 task.cancel()
+        was_ready = ready_at is not None
+        if ready_at is not None and (
+            time.monotonic() - ready_at >= _STEADY_AFTER_SECONDS
+        ):
+            attempt = 0
         if close_code in (CLOSE_FORBIDDEN, CLOSE_NOT_FOUND):
             raise LiveAccessError("No access to this pod's changes, or no such pod.")
         if close_code == CLOSE_UNAUTHENTICATED:
             if refreshed or refresh is None or not refresh():
                 raise LiveAuthError("The session was rejected; sign in again.")
-            refreshed = True
-            continue
-        if max_reconnects is not None and attempt >= max_reconnects:
+            refreshed = renewed = True
+            # At once only when the token was never taken: one that was, and
+            # then refused, waits its turn like any other drop.
+            if not was_ready:
+                continue
+        # A token renewed is one to try, however few reconnects are allowed.
+        if not renewed and max_reconnects is not None and attempt >= max_reconnects:
             raise ConnectionError("Live socket: max reconnect attempts reached.")
         await asyncio.sleep(reconnect_delay(attempt))
         attempt += 1

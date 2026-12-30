@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { FileSearchResultSchema, RecordFilter, SearchMethod } from "../types.js";
 import { escapeSqlString, quoteIdentifierPath, renderIdentifierPath, renderRecordFilters } from "./sql-utils.js";
+import { useSearchAsTyped } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient, stringifyComparable } from "./utils.js";
 
 export interface GlobalSearchTableSource {
@@ -105,6 +107,7 @@ export function useGlobalSearch({
   autoLoad = true,
   minQueryLength = 1,
 }: UseGlobalSearchOptions): UseGlobalSearchResult {
+  const clientRef = useSameClient(client);
   const [results, setResults] = useState<GlobalSearchResult[]>([]);
   const [sourceErrors, setSourceErrors] = useState<Record<string, Error>>({});
   const [isLoading, setIsLoading] = useState(false);
@@ -115,6 +118,8 @@ export function useGlobalSearch({
   const filesKey = stringifyComparable(files);
   const stableTables = useMemo(() => tables, [tablesKey]);
   const stableFiles = useMemo(() => files, [filesKey]);
+
+  const { typed, supersede } = useSearchAsTyped(trimmedQuery);
 
   const reset = useCallback(() => {
     setResults([]);
@@ -127,6 +132,7 @@ export function useGlobalSearch({
     overrides: { query?: string } = {},
     signal?: AbortSignal,
   ): Promise<GlobalSearchResult[]> => {
+    if (!signal) supersede();
     const nextQuery = (overrides.query ?? trimmedQuery).trim();
     if (!enabled || nextQuery.length < minQueryLength) {
       reset();
@@ -137,7 +143,7 @@ export function useGlobalSearch({
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const searchTasks: Array<Promise<{ key: string; results: GlobalSearchResult[]; error?: Error }>> = [];
 
       stableTables.forEach((source, index) => {
@@ -226,7 +232,7 @@ export function useGlobalSearch({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, enabled, minQueryLength, podId, reset, stableFiles, stableTables, trimmedQuery]);
+  }, [clientRef, enabled, minQueryLength, podId, reset, stableFiles, stableTables, supersede, trimmedQuery]);
 
   useEffect(() => {
     if (!enabled || !autoLoad) return;
@@ -235,10 +241,12 @@ export function useGlobalSearch({
       return;
     }
 
-    const controller = new AbortController();
-    void search({}, controller.signal);
-    return () => controller.abort();
-  }, [autoLoad, enabled, minQueryLength, reset, search, trimmedQuery]);
+    setIsLoading(true);
+    const callOff = typed((signal) => { void search({}, signal); });
+    return () => {
+      if (callOff()) setIsLoading(false);
+    };
+  }, [autoLoad, enabled, minQueryLength, reset, search, trimmedQuery, typed]);
 
   return useMemo(() => {
     const recordResults = results.filter((entry): entry is GlobalSearchRecordResult => entry.kind === "record");

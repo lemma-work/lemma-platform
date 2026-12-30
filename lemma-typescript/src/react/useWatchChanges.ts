@@ -5,6 +5,7 @@ import type {
   ChangeStreamStatus,
   DatastoreChangeFrame,
 } from "../datastore-changes.js";
+import { useSameClient } from "./same-client.js";
 import { resolvePodClient } from "./utils.js";
 
 export interface UseWatchChangesOptions {
@@ -67,6 +68,7 @@ export function useWatchChanges({
   useCookie,
   maxRetries,
 }: UseWatchChangesOptions): UseWatchChangesResult {
+  const clientRef = useSameClient(client);
   const [status, setStatus] = useState<ChangeStreamStatus>("closed");
 
   // Latest callbacks in refs: a new callback identity must not tear down the socket.
@@ -85,7 +87,7 @@ export function useWatchChanges({
       return;
     }
 
-    const scoped = resolvePodClient(client, podId);
+    const scoped = resolvePodClient(clientRef.current, podId);
     const handle = scoped.datastore.watchChanges({
       table,
       mode,
@@ -102,7 +104,7 @@ export function useWatchChanges({
 
     return () => handle.close();
     // Resubscribe only when the connection identity changes — never on a new callback.
-  }, [client, podId, table, mode, enabled, useCookie, maxRetries]);
+  }, [clientRef, podId, table, mode, enabled, useCookie, maxRetries]);
 
   return { status };
 }

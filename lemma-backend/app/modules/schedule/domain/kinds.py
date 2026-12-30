@@ -42,6 +42,8 @@ class PauseReason(StrEnum):
     ONE_TIME_MISSED = "SCHEDULE_ONE_TIME_MISSED"
     #: The person it ran as left the pod (a PERSONAL schedule).
     OWNER_LEFT_POD = "SCHEDULE_OWNER_LEFT_POD"
+    #: The account it runs as was deactivated or deleted (PERSONAL or TEAM).
+    OWNER_INACTIVE = "SCHEDULE_OWNER_INACTIVE"
     #: A TEAM schedule's steward left the pod; anyone who may edit it can take over.
     STEWARD_LEFT = "STEWARD_LEFT"
     #: It would run as somebody who has not agreed yet: a TEAM schedule handed

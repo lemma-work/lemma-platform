@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { OrganizationMember } from "../types.js";
+import { useNextPage } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError } from "./utils.js";
 
 export interface UseOrganizationMembersOptions {
@@ -31,6 +33,7 @@ export function useOrganizationMembers({
   limit = 100,
   pageToken,
 }: UseOrganizationMembersOptions): UseOrganizationMembersResult {
+  const clientRef = useSameClient(client);
   const [members, setMembers] = useState<OrganizationMember[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -40,6 +43,8 @@ export function useOrganizationMembers({
 
   const trimmedOrganizationId = organizationId.trim();
   const isEnabled = enabled && trimmedOrganizationId.length > 0;
+
+  const { nextPage, restart } = useNextPage({ clientRef, podless: true, enabled: isEnabled }, trimmedOrganizationId, nextPageToken);
 
   const refresh = useCallback(async (overrides: { limit?: number; pageToken?: string } = {}, signal?: AbortSignal): Promise<OrganizationMember[]> => {
     if (!isEnabled) {
@@ -51,11 +56,12 @@ export function useOrganizationMembers({
       return [];
     }
 
+    restart();
     setIsLoading(true);
     setError(null);
 
     try {
-      const response = await client.organizations.members.list(trimmedOrganizationId, {
+      const response = await clientRef.current.organizations.members.list(trimmedOrganizationId, {
         limit: overrides.limit ?? limit,
         pageToken: overrides.pageToken ?? pageToken,
       });
@@ -73,7 +79,7 @@ export function useOrganizationMembers({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, isEnabled, limit, pageToken, trimmedOrganizationId]);
+  }, [clientRef, isEnabled, limit, pageToken, restart, trimmedOrganizationId]);
 
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<OrganizationMember[]> => {
     if (!isEnabled || !nextPageToken || isLoading || isLoadingMore) {
@@ -81,13 +87,16 @@ export function useOrganizationMembers({
     }
 
     setIsLoadingMore(true);
-    setError(null);
 
     try {
-      const response = await client.organizations.members.list(trimmedOrganizationId, {
-        limit: overrides.limit ?? limit,
-        pageToken: nextPageToken,
+      const response = await nextPage((from) => {
+        setError(null);
+        return from.organizations.members.list(trimmedOrganizationId, {
+          limit: overrides.limit ?? limit,
+          pageToken: nextPageToken,
+        });
       });
+      if (!response) return [];
       const moreMembers = response.items ?? [];
       setMembers((previous) => [...previous, ...moreMembers]);
       setTotal((response as { total?: number }).total ?? members.length + moreMembers.length);
@@ -100,7 +109,7 @@ export function useOrganizationMembers({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, isEnabled, isLoading, isLoadingMore, limit, members.length, nextPageToken, trimmedOrganizationId]);
+  }, [isEnabled, isLoading, isLoadingMore, limit, members.length, nextPage, nextPageToken, trimmedOrganizationId]);
 
   useEffect(() => {
     if (!isEnabled) {

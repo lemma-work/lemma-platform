@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { LemmaClient } from "../client.js";
 import type { FunctionRunSummary } from "../types.js";
+import { useNextPage } from "./request-pace.js";
+import { useSameClient } from "./same-client.js";
 import { normalizeError, resolvePodClient } from "./utils.js";
 
 export interface UseFunctionRunsOptions {
@@ -40,6 +42,7 @@ export function useFunctionRuns({
   pageToken,
   initialRunId = null,
 }: UseFunctionRunsOptions): UseFunctionRunsResult {
+  const clientRef = useSameClient(client);
   const [runs, setRuns] = useState<FunctionRunSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
@@ -51,6 +54,8 @@ export function useFunctionRuns({
   const trimmedFunctionName = functionName.trim();
   const isEnabled = enabled && trimmedFunctionName.length > 0;
 
+  const { nextPage, restart } = useNextPage({ clientRef, podId, enabled: isEnabled }, trimmedFunctionName, nextPageToken);
+
   const refresh = useCallback(async (overrides: { limit?: number; pageToken?: string } = {}, signal?: AbortSignal): Promise<FunctionRunSummary[]> => {
     if (!isEnabled) {
       setRuns([]);
@@ -61,11 +66,12 @@ export function useFunctionRuns({
       return [];
     }
 
+    restart();
     setIsLoading(true);
     setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
+      const scopedClient = resolvePodClient(clientRef.current, podId);
       const response = await scopedClient.functions.runs.list(trimmedFunctionName, {
         limit: overrides.limit ?? limit,
         pageToken: overrides.pageToken ?? pageToken,
@@ -87,7 +93,7 @@ export function useFunctionRuns({
     } finally {
       if (!signal?.aborted) setIsLoading(false);
     }
-  }, [client, initialRunId, isEnabled, limit, pageToken, podId, trimmedFunctionName]);
+  }, [clientRef, initialRunId, isEnabled, limit, pageToken, podId, restart, trimmedFunctionName]);
 
   const loadMore = useCallback(async (overrides: { limit?: number } = {}): Promise<FunctionRunSummary[]> => {
     if (!isEnabled || !nextPageToken || isLoading || isLoadingMore) {
@@ -95,14 +101,16 @@ export function useFunctionRuns({
     }
 
     setIsLoadingMore(true);
-    setError(null);
 
     try {
-      const scopedClient = resolvePodClient(client, podId);
-      const response = await scopedClient.functions.runs.list(trimmedFunctionName, {
-        limit: overrides.limit ?? limit,
-        pageToken: nextPageToken,
+      const response = await nextPage((from) => {
+        setError(null);
+        return from.functions.runs.list(trimmedFunctionName, {
+          limit: overrides.limit ?? limit,
+          pageToken: nextPageToken,
+        });
       });
+      if (!response) return [];
       const moreRuns = response.items ?? [];
       setRuns((previous) => [...previous, ...moreRuns]);
       setTotal((response as { total?: number }).total ?? runs.length + moreRuns.length);
@@ -115,7 +123,7 @@ export function useFunctionRuns({
     } finally {
       setIsLoadingMore(false);
     }
-  }, [client, isEnabled, isLoading, isLoadingMore, limit, nextPageToken, podId, trimmedFunctionName]);
+  }, [isEnabled, isLoading, isLoadingMore, limit, nextPage, nextPageToken, trimmedFunctionName]);
 
   useEffect(() => {
     setSelectedRunId(initialRunId);

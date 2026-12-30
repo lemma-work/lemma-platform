@@ -31,6 +31,11 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 
 from app.core.log.log import get_logger
+from app.core.net.pinned_transport import (
+    pinned_transport,
+    policy_address_check,
+    proxy_mounts,
+)
 from app.core.net.url_guard import (
     UnsafeUrlError,
     assert_safe_url,
@@ -130,7 +135,11 @@ async def discover_authorization_server(
     # re-checked. Letting httpx follow hands an unchecked target the request,
     # which is exactly the bypass the guard exists to close -- a public URL
     # answering `307 -> 169.254.169.254` would otherwise be followed blind.
-    client = client or httpx.AsyncClient(timeout=_DISCOVERY_TIMEOUT_SECONDS)
+    client = client or httpx.AsyncClient(
+        timeout=_DISCOVERY_TIMEOUT_SECONDS,
+        transport=pinned_transport(policy_address_check()),
+        mounts=proxy_mounts(),
+    )
     try:
         challenge = await _challenge_for(client, server_url)
         for url in _resource_metadata_urls(server_url, challenge):
@@ -249,7 +258,11 @@ async def register_client(
     # re-checked. Letting httpx follow hands an unchecked target the request,
     # which is exactly the bypass the guard exists to close -- a public URL
     # answering `307 -> 169.254.169.254` would otherwise be followed blind.
-    client = client or httpx.AsyncClient(timeout=_DISCOVERY_TIMEOUT_SECONDS)
+    client = client or httpx.AsyncClient(
+        timeout=_DISCOVERY_TIMEOUT_SECONDS,
+        transport=pinned_transport(policy_address_check()),
+        mounts=proxy_mounts(),
+    )
     try:
         response = await request_guarded(
             client,

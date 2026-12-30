@@ -6,6 +6,7 @@ import { StatusBar } from "expo-status-bar";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { SafeAreaProvider, initialWindowMetrics } from "react-native-safe-area-context";
+import { wasRefused } from "@web/session/auth-state";
 import { SessionProvider, useSession } from "../session/session";
 import { WebSessionProvider } from "../session/web-cookie";
 import { WebSignOut } from "../session/web-session";
@@ -54,7 +55,7 @@ function Routes() {
 /* The safe-area provider starts from the window's insets, so the first screen
    of a cold start is not drawn once with its header under the status bar. */
 export default function RootLayout() {
-    const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: 1, refetchOnWindowFocus: false } } }));
+    const [client] = useState(() => new QueryClient({ defaultOptions: { queries: { retry: (count, error) => count < 1 && !wasRefused(error), refetchOnWindowFocus: false } } }));
     return (
         <GestureHandlerRootView style={{ flex: 1 }}>
         <SafeAreaProvider initialMetrics={initialWindowMetrics}>
