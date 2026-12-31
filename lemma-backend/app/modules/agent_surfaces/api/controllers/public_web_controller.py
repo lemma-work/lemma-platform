@@ -39,9 +39,12 @@ from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.modules.agent.contracts.visitor_stream import visitor_frames
 from app.modules.agent_surfaces.api import kept_chats
 from app.modules.agent_surfaces.api.public_form_schemas import (
+    Accepted,
     PublicColumnItem,
     PublicRowsResponse,
     RowRequest,
+    RowResponse,
+    SessionResponse,
     TableColumn,
     TableResponse,
 )
@@ -97,19 +100,6 @@ class SessionRequest(BaseModel):
     )
 
 
-class SessionResponse(BaseModel):
-    access_token: str = Field(
-        description="Send as `Authorization: Bearer` on every other call. Never store it."
-    )
-    secret: str | None = Field(
-        description="Only when new: keep it to come back. Null means keep the one you have."
-    )
-    is_contact: bool
-    display_name: str | None
-    title: str | None = None
-    expires_in: int = Field(description="Seconds until the access token expires.")
-
-
 class MessageRequest(BaseModel):
     text: str = Field(min_length=1, max_length=MAX_MESSAGE_CHARS)
     client_nonce: str | None = Field(
@@ -120,10 +110,6 @@ class MessageRequest(BaseModel):
             " the page can tell its copy from the server's without comparing text."
         ),
     )
-
-
-class Accepted(BaseModel):
-    ok: bool = True
 
 
 class HistoryMessage(BaseModel):
@@ -443,41 +429,53 @@ async def web_read_rows(
     "/{public_key}/rows",
     operation_id="public.web.row.add",
     status_code=201,
-    response_model=Accepted,
+    response_model=RowResponse,
+    response_model_exclude_unset=True,
 )
 async def web_add_row(
     body: RowRequest,
+    request: Request,
+    response: Response,
     widget: PublicWidgetDep,
     visitor: OptionalVisitorDep,
     address: VisitorAddressDep,
     chat: WebChat = Depends(web_chat),
-) -> Accepted:
+) -> RowResponse:
     """Add one row to a table the pod opened to visitors. Nothing is read back."""
     await chat.admit_row(
         widget, visitor, table=body.table, address=address, altcha=body.altcha
     )
-    await chat.save_visitor_row(widget, visitor, table=body.table, answers=body.values)
-    return Accepted()
+    started = await chat.save_visitor_row(
+        widget,
+        visitor,
+        table=body.table,
+        answers=body.values,
+        address=address,
+        kept_secret=_kept_secret(request, widget) if visitor is None else None,
+    )
+    return await _row_response(request, response, widget, chat, started)
 
 
 @router.post(
     "/{public_key}/rows/with-files",
     operation_id="public.web.row.add_with_files",
     status_code=201,
-    response_model=Accepted,
+    response_model=RowResponse,
+    response_model_exclude_unset=True,
     # The widget script's own wire, like the page and the script itself: a page
     # attaches a file through ``Lemma.addRow``, never by calling this.
     include_in_schema=False,
 )
 async def web_add_row_with_files(
     request: Request,
+    response: Response,
     widget: PublicWidgetDep,
     visitor: OptionalVisitorDep,
     address: VisitorAddressDep,
     table: str = Query(max_length=255),
     altcha: str | None = Query(default=None, max_length=4096),
     chat: WebChat = Depends(web_chat),
-) -> Accepted:
+) -> RowResponse:
     """Add one row with files attached. Nothing is read back.
 
     ``multipart/form-data``: the typed answers as a JSON object in ``values``,
@@ -530,14 +528,41 @@ async def web_add_row_with_files(
             # An empty file input still sends a part: no name, no bytes.
             if (staged := form.file(name)) is not None and staged.size > 0
         }
-        await chat.save_visitor_row(
+        started = await chat.save_visitor_row(
             widget,
             visitor,
             table=table,
             answers=_typed_answers(form.text("values")),
             attachments=attachments,
+            address=address,
+            kept_secret=_kept_secret(request, widget) if visitor is None else None,
         )
-    return Accepted()
+    return await _row_response(request, response, widget, chat, started)
+
+
+def _kept_secret(request: Request, widget: PublicWidgetDep) -> str | None:
+    if not kept_chats.keeps_chats(request):
+        return None
+    return kept_chats.kept_secret(request, widget)
+
+
+async def _row_response(
+    request: Request,
+    response: Response,
+    widget: PublicWidgetDep,
+    chat: WebChat,
+    started: StartedSession | None,
+) -> RowResponse:
+    """Return ok=True alone for existing sessions, or new credentials for anonymous rows."""
+    if started is None:
+        return RowResponse(ok=True)
+    if kept_chats.keeps_chats(request) and started.secret:
+        kept_chats.keep(response, widget, started.secret)
+    return RowResponse(
+        ok=True,
+        secret=started.secret,
+        session=_session_response(started, title=await chat.widget_title(widget)),
+    )
 
 
 def _typed_answers(raw: str | None) -> dict[str, object]:

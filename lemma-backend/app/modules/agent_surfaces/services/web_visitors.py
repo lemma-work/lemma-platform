@@ -314,6 +314,19 @@ class WebVisitors:
             await uow.commit()
         return started
 
+    async def issue_row_access(
+        self,
+        uow: SqlAlchemyUnitOfWork,
+        widget: WebWidget,
+        session: VisitorSession,
+        *,
+        secret: str | None,
+    ) -> StartedSession:
+        """Issue access credentials for a session resolved or opened for a row write."""
+        if secret is None:
+            return await self._renewed_session(uow, widget, session)
+        return await self._issue_access(uow, widget, session, secret=secret)
+
     async def _become_contact(
         self,
         uow: SqlAlchemyUnitOfWork,

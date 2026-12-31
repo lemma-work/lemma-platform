@@ -17,7 +17,7 @@ never stored for a row that was not added.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from uuid import UUID
@@ -28,6 +28,7 @@ from app.core.authorization.context import Context
 from app.core.authorization.current import reset_current_context, set_current_context
 from app.core.authorization.factory import create_authorization_data_service
 from app.core.domain.errors import DomainError
+from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.db.uow_factory import UnitOfWorkFactory
 from app.core.log.log import get_logger
 from app.core.public_web import public_web_answers_per_form_per_day_max
@@ -335,7 +336,8 @@ async def add_visitor_row(
     vouched: bool,
     actor: str | None = None,
     attachments: Mapping[str, Attachment] | None = None,
-) -> None:
+    uow: SqlAlchemyUnitOfWork | None = None,
+) -> list[CreateFilePlan]:
     """Add one row from outside, for the contact writing it.
 
     Written under the grant of the member who opened the table, so a member
@@ -348,6 +350,12 @@ async def add_visitor_row(
     for any other column is ignored, like any other answer the table did not
     ask for. Each is stored in ``/forms/{table}`` and its column holds the path.
 
+    When ``uow`` is provided, writes into that unit of work without committing
+    so callers provisioning a contact in the same transaction can roll back
+    atomically if the row write is refused. Returns the stored attachment plans
+    still awaiting the caller's ``uow.commit()`` so the caller can discard them
+    via :func:`discard_visitor_row_attachments` if that commit fails.
+
     Raises :class:`PublicRowRefused` for answers that do not fit -- before
     anything is written -- and for any row the database refuses, in one
     sentence that names neither the table nor the value. Raises
@@ -355,34 +363,75 @@ async def add_visitor_row(
     person, or the member can no longer write it.
     """
     outside_actor = actor or (f"contact:{contact_id}" if contact_id else "visitor")
-    async with uow_factory() as uow:
-        found = await _open_row(uow, pod_id, table_name)
-        opened = _visitor_view(pod_id, *found) if found else None
-        if found is None or opened is None:
-            raise PublicRowsClosed(table_name)
-        if opened.audience is PublicAudience.CONTACTS and not vouched:
-            raise PublicRowsClosed(table_name)
-        files = {
-            column.name: attachments[column.name]
-            for column in opened.columns
-            if column.attached and attachments and column.name in attachments
-        }
-        row = public_values(opened.columns, answers, attached=files)
-        if opened.contact_owned and contact_id is not None:
-            row[CONTACT_COLUMN] = str(contact_id)
-        stored: list[CreateFilePlan] = []
-        committed = False
-        try:
-            await insert_from_outside(
-                uow, found[1].opened_by, opened, row, outside_actor, files, stored
-            )
+    if uow is not None:
+        return await _write_visitor_row(
+            uow,
+            pod_id=pod_id,
+            table_name=table_name,
+            answers=answers,
+            contact_id=contact_id,
+            vouched=vouched,
+            outside_actor=outside_actor,
+            attachments=attachments,
+        )
+    async with uow_factory() as own_uow:
+        await _write_visitor_row(
+            own_uow,
+            pod_id=pod_id,
+            table_name=table_name,
+            answers=answers,
+            contact_id=contact_id,
+            vouched=vouched,
+            outside_actor=outside_actor,
+            attachments=attachments,
+            commit=True,
+        )
+    return []
+
+
+async def _write_visitor_row(
+    uow: SqlAlchemyUnitOfWork,
+    *,
+    pod_id: UUID,
+    table_name: str,
+    answers: dict[str, object],
+    contact_id: UUID | None,
+    vouched: bool,
+    outside_actor: str,
+    attachments: Mapping[str, Attachment] | None,
+    commit: bool = False,
+) -> list[CreateFilePlan]:
+    found = await _open_row(uow, pod_id, table_name)
+    opened = _visitor_view(pod_id, *found) if found else None
+    if found is None or opened is None:
+        raise PublicRowsClosed(table_name)
+    if opened.audience is PublicAudience.CONTACTS and not vouched:
+        raise PublicRowsClosed(table_name)
+    files = {
+        column.name: attachments[column.name]
+        for column in opened.columns
+        if column.attached and attachments and column.name in attachments
+    }
+    row = public_values(opened.columns, answers, attached=files)
+    if opened.contact_owned and contact_id is not None:
+        row[CONTACT_COLUMN] = str(contact_id)
+    stored: list[CreateFilePlan] = []
+    committed = False
+    try:
+        await insert_from_outside(
+            uow, found[1].opened_by, opened, row, outside_actor, files, stored
+        )
+        if commit:
             await uow.commit()
             committed = True
-        finally:
-            if not committed:
-                # The rollback takes the files' rows with it; their bytes are
-                # already in storage, and nothing would ever point at them.
-                await _discard(uow, stored)
+            return []
+        committed = True
+        return stored
+    finally:
+        if not committed:
+            # The rollback takes the files' rows with it; their bytes are
+            # already in storage, and nothing would ever point at them.
+            await _discard(uow, stored)
 
 
 async def insert_from_outside(
@@ -490,7 +539,14 @@ async def _store(
     return entity.path
 
 
-async def _discard(uow, stored: list[CreateFilePlan]) -> None:
+async def discard_visitor_row_attachments(
+    uow: SqlAlchemyUnitOfWork, stored: Sequence[CreateFilePlan]
+) -> None:
+    """Discard uploaded attachment objects when an externally committed row fails."""
+    await _discard(uow, stored)
+
+
+async def _discard(uow: SqlAlchemyUnitOfWork, stored: Sequence[CreateFilePlan]) -> None:
     files = build_file_service(uow)
     for plan in stored:
         try:

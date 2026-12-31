@@ -540,6 +540,7 @@ export type { ResourcePreviewResponse } from './models/ResourcePreviewResponse.j
 export { ResourceType } from './models/ResourceType.js';
 export { ResourceVisibility } from './models/ResourceVisibility.js';
 export type { RowRequest } from './models/RowRequest.js';
+export type { RowResponse } from './models/RowResponse.js';
 export { RunsAsKind } from './models/RunsAsKind.js';
 export { RuntimeModelCapability } from './models/RuntimeModelCapability.js';
 export type { RuntimeModelCatalogEntry } from './models/RuntimeModelCatalogEntry.js';
