@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
     CADENCES, MINIMUM_MINUTES, RETRYABLE, SCHEDULE_EDIT,
     agoOf, blankDraft, canFlipSharing, canRetry, copyRequest, createRequest, describeCron, draftProblems, healthOf, judgementOf, may,
-    readRun, readRuns, readSchedule, readSchedules, skipReason, triggerOf,
+    readRun, readRuns, readSchedule, readSchedules, skipReason, tagOf, triggerOf, whoseLine,
 } from "../src/schedule/schedules.ts";
 
 /* A schedule as `ScheduleDetailResponse` serialises one. Every test below
@@ -585,6 +585,19 @@ test("a schedule that runs for each member is never offered as private", () => {
     assert.equal(canFlipSharing(readSchedule({ ...each, visibility: "POD" })), false);
     assert.equal(canFlipSharing(readSchedule({ ...each, visibility: "RESTRICTED" })), true);
     assert.equal(canFlipSharing(readSchedule({ ...wire, kind: "TEAM", visibility: "POD" })), true);
+});
+
+test("a schedule its owner shared is still theirs, not the team's", () => {
+    const shared = readSchedule({ ...wire, kind: "PERSONAL", visibility: "POD", schedule_type: "TIME" });
+    assert.equal(tagOf(shared).label, "Personal");
+    assert.match(tagOf(shared).note, /only they change what it does/);
+    assert.equal(whoseLine(shared, "u2", "Priya Shah"), "by Priya Shah");
+    assert.equal(whoseLine(shared, "u2", null), "by someone else");
+    assert.equal(whoseLine(shared, "u1", "Priya Shah"), "Yours");
+    assert.equal(tagOf(readSchedule({ ...wire, kind: "PERSONAL", visibility: "PERSONAL", schedule_type: "TIME" })).label, "Only you");
+    const teams = readSchedule({ ...wire, kind: "TEAM", visibility: "POD" });
+    assert.deepEqual([tagOf(teams).label, whoseLine(teams, "u1", "Priya Shah")], ["Team", "Team"]);
+    assert.equal(whoseLine(readSchedule({ ...wire, kind: "PER_MEMBER", visibility: "POD" }), "u1", null), "Each member");
 });
 
 test("a row from a server without kinds reads as PERSONAL", () => {
