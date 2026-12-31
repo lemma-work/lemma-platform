@@ -647,6 +647,13 @@ async def test_a_row_whose_owners_account_is_closed_only_skips(
     assert run["metadata"]["skipped_because"] == RUN_PERSON_ACCOUNT_INACTIVE
     after = await admin.get(f"/pods/{pod_id}/schedules/{schedule['id']}")
     assert after.json()["is_active"] is True
+    # On and quiet: the schedule itself has to say why, or it reads as an event
+    # its filter turned down.
+    assert after.json()["last_fire_status"] == "FILTERED"
+    assert after.json()["last_skipped_because"] == RUN_PERSON_ACCOUNT_INACTIVE
+    listed = await admin.get(f"/pods/{pod_id}/schedules")
+    (row,) = [one for one in listed.json()["items"] if one["id"] == schedule["id"]]
+    assert row["last_skipped_because"] == RUN_PERSON_ACCOUNT_INACTIVE
 
 
 async def test_a_one_shot_whose_owners_account_is_closed_says_why_it_ran_nothing(

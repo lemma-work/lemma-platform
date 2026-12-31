@@ -61,6 +61,11 @@ class ScheduleDetailResponse:
         last_fire_status (None | ScheduleFireStatus | Unset):
         last_fired_at (datetime.datetime | None | Unset):
         last_run_id (None | str | Unset):
+        last_skipped_because (None | str | Unset): Why the last event started nothing, when `last_fire_status` is
+            `FILTERED`: `filter` (the schedule's filter said no, or could not tell), `condition_not_met`,
+            `max_concurrent_runs`, `fire_cap`, `run_person_account_inactive`, or another of the reasons a run's
+            `metadata.skipped_because` and a skip's `reason` give. Absent when the event started something, or no reason was
+            kept.
         listening (ListeningResponse | None | Unset): For a schedule on an MCP server's event: whether it is still
             hearing from the server. Absent for every other schedule.
         my_enrolment (EnrolmentResponse | None | Unset): PER_MEMBER: whether it runs for you, and why not if paused.
@@ -108,6 +113,7 @@ class ScheduleDetailResponse:
     last_fire_status: None | ScheduleFireStatus | Unset = UNSET
     last_fired_at: datetime.datetime | None | Unset = UNSET
     last_run_id: None | str | Unset = UNSET
+    last_skipped_because: None | str | Unset = UNSET
     listening: ListeningResponse | None | Unset = UNSET
     my_enrolment: EnrolmentResponse | None | Unset = UNSET
     next_fire_at: datetime.datetime | None | Unset = UNSET
@@ -246,6 +252,12 @@ class ScheduleDetailResponse:
         else:
             last_run_id = self.last_run_id
 
+        last_skipped_because: None | str | Unset
+        if isinstance(self.last_skipped_because, Unset):
+            last_skipped_because = UNSET
+        else:
+            last_skipped_because = self.last_skipped_because
+
         listening: dict[str, Any] | None | Unset
         if isinstance(self.listening, Unset):
             listening = UNSET
@@ -349,6 +361,8 @@ class ScheduleDetailResponse:
             field_dict["last_fired_at"] = last_fired_at
         if last_run_id is not UNSET:
             field_dict["last_run_id"] = last_run_id
+        if last_skipped_because is not UNSET:
+            field_dict["last_skipped_because"] = last_skipped_because
         if listening is not UNSET:
             field_dict["listening"] = listening
         if my_enrolment is not UNSET:
@@ -599,6 +613,17 @@ class ScheduleDetailResponse:
 
         last_run_id = _parse_last_run_id(d.pop("last_run_id", UNSET))
 
+        def _parse_last_skipped_because(data: object) -> None | str | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(None | str | Unset, data)
+
+        last_skipped_because = _parse_last_skipped_because(
+            d.pop("last_skipped_because", UNSET)
+        )
+
         def _parse_listening(data: object) -> ListeningResponse | None | Unset:
             if data is None:
                 return data
@@ -735,6 +760,7 @@ class ScheduleDetailResponse:
             last_fire_status=last_fire_status,
             last_fired_at=last_fired_at,
             last_run_id=last_run_id,
+            last_skipped_because=last_skipped_because,
             listening=listening,
             my_enrolment=my_enrolment,
             next_fire_at=next_fire_at,

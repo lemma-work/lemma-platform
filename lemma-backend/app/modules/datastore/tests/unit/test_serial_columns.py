@@ -248,8 +248,10 @@ async def _savepoint():
 
 
 def _recording_manager() -> tuple[SchemaManager, SimpleNamespace]:
+    execute = AsyncMock(return_value=_Catalog())
     connection = SimpleNamespace(
-        execute=AsyncMock(return_value=_Catalog()),
+        execute=execute,
+        exec_driver_sql=execute,
         scalar=AsyncMock(return_value=True),
         begin_nested=_savepoint,
     )
