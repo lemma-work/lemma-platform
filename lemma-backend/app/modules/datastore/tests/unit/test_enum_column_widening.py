@@ -306,11 +306,10 @@ class TestReplacingTheCheck:
     async def test_every_check_on_the_column_is_replaced_under_the_table_lock(self):
         """Found by what it constrains, not by a guessed name: PostgreSQL
         truncates a long one and numbers a clash."""
-        connection = SimpleNamespace(
-            execute=AsyncMock(
-                return_value=_ConstraintNames(["tickets_status_check", 'odd"name'])
-            )
+        execute = AsyncMock(
+            return_value=_ConstraintNames(["tickets_status_check", 'odd"name'])
         )
+        connection = SimpleNamespace(execute=execute, exec_driver_sql=execute)
         manager = _manager_on(connection)
         pod_id = uuid4()
         relation = f'"{manager.get_schema_name(pod_id)}"."tickets"'
@@ -343,7 +342,9 @@ class TestReplacingTheCheck:
                 raise violation
             return _ConstraintNames(["tickets_status_check"])
 
-        manager = _manager_on(SimpleNamespace(execute=AsyncMock(side_effect=_execute)))
+        manager = _manager_on(
+            SimpleNamespace(execute=_execute, exec_driver_sql=_execute)
+        )
 
         with pytest.raises(DatastoreColumnChangeRefusedError) as refused:
             await manager.change_column_constraints(
@@ -447,16 +448,17 @@ async def test_the_change_waits_a_bounded_time_for_the_table():
 
 
 @pytest.mark.asyncio
-async def test_an_option_with_a_colon_is_not_read_as_a_bind_parameter():
+async def test_an_option_that_looks_like_a_placeholder_is_sent_as_written():
     connection = SimpleNamespace(
-        execute=AsyncMock(return_value=_ConstraintNames(["tickets_status_check"]))
+        execute=AsyncMock(return_value=_ConstraintNames(["tickets_status_check"])),
+        exec_driver_sql=AsyncMock(),
     )
     manager = _manager_on(connection)
     status_change = _widened_status()
-    # `:triage` is what text() would take for a bind parameter: a colon after a
-    # word character (`ref:42`) it leaves alone either way.
+    # Both are what text() would take for a placeholder: a colon after a word
+    # character (`ref:42`) it leaves alone either way.
     column = status_change.column.model_copy(
-        update={"options": [*status_change.column.options, ":triage"]}
+        update={"options": [*status_change.column.options, ":triage", "%(team)s"]}
     )
 
     await manager.change_column_constraints(
@@ -465,6 +467,5 @@ async def test_an_option_with_a_colon_is_not_read_as_a_bind_parameter():
         ColumnChange(column=column, options_widened=True, foreign_key_dropped=False),
     )
 
-    added = connection.execute.await_args_list[-1].args[0]
-    assert not added._bindparams
-    assert "':triage'" in str(added.compile())
+    (added,) = connection.exec_driver_sql.await_args.args
+    assert added.endswith("':triage', '%(team)s'))")

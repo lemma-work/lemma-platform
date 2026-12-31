@@ -300,7 +300,9 @@ For an **agent** target, the event is delivered as the message that wakes the ag
 
 Debugging "it didn't fire": read telemetry before logs. `lemma schedules get <id>`
 shows `last_fired_at`, `last_run_id`, `last_fire_status` (`TRIGGERED` / `FILTERED` /
-`ERROR`), and `last_error`.
+`ERROR`), `last_error`, and `last_skipped_because`: why a `FILTERED` event started
+nothing (`filter`, `condition_not_met`, `max_concurrent_runs`,
+`run_person_account_inactive`, …). `FILTERED` alone does not mean the filter said no.
 
 ## Match conditions — the deterministic filter (DATASTORE only)
 
