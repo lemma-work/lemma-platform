@@ -148,5 +148,8 @@ describe("an agent asked in a comment", () => {
         expect(wakeLine("Support", null, 120_000)).toBe("Support hasn’t picked this up.");
         expect(wakeLine("Support", wakeRunOf({ status: "FAILED", error_type: "Timeout" }), 0)).toBe("Support couldn’t answer: Timeout.");
         expect(wakeLine("Support", wakeRunOf({ status: "DISPATCHED" }), 0)).toBe("Support is working on it.");
+        expect(wakeLine("Support", wakeRunOf({ status: "FILTERED" }), 0)).toBe("Support passed on this one.");
+        expect(wakeLine("Support", wakeRunOf({ status: "FILTERED", metadata: { skipped_because: "max_concurrent_runs" } }), 0))
+            .toBe("Support didn’t start on this one. It already had as many runs going as it allows.");
     });
 });

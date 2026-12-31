@@ -19,6 +19,7 @@ from app.modules.datastore.domain.row_security import RowPrincipal
 from app.modules.datastore.infrastructure.query_role import pod_query_role_name
 from app.modules.datastore.infrastructure.record_query_cost import guard_query_plan
 from app.modules.datastore.infrastructure.rls_context import verify_rls_context
+from app.modules.datastore.infrastructure.sql_identifiers import stream_verbatim
 
 #: What the query role sees on a pod schema it was never given: a qualified
 #: name is refused (42501) and an unqualified one, looked up on a search_path
@@ -102,7 +103,7 @@ async def _run(
         # Stream via a server-side cursor and pull at most max_rows + 1 so a
         # runaway result set never fully materializes in memory; the extra
         # row only tells us the result was truncated.
-        result = await session.stream(text(query))
+        result = await stream_verbatim(await session.connection(), query)
         rows: list[dict[str, object]] = []
         async for row in result:
             rows.append(dict(row._mapping))
