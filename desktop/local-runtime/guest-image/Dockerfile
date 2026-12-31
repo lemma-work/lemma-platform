@@ -13,7 +13,7 @@
 # installed from this release's archive, so a base bump on its own leaves apt
 # looking for a kernel the new release does not carry, and the macOS guest stops
 # building. Change both in the same commit, or neither.
-FROM ubuntu:24.04@sha256:562111b88caa79c71391c0c4d3c2114a7d5c35915c20561fd893cb1e07929e6b AS runtime
+FROM ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09 AS runtime
 
 ARG TARGETARCH
 ARG NERDCTL_VERSION=2.3.4
