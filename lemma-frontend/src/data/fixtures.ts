@@ -1231,6 +1231,7 @@ let SCHEDULES: Record<string, unknown>[] = [
         paused_by_failures: false,
         last_fired_at: ago(40 * MINUTES),
         last_fire_status: "FILTERED",
+        last_skipped_because: "filter",
         last_error: null,
         consecutive_failures: 0,
         created_at: "2026-06-02T09:00:00Z",

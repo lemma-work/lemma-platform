@@ -355,6 +355,11 @@ class ScheduleFireStatus(str, Enum):
     ERROR = "ERROR"
 
 
+#: ``last_skipped_because`` of an event the filter turned down. Every other reason
+#: is the code the skip itself was recorded under.
+SKIPPED_BY_FILTER = "filter"
+
+
 class ScheduleRunStatus(str, Enum):
     RECEIVED = "RECEIVED"
     #: An LLM filter claimed this event and is asking the model. Written before
@@ -442,6 +447,8 @@ class ScheduleEntity(Entity):
     last_fired_at: datetime | None = None
     last_run_id: str | None = None
     last_fire_status: ScheduleFireStatus | None = None
+    #: Why the last event started nothing; ``None`` when it started something.
+    last_skipped_because: str | None = None
     last_error: str | None = None
     consecutive_failures: int = 0
     #: Why the platform paused it (``fire_cap``, ``consecutive_failures``, ...);

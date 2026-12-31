@@ -329,7 +329,8 @@ function Runs({ podId, job, onOpenRun, onOpenConversation }: { podId: string; jo
     /* A filter that skips most of a busy webhook's events would otherwise fill
        the screenful with skips and hide every real firing, so the history is
        the firings, and the skips are one click away when the question is "why
-       didn't it run?". */
+       didn't it run?". Not only behind a filter: any schedule skips when it is
+       full, or when the account a run would act as is closed. */
     const [skipped, setSkipped] = useState(false);
     const runs = useScheduleRuns(podId, job.id, skipped);
     const retry = useRetryRun(podId, job.id);
@@ -346,16 +347,14 @@ function Runs({ podId, job, onOpenRun, onOpenConversation }: { podId: string; jo
                     <button className="linkish" onClick={() => void runs.refetch()}>Try again</button>
                 </p>
             )}
-            {job.filter && job.kind !== "TIME" && (
-                <p className="sched-runs__note">
-                    {skipped ? "Events the filter skipped." : "Firings."}{" "}
-                    <button className="linkish" aria-pressed={skipped} onClick={() => setSkipped(!skipped)}>
-                        {skipped ? "Show firings" : "Show skipped events"}
-                    </button>
-                </p>
-            )}
+            <p className="sched-runs__note">
+                {skipped ? "Skipped runs." : "Firings."}{" "}
+                <button className="linkish" aria-pressed={skipped} onClick={() => setSkipped(!skipped)}>
+                    {skipped ? "Show firings" : "Show skipped runs"}
+                </button>
+            </p>
             {runs.isSuccess && runs.data.length === 0 && (
-                <p className="sched-runs__note">{skipped ? "Nothing skipped yet." : "No triggers recorded yet."}</p>
+                <p className="sched-runs__note">{skipped ? "No skipped runs." : "No triggers recorded yet."}</p>
             )}
 
             {(runs.data ?? []).map((run, at) => (

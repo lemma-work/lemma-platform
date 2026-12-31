@@ -99,6 +99,7 @@ async def test_a_fire_past_the_cap_is_skipped_until_a_run_finishes(
         await authenticated_client.get(f"/pods/{pod_id}/schedules/{schedule_id}")
     ).json()
     assert schedule["last_fire_status"] == "FILTERED"
+    assert schedule["last_skipped_because"] == "max_concurrent_runs"
     # A skip is not a failure: the breaker is left alone.
     assert schedule["consecutive_failures"] == 0
 
@@ -161,6 +162,7 @@ async def test_a_redelivered_fire_is_not_turned_away_by_a_full_schedule(
         await authenticated_client.get(f"/pods/{pod_id}/schedules/{schedule_id}")
     ).json()
     assert schedule["last_fire_status"] == "TRIGGERED"
+    assert schedule["last_skipped_because"] is None
 
 
 @pytest.mark.parametrize("cap", [0, 1001, "2", True])

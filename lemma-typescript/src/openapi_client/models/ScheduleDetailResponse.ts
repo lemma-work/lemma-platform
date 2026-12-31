@@ -33,6 +33,10 @@ export type ScheduleDetailResponse = {
     last_fired_at?: (string | null);
     last_run_id?: (string | null);
     /**
+     * Why the last event started nothing, when `last_fire_status` is `FILTERED`: `filter` (the schedule's filter said no, or could not tell), `condition_not_met`, `max_concurrent_runs`, `fire_cap`, `run_person_account_inactive`, or another of the reasons a run's `metadata.skipped_because` and a skip's `reason` give. Absent when the event started something, or no reason was kept.
+     */
+    last_skipped_because?: (string | null);
+    /**
      * For a schedule on an MCP server's event: whether it is still hearing from the server. Absent for every other schedule.
      */
     listening?: (ListeningResponse | null);
