@@ -1629,11 +1629,19 @@ jobs:
     name: Host pack builds and runs (macOS)
     timeout-minutes: 60
     needs: changes
+    # No pull request runs this job, so a change to it is proved with
+    # Actions -> CI -> Run workflow on the branch.
     if: >-
-      github.event_name == 'push' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
       (needs.changes.outputs.desktop_contract == 'true' ||
        needs.changes.outputs.desktop == 'true')
     runs-on: macos-15
+    env:
+      # `uv run` puts its interpreter's own folder first on PATH. The runner's
+      # Python is Homebrew's, so that folder is `/opt/homebrew/bin`, and the
+      # `node`, `npm` and `npx` in it hid the ones setup-node installed. A
+      # uv-managed Python's folder holds nothing but Python.
+      UV_MANAGED_PYTHON: "1"
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v7
