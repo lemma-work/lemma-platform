@@ -1,6 +1,7 @@
 import type { FileContent, LibraryItem, SearchHit, SharedLink, WakeRun } from "./source";
 import { docTitle } from "@web/library/doc-title";
 import { freeName } from "@web/docpages/templates";
+import { skipReason } from "@web/schedule/schedules";
 
 /** The files screens' decisions, apart from drawing: what kind a file is,
  *  how a listing is ordered, what its rows say. No React here, so the tests
@@ -201,6 +202,7 @@ export function wakeRunOf(raw: Record<string, unknown>): WakeRun {
     return {
         status,
         tone: RUN_TONES[status] ?? "warn",
+        skippedBecause: status === "FILTERED" ? text(record(raw.metadata).skipped_because) : "",
         error: [text(raw.error_type), text(raw.error_code)].filter(Boolean).join(" · "),
         subjectId: text(record(raw.payload).id) || text(record(raw.metadata).record_id),
         targetRunId: text(raw.target_run_id),
@@ -211,6 +213,7 @@ export function wakeRunOf(raw: Record<string, unknown>): WakeRun {
 /** What a named agent is doing about a comment, in one line. */
 export function wakeLine(name: string, run: WakeRun | null, agedMs: number): string {
     if (run?.tone === "bad") return name + " couldn’t answer" + (run.error ? ": " + run.error : "") + ".";
+    if (run?.skippedBecause) return (name + " didn’t start on this one. " + skipReason(run.skippedBecause)).trim();
     if (run?.status === "FILTERED") return name + " passed on this one.";
     if (run?.status === "COMPLETED") return name + " finished. Its reply is on the way.";
     if (run?.status === "DISPATCHED") return name + " is working on it.";

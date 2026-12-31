@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
     CADENCES, MINIMUM_MINUTES, RETRYABLE, SCHEDULE_EDIT,
     agoOf, blankDraft, canFlipSharing, canRetry, copyRequest, createRequest, describeCron, draftProblems, healthOf, judgementOf, may,
-    readRun, readRuns, readSchedule, readSchedules, triggerOf,
+    readRun, readRuns, readSchedule, readSchedules, skipReason, triggerOf,
 } from "../src/schedule/schedules.ts";
 
 /* A schedule as `ScheduleDetailResponse` serialises one. Every test below
@@ -416,6 +416,42 @@ test("a skipped event says what the filter concluded, and how sure it was", () =
         "The filter could not tell from this event, so it was skipped.",
     );
     assert.equal(judgementOf({}), "", "a run nothing judged has no verdict");
+});
+
+test("a schedule says why its last event started nothing, and does not blame the filter for it", () => {
+    const line = (because?: string | null) =>
+        healthOf(readSchedule({ ...wire, last_fire_status: "FILTERED", last_skipped_because: because })).line;
+    assert.equal(line("filter"), "Skipped. The filter turned the event down.");
+    assert.equal(line("run_person_account_inactive"), "Skipped. The person it was for has a closed account.");
+    assert.equal(line("enrolment_off"), "Skipped. The person it was for turned theirs off, or it was paused, before the run could start.");
+    assert.equal(line("max_concurrent_runs"), "Skipped. It already had as many runs going as it allows.");
+    for (const unknown of ["a_reason_added_later", null, undefined]) {
+        assert.equal(line(unknown), "The last event was skipped, so nothing ran.");
+    }
+});
+
+test("a run skipped for another reason is not called filtered, even when its filter said yes", () => {
+    const yes = { should_proceed: true, _decision: { confidence: { should_proceed: 0.9 } } };
+    const full = readRun({ id: "r11", status: "FILTERED", metadata: { skipped_because: "max_concurrent_runs" }, llm_output: yes });
+    assert.equal(full.outcome, "Skipped");
+    assert.equal(full.judgement, "It already had as many runs going as it allows.");
+
+    const later = readRun({ id: "r12", status: "FILTERED", metadata: { skipped_because: "a_reason_added_later" } });
+    assert.deepEqual([later.outcome, later.judgement], ["Skipped", ""]);
+    assert.equal(readRun({ id: "r13", status: "FILTERED", llm_output: { should_proceed: false } }).outcome, "Filtered out");
+    assert.equal(readRun({ id: "r14", status: "COMPLETED", metadata: { skipped_because: "inactive" } }).outcome, "Done");
+});
+
+/* Every reason the server can give has words here; one added there and not
+   here would show as a skip with no reason. */
+test("every skip reason the API names is one this app can say", async () => {
+    const { readFileSync } = await import("node:fs");
+    const spec = JSON.parse(readFileSync(new URL("../public/openapi.json", import.meta.url), "utf8")) as {
+        components: { schemas: Record<string, { enum?: string[] }> };
+    };
+    const reasons = spec.components.schemas["TriggerSkipReason"]?.enum ?? [];
+    assert.ok(reasons.length > 0);
+    for (const reason of reasons) assert.notEqual(skipReason(reason), "", reason);
 });
 
 test("a filter that could not be asked is said in words, not as a class name", () => {

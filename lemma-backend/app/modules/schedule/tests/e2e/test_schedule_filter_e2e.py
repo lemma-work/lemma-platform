@@ -152,6 +152,7 @@ async def test_a_skipped_event_is_one_run_carrying_the_answers(
         f"/pods/{pod_id}/schedules/{schedule['id']}"
     )
     assert detail.json()["last_fire_status"] == "FILTERED"
+    assert detail.json()["last_skipped_because"] == "filter"
     metered = await db_session.scalar(
         select(func.count())
         .select_from(UsageRecord)

@@ -52,6 +52,9 @@ export interface Mentionable {
 export interface WakeRun {
     status: string;
     tone: "ok" | "bad" | "off" | "warn";
+    /** Why it started nothing, when that was not the filter's doing (the
+     *  server's code for it). */
+    skippedBecause: string;
     error: string;
     subjectId: string;
     targetRunId: string;
