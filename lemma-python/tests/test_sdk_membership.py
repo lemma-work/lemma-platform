@@ -21,9 +21,11 @@ from lemma_sdk.openapi_client.api.pod_join_requests import (
 )
 from lemma_sdk.openapi_client.api.pod_members import (
     pod_member_add,
+    pod_member_hand_over,
     pod_member_lookup_by_email,
     pod_member_remove,
     pod_member_update_roles,
+    pod_member_work,
 )
 from lemma_sdk.openapi_client.api.pod_roles import (
     pod_role_permissions_replace,
@@ -170,3 +172,21 @@ def test_contacts_search_and_block() -> None:
     assert blocked[0] is contact_update
     assert blocked[1] == (POD, UUID(str(contact)))
     assert blocked[2]["body"] == {"blocked": True}
+
+
+def test_handing_over_names_both_people_by_user_id() -> None:
+    transport = RecordingTransport()
+    members = PodMembers(transport, pod_id=POD)
+    leaver, taker = uuid4(), uuid4()
+
+    members.work(str(leaver))
+    members.hand_over(str(leaver), taker, include_personal=True)
+
+    (work, work_ids, _), (hand_over, hand_ids, sent) = transport.calls
+    assert (work, work_ids) == (pod_member_work, (POD, leaver))
+    assert (hand_over, hand_ids) == (pod_member_hand_over, (POD,))
+    assert sent["body"] == {
+        "from_user_id": str(leaver),
+        "to_user_id": str(taker),
+        "include_personal": True,
+    }

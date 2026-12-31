@@ -395,6 +395,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | GET | `/organizations/{organization_id}/pods/joinable` | `pod.list_joinable` | List Pods the Caller Can Join |
 | GET | `/pods/by-name` | `pod.find_by_name` | Find a Pod by Name |
 | GET | `/pods/{pod_id}` | `pod.get` | Get Pod |
+| GET | `/pods/{pod_id}/handover/{user_id}` | `pod.member.work` | See What A Person Owns In A Pod |
 | GET | `/pods/{pod_id}/join-requests` | `pod.join_request.list` | List Pod Join Requests |
 | GET | `/pods/{pod_id}/join-requests/me` | `pod.join_request.me` | Get My Pod Join Request |
 | GET | `/pods/{pod_id}/members` | `pod.member.list` | List Pod Members |
@@ -411,6 +412,7 @@ run `uv run python scripts/generate_route_inventory.py`.
 | PATCH | `/pods/{pod_id}/members/{pod_member_id}/roles` | `pod.member.update_roles` | Update Member Roles |
 | PATCH | `/pods/{pod_id}/roles/{role_name}` | `pod.roles.update` | Update Pod Role |
 | POST | `/pods` | `pod.create` | Create Pod |
+| POST | `/pods/{pod_id}/handover` | `pod.member.hand_over` | Hand A Person's Work To Another Member |
 | POST | `/pods/{pod_id}/join` | `pod.join` | Join Pod |
 | POST | `/pods/{pod_id}/join-requests` | `pod.join_request.create` | Create Pod Join Request |
 | POST | `/pods/{pod_id}/join-requests/{join_request_id}/approve` | `pod.join_request.approve` | Approve Pod Join Request |

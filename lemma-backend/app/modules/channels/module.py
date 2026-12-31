@@ -27,6 +27,7 @@ def _register_work() -> None:
     import app.modules.channels.events.contact_became_member_work  # noqa: F401
     import app.modules.channels.events.contact_merged_work  # noqa: F401
     import app.modules.channels.events.member_joined_work  # noqa: F401
+    import app.modules.channels.events.handover_work  # noqa: F401
     import app.modules.channels.events.member_left_work  # noqa: F401
     import app.modules.channels.events.push_work  # noqa: F401
     import app.modules.channels.events.sweeps  # noqa: F401

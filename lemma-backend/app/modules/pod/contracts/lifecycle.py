@@ -64,4 +64,32 @@ class PodMemberRemoved(Fact):
         return pod_namespace(self.pod_id)
 
 
-__all__ = ["PodCreated", "PodDeleted", "PodMemberAdded", "PodMemberRemoved"]
+class MemberWorkHandedOver(Fact):
+    """An administrator handed one person's work in a pod to a member.
+
+    The pod moves who owns its agents, apps, functions and workflows itself,
+    in the transaction that announces this; whoever keeps other work under a
+    person's name (tables and their rows, team automations, customers' chats)
+    moves its own. ``from_user_id`` may have left the pod already, and
+    ``include_personal`` -- move what only they could see -- is only ever true
+    when they have. Nothing that is the person's rather than the job's moves:
+    not their files, conversations, accounts or personal automations.
+    """
+
+    pod_id: UUID
+    from_user_id: UUID
+    to_user_id: UUID
+    by_user_id: UUID
+    include_personal: bool = False
+
+    def work_namespace(self) -> str:
+        return pod_namespace(self.pod_id)
+
+
+__all__ = [
+    "MemberWorkHandedOver",
+    "PodCreated",
+    "PodDeleted",
+    "PodMemberAdded",
+    "PodMemberRemoved",
+]

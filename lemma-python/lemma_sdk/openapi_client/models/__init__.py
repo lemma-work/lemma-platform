@@ -394,6 +394,8 @@ _NAME_TO_MODULE = {
     'GranteeRef': 'grantee_ref',
     'GranteeRefGranteeType': 'grantee_ref_grantee_type',
     'GroupPublicResponse': 'group_public_response',
+    'HandoverRequest': 'handover_request',
+    'HandoverResponse': 'handover_response',
     'HarnessKind': 'harness_kind',
     'HistoryCommand': 'history_command',
     'HistoryCommandCommand': 'history_command_command',
@@ -484,6 +486,7 @@ _NAME_TO_MODULE = {
     'MemberConnectStanding': 'member_connect_standing',
     'MemberRole': 'member_role',
     'MemberUpdateRequest': 'member_update_request',
+    'MemberWorkResponse': 'member_work_response',
     'MembersAddRequest': 'members_add_request',
     'MentionPart': 'mention_part',
     'MentionPartKind': 'mention_part_kind',
@@ -563,6 +566,7 @@ _NAME_TO_MODULE = {
     'OutreachLine': 'outreach_line',
     'OutreachRequest': 'outreach_request',
     'OutreachResponse': 'outreach_response',
+    'OwnedResourcesResponse': 'owned_resources_response',
     'PartToForgetRequest': 'part_to_forget_request',
     'PartToForgetRequestKind': 'part_to_forget_request_kind',
     'PartToRecordRequest': 'part_to_record_request',
@@ -1346,6 +1350,8 @@ if TYPE_CHECKING:
     from .grantee_ref import GranteeRef
     from .grantee_ref_grantee_type import GranteeRefGranteeType
     from .group_public_response import GroupPublicResponse
+    from .handover_request import HandoverRequest
+    from .handover_response import HandoverResponse
     from .harness_kind import HarnessKind
     from .history_command import HistoryCommand
     from .history_command_command import HistoryCommandCommand
@@ -1436,6 +1442,7 @@ if TYPE_CHECKING:
     from .member_connect_standing import MemberConnectStanding
     from .member_role import MemberRole
     from .member_update_request import MemberUpdateRequest
+    from .member_work_response import MemberWorkResponse
     from .members_add_request import MembersAddRequest
     from .mention_part import MentionPart
     from .mention_part_kind import MentionPartKind
@@ -1515,6 +1522,7 @@ if TYPE_CHECKING:
     from .outreach_line import OutreachLine
     from .outreach_request import OutreachRequest
     from .outreach_response import OutreachResponse
+    from .owned_resources_response import OwnedResourcesResponse
     from .part_to_forget_request import PartToForgetRequest
     from .part_to_forget_request_kind import PartToForgetRequestKind
     from .part_to_record_request import PartToRecordRequest
@@ -2311,6 +2319,8 @@ __all__ = [
     'GranteeRef',
     'GranteeRefGranteeType',
     'GroupPublicResponse',
+    'HandoverRequest',
+    'HandoverResponse',
     'HarnessKind',
     'HistoryCommand',
     'HistoryCommandCommand',
@@ -2401,6 +2411,7 @@ __all__ = [
     'MemberConnectStanding',
     'MemberRole',
     'MemberUpdateRequest',
+    'MemberWorkResponse',
     'MembersAddRequest',
     'MentionPart',
     'MentionPartKind',
@@ -2480,6 +2491,7 @@ __all__ = [
     'OutreachLine',
     'OutreachRequest',
     'OutreachResponse',
+    'OwnedResourcesResponse',
     'PartToForgetRequest',
     'PartToForgetRequestKind',
     'PartToRecordRequest',

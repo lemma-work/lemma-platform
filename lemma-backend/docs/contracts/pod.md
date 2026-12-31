@@ -27,11 +27,13 @@ The table below is generated from the committed OpenAPI specification by `script
 | `pod.list_joinable` | GET | `/organizations/{organization_id}/pods/joinable` | List Pods the Caller Can Join |
 | `pod.member.add` | POST | `/pods/{pod_id}/members` | Add Pod Member |
 | `pod.member.get` | GET | `/pods/{pod_id}/members/{pod_member_id}` | Get Pod Member |
+| `pod.member.hand_over` | POST | `/pods/{pod_id}/handover` | Hand A Person's Work To Another Member |
 | `pod.member.list` | GET | `/pods/{pod_id}/members` | List Pod Members |
 | `pod.member.lookup_by_email` | GET | `/pods/{pod_id}/members/lookup/by-email` | Lookup Pod Member By Email |
 | `pod.member.lookup_by_user_id` | GET | `/pods/{pod_id}/members/lookup/by-user-id/{user_id}` | Lookup Pod Member By User ID |
 | `pod.member.remove` | DELETE | `/pods/{pod_id}/members/{pod_member_id}` | Remove Pod Member |
 | `pod.member.update_roles` | PATCH | `/pods/{pod_id}/members/{pod_member_id}/roles` | Update Member Roles |
+| `pod.member.work` | GET | `/pods/{pod_id}/handover/{user_id}` | See What A Person Owns In A Pod |
 | `pod.permissions.catalog` | GET | `/pods/{pod_id}/permissions/catalog` | Get Pod Permission Catalog |
 | `pod.permissions.me` | GET | `/pods/{pod_id}/permissions/me` | Get My Pod Permissions |
 | `pod.resource.preview` | GET | `/pods/{pod_id}/resources/{resource_type}/preview` | Preview a Shared Resource |

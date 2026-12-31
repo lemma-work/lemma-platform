@@ -26,6 +26,10 @@ def _routers():
         router as outcome,
     )
 
+    from app.modules.pod.api.controllers.handover_controller import (
+        router as handover,
+    )
+
     return [
         pod,
         pod_by_organization,
@@ -36,6 +40,7 @@ def _routers():
         role,
         join_request,
         outcome,
+        handover,
     ]
 
 

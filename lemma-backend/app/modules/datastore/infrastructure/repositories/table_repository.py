@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Optional, Sequence, Tuple
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.core.authorization.context import Context, ResourceType, ResourceVisibility
 from app.core.authorization.grants import delete_resource_sharing_grants
@@ -68,6 +68,20 @@ class DatastoreTableRepository(DatastoreRepositoryBase, DatastoreTableRepository
         )
         instance = result.scalars().first()
         return instance.to_entity() if instance else None
+
+    async def set_owner(
+        self, table_id: UUID, *, from_user_id: UUID, to_user_id: UUID
+    ) -> bool:
+        """Give a table to somebody else, while ``from_user_id`` still owns it."""
+        changed = await self.session.scalar(
+            update(DatastoreTable)
+            .where(
+                DatastoreTable.id == table_id, DatastoreTable.user_id == from_user_id
+            )
+            .values(user_id=to_user_id)
+            .returning(DatastoreTable.id)
+        )
+        return changed is not None
 
     async def update(self, entity: DatastoreTableEntity) -> DatastoreTableEntity:
         result = await self.session.execute(

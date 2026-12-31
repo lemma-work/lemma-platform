@@ -35,6 +35,7 @@ permission bundles use the shared authorization repositories.
 | `/organizations/{organization_id}/pods/joinable` | The organization's pods the caller may join and is not in |
 | `/pods/by-name` | Which pod an address in names (`/l/{handle}/{pod}`) means, to a caller who could see or walk into it |
 | `/pods/{pod_id}/members` | Add, find, list, re-role, and remove members |
+| `/pods/{pod_id}/handover`, `/pods/{pod_id}/handover/{user_id}` | What one person owns here, and putting another member's name on it. Agents, apps, functions and workflows move in the request; tables, rows, team automations and contacts' chats follow in each module's own work. What only that person could see moves only when asked for, and only once they have left |
 | `/pods/{pod_id}/roles` | CRUD custom roles and replace their permission bundles |
 | `/pods/{pod_id}/permissions/*` | Permission catalog and current user's effective permissions |
 | `/pods/{pod_id}/resources/.../access` | Read/replace/delete a grantee's resource grant |
