@@ -13,7 +13,7 @@ import {
     useCreateSchedule, useMyEnrolment, useRetryRun, useRunNow, useScheduleActive, useScheduleRuns, useScheduleTargets, useSchedules, useServerEvents,
 } from "./queries";
 import {
-    CADENCES, SCHEDULE_EDIT, SCOPE_LABEL, SCOPE_NOTE, WHENS, WHOSE_LABEL, WHOSE_NOTE, agoOf, copyNeedOf, copyRequest, blankDraft, canFlipSharing, canRetry, draftProblems, healthOf, may, serverGroups,
+    CADENCES, SCHEDULE_EDIT, WHENS, agoOf, copyNeedOf, copyRequest, blankDraft, canFlipSharing, canRetry, draftProblems, healthOf, may, serverGroups, tagOf,
     type DraftWhen, type ScheduleDraft, type StandingJob,
 } from "./schedules";
 
@@ -150,6 +150,7 @@ function Row({ podId, job, mine, owner, open, onOpen, onOpenRun, onOpenConversat
     /* Only a time schedule can be run by hand: a webhook's or a table's run
        carries the event that fired it, and there is none to give it here. */
     const runnable = mine && job.kind === "TIME" && job.active;
+    const tag = tagOf(job);
     /* "Started" is said once, then the button is Run now again: the run is
        the row's "fired just now", and it may have finished long before the
        page is left. */
@@ -178,9 +179,7 @@ function Row({ podId, job, mine, owner, open, onOpen, onOpenRun, onOpenConversat
                 <span className="sched-row__body">
                     <span className="sched-row__title">
                         <strong>{job.title}</strong>
-                        {job.whose === "PERSONAL"
-                            ? <em className="sched-tag sched-tag--scope" data-scope={job.scope} title={SCOPE_NOTE[job.scope]}>{SCOPE_LABEL[job.scope]}</em>
-                            : <em className="sched-tag sched-tag--scope" data-scope={job.scope} title={WHOSE_NOTE[job.whose]}>{WHOSE_LABEL[job.whose]}</em>}
+                        <em className="sched-tag sched-tag--scope" data-scope={job.scope} title={tag.note}>{tag.label}</em>
                         {job.whose === "PER_MEMBER" && (
                             <em className="sched-tag" title="How many members have it on">{job.enrolledCount} on</em>
                         )}
