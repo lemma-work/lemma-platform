@@ -76,10 +76,21 @@ async def check_assignee(
     pod_id: UUID,
     requester_user_id: UUID | None,
 ) -> None:
-    if wait.assigned_pod_member_id is None or requester_user_id is None:
+    if not wait.is_assigned or requester_user_id is None:
         return
-    from app.modules.pod.contracts.members import pod_member_id
+    from app.modules.pod.contracts.members import (
+        pod_member_has_role,
+        pod_member_id,
+    )
 
+    if wait.assigned_role is not None:
+        if await pod_member_has_role(
+            uow, pod_id, requester_user_id, wait.assigned_role
+        ):
+            return
+        raise WorkflowAccessDeniedError(
+            f"Workflow wait is assigned to the role {wait.assigned_role}"
+        )
     member_id = await pod_member_id(uow, pod_id, requester_user_id)
     if member_id is None or member_id != wait.assigned_pod_member_id:
         raise WorkflowAccessDeniedError(

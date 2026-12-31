@@ -263,13 +263,15 @@ class FormQuestionPort(Protocol):
         flow_id: UUID,
         node_id: str,
         wait_id: UUID,
-        assigned_pod_member_id: UUID,
+        assigned_pod_member_id: UUID | None,
         flow_name: str | None,
         schema: dict[str, object] | None,
         actor_user_id: UUID | None,
         expires_at: datetime | None,
+        assigned_role: str | None = None,
     ) -> None:
-        """Ask the assignee for the form, until ``expires_at``."""
+        """Ask the assignee, or everybody who holds the role, for the form,
+        until ``expires_at``."""
 
     async def form_answered(
         self,

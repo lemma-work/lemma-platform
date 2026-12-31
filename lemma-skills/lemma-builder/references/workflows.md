@@ -114,7 +114,9 @@ resolved form schema — and the channel carries it on to the chat surface they 
 or email. Without that a run could sit for days on someone who had no idea it was waiting.
 Submitting the form answers the question; cancelling the run cancels it. An **unassigned**
 FORM tells nobody, by design — there is no one person to tell, and broadcasting would make
-every form everyone's problem.
+every form everyone's problem. To let whoever is around take it, set `assignee_role` to a
+role of the pod (`POD_ADMIN`, or a custom role's name) instead of a member: everybody who
+holds it is asked, the first to submit answers for all of them, and the others' questions close.
 
 ```json
 {
@@ -136,7 +138,7 @@ every form everyone's problem.
 }
 ```
 
-Config: `input_schema` (JSON Schema for the submission), optional `ui_schema` (renderer hints), `assignee_pod_member_id` (fixed member UUID) or `assignee_pod_member_id_expression` (JMESPath resolving to a member id; takes precedence). With no assignee, any pod member with execute access can submit.
+Config: `input_schema` (JSON Schema for the submission), optional `ui_schema` (renderer hints), `assignee_pod_member_id` (fixed member UUID) or `assignee_pod_member_id_expression` (JMESPath resolving to a member id; takes precedence), or `assignee_role` (a role's name, instead of either). With no assignee, any pod member with execute access can submit.
 
 The active wait carries the form schema, so UIs render straight from the run response. Submitted fields become the node's output: `manager_review.approved`.
 

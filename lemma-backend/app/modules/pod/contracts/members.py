@@ -35,6 +35,8 @@ from app.modules.pod.infrastructure.models.pod_models import Pod, PodMember
 from app.modules.pod.infrastructure.pod_administration_queries import (
     member_holds,
     members_who_can,
+    member_has_role,
+    members_with_role,
 )
 from app.modules.pod.infrastructure.pod_repositories import PodMemberRepository
 
@@ -112,6 +114,9 @@ class PodAdministrator:
 #: The most administrators one notice to a pod's administrators reaches.
 MAX_ADMINISTRATORS_TOLD = 50
 
+#: A question put to a role goes to this many of its holders at most.
+MAX_ROLE_HOLDERS_ASKED = 20
+
 
 async def pod_administrators(uow, pod_id: UUID) -> list[PodAdministrator]:
     """The members who administer the pod: whoever holds ``pod.member.manage``.
@@ -138,6 +143,21 @@ async def pod_members_who_hold(
             limit=MAX_ADMINISTRATORS_TOLD,
         )
     ]
+
+
+async def pod_members_with_role(uow, pod_id: UUID, role: str) -> list[UUID]:
+    """The user ids of the members assigned the role named ``role``:
+    whom to put a question to that any one of them may answer.
+    ``MAX_ROLE_HOLDERS_ASKED`` at most. An organization owner who never joined
+    the pod holds no role in it, and is not among them."""
+    return await members_with_role(
+        uow.session, pod_id=pod_id, role=role, limit=MAX_ROLE_HOLDERS_ASKED
+    )
+
+
+async def pod_member_has_role(uow, pod_id: UUID, user_id: UUID, role: str) -> bool:
+    """Whether this member is assigned the role named ``role``."""
+    return await member_has_role(uow.session, pod_id=pod_id, user_id=user_id, role=role)
 
 
 async def pod_name(session, pod_id: UUID) -> str | None:
@@ -330,7 +350,10 @@ __all__ = [
     "pod_invitation_details",
     "pod_member_count",
     "pod_member_id",
+    "MAX_ROLE_HOLDERS_ASKED",
+    "pod_member_has_role",
     "pod_member_holds",
+    "pod_members_with_role",
     "pod_name",
     "pod_organization_id",
     "refuse_pod_role_beyond_inviter",

@@ -9,6 +9,10 @@ Either way the engine validates what is submitted and closes the question
 question whose time runs out (the channels' sweeper, at the wait's own
 ceiling) fails the run as a form nobody answered (``events.run_work``).
 
+A form assigned to a role is asked of everybody who holds it, a line each, as
+one question (``group_ref``): the first to submit answers for all, and the
+others' lines close. Each holder's ref ends in ``@{user}``.
+
 The ref is ``wf:{run}:{node}:{wait}``: a run that comes back to a node asks
 again, as a new question, rather than finding the answered one.
 """
@@ -36,7 +40,10 @@ from app.modules.channels.contracts import (
 )
 from app.modules.channels.contracts import questions as channel_questions
 from app.modules.channels.contracts.questions import AnswerRefused, Answering
-from app.modules.pod.contracts.members import pod_member_user_id
+from app.modules.pod.contracts.members import (
+    pod_member_user_id,
+    pod_members_with_role,
+)
 
 logger = get_logger(__name__)
 
@@ -48,13 +55,18 @@ def form_ref(run_id: UUID, node_id: str, wait_id: UUID) -> str:
     return f"{FORM_REF}:{run_id}:{node_id}:{wait_id}"
 
 
+def _ref_of(group: str, user_id: UUID) -> str:
+    """One role holder's own copy of a form put to everybody who holds it."""
+    return f"{group}@{user_id}"
+
+
 def form_wait_id(ref: str) -> UUID | None:
     """The wait a form's question asks for, from its ref."""
     kind, _, rest = ref.partition(":")
     if kind != FORM_REF:
         return None
     try:
-        return UUID(rest.rpartition(":")[2])
+        return UUID(rest.rpartition(":")[2].partition("@")[0])
     except ValueError:
         return None
 
@@ -89,17 +101,18 @@ class FormQuestions:
         flow_id: UUID,
         node_id: str,
         wait_id: UUID,
-        assigned_pod_member_id: UUID,
+        assigned_pod_member_id: UUID | None,
         flow_name: str | None,
         schema: dict[str, object] | None,
         actor_user_id: UUID | None,
         expires_at: datetime | None,
         node_label: str | None = None,
+        assigned_role: str | None = None,
     ) -> None:
-        assignee = await pod_member_user_id(
-            self._uow, pod_id=pod_id, pod_member_id=assigned_pod_member_id
+        asked = await self._people(
+            pod_id, member_id=assigned_pod_member_id, role=assigned_role
         )
-        if assignee is None:
+        if not asked:
             logger.warning(
                 "workflow.form_question.assignee_unresolved.degraded",
                 run_id=str(run_id),
@@ -116,38 +129,52 @@ class FormQuestions:
             if label
             else f"{flow_name or 'A workflow'} needs your input"
         )
-        channel = await direct_channel(self._uow, pod_id=pod_id, user_id=assignee)
-        agent_id = effective_agent_id(None, pod_id=pod_id)
-        await post(
-            self._uow,
-            channel_id=channel.id,
-            line=NewLine(
-                sender=Sender.agent(
-                    agent_id, on_behalf_of=Principal.member(actor_user_id or assignee)
+        for assignee in asked:
+            channel = await direct_channel(self._uow, pod_id=pod_id, user_id=assignee)
+            await post(
+                self._uow,
+                channel_id=channel.id,
+                line=NewLine(
+                    sender=Sender.agent(
+                        effective_agent_id(None, pod_id=pod_id),
+                        on_behalf_of=Principal.member(actor_user_id or assignee),
+                    ),
+                    text=f"{title}." + (f" It asks for: {fields}." if fields else ""),
+                    # A retried job, or the node asked twice, is the same line.
+                    client_message_id=f"wf:{wait_id}",
                 ),
-                text=f"{title}." + (f" It asks for: {fields}." if fields else ""),
-                # A retried job, or the node asked twice, is the same line.
-                client_message_id=f"wf:{wait_id}",
-            ),
-            question=NewQuestion(
-                kind=QuestionKind.FORM,
-                ref=ref,
-                asker=Asker.workflow(run_id, f"{node_id}:{wait_id}"),
-                question={
-                    "tool": "workflow_form",
-                    "prompt": title,
-                    "run_id": str(run_id),
-                    "flow_id": str(flow_id),
-                    "node_id": node_id,
-                    "wait_id": str(wait_id),
-                    # The concrete, template-resolved schema on the wait, so
-                    # the form renders where it is asked.
-                    "schema": schema,
-                },
-                awaits=Principal.member(assignee),
-                expires_at=expires_at,
-            ),
+                question=NewQuestion(
+                    kind=QuestionKind.FORM,
+                    ref=_ref_of(ref, assignee) if assigned_role else ref,
+                    group_ref=ref if assigned_role else None,
+                    asker=Asker.workflow(run_id, f"{node_id}:{wait_id}"),
+                    question={
+                        "tool": "workflow_form",
+                        "prompt": title,
+                        "run_id": str(run_id),
+                        "flow_id": str(flow_id),
+                        "node_id": node_id,
+                        "wait_id": str(wait_id),
+                        # The concrete, template-resolved schema on the wait, so
+                        # the form renders where it is asked.
+                        "schema": schema,
+                    },
+                    awaits=Principal.member(assignee),
+                    expires_at=expires_at,
+                ),
+            )
+
+    async def _people(
+        self, pod_id: UUID, *, member_id: UUID | None, role: str | None
+    ) -> list[UUID]:
+        if role is not None:
+            return await pod_members_with_role(self._uow, pod_id, role)
+        if member_id is None:
+            return []
+        assignee = await pod_member_user_id(
+            self._uow, pod_id=pod_id, pod_member_id=member_id
         )
+        return [assignee] if assignee is not None else []
 
     async def form_answered(
         self,
@@ -159,14 +186,19 @@ class FormQuestions:
         data: dict[str, object],
         by_user_id: UUID | None,
     ) -> None:
-        await channel_questions.close_ref(
-            self._uow,
-            pod_id=pod_id,
-            ref=form_ref(run_id, node_id, wait_id),
-            state=QuestionState.ANSWERED,
-            answer=dict(data),
-            by=Principal.member(by_user_id) if by_user_id else None,
-        )
+        ref = form_ref(run_id, node_id, wait_id)
+        refs = [ref, _ref_of(ref, by_user_id)] if by_user_id else [ref]
+        for asked in refs:
+            await channel_questions.close_ref(
+                self._uow,
+                pod_id=pod_id,
+                ref=asked,
+                state=QuestionState.ANSWERED,
+                answer=dict(data),
+                by=Principal.member(by_user_id) if by_user_id else None,
+            )
+        # Submitted by somebody given the role since: nobody's own line closed.
+        await channel_questions.close_group(self._uow, pod_id=pod_id, group_ref=ref)
 
     async def run_ended(self, *, pod_id: UUID, run_id: UUID) -> None:
         await channel_questions.cancel_asked_by(

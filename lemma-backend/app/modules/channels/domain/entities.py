@@ -450,6 +450,9 @@ class Question(BaseModel):
     channel_id: UUID
     pod_id: UUID
     ref: str
+    #: Set when the same question was put to several people: the first of them
+    #: to answer answers it for all.
+    group_ref: str | None = None
     batch_id: str | None = None
     kind: QuestionKind
     state: QuestionState

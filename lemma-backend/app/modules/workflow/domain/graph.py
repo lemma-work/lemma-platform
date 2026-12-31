@@ -287,6 +287,14 @@ class WorkflowGraphValidator:
     @classmethod
     def _form_issues(cls, node: FormNode) -> list[str]:
         issues: list[str] = []
+        if node.config.assignee_role and (
+            node.config.assignee_pod_member_id
+            or node.config.assignee_pod_member_id_expression
+        ):
+            issues.append(
+                f"form '{node.id}' names both a member and a role; give one of "
+                "assignee_role and assignee_pod_member_id"
+            )
         if node.config.assignee_pod_member_id_expression:
             issues.extend(
                 cls._expression_issues(

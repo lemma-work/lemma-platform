@@ -15,6 +15,7 @@ from __future__ import annotations
 from typing import Any, Awaitable, Callable
 
 from app.core.domain.errors import DomainError
+from app.modules.agent.domain.personal_memory import personal_memory_refusal
 from app.modules.agent.domain.tools import WithImages
 from app.modules.agent.domain.value_objects import JsonObject
 from app.modules.agent.infrastructure.tools.approval.denials import remember_denial
@@ -25,6 +26,7 @@ from app.modules.agent.infrastructure.tools.pod.pod_data_access import (
 )
 from app.modules.agent.infrastructure.tools.pod.pod_paths import to_me_path
 from app.modules.agent.infrastructure.tools.tool_errors import approval_error_result
+from app.modules.datastore.contracts import normalize_datastore_path
 
 
 def resolve_pod_path(deps: ToolContext, path: str) -> str:
@@ -33,6 +35,20 @@ def resolve_pod_path(deps: ToolContext, path: str) -> str:
         return path
     cwd = deps.get_pod_cwd().rstrip("/")
     return f"{cwd}/{path}" if path else cwd
+
+
+def refused_personal_memory(
+    deps: ToolContext, path: str, *, write: bool
+) -> JsonObject | None:
+    """The result for a shared chat reaching into one person's own memory, or
+    ``None`` when this run may touch ``path``."""
+    reason = personal_memory_refusal(
+        deps.personal_memory,
+        normalize_datastore_path(path),
+        user_id=deps.user_id,
+        write=write,
+    )
+    return {"success": False, "path": path, "error": reason} if reason else None
 
 
 def split_pod_path(path: str) -> tuple[str, str]:

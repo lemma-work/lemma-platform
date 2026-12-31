@@ -61,11 +61,14 @@ from app.modules.agent.infrastructure.tools.messaging.people import (
     ask_a_person,
     list_pod_members,
 )
+from app.modules.agent.infrastructure.tools.messaging.recipients import (
+    Recipients,
+    recipients_of,
+)
 from app.modules.agent.infrastructure.tools.messaging.teammates import (
     ask_teammate,
     list_teammates,
 )
-from app.modules.agent_surfaces.contracts import direct_messages
 from app.modules.channels.contracts import (
     Asker,
     ChannelKind,
@@ -228,61 +231,83 @@ async def _post_to_member(
     ctx: ToolContext, request: ChannelPostRequest
 ) -> ChannelPostResponse:
     deps = ctx
-    recipient = await direct_messages.resolve_recipient(
-        pod_id=deps.pod_id, reference=request.to or ""
+    people = await recipients_of(
+        pod_id=deps.pod_id, reference=request.to or "", asker=deps.user_id
     )
-    if recipient is None:
-        return ChannelPostResponse(
-            success=False,
-            error=(
-                f"No member of this pod matches '{request.to}'. It takes a pod "
-                "member id, user id, or email address -- a name will not "
-                "resolve. Call list_pod_members to look them up."
-            ),
-        )
-    key = _call_key(deps, ctx)
+    if isinstance(people, str):
+        return ChannelPostResponse(success=False, error=people)
     call = ctx.tool_call_id or uuid4().hex
-    question = (
-        NewQuestion(
-            kind=QuestionKind.ASK,
-            ref=message_ref(deps.conversation_id, call),
-            asker=Asker.message(deps.conversation_id, call),
-            question=asked_question(request.text, request.choices),
-            awaits=Principal.member(recipient),
-            batch_id=batch_of(deps.agent_run_id),
-            expires_at=datetime.now(UTC) + ASK_EXPIRES_AFTER,
-        )
-        # A question is its asking conversation's: with none, nothing would
-        # ever take the answer, so the line only tells them.
-        if request.wants_answer and deps.conversation_id is not None
-        else None
+    sent = NewLine(
+        sender=_sender(deps),
+        text=request.text,
+        client_message_id=_call_key(deps, ctx),
+        conversation_id=deps.conversation_id,
+        agent_run_id=deps.agent_run_id,
     )
+    # A question is its asking conversation's: with none, nothing would ever
+    # take the answer, so the line only tells them.
+    asks = request.wants_answer and deps.conversation_id is not None
     async with _uow() as uow:
-        channel = await direct_channel(uow, pod_id=deps.pod_id, user_id=recipient)
-        line = await post(
-            uow,
-            channel_id=channel.id,
-            line=NewLine(
-                sender=_sender(deps),
-                text=request.text,
-                client_message_id=key,
-                conversation_id=deps.conversation_id,
-                agent_run_id=deps.agent_run_id,
-            ),
-            question=question,
-        )
+        for recipient in people.user_ids:
+            channel = await direct_channel(uow, pod_id=deps.pod_id, user_id=recipient)
+            line = await post(
+                uow,
+                channel_id=channel.id,
+                line=sent,
+                question=_question_to(recipient, people, deps, request, call)
+                if asks
+                else None,
+            )
         await uow.commit()
-    said = "In their channel in Lemma; they are told where they are."
-    if request.wants_answer:
-        said += (
-            " They have not answered yet. Once you have sent everything you "
-            "need, end your turn -- you get a fresh one when everyone has replied."
-        )
+    alone = people.role is None
     return ChannelPostResponse(
         success=True,
-        message=said,
-        message_id=line.id if line else None,
-        channel_id=channel.id,
+        message=_said_to(people, wants_answer=request.wants_answer),
+        message_id=line.id if line and alone else None,
+        channel_id=channel.id if alone else None,
+    )
+
+
+def _question_to(
+    recipient: UUID,
+    people: Recipients,
+    deps: ToolContext,
+    request: ChannelPostRequest,
+    call: str,
+) -> NewQuestion:
+    """The question on one recipient's line. Put to a role it is one question
+    on several lines (``group_ref``): the first answer closes the rest."""
+    ref = message_ref(deps.conversation_id, call)
+    return NewQuestion(
+        kind=QuestionKind.ASK,
+        ref=ref if people.role is None else f"{ref}@{recipient}",
+        group_ref=None if people.role is None else ref,
+        asker=Asker.message(deps.conversation_id, call),
+        question=asked_question(request.text, request.choices),
+        awaits=Principal.member(recipient),
+        batch_id=batch_of(deps.agent_run_id),
+        expires_at=datetime.now(UTC) + ASK_EXPIRES_AFTER,
+    )
+
+
+def _said_to(people: Recipients, *, wants_answer: bool) -> str:
+    if people.role is None:
+        said = "In their channel in Lemma; they are told where they are."
+    else:
+        said = (
+            f"Sent to the {len(people.user_ids)} people who hold {people.role}, "
+            "each in their own channel in Lemma."
+        )
+    if not wants_answer:
+        return said
+    waiting = (
+        "They have not answered yet."
+        if people.role is None
+        else "The first of them to answer answers for all; nobody has yet."
+    )
+    return (
+        f"{said} {waiting} Once you have sent everything you need, end your turn "
+        "-- you get a fresh one when everyone has replied."
     )
 
 
@@ -415,9 +440,18 @@ async def _asked_by_me(deps: ToolContext, *, limit: int) -> ChannelReadResponse:
             conversation_id=deps.conversation_id,
             limit=limit,
         )
+        # Put to a role, a question is several lines; once one is answered the
+        # others say nothing.
+        answered = {
+            question.group_ref
+            for question in asked
+            if question.state is QuestionState.ANSWERED and question.group_ref
+        }
         lines = [
             (question, await channel_reads.line_by_id(uow, question.message_id))
             for question in asked
+            if question.state is not QuestionState.CANCELLED
+            or question.group_ref not in answered
         ]
     # Each is this run's own question: an agent's line, never outside.
     summaries = [

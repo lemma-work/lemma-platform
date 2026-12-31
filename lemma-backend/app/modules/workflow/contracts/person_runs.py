@@ -25,6 +25,7 @@ from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 
 if TYPE_CHECKING:
     from app.modules.workflow.domain.run import WorkflowRunEntity
+    from app.modules.workflow.domain.wait import WorkflowRunWaitEntity
 
 
 class WorkflowRefused(Exception):
@@ -203,6 +204,19 @@ async def waiting_on(
     ]
 
 
+async def _asked_of(
+    uow: SqlAlchemyUnitOfWork, wait: WorkflowRunWaitEntity, *, user_id: UUID
+) -> bool:
+    """Whether a wait was put to this person, by name or by a role they hold."""
+    from app.modules.pod.contracts.members import pod_member_has_role, pod_member_id
+
+    if wait.assigned_role is not None:
+        return await pod_member_has_role(uow, wait.pod_id, user_id, wait.assigned_role)
+    if wait.assigned_pod_member_id is None:
+        return False
+    return await pod_member_id(uow, wait.pod_id, user_id) == wait.assigned_pod_member_id
+
+
 async def _person_run(
     uow: SqlAlchemyUnitOfWork,
     run: WorkflowRunEntity,
@@ -210,13 +224,10 @@ async def _person_run(
     user_id: UUID,
     ctx: Context,
 ) -> PersonWorkflowRun:
-    from app.modules.pod.contracts.members import pod_member_id
     from app.modules.workflow.api.dependencies import build_workflow_engine
 
     wait = await build_workflow_engine(uow).get_active_wait(run.id)
-    member_id = (
-        await pod_member_id(uow, run.pod_id, user_id) if wait is not None else None
-    )
+    asked = wait is not None and await _asked_of(uow, wait, user_id=user_id)
     access = (await _workflow_access(uow, ctx, {run.flow_id})).get(run.flow_id)
     return PersonWorkflowRun(
         id=run.id,
@@ -231,9 +242,7 @@ async def _person_run(
                 node_id=wait.node_id,
                 kind=_value(wait.wait_type),
                 payload=dict(wait.payload),
-                on_this_person=(
-                    member_id is not None and wait.assigned_pod_member_id == member_id
-                ),
+                on_this_person=asked,
             )
             if wait is not None
             else None

@@ -26,6 +26,16 @@ class FormNodeConfig(BaseModel):
             "Takes precedence over assignee_pod_member_id."
         ),
     )
+    assignee_role: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=255,
+        description=(
+            "Instead of one member, a role of the pod by name (e.g. POD_ADMIN, or "
+            "a custom role): everybody who holds it is asked, and the first of "
+            "them to submit answers for all."
+        ),
+    )
 
 
 class FormNode(BaseNode):

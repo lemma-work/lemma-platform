@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from sandbox_runtime.paths import WORKSPACE_ROOT
 from app.modules.agent.domain.outsiders import Audience, refuse_owner_workspace
+from app.modules.agent.domain.personal_memory import PersonalMemory
 from app.modules.agent.domain.project_repo import ProjectRepo
 from app.modules.agent.domain.value_objects import AgentToolset
 from app.modules.agent.domain.vision import AgentVisionMode
@@ -122,6 +123,9 @@ class ToolContext(BaseModel):
     # with `memory_enabled`; the prompt reads it, and the run's terminal write
     # queues the pass from the same value, so the two cannot disagree.
     memory_after_turn: bool = False
+    # How far this run may use the memory only its person reads: all of it,
+    # except in a shared chat (`services/personal_memory`).
+    personal_memory: PersonalMemory = PersonalMemory.FULL
     # This agent's grant summary, loaded once for the run. Toolset selection
     # derives POD and CONNECTORS from it, and the tool assembler reuses it
     # rather than reading the same rows a second time. Typed loosely here to

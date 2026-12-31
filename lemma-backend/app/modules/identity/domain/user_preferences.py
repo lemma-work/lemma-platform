@@ -75,12 +75,18 @@ class UserPreferences(BaseModel):
 
     ``work`` is what the person said they do when first asked: kept so they
     are asked once, and so what a Lemma offers them can start from it.
+
+    ``memory_in_shared_chats`` lets agents use what they keep about this person
+    when answering them in a group or channel other people read. Off unless
+    they turn it on; their own chats always use it.
     """
 
     default_surfaces: dict[str, UUID] = Field(default_factory=dict)
     home_seen: dict[UUID, datetime] = Field(default_factory=dict)
     #: Written only by ``infrastructure/user_work``, one key, like ``home_seen``.
     work: WorkAnswer | None = None
+    #: Written only by ``infrastructure/user_work``, one key.
+    memory_in_shared_chats: bool = False
 
     @field_validator("work", mode="wrap")
     @classmethod

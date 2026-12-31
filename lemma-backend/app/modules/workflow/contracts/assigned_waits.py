@@ -6,7 +6,8 @@ is the fan-out it exists to remove. One statement here, on
 ``ix_workflow_run_waits_assignee_status``.
 
 **Being the named assignee is the grant**, exactly as it is per pod: every wait
-here was assigned to one of this person's own pod memberships, and answering it
+here was assigned to one of this person's own pod memberships, or to a role one
+of them holds, and answering it
 is the point. So there is no workflow read check -- a RESTRICTED workflow the
 person cannot otherwise open still shows the form it asked them to fill in.
 The caller passes the memberships, which it has resolved for the pods the
@@ -24,6 +25,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.workflow.domain.wait import WorkflowRunWaitStatus
+from app.modules.workflow.infrastructure.assignment import assigned_to
 from app.modules.workflow.infrastructure.models import (
     WorkflowModel,
     WorkflowRunWaitModel,
@@ -83,7 +85,7 @@ async def list_waits_assigned_to(
             )
             .join(WorkflowModel, WorkflowModel.id == wait.flow_id)
             .where(
-                wait.assigned_pod_member_id.in_(list(pod_member_ids)),
+                assigned_to(list(pod_member_ids)),
                 wait.status == WorkflowRunWaitStatus.ACTIVE.value,
             )
             .order_by(wait.created_at, wait.id)

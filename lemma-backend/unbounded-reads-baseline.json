@@ -39,6 +39,7 @@
     "app/modules/identity/infrastructure/organization_repositories.py::OrganizationRepository.list_auto_join_organizations_by_email_domain::unbounded-read": 1,
     "app/modules/identity/services/organization_scope.py::memberships_of::unbounded-read": 1,
     "app/modules/pod/contracts/provisioning.py::organization_pod_ids_query::unbounded-statement": 1,
+    "app/modules/pod/infrastructure/pod_administration_queries.py::_holding::unbounded-statement": 1,
     "app/modules/pod/infrastructure/pod_administration_queries.py::count_members_who_can::unbounded-read": 1,
     "app/modules/pod/infrastructure/pod_role_repository.py::PodRoleQueryRepository.get_member_role_names::unbounded-read": 1,
     "app/modules/pod_bundle/infrastructure/state_store.py::PodBundleStateStore._sync_steps::unbounded-read": 1,

@@ -22,6 +22,14 @@ _MIGRATION = _VERSIONS / "2026-10-17_channels_0058.py"
 #: The migrations after 0058 that add a column to one of its tables: each
 #: names it as ``TABLE`` and ``COLUMN`` (its DDL).
 _ADDED_LATER = (_VERSIONS / "2026-10-21_answers_shared_0061.py",)
+#: What 0082 adds with ``op`` calls, as the DDL the models declare. That the
+#: migration really makes them is checked against a database, up and down.
+_ADDED_BY_0082 = {
+    "channel_questions": {
+        "columns": ["group_ref TEXT"],
+        "indexes": ["ix_channel_questions_group"],
+    },
+}
 
 
 def _load(path: Path):
@@ -42,7 +50,7 @@ def _added_later(table: str) -> list[str]:
         _normal(module.COLUMN)
         for module in map(_load, _ADDED_LATER)
         if module.TABLE == table
-    ]
+    ] + _ADDED_BY_0082.get(table, {}).get("columns", [])
 
 
 def _normal(ddl: str) -> str:
@@ -76,6 +84,7 @@ def _from_models(table: str) -> set[str]:
     return {create} | {
         _normal(str(CreateIndex(index).compile(dialect=dialect)))
         for index in model.indexes
+        if index.name not in _ADDED_BY_0082.get(table, {}).get("indexes", [])
     }
 
 

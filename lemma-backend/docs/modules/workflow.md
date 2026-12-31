@@ -48,7 +48,7 @@ keep it RUNNING while the row says what it is on.
 
 | Wait type | Written by | Items written with it | Resumed by |
 | --- | --- | --- | --- |
-| `HUMAN` | Form node | `workflow.notify_form` (when assigned), `workflow.wait_expire` | The assignee submitting the form |
+| `HUMAN` | Form node | `workflow.notify_form` (when assigned), `workflow.wait_expire` | The assignee submitting the form; with `assignee_role`, the first of the role's holders to |
 | `AGENT` | Agent node | none yet (the reconciliation sweep) | The agent run's completion event |
 | `FUNCTION` | Function node | `function.run` (with the run), `workflow.wait_expire` | `workflow.resume`, written by the function run's terminal transition |
 | `TIME` | Wait-until node | `workflow.resume` at `scheduled_at` | That item |

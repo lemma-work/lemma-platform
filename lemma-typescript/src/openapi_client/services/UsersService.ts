@@ -8,6 +8,7 @@ import type { EmailDeliveryStatusResponse } from '../models/EmailDeliveryStatusR
 import type { EmailDeliveryTestResponse } from '../models/EmailDeliveryTestResponse.js';
 import type { FirstWorkspaceRequest } from '../models/FirstWorkspaceRequest.js';
 import type { FirstWorkspaceResponse } from '../models/FirstWorkspaceResponse.js';
+import type { SharedChatMemoryRequest } from '../models/SharedChatMemoryRequest.js';
 import type { UserProfileRequest } from '../models/UserProfileRequest.js';
 import type { UserResponse } from '../models/UserResponse.js';
 import type { WorkAnswerRequest } from '../models/WorkAnswerRequest.js';
@@ -123,6 +124,26 @@ export class UsersService {
         return __request(OpenAPI, {
             method: 'POST',
             url: '/users/me/profile',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Set Whether Shared Chats Use Your Memory
+     * Whether agents answering the current user in a group or channel other people read may use what they remember about them. Off until turned on. Their own chats always use it. Returns the user.
+     * @param requestBody
+     * @returns UserResponse Successful Response
+     * @throws ApiError
+     */
+    public static usersSharedChatMemorySet(
+        requestBody: SharedChatMemoryRequest,
+    ): CancelablePromise<UserResponse> {
+        return __request(OpenAPI, {
+            method: 'PUT',
+            url: '/users/me/shared-chat-memory',
             body: requestBody,
             mediaType: 'application/json',
             errors: {

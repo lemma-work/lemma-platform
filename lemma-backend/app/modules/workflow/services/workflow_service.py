@@ -12,6 +12,7 @@ from app.core.authorization.context import (
 from app.core.authorization.permissions import Permissions
 from app.core.helpers.slug import normalize_resource_name
 from app.modules.icon.contracts import IconCleanupPort
+from app.modules.pod.contracts.grantees import pod_role_names
 from app.modules.workflow.domain.workflow import (
     WorkflowEntity,
     WorkflowSummaryEntity,
@@ -19,8 +20,9 @@ from app.modules.workflow.domain.workflow import (
     WorkflowMode,
 )
 from app.modules.workflow.domain.graph import WorkflowEdge
-from app.modules.workflow.domain.nodes import WorkflowNode
+from app.modules.workflow.domain.nodes import FormNode, WorkflowNode
 from app.modules.workflow.domain.errors import (
+    GraphValidationError,
     WorkflowConflictError,
     WorkflowValidationError,
 )
@@ -239,8 +241,28 @@ class WorkflowService:
 
         # Raises GraphValidationError and stamps entry_node_id.
         flow.validate_graph()
+        await self._require_known_roles(flow)
 
         return await self.flow_repo.update(flow)
+
+    async def _require_known_roles(self, flow: WorkflowEntity) -> None:
+        """A form for a role the pod does not have would ask nobody and wait."""
+        asked = {
+            node.id: node.config.assignee_role
+            for node in flow.nodes
+            if isinstance(node, FormNode) and node.config.assignee_role
+        }
+        if not asked:
+            return
+        known = await pod_role_names(self.uow.session, pod_id=flow.pod_id)
+        issues = [
+            f"form '{node_id}' is for the role '{role}', which this pod does not "
+            f"have; its roles are {', '.join(sorted(known))}"
+            for node_id, role in asked.items()
+            if role not in known
+        ]
+        if issues:
+            raise GraphValidationError(issues)
 
     async def list_workflows(
         self,

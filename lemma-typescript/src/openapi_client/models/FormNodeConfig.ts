@@ -15,6 +15,10 @@ export type FormNodeConfig = {
      */
     assignee_pod_member_id_expression?: (string | null);
     /**
+     * Instead of one member, a role of the pod by name (e.g. POD_ADMIN, or a custom role): everybody who holds it is asked, and the first of them to submit answers for all.
+     */
+    assignee_role?: (string | null);
+    /**
      * JSON Schema for user input
      */
     input_schema: Record<string, any>;

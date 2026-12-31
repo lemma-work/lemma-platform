@@ -53,6 +53,7 @@ from app.modules.agent.domain.memory_pass_turn import (
     the_persons_words,
 )
 from app.modules.agent.domain.outsiders import Audience
+from app.modules.agent.domain.personal_memory import PersonalMemory
 from app.modules.agent.domain.prompt.templates import (
     load_memory_pass_prompt,
     load_memory_screen_prompt,
@@ -74,6 +75,7 @@ from app.modules.agent.infrastructure.repositories import (
 )
 from app.modules.agent.services.context_brief.memory import AgentMemoryBriefBuilder
 from app.modules.agent.services.conversation_access import resolve_agent
+from app.modules.agent.services.personal_memory import personal_memory_of
 from app.modules.agent.services.generation_settings import unreasoned_model_settings
 from app.modules.agent.domain.tools import ToolAccess
 from app.modules.agent.domain.background import (
@@ -157,6 +159,8 @@ class _FinishedTurn:
     run: AgentRun
     messages: list[TurnMessage]
     reply_before: str | None
+    #: As the run had it; a shared chat's turn keeps nothing in ``/me``.
+    personal_memory: PersonalMemory
 
 
 #: ``(run model, organization, person) -> the model the pass runs on``.
@@ -265,12 +269,14 @@ class MemoryPass:
             if AgentToolset.MEMORY not in agent.toolsets:
                 return None
             reply_before = await turns.reply_before_run(conversation_id, began_on)
+            personal = await personal_memory_of(uow, conversation, user_id=user_id)
         return _FinishedTurn(
             conversation=conversation,
             agent=agent,
             run=run,
             messages=messages,
             reply_before=reply_before,
+            personal_memory=personal,
         )
 
     async def _runtime(
@@ -387,9 +393,14 @@ class MemoryPass:
         """
         conversation, agent = turn.conversation, turn.agent
         memory = await AgentMemoryBriefBuilder(self.uow_factory).build(
-            agent=agent, pod_id=conversation.pod_id, user_id=user_id
+            agent=agent,
+            pod_id=conversation.pod_id,
+            user_id=user_id,
+            personal=turn.personal_memory,
         )
-        tools = memory_pass_specs(MemoryScope(agent_memory_paths(agent)))
+        tools = memory_pass_specs(
+            MemoryScope(agent_memory_paths(agent), personal=turn.personal_memory)
+        )
         writes = frozenset(
             spec.name for spec in tools if spec.policy.access is ToolAccess.WRITE
         )
@@ -436,6 +447,7 @@ def _pass_deps(turn: _FinishedTurn, *, user_id: UUID) -> ToolContext:
         workload_id=agent.id,
         is_pod_default_agent=agent.kind is AgentKind.POD_DEFAULT,
         memory_enabled=True,
+        personal_memory=turn.personal_memory,
     )
 
 

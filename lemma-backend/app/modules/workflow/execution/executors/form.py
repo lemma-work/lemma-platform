@@ -45,6 +45,7 @@ class FormExecutor:
             wait=WaitRequest(
                 wait_type=WorkflowRunWaitType.HUMAN,
                 assigned_pod_member_id=assigned_member_id,
+                assigned_role=node.config.assignee_role,
                 payload={
                     "input_schema": resolved_schema,
                     "ui_schema": resolved_ui_schema,

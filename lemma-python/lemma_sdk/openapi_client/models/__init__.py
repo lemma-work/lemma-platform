@@ -745,6 +745,7 @@ _NAME_TO_MODULE = {
     'SetDefaultSurfaceRequest': 'set_default_surface_request',
     'SetOrganizationDefaultRuntimeRequest': 'set_organization_default_runtime_request',
     'SharedAccountSummary': 'shared_account_summary',
+    'SharedChatMemoryRequest': 'shared_chat_memory_request',
     'SharedResourceBody': 'shared_resource_body',
     'SignInOutcomeResponse': 'sign_in_outcome_response',
     'SignedUrlListResponse': 'signed_url_list_response',
@@ -1701,6 +1702,7 @@ if TYPE_CHECKING:
     from .set_default_surface_request import SetDefaultSurfaceRequest
     from .set_organization_default_runtime_request import SetOrganizationDefaultRuntimeRequest
     from .shared_account_summary import SharedAccountSummary
+    from .shared_chat_memory_request import SharedChatMemoryRequest
     from .shared_resource_body import SharedResourceBody
     from .sign_in_outcome_response import SignInOutcomeResponse
     from .signed_url_list_response import SignedUrlListResponse
@@ -2670,6 +2672,7 @@ __all__ = [
     'SetDefaultSurfaceRequest',
     'SetOrganizationDefaultRuntimeRequest',
     'SharedAccountSummary',
+    'SharedChatMemoryRequest',
     'SharedResourceBody',
     'SignInOutcomeResponse',
     'SignedUrlListResponse',

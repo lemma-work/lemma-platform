@@ -140,7 +140,7 @@ async def notify_form(ctx: JobContext, payload: WaitWork) -> None:
             wait is None
             or wait.status != WorkflowRunWaitStatus.ACTIVE
             or wait.wait_type != WorkflowRunWaitType.HUMAN
-            or wait.assigned_pod_member_id is None
+            or not wait.is_assigned
         ):
             return
         run = await engine.run_repo.get(wait.run_id)
@@ -156,6 +156,7 @@ async def notify_form(ctx: JobContext, payload: WaitWork) -> None:
             node_id=wait.node_id,
             wait_id=wait.id,
             assigned_pod_member_id=wait.assigned_pod_member_id,
+            assigned_role=wait.assigned_role,
             flow_name=getattr(flow, "name", None),
             schema=wait.payload.get("input_schema"),
             actor_user_id=run.user_id,

@@ -31,7 +31,9 @@ class ChannelPostRequest(BaseModel):
         description=(
             "A pod member id, user id, or email address: it goes to their own "
             "channel in Lemma, and they are told where they are. Use "
-            "list_pod_members to find someone by name."
+            "list_pod_members to find someone by name. Or the name of a role in "
+            "the pod, like POD_ADMIN: everybody who holds it is told, and with "
+            "`wants_answer` the first of them to answer answers for all."
         ),
     )
     channel_id: UUID | None = Field(

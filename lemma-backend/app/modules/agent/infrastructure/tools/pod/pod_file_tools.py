@@ -49,6 +49,7 @@ from app.modules.agent.infrastructure.tools.pod.models import (
 from app.core.infrastructure.db.transaction_locks import connection_released
 from app.modules.agent.infrastructure.tools.pod.pod_common import (
     file_summary,
+    refused_personal_memory,
     resolve_pod_path,
     run_pod_tool,
     split_pod_path,
@@ -171,6 +172,8 @@ async def pod_write_file(
 
     async def op(services: PodServices) -> JsonObject:
         resolved_path = resolve_pod_path(ctx, request.path)
+        if refused := refused_personal_memory(ctx, resolved_path, write=True):
+            return refused
         directory_path, name = split_pod_path(resolved_path)
         if _holds_plugin_blocks(services, resolved_path):
             refused = _plugin_block_refusal(
@@ -273,6 +276,8 @@ async def pod_edit_file(
 
     async def op(services: PodServices) -> JsonObject:
         resolved_path = resolve_pod_path(ctx, request.path)
+        if refused := refused_personal_memory(ctx, resolved_path, write=True):
+            return refused
         # A doc open in a browser is saved while the agent works on it, so the
         # text read here can be stale by the time it is written back. Before
         # writing, the stored checksum is compared with the one read; if the
@@ -398,9 +403,10 @@ async def pod_read_file(
     """
 
     async def op(services: PodServices) -> JsonObject:
-        return await read_file_text(
-            services, request, resolve_pod_path(ctx, request.path)
-        )
+        resolved_path = resolve_pod_path(ctx, request.path)
+        if refused := refused_personal_memory(ctx, resolved_path, write=False):
+            return refused
+        return await read_file_text(services, request, resolved_path)
 
     return await run_pod_tool(
         ctx, tool_name="pod_read_file", args=request.model_dump(), op=op
@@ -556,7 +562,17 @@ async def pod_search_files(
     """Semantic/keyword search across indexed files."""
 
     async def op(services: PodServices) -> JsonObject:
-        return await search_files(services, request)
+        found = await search_files(services, request)
+        results = found.get("results")
+        if isinstance(results, list):
+            found["results"] = [
+                hit
+                for hit in results
+                if not refused_personal_memory(
+                    ctx, str(hit.get("path") or "/"), write=False
+                )
+            ]
+        return found
 
     return await run_pod_tool(
         ctx,

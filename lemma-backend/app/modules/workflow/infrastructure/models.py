@@ -222,6 +222,12 @@ class WorkflowRunWaitModel(UUIDAuditBase):
             "assigned_pod_member_id",
             "status",
         ),
+        Index(
+            "ix_workflow_run_waits_role_active",
+            "pod_id",
+            "assigned_role",
+            postgresql_where=text("status = 'ACTIVE' AND assigned_role IS NOT NULL"),
+        ),
         Index("ix_workflow_run_waits_external_ref", "external_ref"),
         Index(
             "ix_workflow_run_waits_type_ref_status",
@@ -261,6 +267,8 @@ class WorkflowRunWaitModel(UUIDAuditBase):
         nullable=True,
         index=True,
     )
+    #: Instead of a member, a role of the pod by name; whoever holds it now.
+    assigned_role: Mapped[str | None] = mapped_column(String(255), nullable=True)
     external_ref: Mapped[str | None] = mapped_column(String, nullable=True)
     # Promoted out of `payload`, where it was unindexable and so could only be
     # found by reading every ACTIVE wait and parsing JSON in Python.
@@ -291,6 +299,7 @@ class WorkflowRunWaitModel(UUIDAuditBase):
             wait_type=WorkflowRunWaitType(self.wait_type),
             status=WorkflowRunWaitStatus(self.status),
             assigned_pod_member_id=self.assigned_pod_member_id,
+            assigned_role=self.assigned_role,
             external_ref=self.external_ref,
             scheduled_at=self.scheduled_at,
             payload=self.payload or {},

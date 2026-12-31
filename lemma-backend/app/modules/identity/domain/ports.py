@@ -47,6 +47,12 @@ class UserRepositoryPort(Protocol):
         """Keep what the person said they do, leaving every other preference."""
         ...
 
+    async def set_memory_in_shared_chats(
+        self, user_id: UUID, allowed: bool
+    ) -> UserEntity:
+        """Keep the choice, leaving every other preference."""
+        ...
+
     async def get_id_by_mobile_digits(self, digits: str) -> Optional[UUID]: ...
 
     async def get_ids_by_mobile_numbers(
