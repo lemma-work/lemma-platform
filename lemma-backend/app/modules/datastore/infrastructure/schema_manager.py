@@ -35,11 +35,11 @@ from app.modules.datastore.infrastructure.record_indexes import (
     record_index_sql,
 )
 from app.modules.datastore.infrastructure.sql_identifiers import (
+    execute_verbatim,
     map_datastore_db_error,
     quote_sql_literal,
     sanitize_identifier,
 )
-from app.modules.datastore.infrastructure.verbatim_sql import execute_verbatim
 from app.core.log.log import get_logger
 from app.modules.datastore.domain.row_security import RowPrincipal
 from app.modules.datastore.infrastructure.rls_context import apply_row_principal

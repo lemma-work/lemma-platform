@@ -35,7 +35,7 @@ from app.core.log.log import get_logger
 from app.modules.datastore.config import datastore_settings
 from app.modules.datastore.domain.errors import DatastoreQueryError
 from app.modules.datastore.infrastructure.record_errors import raise_record_read_error
-from app.modules.datastore.infrastructure.verbatim_sql import execute_verbatim
+from app.modules.datastore.infrastructure.sql_identifiers import execute_verbatim
 
 logger = get_logger(__name__)
 

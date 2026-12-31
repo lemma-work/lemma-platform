@@ -19,7 +19,7 @@ from app.modules.datastore.domain.row_security import RowPrincipal
 from app.modules.datastore.infrastructure.query_role import pod_query_role_name
 from app.modules.datastore.infrastructure.record_query_cost import guard_query_plan
 from app.modules.datastore.infrastructure.rls_context import verify_rls_context
-from app.modules.datastore.infrastructure.verbatim_sql import stream_verbatim
+from app.modules.datastore.infrastructure.sql_identifiers import stream_verbatim
 
 #: What the query role sees on a pod schema it was never given: a qualified
 #: name is refused (42501) and an unqualified one, looked up on a search_path

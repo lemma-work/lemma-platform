@@ -13,7 +13,7 @@ from app.modules.datastore.domain.errors import (
     DatastoreConflictError,
     DatastoreValidationError,
 )
-from app.modules.datastore.infrastructure.verbatim_sql import execute_verbatim
+from app.modules.datastore.infrastructure.sql_identifiers import execute_verbatim
 
 #: SQLSTATE ``check_violation``: ``ADD CHECK`` found an existing row it rejects.
 _CHECK_VIOLATION = "23514"
