@@ -282,6 +282,7 @@ function BotStatus({ podId, ask, bots, onOpenConversation }: {
             {face}
             <span className="cbot__text">
                 {failed ? name + " couldn’t answer" + (run.error ? " — " + run.error : "")
+                    : run?.skippedBecause ? (name + " didn’t start on this one. " + run.judgement).trim()
                     : run?.status === "FILTERED" ? name + " passed on this one"
                     : run?.status === "COMPLETED" ? name + " finished — its reply is on the way"
                     : run?.status === "DISPATCHED" ? name + " is working on it…"
