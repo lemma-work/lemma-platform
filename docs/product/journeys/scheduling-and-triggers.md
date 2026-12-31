@@ -321,6 +321,60 @@ about it when it eventually cannot.
 
 ---
 
+## Capability: Decide whose an automation is
+
+### PS-SCHED-040 — A person says whether an automation is theirs or the team's
+**Status:** planned
+
+- The system shall show whose each schedule is: one person's, the team's, or
+  each member's own.
+- The system shall run a personal schedule as its owner.
+- If someone other than its owner changes what a personal schedule does, then
+  the system shall refuse the change and say whose it is to make.
+- When someone who may edit the pod's schedules changes what a team schedule
+  does, the system shall run it as them from then on.
+- If a member who may not edit the pod's schedules makes one for the team or
+  for each member, then the system shall refuse it.
+- If the person a team schedule runs as leaves the pod, then the system shall
+  turn it off and show the reason on it.
+- When the system turns a team schedule off for that reason, it shall tell the
+  pod's administrators.
+
+**Contracts:** `schedule.create`, `schedule.update`, `schedule.get`, `schedule.list`
+
+> Proven by the schedule module's own end-to-end tests
+> (`schedule/tests/e2e/test_schedule_kinds_e2e.py` and
+> `schedule/tests/e2e/test_schedule_authority_e2e.py`), not yet by a product
+> scenario.
+
+### PS-SCHED-041 — A member turns a shared automation on for themselves
+**Status:** planned
+
+- Where a schedule runs for each member, the system shall run it only for the
+  members who turned it on for themselves.
+- When such a schedule fires, the system shall run it once for each of those
+  members, as that member.
+- Where such a schedule waits for an event, the system shall listen on each
+  member's own connected account.
+- If a member turns on a schedule that listens through a connector they have no
+  account of their own on, then the system shall refuse and say what to connect.
+- If a schedule that runs for each member listens through a connector whose
+  account is shared, then the system shall refuse it.
+- When a member turns theirs off, the system shall leave everyone else's on.
+- If one member's runs keep failing, then the system shall pause only theirs
+  and tell them.
+- When a member leaves the pod, the system shall end theirs.
+
+**Contracts:** `schedule.create`, `schedule.enrolment.turn_on`, `schedule.enrolment.turn_off`, `schedule.enrolment.list`, `schedule.run.list`
+
+> Proven by the schedule module's own end-to-end tests
+> (`schedule/tests/e2e/test_schedule_kinds_e2e.py` and
+> `schedule/tests/e2e/test_per_member_webhook_e2e.py`), not yet by a product
+> scenario. The event path is proven with a stand-in for the provider, not a
+> real account.
+
+---
+
 ## Not covered here
 
 | Concern | Where it lives |
