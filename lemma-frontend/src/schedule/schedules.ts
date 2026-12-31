@@ -97,8 +97,8 @@ export interface StandingJob {
     /** Set when the item was not a schedule shape at all. The row still draws;
      *  it just says so. */
     broken: boolean;
-    /** Whose work it is. `space` fires once for the whole space — set up by
-     *  whoever runs the space, so "Admin" on screen. `person` fires once per
+    /** Whose work it is. `space` fires once and others can see it — the
+     *  team's, or somebody's own that they shared (`whose` says which). `person` fires once per
      *  person it concerns (a DATASTORE schedule runs as the row's owner).
      *  `mine` is a PERSONAL schedule nobody else sees. */
     scope: Scope;
@@ -179,7 +179,7 @@ export function pauseShortOf(reason: string): string {
     return "Turned off by Lemma";
 }
 
-export const WHOSE_LABEL: Record<Whose, string> = { PERSONAL: "Yours", TEAM: "Team", PER_MEMBER: "Each member" };
+export const WHOSE_LABEL: Record<Whose, string> = { PERSONAL: "Personal", TEAM: "Team", PER_MEMBER: "Each member" };
 export const WHOSE_NOTE: Record<Whose, string> = {
     PERSONAL: "Runs as its owner; only they change what it does",
     TEAM: "The space's; runs as whoever last changed what it does",
@@ -199,12 +199,28 @@ function listeningOf(raw: unknown): Listening | null {
     return { state, lastError: text(row["last_error"]), server: text(row["server"]) };
 }
 
-export const SCOPE_LABEL: Record<Scope, string> = { space: "Admin", person: "Each person", mine: "Only you" };
+export const SCOPE_LABEL: Record<Scope, string> = { space: "Shared", person: "Each person", mine: "Only you" };
 export const SCOPE_NOTE: Record<Scope, string> = {
     space: "Runs once for the whole space",
     person: "Runs separately for each person, as them",
     mine: "Yours alone; nobody else sees it",
 };
+
+/** The tag a schedule wears, and what it means. A personal one says who it
+ *  reaches; one its owner shared is still theirs, so it never reads as the
+ *  team's. */
+export function tagOf(job: Pick<StandingJob, "whose" | "scope">): { label: string; note: string } {
+    return job.whose === "PERSONAL" && job.scope !== "space"
+        ? { label: SCOPE_LABEL[job.scope], note: SCOPE_NOTE[job.scope] }
+        : { label: WHOSE_LABEL[job.whose], note: WHOSE_NOTE[job.whose] };
+}
+
+/** Whose it is, in a word or two, for a row that carries no tags. `owner` is
+ *  their name, where the reader's list of members has it. */
+export function whoseLine(job: Pick<StandingJob, "whose" | "ownerId">, me: string | null | undefined, owner: string | null): string {
+    if (job.whose !== "PERSONAL") return WHOSE_LABEL[job.whose];
+    return !job.ownerId || job.ownerId === me ? "Yours" : "by " + (owner ?? "someone else");
+}
 
 export function scopeOf(kind: ScheduleKind, visibility: string): Scope {
     if (kind === "DATASTORE") return "person";
