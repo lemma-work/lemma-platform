@@ -44,16 +44,23 @@ test("a webhook without its connector is not live", () => {
     assert.equal(turnOnOf(event, true, [unwired], "me").status, "stopped");
 });
 
+/** The request without its name, having checked the name: readable, and fresh. */
+function named(body: Record<string, unknown> | null, base: string): Record<string, unknown> {
+    const { name, ...rest } = body!;
+    assert.match(String(name), new RegExp("^" + base + "_[a-z0-9]{6}$"));
+    return rest;
+}
+
 test("the request is personal per person, space-wide otherwise, and refuses what it lacks", () => {
-    assert.deepEqual(turnOnRequest("digest", { kind: "time" }, true, { cron: "0 9 * * 1" }), {
+    assert.deepEqual(named(turnOnRequest("digest", { kind: "time" }, true, { cron: "0 9 * * 1" }), "digest_time"), {
         workflow_name: "digest", visibility: "PERSONAL", schedule_type: "TIME", config: { cron: "0 9 * * 1" },
     });
     assert.equal(turnOnRequest("digest", { kind: "time" }, true, {}), null);
-    assert.deepEqual(turnOnRequest("audit", { kind: "event", connectorId: "xero", triggerId: "t" }, false, { podConnector: "xero-books" }), {
+    assert.deepEqual(named(turnOnRequest("audit", { kind: "event", connectorId: "xero", triggerId: "t" }, false, { podConnector: "xero-books" }), "audit_event"), {
         workflow_name: "audit", visibility: "POD", schedule_type: "WEBHOOK", config: {}, pod_connector: "xero-books",
     });
     assert.equal(turnOnRequest("audit", { kind: "event", connectorId: "xero", triggerId: "t" }, false, {}), null);
-    assert.deepEqual(turnOnRequest("leads", { kind: "rows", table: "leads", operations: [] }, true, {}), {
+    assert.deepEqual(named(turnOnRequest("leads", { kind: "rows", table: "leads", operations: [] }, true, {}), "leads_rows"), {
         workflow_name: "leads", visibility: "POD", schedule_type: "DATASTORE", config: { table_name: "leads", operations: ["INSERT"] },
     });
 });
@@ -69,7 +76,7 @@ import { copyNeedOf, copyRequest } from "../src/schedule/schedules.ts";
 test("a copy is personal, keeps the trigger, target and connector, and never names an account", () => {
     const time = readSchedule({ id: "t", name: "digest", schedule_type: "TIME", agent_name: "researcher", agent_id: "a", config: { cron: "0 9 * * 1", timezone: "Europe/Berlin" }, instruction: "Summarise", visibility: "POD", user_id: "priya" });
     assert.equal(copyNeedOf(time), "none");
-    assert.deepEqual(copyRequest(time), {
+    assert.deepEqual(named(copyRequest(time), "digest_copy"), {
         schedule_type: "TIME", config: { cron: "0 9 * * 1", timezone: "Europe/Berlin" }, visibility: "PERSONAL",
         agent_name: "researcher", instruction: "Summarise",
     });

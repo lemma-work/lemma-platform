@@ -8,6 +8,11 @@ rather than another branch there.
 
 from __future__ import annotations
 
+from uuid import UUID
+
+from sqlalchemy import Select, select
+
+from app.core.helpers.slug import normalize_resource_name
 from app.modules.schedule.infrastructure.models.schedule import Schedule
 
 
@@ -51,3 +56,12 @@ def list_filters(
     if cursor is not None:
         clauses.append(Schedule.id > cursor)
     return clauses
+
+
+def own_schedule_named(pod_id: UUID, name: str) -> Select[tuple[UUID]]:
+    """The id of a pod's own schedule by name, spelled as its author might."""
+    return select(Schedule.id).where(
+        Schedule.pod_id == pod_id,
+        Schedule.name == normalize_resource_name(name),
+        Schedule.is_internal.is_(False),
+    )

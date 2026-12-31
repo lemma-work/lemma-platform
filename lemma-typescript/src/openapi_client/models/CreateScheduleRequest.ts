@@ -45,9 +45,9 @@ export type CreateScheduleRequest = {
      */
     kind?: ('PERSONAL' | 'TEAM' | 'PER_MEMBER' | null);
     /**
-     * Stable pod-scoped schedule name used for import/export upserts.
+     * What it is addressed by, unique in the pod. Stored lowercase with underscores for spaces; it cannot contain `/` or look like an id.
      */
-    name?: (string | null);
+    name: string;
     /**
      * The pod connector, by slug, a WEBHOOK schedule listens through -- for a connector trigger or an MCP server's event. The account it means is the connector's decision: your own for a per-member connector, the shared one for a shared connector. It is resolved again on every fire and renewal, as the schedule's owner.
      */

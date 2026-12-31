@@ -192,6 +192,7 @@ async def _create_schedule(
     response = await client.post(
         f"/pods/{pod_id}/schedules",
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": ScheduleType.TIME.value,
             "workflow_name": workflow_name,
             "config": {"scheduled_at": scheduled_at, "payload": {"source": "test"}},

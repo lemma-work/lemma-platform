@@ -362,6 +362,7 @@ async def _schedule(
     response = await client.post(
         f"/pods/{pod_id}/schedules",
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": "WEBHOOK",
             "agent_name": "POD_DEFAULT",
             "instruction": "Triage the new issue.",
@@ -608,6 +609,7 @@ async def test_what_cannot_be_listened_to_is_refused_and_leaves_nothing(
     no_connector = await authenticated_client.post(
         f"/pods/{pod_id}/schedules",
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": "WEBHOOK",
             "agent_name": "POD_DEFAULT",
             "instruction": "x",
@@ -619,6 +621,7 @@ async def test_what_cannot_be_listened_to_is_refused_and_leaves_nothing(
     unknown = await authenticated_client.post(
         f"/pods/{pod_id}/schedules",
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": "WEBHOOK",
             "agent_name": "POD_DEFAULT",
             "instruction": "x",
@@ -631,6 +634,7 @@ async def test_what_cannot_be_listened_to_is_refused_and_leaves_nothing(
     unnarrowed = await authenticated_client.post(
         f"/pods/{pod_id}/schedules",
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": "WEBHOOK",
             "agent_name": "POD_DEFAULT",
             "instruction": "x",
@@ -852,6 +856,7 @@ async def test_a_schedule_naming_an_account_listens_through_its_pod_connector(
     response = await authenticated_client.post(
         f"/pods/{pod_id}/schedules",
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": "WEBHOOK",
             "agent_name": "POD_DEFAULT",
             "instruction": "Triage the new issue.",

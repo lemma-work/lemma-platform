@@ -121,6 +121,7 @@ def test_conditions_are_optional():
 def test_create_schedule_request_validates_conditions():
     with pytest.raises(ValidationError, match="only an UPDATE can satisfy"):
         CreateScheduleRequest(
+            name="nightly",
             schedule_type=ScheduleType.DATASTORE,
             workflow_name="my-flow",
             config={
@@ -133,6 +134,7 @@ def test_create_schedule_request_validates_conditions():
 
 def test_schedule_create_entity_canonicalizes_case():
     entity = ScheduleCreateEntity(
+        name="nightly",
         user_id=uuid4(),
         pod_id=uuid4(),
         schedule_type=ScheduleType.DATASTORE,
@@ -144,6 +146,7 @@ def test_schedule_create_entity_canonicalizes_case():
 def test_schedule_create_entity_rejects_missing_operations():
     with pytest.raises(ValidationError, match="declare operations explicitly"):
         ScheduleCreateEntity(
+            name="nightly",
             user_id=uuid4(),
             pod_id=uuid4(),
             schedule_type=ScheduleType.DATASTORE,
@@ -153,6 +156,7 @@ def test_schedule_create_entity_rejects_missing_operations():
 
 def test_schedule_create_entity_leaves_other_types_alone():
     entity = ScheduleCreateEntity(
+        name="nightly",
         user_id=uuid4(),
         pod_id=uuid4(),
         schedule_type=ScheduleType.TIME,
@@ -164,6 +168,7 @@ def test_schedule_create_entity_leaves_other_types_alone():
 def test_create_schedule_request_rejects_missing_operations():
     with pytest.raises(ValidationError, match="declare operations explicitly"):
         CreateScheduleRequest(
+            name="nightly",
             schedule_type=ScheduleType.DATASTORE,
             workflow_name="my-flow",
             config={"table_name": "users"},
@@ -172,6 +177,7 @@ def test_create_schedule_request_rejects_missing_operations():
 
 def test_create_schedule_request_canonicalizes_case():
     request = CreateScheduleRequest(
+        name="nightly",
         schedule_type=ScheduleType.DATASTORE,
         workflow_name="my-flow",
         config={"table_name": "users", "operations": ["insert"]},

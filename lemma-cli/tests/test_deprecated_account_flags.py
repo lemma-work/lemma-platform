@@ -103,6 +103,8 @@ def _create_webhook_schedule(*extra: str):
             _POD,
             "schedules",
             "create",
+            "--name",
+            "nightly",
             "--agent",
             "triage",
             "--webhook-source",

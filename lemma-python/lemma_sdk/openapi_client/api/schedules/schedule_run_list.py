@@ -15,7 +15,7 @@ from ...types import UNSET, Response, Unset
 
 def _get_kwargs(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     limit: int | Unset = 100,
     status: None | ScheduleRunStatus | Unset = UNSET,
@@ -46,9 +46,9 @@ def _get_kwargs(
 
     _kwargs: dict[str, Any] = {
         "method": "get",
-        "url": "/pods/{pod_id}/schedules/{schedule_id}/runs".format(
+        "url": "/pods/{pod_id}/schedules/{schedule_name}/runs".format(
             pod_id=quote(str(pod_id), safe=""),
-            schedule_id=quote(str(schedule_id), safe=""),
+            schedule_name=quote(str(schedule_name), safe=""),
         ),
         "params": params,
     }
@@ -88,7 +88,7 @@ def _build_response(
 
 def sync_detailed(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
     limit: int | Unset = 100,
@@ -99,7 +99,8 @@ def sync_detailed(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         limit (int | Unset):  Default: 100.
         status (None | ScheduleRunStatus | Unset): Only runs that report this status -- the
             target's outcome once there is one.
@@ -117,7 +118,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
         limit=limit,
         status=status,
         skipped=skipped,
@@ -132,7 +133,7 @@ def sync_detailed(
 
 def sync(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
     limit: int | Unset = 100,
@@ -143,7 +144,8 @@ def sync(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         limit (int | Unset):  Default: 100.
         status (None | ScheduleRunStatus | Unset): Only runs that report this status -- the
             target's outcome once there is one.
@@ -161,7 +163,7 @@ def sync(
 
     return sync_detailed(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
         client=client,
         limit=limit,
         status=status,
@@ -171,7 +173,7 @@ def sync(
 
 async def asyncio_detailed(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
     limit: int | Unset = 100,
@@ -182,7 +184,8 @@ async def asyncio_detailed(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         limit (int | Unset):  Default: 100.
         status (None | ScheduleRunStatus | Unset): Only runs that report this status -- the
             target's outcome once there is one.
@@ -200,7 +203,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
         limit=limit,
         status=status,
         skipped=skipped,
@@ -213,7 +216,7 @@ async def asyncio_detailed(
 
 async def asyncio(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
     limit: int | Unset = 100,
@@ -224,7 +227,8 @@ async def asyncio(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         limit (int | Unset):  Default: 100.
         status (None | ScheduleRunStatus | Unset): Only runs that report this status -- the
             target's outcome once there is one.
@@ -243,7 +247,7 @@ async def asyncio(
     return (
         await asyncio_detailed(
             pod_id=pod_id,
-            schedule_id=schedule_id,
+            schedule_name=schedule_name,
             client=client,
             limit=limit,
             status=status,

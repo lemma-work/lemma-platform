@@ -137,6 +137,7 @@ async def _create_schedule(
     expected_status: int = 201,
 ) -> dict:
     payload = {
+        "name": f"schedule-{uuid4().hex[:8]}",
         "schedule_type": schedule_type,
         "config": config,
     }
@@ -1667,6 +1668,7 @@ async def test_schedule_crud_uses_new_pod_scoped_routes(
     no_target = await authenticated_client.post(
         f"/pods/{pod_id}/schedules",
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": ScheduleType.TIME.value,
             "config": {
                 "scheduled_at": (
@@ -1679,6 +1681,7 @@ async def test_schedule_crud_uses_new_pod_scoped_routes(
     both_targets = await authenticated_client.post(
         f"/pods/{pod_id}/schedules",
         json={
+            "name": f"schedule-{uuid4().hex[:8]}",
             "schedule_type": ScheduleType.TIME.value,
             "workflow_name": workflow["name"],
             "agent_name": "reviewer",

@@ -15,7 +15,7 @@ from ...types import Response
 
 def _get_kwargs(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     body: UpdateScheduleRequest,
 ) -> dict[str, Any]:
@@ -23,9 +23,9 @@ def _get_kwargs(
 
     _kwargs: dict[str, Any] = {
         "method": "patch",
-        "url": "/pods/{pod_id}/schedules/{schedule_id}".format(
+        "url": "/pods/{pod_id}/schedules/{schedule_name}".format(
             pod_id=quote(str(pod_id), safe=""),
-            schedule_id=quote(str(schedule_id), safe=""),
+            schedule_name=quote(str(schedule_name), safe=""),
         ),
     }
 
@@ -69,7 +69,7 @@ def _build_response(
 
 def sync_detailed(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
     body: UpdateScheduleRequest,
@@ -80,7 +80,8 @@ def sync_detailed(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         body (UpdateScheduleRequest): Request to update a schedule.
 
     Raises:
@@ -93,7 +94,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
         body=body,
     )
 
@@ -106,7 +107,7 @@ def sync_detailed(
 
 def sync(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
     body: UpdateScheduleRequest,
@@ -117,7 +118,8 @@ def sync(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         body (UpdateScheduleRequest): Request to update a schedule.
 
     Raises:
@@ -130,7 +132,7 @@ def sync(
 
     return sync_detailed(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
         client=client,
         body=body,
     ).parsed
@@ -138,7 +140,7 @@ def sync(
 
 async def asyncio_detailed(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
     body: UpdateScheduleRequest,
@@ -149,7 +151,8 @@ async def asyncio_detailed(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         body (UpdateScheduleRequest): Request to update a schedule.
 
     Raises:
@@ -162,7 +165,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
         body=body,
     )
 
@@ -173,7 +176,7 @@ async def asyncio_detailed(
 
 async def asyncio(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
     body: UpdateScheduleRequest,
@@ -184,7 +187,8 @@ async def asyncio(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         body (UpdateScheduleRequest): Request to update a schedule.
 
     Raises:
@@ -198,7 +202,7 @@ async def asyncio(
     return (
         await asyncio_detailed(
             pod_id=pod_id,
-            schedule_id=schedule_id,
+            schedule_name=schedule_name,
             client=client,
             body=body,
         )

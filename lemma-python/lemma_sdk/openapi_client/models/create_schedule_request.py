@@ -26,6 +26,8 @@ class CreateScheduleRequest:
     """Request to create a pod schedule.
 
     Attributes:
+        name (str): What it is addressed by, unique in the pod. Stored lowercase with underscores for spaces; it cannot
+            contain `/` or look like an id.
         schedule_type (ScheduleType): Type of schedule source.
         account_id (None | Unset | UUID): Deprecated -- do not send; name `pod_connector` instead. Still accepted, as
             the pod connector that serves this account to you.
@@ -66,7 +68,6 @@ class CreateScheduleRequest:
             turns on for themselves, and it runs as them: a TIME one once for each at every fire, a WEBHOOK one for the
             events on each member's own account. Default: TEAM when its visibility is not PERSONAL and you may change the
             pod's schedules, otherwise PERSONAL.
-        name (None | str | Unset): Stable pod-scoped schedule name used for import/export upserts.
         pod_connector (None | str | Unset): The pod connector, by slug, a WEBHOOK schedule listens through -- for a
             connector trigger or an MCP server's event. The account it means is the connector's decision: your own for a
             per-member connector, the shared one for a shared connector. It is resolved again on every fire and renewal, as
@@ -75,6 +76,7 @@ class CreateScheduleRequest:
         workflow_name (None | str | Unset):
     """
 
+    name: str
     schedule_type: ScheduleType
     account_id: None | Unset | UUID = UNSET
     agent_name: None | str | Unset = UNSET
@@ -87,7 +89,6 @@ class CreateScheduleRequest:
     include_outside_rows: bool | Unset = False
     instruction: None | str | Unset = UNSET
     kind: CreateScheduleRequestKindType0 | None | Unset = UNSET
-    name: None | str | Unset = UNSET
     pod_connector: None | str | Unset = UNSET
     visibility: None | str | Unset = UNSET
     workflow_name: None | str | Unset = UNSET
@@ -97,6 +98,8 @@ class CreateScheduleRequest:
         from ..models.create_schedule_request_filter_output_schema_type_0 import (
             CreateScheduleRequestFilterOutputSchemaType0,
         )
+
+        name = self.name
 
         schedule_type = self.schedule_type.value
 
@@ -156,12 +159,6 @@ class CreateScheduleRequest:
         else:
             kind = self.kind
 
-        name: None | str | Unset
-        if isinstance(self.name, Unset):
-            name = UNSET
-        else:
-            name = self.name
-
         pod_connector: None | str | Unset
         if isinstance(self.pod_connector, Unset):
             pod_connector = UNSET
@@ -184,6 +181,7 @@ class CreateScheduleRequest:
         field_dict.update(self.additional_properties)
         field_dict.update(
             {
+                "name": name,
                 "schedule_type": schedule_type,
             }
         )
@@ -205,8 +203,6 @@ class CreateScheduleRequest:
             field_dict["instruction"] = instruction
         if kind is not UNSET:
             field_dict["kind"] = kind
-        if name is not UNSET:
-            field_dict["name"] = name
         if pod_connector is not UNSET:
             field_dict["pod_connector"] = pod_connector
         if visibility is not UNSET:
@@ -224,6 +220,8 @@ class CreateScheduleRequest:
         )
 
         d = dict(src_dict)
+        name = d.pop("name")
+
         schedule_type = ScheduleType(d.pop("schedule_type"))
 
         def _parse_account_id(data: object) -> None | Unset | UUID:
@@ -334,15 +332,6 @@ class CreateScheduleRequest:
 
         kind = _parse_kind(d.pop("kind", UNSET))
 
-        def _parse_name(data: object) -> None | str | Unset:
-            if data is None:
-                return data
-            if isinstance(data, Unset):
-                return data
-            return cast(None | str | Unset, data)
-
-        name = _parse_name(d.pop("name", UNSET))
-
         def _parse_pod_connector(data: object) -> None | str | Unset:
             if data is None:
                 return data
@@ -371,6 +360,7 @@ class CreateScheduleRequest:
         workflow_name = _parse_workflow_name(d.pop("workflow_name", UNSET))
 
         create_schedule_request = cls(
+            name=name,
             schedule_type=schedule_type,
             account_id=account_id,
             agent_name=agent_name,
@@ -381,7 +371,6 @@ class CreateScheduleRequest:
             include_outside_rows=include_outside_rows,
             instruction=instruction,
             kind=kind,
-            name=name,
             pod_connector=pod_connector,
             visibility=visibility,
             workflow_name=workflow_name,

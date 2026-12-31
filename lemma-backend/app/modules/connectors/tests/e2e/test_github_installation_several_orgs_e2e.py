@@ -134,6 +134,7 @@ async def _github_schedule(db_session, *, pod_id: UUID, user_id, installation_id
     schedule = Schedule(
         user_id=UUID(str(user_id)),
         pod_id=pod_id,
+        name=f"schedule-{uuid4().hex[:8]}",
         schedule_type=ScheduleType.WEBHOOK.value,
         config={"source": "github", "installation_id": installation_id},
     )

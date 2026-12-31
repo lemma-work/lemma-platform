@@ -14,15 +14,15 @@ from ...types import Response
 
 def _get_kwargs(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     run_id: UUID,
 ) -> dict[str, Any]:
 
     _kwargs: dict[str, Any] = {
         "method": "post",
-        "url": "/pods/{pod_id}/schedules/{schedule_id}/runs/{run_id}/retry".format(
+        "url": "/pods/{pod_id}/schedules/{schedule_name}/runs/{run_id}/retry".format(
             pod_id=quote(str(pod_id), safe=""),
-            schedule_id=quote(str(schedule_id), safe=""),
+            schedule_name=quote(str(schedule_name), safe=""),
             run_id=quote(str(run_id), safe=""),
         ),
     }
@@ -62,7 +62,7 @@ def _build_response(
 
 def sync_detailed(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     run_id: UUID,
     *,
     client: AuthenticatedClient | Client,
@@ -71,7 +71,8 @@ def sync_detailed(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         run_id (UUID):
 
     Raises:
@@ -84,7 +85,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
         run_id=run_id,
     )
 
@@ -97,7 +98,7 @@ def sync_detailed(
 
 def sync(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     run_id: UUID,
     *,
     client: AuthenticatedClient | Client,
@@ -106,7 +107,8 @@ def sync(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         run_id (UUID):
 
     Raises:
@@ -119,7 +121,7 @@ def sync(
 
     return sync_detailed(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
         run_id=run_id,
         client=client,
     ).parsed
@@ -127,7 +129,7 @@ def sync(
 
 async def asyncio_detailed(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     run_id: UUID,
     *,
     client: AuthenticatedClient | Client,
@@ -136,7 +138,8 @@ async def asyncio_detailed(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         run_id (UUID):
 
     Raises:
@@ -149,7 +152,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
         run_id=run_id,
     )
 
@@ -160,7 +163,7 @@ async def asyncio_detailed(
 
 async def asyncio(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     run_id: UUID,
     *,
     client: AuthenticatedClient | Client,
@@ -169,7 +172,8 @@ async def asyncio(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         run_id (UUID):
 
     Raises:
@@ -183,7 +187,7 @@ async def asyncio(
     return (
         await asyncio_detailed(
             pod_id=pod_id,
-            schedule_id=schedule_id,
+            schedule_name=schedule_name,
             run_id=run_id,
             client=client,
         )

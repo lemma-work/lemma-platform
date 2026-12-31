@@ -18,6 +18,7 @@ from app.modules.connectors.contracts.deprecations import (
 )
 from app.modules.connectors.contracts.pod_connectors import pod_connector_for_account
 from app.modules.schedule.api.dependencies import (
+    ScheduleIdDep,
     ScheduleServiceDep,
     get_current_user_id,
 )
@@ -229,13 +230,13 @@ async def list_schedules(
 
 
 @router.get(
-    "/{schedule_id}/runs",
+    "/{schedule_name}/runs",
     response_model=ScheduleRunListResponse,
     operation_id="schedule.run.list",
 )
 async def list_schedule_runs(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_id: ScheduleIdDep,
     service: ScheduleServiceDep,
     ctx: PodContextDep,
     limit: int = 100,
@@ -271,13 +272,13 @@ async def list_schedule_runs(
 
 
 @router.get(
-    "/{schedule_id}/skips",
+    "/{schedule_name}/skips",
     response_model=TriggerSkipListResponse,
     operation_id="schedule.skip.list",
 )
 async def list_schedule_skips(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_id: ScheduleIdDep,
     service: ScheduleServiceDep,
     ctx: PodContextDep,
     limit: int = Query(50, ge=1, le=500),
@@ -310,7 +311,7 @@ async def list_schedule_skips(
 
 
 @router.post(
-    "/{schedule_id}/runs",
+    "/{schedule_name}/runs",
     response_model=ScheduleRunResponse,
     status_code=status.HTTP_202_ACCEPTED,
     operation_id="schedule.run.create",
@@ -326,7 +327,7 @@ async def list_schedule_skips(
 )
 async def create_schedule_run(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_id: ScheduleIdDep,
     service: ScheduleServiceDep,
     ctx: PodContextDep,
 ) -> ScheduleRunResponse:
@@ -348,14 +349,14 @@ async def create_schedule_run(
 
 
 @router.post(
-    "/{schedule_id}/runs/{run_id}/retry",
+    "/{schedule_name}/runs/{run_id}/retry",
     response_model=ScheduleRunResponse,
     status_code=status.HTTP_202_ACCEPTED,
     operation_id="schedule.run.retry",
 )
 async def retry_schedule_run(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_id: ScheduleIdDep,
     run_id: UUID,
     service: ScheduleServiceDep,
     ctx: PodContextDep,
@@ -370,17 +371,17 @@ async def retry_schedule_run(
 
 
 @router.get(
-    "/{schedule_id}",
+    "/{schedule_name}",
     response_model=ScheduleDetailResponse,
     operation_id="schedule.get",
 )
 async def get_schedule(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_id: ScheduleIdDep,
     service: ScheduleServiceDep,
     ctx: PodContextDep,
 ):
-    """Get a schedule by ID."""
+    """Get a schedule."""
     schedule = await service.get_schedule(schedule_id, ctx=ctx)
     if not schedule or schedule.pod_id != pod_id:
         raise HTTPException(
@@ -394,13 +395,13 @@ async def get_schedule(
 
 
 @router.patch(
-    "/{schedule_id}",
+    "/{schedule_name}",
     response_model=ScheduleDetailResponse,
     operation_id="schedule.update",
 )
 async def update_schedule(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_id: ScheduleIdDep,
     request: UpdateScheduleRequest,
     service: ScheduleServiceDep,
     ctx: PodContextDep,
@@ -439,13 +440,13 @@ async def update_schedule(
 
 
 @router.delete(
-    "/{schedule_id}",
+    "/{schedule_name}",
     status_code=status.HTTP_204_NO_CONTENT,
     operation_id="schedule.delete",
 )
 async def delete_schedule(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_id: ScheduleIdDep,
     service: ScheduleServiceDep,
     ctx: PodContextDep,
 ):

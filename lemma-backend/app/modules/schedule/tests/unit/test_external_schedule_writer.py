@@ -20,6 +20,7 @@ from app.modules.schedule.infrastructure.adapters.external_schedule_writer impor
 
 def _schedule(**overrides) -> ScheduleEntity:
     fields = {
+        "name": f"schedule-{uuid4().hex[:8]}",
         "user_id": uuid4(),
         "schedule_type": ScheduleType.WEBHOOK,
         "pod_id": uuid4(),

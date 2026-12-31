@@ -135,8 +135,8 @@ def test_schedule_run_contract_includes_retry_without_fire_aliases() -> None:
     paths = set(spec["paths"])
     schemas = spec["components"]["schemas"]
 
-    assert "/pods/{pod_id}/schedules/{schedule_id}/runs" in paths
-    assert "/pods/{pod_id}/schedules/{schedule_id}/runs/{run_id}/retry" in paths
+    assert "/pods/{pod_id}/schedules/{schedule_name}/runs" in paths
+    assert "/pods/{pod_id}/schedules/{schedule_name}/runs/{run_id}/retry" in paths
     assert not any("/fires" in path for path in paths)
     assert "ScheduleRunResponse" in schemas
     assert "ScheduleRunListResponse" in schemas

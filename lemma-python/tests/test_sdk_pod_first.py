@@ -254,7 +254,7 @@ def test_pod_schedules_retry_run_binds_schedule_and_source_run():
     pod.schedules._transport = transport
 
     run = pod.schedules.retry_run(
-        "33333333-3333-4333-8333-333333333333",
+        "nightly",
         "77777777-7777-4777-8777-777777777777",
     )
 
@@ -262,7 +262,7 @@ def test_pod_schedules_retry_run_binds_schedule_and_source_run():
     assert str(run.redrive_of_run_id) == "77777777-7777-4777-8777-777777777777"
     assert transport.calls[0]["path_args"] == (
         UUID("22222222-2222-4222-8222-222222222222"),
-        UUID("33333333-3333-4333-8333-333333333333"),
+        "nightly",
         UUID("77777777-7777-4777-8777-777777777777"),
     )
 

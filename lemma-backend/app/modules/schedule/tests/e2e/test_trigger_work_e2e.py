@@ -235,6 +235,7 @@ async def _webhook_schedule(
         uow = SqlAlchemyUnitOfWork(session)
         entity = await ScheduleRepository(uow=uow).create(
             ScheduleEntity(
+                name=f"seeded-{uuid4().hex[:8]}",
                 id=uuid4(),
                 user_id=owner_id,
                 pod_id=pod_id,
@@ -518,9 +519,9 @@ async def test_an_unusable_time_config_is_retired_by_its_arm_saying_why(
     pod_id = await create_pod(authenticated_client, fixed_test_org["id"])
     schedule_id = str(uuid4())
     await execute(
-        "INSERT INTO schedules (id, user_id, pod_id, schedule_type, agent_id, config, "
+        "INSERT INTO schedules (id, user_id, pod_id, name, schedule_type, agent_id, config, "
         "instruction, visibility, is_active, is_internal, include_outside_rows, "
-        "consecutive_failures, created_at, updated_at) VALUES (:id, :uid, :pod, 'TIME', "
+        "consecutive_failures, created_at, updated_at) VALUES (:id, :uid, :pod, 'seeded-' || gen_random_uuid(), 'TIME', "
         ":pod, '{\"cron\": \"not a cron\"}', 'hi', 'POD', true, false, false, 0, now(), now())",
         id=schedule_id,
         uid=fixed_test_user["id"],

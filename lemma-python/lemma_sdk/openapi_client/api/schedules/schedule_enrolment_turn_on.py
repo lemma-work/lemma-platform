@@ -14,7 +14,7 @@ from ...types import UNSET, Response, Unset
 
 def _get_kwargs(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     pod_account_id: None | Unset | UUID = UNSET,
 ) -> dict[str, Any]:
@@ -34,9 +34,9 @@ def _get_kwargs(
 
     _kwargs: dict[str, Any] = {
         "method": "put",
-        "url": "/pods/{pod_id}/schedules/{schedule_id}/enrolments/me".format(
+        "url": "/pods/{pod_id}/schedules/{schedule_name}/enrolments/me".format(
             pod_id=quote(str(pod_id), safe=""),
-            schedule_id=quote(str(schedule_id), safe=""),
+            schedule_name=quote(str(schedule_name), safe=""),
         ),
         "params": params,
     }
@@ -76,7 +76,7 @@ def _build_response(
 
 def sync_detailed(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
     pod_account_id: None | Unset | UUID = UNSET,
@@ -89,7 +89,8 @@ def sync_detailed(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         pod_account_id (None | Unset | UUID): For one that listens for an event: which of your own
             accounts in the pod it listens through. Omitted: the one it used before, else your default
             for its connector. Never somebody else's, nor one shared with the pod.
@@ -104,7 +105,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
         pod_account_id=pod_account_id,
     )
 
@@ -117,7 +118,7 @@ def sync_detailed(
 
 def sync(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
     pod_account_id: None | Unset | UUID = UNSET,
@@ -130,7 +131,8 @@ def sync(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         pod_account_id (None | Unset | UUID): For one that listens for an event: which of your own
             accounts in the pod it listens through. Omitted: the one it used before, else your default
             for its connector. Never somebody else's, nor one shared with the pod.
@@ -145,7 +147,7 @@ def sync(
 
     return sync_detailed(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
         client=client,
         pod_account_id=pod_account_id,
     ).parsed
@@ -153,7 +155,7 @@ def sync(
 
 async def asyncio_detailed(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
     pod_account_id: None | Unset | UUID = UNSET,
@@ -166,7 +168,8 @@ async def asyncio_detailed(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         pod_account_id (None | Unset | UUID): For one that listens for an event: which of your own
             accounts in the pod it listens through. Omitted: the one it used before, else your default
             for its connector. Never somebody else's, nor one shared with the pod.
@@ -181,7 +184,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
         pod_account_id=pod_account_id,
     )
 
@@ -192,7 +195,7 @@ async def asyncio_detailed(
 
 async def asyncio(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
     pod_account_id: None | Unset | UUID = UNSET,
@@ -205,7 +208,8 @@ async def asyncio(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         pod_account_id (None | Unset | UUID): For one that listens for an event: which of your own
             accounts in the pod it listens through. Omitted: the one it used before, else your default
             for its connector. Never somebody else's, nor one shared with the pod.
@@ -221,7 +225,7 @@ async def asyncio(
     return (
         await asyncio_detailed(
             pod_id=pod_id,
-            schedule_id=schedule_id,
+            schedule_name=schedule_name,
             client=client,
             pod_account_id=pod_account_id,
         )

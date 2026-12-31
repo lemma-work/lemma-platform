@@ -26,7 +26,7 @@ export function useScheduleDelete(client: LemmaClient, podId?: string) {
   const scoped = resolvePodClient(client, podId);
   const pid = resolvePodId(client, podId);
   return useMutation({
-    mutationFn: (vars: { scheduleId: Parameters<LemmaClient["schedules"]["delete"]>[0] }) => scoped.schedules.delete(vars.scheduleId),
+    mutationFn: (vars: { scheduleName: Parameters<LemmaClient["schedules"]["delete"]>[0] }) => scoped.schedules.delete(vars.scheduleName),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["schedule", pid] });
     },
@@ -36,14 +36,14 @@ export function useScheduleDelete(client: LemmaClient, podId?: string) {
 export function useScheduleGet(
   client: LemmaClient,
   podId: string | undefined,
-  scheduleId: Parameters<LemmaClient["schedules"]["get"]>[0],
+  scheduleName: Parameters<LemmaClient["schedules"]["get"]>[0],
   queryOptions?: GeneratedQueryOptions,
 ) {
   const scoped = resolvePodClient(client, podId);
   const pid = resolvePodId(client, podId);
   return useQuery({
-    queryKey: ["schedule", pid, "get", scheduleId],
-    queryFn: () => scoped.schedules.get(scheduleId),
+    queryKey: ["schedule", pid, "get", scheduleName],
+    queryFn: () => scoped.schedules.get(scheduleName),
     ...queryOptions,
   });
 }
@@ -68,7 +68,7 @@ export function useScheduleUpdate(client: LemmaClient, podId?: string) {
   const scoped = resolvePodClient(client, podId);
   const pid = resolvePodId(client, podId);
   return useMutation({
-    mutationFn: (vars: { scheduleId: Parameters<LemmaClient["schedules"]["update"]>[0]; payload: Parameters<LemmaClient["schedules"]["update"]>[1] }) => scoped.schedules.update(vars.scheduleId, vars.payload),
+    mutationFn: (vars: { scheduleName: Parameters<LemmaClient["schedules"]["update"]>[0]; payload: Parameters<LemmaClient["schedules"]["update"]>[1] }) => scoped.schedules.update(vars.scheduleName, vars.payload),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["schedule", pid] });
     },

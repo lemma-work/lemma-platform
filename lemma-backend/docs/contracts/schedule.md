@@ -11,18 +11,18 @@ The table below is generated from the committed OpenAPI specification by `script
 | Operation | Method | Path | Summary |
 | --- | --- | --- | --- |
 | `schedule.create` | POST | `/pods/{pod_id}/schedules` | Create Schedule |
-| `schedule.delete` | DELETE | `/pods/{pod_id}/schedules/{schedule_id}` | Delete Schedule |
-| `schedule.enrolment.list` | GET | `/pods/{pod_id}/schedules/{schedule_id}/enrolments` | List Enrolments |
-| `schedule.enrolment.turn_off` | DELETE | `/pods/{pod_id}/schedules/{schedule_id}/enrolments/me` | Turn Off For Me |
-| `schedule.enrolment.turn_on` | PUT | `/pods/{pod_id}/schedules/{schedule_id}/enrolments/me` | Turn On For Me |
+| `schedule.delete` | DELETE | `/pods/{pod_id}/schedules/{schedule_name}` | Delete Schedule |
+| `schedule.enrolment.list` | GET | `/pods/{pod_id}/schedules/{schedule_name}/enrolments` | List Enrolments |
+| `schedule.enrolment.turn_off` | DELETE | `/pods/{pod_id}/schedules/{schedule_name}/enrolments/me` | Turn Off For Me |
+| `schedule.enrolment.turn_on` | PUT | `/pods/{pod_id}/schedules/{schedule_name}/enrolments/me` | Turn On For Me |
 | `schedule.event.list` | GET | `/pods/{pod_id}/events` | List Events |
-| `schedule.get` | GET | `/pods/{pod_id}/schedules/{schedule_id}` | Get Schedule |
+| `schedule.get` | GET | `/pods/{pod_id}/schedules/{schedule_name}` | Get Schedule |
 | `schedule.list` | GET | `/pods/{pod_id}/schedules` | List Schedules |
-| `schedule.run.create` | POST | `/pods/{pod_id}/schedules/{schedule_id}/runs` | Create Schedule Run |
-| `schedule.run.list` | GET | `/pods/{pod_id}/schedules/{schedule_id}/runs` | List Schedule Runs |
-| `schedule.run.retry` | POST | `/pods/{pod_id}/schedules/{schedule_id}/runs/{run_id}/retry` | Retry Schedule Run |
-| `schedule.skip.list` | GET | `/pods/{pod_id}/schedules/{schedule_id}/skips` | List Schedule Skips |
-| `schedule.update` | PATCH | `/pods/{pod_id}/schedules/{schedule_id}` | Update Schedule |
+| `schedule.run.create` | POST | `/pods/{pod_id}/schedules/{schedule_name}/runs` | Create Schedule Run |
+| `schedule.run.list` | GET | `/pods/{pod_id}/schedules/{schedule_name}/runs` | List Schedule Runs |
+| `schedule.run.retry` | POST | `/pods/{pod_id}/schedules/{schedule_name}/runs/{run_id}/retry` | Retry Schedule Run |
+| `schedule.skip.list` | GET | `/pods/{pod_id}/schedules/{schedule_name}/skips` | List Schedule Skips |
+| `schedule.update` | PATCH | `/pods/{pod_id}/schedules/{schedule_name}` | Update Schedule |
 
 <!-- /generated:operations -->
 

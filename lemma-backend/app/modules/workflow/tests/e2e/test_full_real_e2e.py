@@ -412,6 +412,7 @@ async def test_datastore_trigger_runs_full_real_workflow(full_stack):
             client,
             pod_id,
             {
+                "name": f"schedule-{uuid4().hex[:8]}",
                 "schedule_type": "DATASTORE",
                 "workflow_name": workflow["name"],
                 "config": {"table_name": table, "operations": ["INSERT"]},
@@ -624,6 +625,7 @@ async def test_webhook_event_trigger_runs_full_real_workflow(
             client,
             pod_id,
             {
+                "name": f"schedule-{uuid4().hex[:8]}",
                 "schedule_type": "WEBHOOK",
                 "workflow_name": workflow["name"],
                 "config": {"source": "composio"},
@@ -711,6 +713,7 @@ async def test_scheduled_once_trigger_runs_full_real_workflow(full_stack):
             client,
             pod_id,
             {
+                "name": f"schedule-{uuid4().hex[:8]}",
                 "schedule_type": "TIME",
                 "workflow_name": workflow["name"],
                 "config": {

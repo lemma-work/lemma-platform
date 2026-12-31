@@ -221,7 +221,9 @@ def test_schedule_create_connector_trigger_dispatches_api(monkeypatch):
 
 
 def _create(*args: str):
-    return runner.invoke(app, ["--pod", "pod-1", "schedules", "create", *args])
+    return runner.invoke(
+        app, ["--pod", "pod-1", "schedules", "create", "--name", "nightly", *args]
+    )
 
 
 def test_schedule_create_sends_the_agent_named_in_the_payload(monkeypatch):
@@ -490,3 +492,26 @@ def test_schedule_runs_list_refuses_an_unknown_status(monkeypatch):
     )
 
     assert result.exit_code == 2
+
+
+def test_schedule_create_asks_for_a_name_and_takes_it_from_the_payload(monkeypatch):
+    captured = _create_capture(monkeypatch)
+    unnamed = [
+        "--pod",
+        "pod-1",
+        "schedules",
+        "create",
+        "--agent",
+        "a",
+        "--cron",
+        "0 9 * * *",
+    ]
+
+    refused = runner.invoke(app, unnamed)
+    assert refused.exit_code != 0
+    assert "--name" in refused.output
+    assert "request" not in captured
+
+    named = runner.invoke(app, [*unnamed, "--data", '{"name": "nightly"}'])
+    assert named.exit_code == 0, named.output
+    assert captured["request"]["name"] == "nightly"

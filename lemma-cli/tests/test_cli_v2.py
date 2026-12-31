@@ -695,6 +695,8 @@ def test_schedule_create_forwards_connector_trigger_from_payload(monkeypatch):
             "pod-1",
             "schedules",
             "create",
+            "--name",
+            "nightly",
             "--workflow",
             "gmail-email-ingest",
             "--webhook-source",
@@ -709,7 +711,7 @@ def test_schedule_create_forwards_connector_trigger_from_payload(monkeypatch):
     assert result.exit_code == 0, result.stdout
     assert captured["pod_id"] == "pod-1"
     assert captured["request"] == {
-        "name": None,
+        "name": "nightly",
         "schedule_type": "WEBHOOK",
         "agent_name": None,
         "workflow_name": "gmail-email-ingest",
@@ -1089,6 +1091,8 @@ def test_schedule_create_agent_webhook_forwards_connector_trigger_option(monkeyp
             "pod-1",
             "schedules",
             "create",
+            "--name",
+            "nightly",
             "--agent",
             "triage",
             "--webhook-source",
@@ -1103,7 +1107,7 @@ def test_schedule_create_agent_webhook_forwards_connector_trigger_option(monkeyp
     assert result.exit_code == 0, result.stdout
     assert captured["pod_id"] == "pod-1"
     assert captured["request"] == {
-        "name": None,
+        "name": "nightly",
         "schedule_type": "WEBHOOK",
         "agent_name": "triage",
         "workflow_name": None,
@@ -3639,6 +3643,8 @@ def test_schedule_create_accepts_on_all(monkeypatch):
             "pod-1",
             "schedules",
             "create",
+            "--name",
+            "nightly",
             "--workflow",
             "wf",
             "--datastore",

@@ -31,7 +31,7 @@ status endpoint. What you have to get right is the trigger:
   `start: {type: "DATASTORE_EVENT"}` is a declaration; firing needs a separate
   **`Schedule`** row with `schedule_type: DATASTORE`, the `table_name`, and
   `operations`. Create both — the schedule in one command:
-  `lemma schedules create --datastore tickets --on insert --workflow intake`.
+  `lemma schedules create --name ticket-intake --datastore tickets --on insert --workflow intake`.
 - **`operations` is mandatory on the schedule** (`["INSERT"]`, `["UPDATE"]`,
   `["DELETE"]`, or several). It is optional on the workflow `start` model and
   defaults to "all" there — that default does not carry over, and a schedule

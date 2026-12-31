@@ -60,6 +60,8 @@ def _create(*extra: str):
             _POD,
             "schedules",
             "create",
+            "--name",
+            "nightly",
             "--agent",
             "POD_DEFAULT",
             "--instruction",

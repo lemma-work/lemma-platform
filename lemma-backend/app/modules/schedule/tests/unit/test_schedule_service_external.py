@@ -100,6 +100,7 @@ async def test_create_external_schedule_success():
     )
 
     schedule_create = ScheduleCreateEntity(
+        name="nightly",
         user_id=uuid4(),
         pod_id=uuid4(),
         schedule_type=ScheduleType.WEBHOOK,
@@ -150,6 +151,7 @@ async def test_a_row_that_fails_to_write_drops_the_subscription_just_made():
     with pytest.raises(RuntimeError):
         await service.create_schedule(
             ScheduleCreateEntity(
+                name="nightly",
                 user_id=uuid4(),
                 pod_id=uuid4(),
                 schedule_type=ScheduleType.WEBHOOK,
@@ -208,6 +210,7 @@ async def test_create_schedule_no_provider_schedule_created():
     )
 
     schedule_create = ScheduleCreateEntity(
+        name="nightly",
         user_id=uuid4(),
         pod_id=uuid4(),
         schedule_type=ScheduleType.WEBHOOK,
@@ -280,6 +283,7 @@ async def test_workflow_webhook_schedule_derives_trigger_from_workflow_start():
     )
 
     schedule_create = ScheduleCreateEntity(
+        name="nightly",
         user_id=uuid4(),
         pod_id=uuid4(),
         schedule_type=ScheduleType.WEBHOOK,
@@ -319,6 +323,7 @@ async def test_workflow_webhook_schedule_rejects_trigger_mismatch():
     )
 
     schedule_create = ScheduleCreateEntity(
+        name="nightly",
         user_id=uuid4(),
         pod_id=uuid4(),
         schedule_type=ScheduleType.WEBHOOK,
@@ -335,6 +340,7 @@ async def test_workflow_webhook_schedule_rejects_trigger_mismatch():
 def test_create_schedule_request_rejects_workflow_connector_trigger_id():
     with pytest.raises(ValueError):
         CreateScheduleRequest(
+            name="nightly",
             schedule_type=ScheduleType.WEBHOOK,
             workflow_name="gmail_email_ingest",
             connector_trigger_id="gmail:gmail_new_gmail_message",
@@ -405,6 +411,7 @@ async def test_a_connector_schedule_is_resolved_as_its_creator_before_it_subscri
 
     await service.create_schedule(
         ScheduleCreateEntity(
+            name="nightly",
             user_id=_CTX.user_id,
             pod_id=pod_id,
             schedule_type=ScheduleType.WEBHOOK,
@@ -430,6 +437,7 @@ async def test_a_creator_who_may_not_use_the_connector_subscribes_nothing():
     with pytest.raises(ScheduleValidationError):
         await service.create_schedule(
             ScheduleCreateEntity(
+                name="nightly",
                 user_id=_CTX.user_id,
                 pod_id=uuid4(),
                 schedule_type=ScheduleType.WEBHOOK,
@@ -450,6 +458,7 @@ async def test_only_a_webhook_schedule_listens_through_a_connector():
     with pytest.raises(ScheduleValidationError):
         await service.create_schedule(
             ScheduleCreateEntity(
+                name="nightly",
                 user_id=_CTX.user_id,
                 pod_id=uuid4(),
                 schedule_type=ScheduleType.TIME,

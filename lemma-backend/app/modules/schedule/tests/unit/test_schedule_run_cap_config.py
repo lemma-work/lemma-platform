@@ -54,6 +54,7 @@ def test_an_invalid_cap_is_refused_wherever_a_config_is_written(cap) -> None:
         schedule_run_cap(config)
     with pytest.raises(ValidationError, match="max_concurrent_runs"):
         ScheduleCreateEntity(
+            name="nightly",
             user_id=uuid4(),
             pod_id=uuid4(),
             schedule_type=ScheduleType.TIME,

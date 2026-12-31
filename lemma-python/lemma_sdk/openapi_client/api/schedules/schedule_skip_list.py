@@ -14,7 +14,7 @@ from ...types import UNSET, Response, Unset
 
 def _get_kwargs(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     limit: int | Unset = 50,
     page_token: None | str | Unset = UNSET,
@@ -35,9 +35,9 @@ def _get_kwargs(
 
     _kwargs: dict[str, Any] = {
         "method": "get",
-        "url": "/pods/{pod_id}/schedules/{schedule_id}/skips".format(
+        "url": "/pods/{pod_id}/schedules/{schedule_name}/skips".format(
             pod_id=quote(str(pod_id), safe=""),
-            schedule_id=quote(str(schedule_id), safe=""),
+            schedule_name=quote(str(schedule_name), safe=""),
         ),
         "params": params,
     }
@@ -77,7 +77,7 @@ def _build_response(
 
 def sync_detailed(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
     limit: int | Unset = 50,
@@ -90,7 +90,8 @@ def sync_detailed(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         limit (int | Unset):  Default: 50.
         page_token (None | str | Unset):
 
@@ -104,7 +105,7 @@ def sync_detailed(
 
     kwargs = _get_kwargs(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
         limit=limit,
         page_token=page_token,
     )
@@ -118,7 +119,7 @@ def sync_detailed(
 
 def sync(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
     limit: int | Unset = 50,
@@ -131,7 +132,8 @@ def sync(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         limit (int | Unset):  Default: 50.
         page_token (None | str | Unset):
 
@@ -145,7 +147,7 @@ def sync(
 
     return sync_detailed(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
         client=client,
         limit=limit,
         page_token=page_token,
@@ -154,7 +156,7 @@ def sync(
 
 async def asyncio_detailed(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
     limit: int | Unset = 50,
@@ -167,7 +169,8 @@ async def asyncio_detailed(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         limit (int | Unset):  Default: 50.
         page_token (None | str | Unset):
 
@@ -181,7 +184,7 @@ async def asyncio_detailed(
 
     kwargs = _get_kwargs(
         pod_id=pod_id,
-        schedule_id=schedule_id,
+        schedule_name=schedule_name,
         limit=limit,
         page_token=page_token,
     )
@@ -193,7 +196,7 @@ async def asyncio_detailed(
 
 async def asyncio(
     pod_id: UUID,
-    schedule_id: UUID,
+    schedule_name: str,
     *,
     client: AuthenticatedClient | Client,
     limit: int | Unset = 50,
@@ -206,7 +209,8 @@ async def asyncio(
 
     Args:
         pod_id (UUID):
-        schedule_id (UUID):
+        schedule_name (str): The schedule's name. Its id is accepted too, and is the only way to
+            address one the platform made for itself.
         limit (int | Unset):  Default: 50.
         page_token (None | str | Unset):
 
@@ -221,7 +225,7 @@ async def asyncio(
     return (
         await asyncio_detailed(
             pod_id=pod_id,
-            schedule_id=schedule_id,
+            schedule_name=schedule_name,
             client=client,
             limit=limit,
             page_token=page_token,
