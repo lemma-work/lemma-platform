@@ -17,6 +17,9 @@ export type ScheduleDetailResponse = {
     account_id?: (string | null);
     agent_id: (string | null);
     agent_name?: (string | null);
+    /**
+     * What the caller may do with this schedule. `schedule.update` covers pausing and resuming it as well as changing it. On somebody else's `PERSONAL` schedule (`user_id` is not the caller) it covers only the former: changing what the schedule does is its owner's alone, and is refused with `SCHEDULE_PERSONAL_EDIT_REFUSED`.
+     */
     allowed_actions?: Array<string>;
     config: Record<string, any>;
     connector_trigger_id: (string | null);
