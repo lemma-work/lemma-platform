@@ -316,6 +316,11 @@ reaches it -- while one saved before stays editable and can be cleared.
 | `TEAM` | whoever last changed what it does (its steward) | any editor, who becomes the steward |
 | `PER_MEMBER` | each enrolled member: once per fire, or once per event on their own account | editors; the edit moves no authority |
 
+Pausing and editing are one permission, so `allowed_actions` lists
+`schedule.update` on somebody else's `PERSONAL` schedule too. A client offering
+edits asks `kind` and `user_id` as well; the edit itself is refused with
+`SCHEDULE_PERSONAL_EDIT_REFUSED`.
+
 A schedule created without a kind is `TEAM` when its visibility is not
 `PERSONAL` and its author holds `schedule.update` in the pod, and `PERSONAL`
 otherwise. Migration 0082 did not ask about the author: it made every existing

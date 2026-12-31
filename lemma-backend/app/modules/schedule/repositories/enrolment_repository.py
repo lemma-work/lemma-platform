@@ -4,10 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from datetime import datetime, timezone
-from typing import Any
 from uuid import UUID, uuid7
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import Row, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
@@ -24,7 +23,7 @@ MAX_ENROLMENTS = 10_000
 EndedTrigger = tuple[UUID, str]
 
 
-def _held(rows: Iterable[Any]) -> list[EndedTrigger]:
+def _held(rows: Iterable[Row[tuple[UUID, str | None]]]) -> list[EndedTrigger]:
     return [(schedule_id, trigger) for schedule_id, trigger in rows if trigger]
 
 
