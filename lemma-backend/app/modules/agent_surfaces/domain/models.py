@@ -309,6 +309,20 @@ class ColdEmailSendResult(BaseModel):
     reply_target: dict[str, Any] = Field(default_factory=dict)
 
 
+class SentEmail(BaseModel):
+    """An email we sent, as the mail provider keeps it: what the next email in
+    its thread has to name.
+
+    ``message_id`` is the RFC 5322 ``Message-ID`` the provider gave it -- not
+    the provider's own id for the send. A mail client threads a message only on
+    a reference to a ``Message-ID`` it holds, so a second email from a
+    conversation before the person has answered the first names this one.
+    """
+
+    message_id: str
+    subject: str | None = None
+
+
 class ProgressHandleKind(StrEnum):
     """What kind of thing a live progress line is, which decides how it ends."""
 

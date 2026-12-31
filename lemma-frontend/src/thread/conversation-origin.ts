@@ -71,7 +71,9 @@ export function originOf(metadata: Record<string, unknown> | null | undefined, t
         const name = text(meta.schedule_name);
         /* The server keeps schedule names as slugs; a slug is not a label. */
         const said = name ? name.replace(/[-_]+/g, " ").replace(/^./, (one) => one.toUpperCase()) : null;
-        return { kind: "schedule", label: "Schedule" + (said ? " · " + said : "") };
+        /* A run that emailed somebody who answered it carries the inbox too:
+           that email thread is this conversation's (`isChat`). */
+        return { kind: "schedule", label: "Schedule" + (said ? " · " + said : ""), platform };
     }
     if (source === "pod_ask") {
         const ask = meta.ask && typeof meta.ask === "object" ? (meta.ask as Record<string, unknown>) : {};
@@ -89,7 +91,7 @@ export function originOf(metadata: Record<string, unknown> | null | undefined, t
         const noun = kind === "file" ? "Doc" : kind.charAt(0).toUpperCase() + kind.slice(1);
         return { kind: "resource", label: noun + " · " + short };
     }
-    if ((type ?? "").toUpperCase() === "TASK") return { kind: "task", label: "Task" };
+    if ((type ?? "").toUpperCase() === "TASK") return { kind: "task", label: "Task", platform };
     return { kind: "chat", label: "Chat" };
 }
 

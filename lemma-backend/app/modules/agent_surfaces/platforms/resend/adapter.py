@@ -9,8 +9,10 @@ from typing import Any
 from httpx import HTTPError
 
 from app.modules.agent_surfaces.domain.entities import ParsedInboundSurfaceEvent
+from app.modules.agent_surfaces.domain.errors import AgentSurfaceValidationError
 from app.modules.agent_surfaces.domain.models import (
     ColdEmailSendResult,
+    SentEmail,
     SurfaceSenderProfile,
 )
 from app.core.log.log import get_logger
@@ -146,6 +148,34 @@ class ResendSurfaceAdapter(EmailOneReplyMixin, BaseSurfaceAdapter):
             thread_seed_id=thread_seed_id,
             metadata=metadata,
         )
+
+    async def sent_email(
+        self, *, credentials: SurfaceCredentials, external_message_id: str
+    ) -> SentEmail | None:
+        """The ``Message-ID`` and subject Resend kept for an email we sent.
+
+        Best-effort: a key restricted to sending, an outage or an email Resend
+        no longer keeps is "not known" (None), and the caller threads on what it
+        has. The send this serves never fails for want of it.
+        """
+        try:
+            sent = await ResendPlatformService(credentials).fetch_sent_email(
+                external_message_id
+            )
+        except (HTTPError, OSError, AgentSurfaceValidationError) as exc:
+            failure = provider_failure(exc)
+            logger.warning(
+                "agent_surfaces.resend.sent_email_lookup_failed.degraded",
+                failure_type=failure.failure_type,
+                status_code=failure.status_code,
+                provider_error=failure.provider_error,
+            )
+            return None
+        message_id = str(sent.get("message_id") or "").strip()
+        if not message_id:
+            return None
+        subject = str(sent.get("subject") or "").strip() or None
+        return SentEmail(message_id=message_id, subject=subject)
 
     async def add_processing_indicator(
         self,

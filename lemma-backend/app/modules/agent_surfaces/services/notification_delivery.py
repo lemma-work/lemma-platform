@@ -59,8 +59,10 @@ from app.modules.channels.contracts import Source
 class Outbound:
     """A line in a member's own channel, on its way to them on a platform.
 
-    ``id`` is the line's: it seeds a cold email's thread, so the same line
-    re-sent lands in the same thread.
+    ``id`` is the line's. By email it goes in the thread of the conversation
+    that wrote it (``conversation_id``), when that conversation is theirs, so a
+    reply continues it; otherwise it opens a conversation of its own, seeded by
+    that conversation, so the same line re-sent lands in the same thread.
     """
 
     id: UUID
@@ -70,6 +72,10 @@ class Outbound:
     #: The key every try of it is sent under, where the platform dedupes on
     #: one (a push's delivery's).
     key: str | None = None
+    #: The conversation the line was written by: a run's answer, a scheduled
+    #: run's ``channel_post``, a paused run's question. None for a line no
+    #: conversation wrote (a notice, a contact's line).
+    conversation_id: UUID | None = None
 
 
 @dataclass(frozen=True, slots=True)

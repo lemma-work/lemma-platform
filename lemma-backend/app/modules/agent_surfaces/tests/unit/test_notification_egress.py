@@ -19,6 +19,7 @@ not exist.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, create_autospec
@@ -32,7 +33,8 @@ from app.modules.agent_surfaces.domain.entities import (
     SurfacePlatform,
 )
 from app.modules.agent_surfaces.domain.envelope import DeliveryReceipt, PartDelivery
-from app.modules.agent_surfaces.domain.models import ColdEmailSendResult
+from app.modules.agent.contracts.channels import SurfaceConversation
+from app.modules.agent_surfaces.domain.models import ColdEmailSendResult, SentEmail
 from app.modules.agent_surfaces.domain.ports import (
     ColdEmailThread,
     SurfacePodMembershipPort,
@@ -46,6 +48,7 @@ from app.modules.agent_surfaces.infrastructure.repositories.surface_repository i
 from app.modules.agent_surfaces.services.cold_email_thread import (
     build_cold_email_thread,
     cold_thread_seed_id,
+    conversation_thread_seed_id,
 )
 from app.modules.agent_surfaces.services.egress_service import SurfaceEgress
 from app.modules.agent_surfaces.services.member_pushes import MemberPushes, Push
@@ -57,6 +60,7 @@ from app.modules.agent_surfaces.services.notification_delivery import (
     Outbound,
     UndeliverableReason,
 )
+from app.modules.agent_surfaces.domain.external_accounts import account_of
 from app.modules.agent_surfaces.services.notification_egress import NotificationEgress
 from app.modules.agent_surfaces.services.notification_rate_limiter import EmailBudget
 from app.modules.agent_surfaces.services.channel_places import place_of
@@ -178,6 +182,8 @@ def _egress_double() -> SurfaceEgress:
 
 #: Where `agent` publishes the conversation operations delivery calls.
 _OPERATIONS = "app.modules.agent.contracts.channels"
+#: And those a member's email, one conversation per thread, calls.
+_EMAIL_THREADS = "app.modules.agent.contracts.email_threads"
 
 #: Where a pod's own name is read, for the email ``From`` header.
 _POD_NAMES = "app.modules.agent_surfaces.services.group_names.pod_name_for"
@@ -208,17 +214,34 @@ def conversations(monkeypatch):
     operations = SimpleNamespace(
         surface_conversation=AsyncMock(return_value=None),
         open_surface_conversation=AsyncMock(return_value=_Conversation(uuid4())),
+        conversation_opened_for_line=AsyncMock(return_value=None),
         append_notification_message=AsyncMock(),
         pending_interaction=AsyncMock(return_value=None),
     )
     for name, double in vars(operations).items():
-        monkeypatch.setattr(f"{_OPERATIONS}.{name}", double)
+        owner = (
+            _EMAIL_THREADS if name == "conversation_opened_for_line" else _OPERATIONS
+        )
+        monkeypatch.setattr(f"{owner}.{name}", double)
     return operations
+
+
+@asynccontextmanager
+async def _savepoint():
+    yield
+
+
+def _uow() -> AsyncMock:
+    """A unit of work whose session can open a savepoint: opening a member's
+    email conversation is one (``email_threads.opened_or_held``)."""
+    uow = AsyncMock()
+    uow.session.begin_nested = _savepoint
+    return uow
 
 
 def _egress(egress_port, *, seats=None) -> NotificationEgress:
     return NotificationEgress(
-        egress=egress_port, uow=AsyncMock(), seats=seats or InMemoryChannelSeats()
+        egress=egress_port, uow=_uow(), seats=seats or InMemoryChannelSeats()
     )
 
 
@@ -516,7 +539,7 @@ def _pushes(*, provisioner=None, email_budget=None, **collaborators) -> MemberPu
     """`MemberPushes` over the same doubles, its places in memory."""
     surface_repo, external_users, membership = _collaborators(**collaborators)
     return MemberPushes(
-        uow=AsyncMock(),
+        uow=_uow(),
         surface_repository=surface_repo,
         external_user_repository=external_users,
         egress=_egress_double(),
@@ -1400,3 +1423,237 @@ async def test_a_colleagues_authority_is_still_named(monkeypatch):
     assert kwargs["metadata"]["email_sender_name"] == "Acme"
     # The subject is the message's first line, not a title nobody wrote.
     assert kwargs["subject"] == "What did you ship yesterday?"
+
+
+# -------------------------------- a member's email belongs to its conversation
+
+
+def _theirs(outbound: Outbound, conversation_id: UUID) -> SurfaceConversation:
+    """The member's own conversation: the one that wrote the line."""
+    return SurfaceConversation(
+        id=conversation_id,
+        user_id=outbound.recipient_user_id,
+        pod_id=outbound.pod_id,
+        agent_id=None,
+        title="Morning brief",
+        updated_at=datetime.now(timezone.utc),
+    )
+
+
+def _email_place(surface: AgentSurfaceEntity, outbound: Outbound, **fields) -> Source:
+    """Their place on the inbox, as an earlier email left it."""
+    return Source(
+        id=uuid4(),
+        channel_id=uuid4(),
+        pod_id=outbound.pod_id,
+        account_id=uuid4(),
+        surface_id=surface.id,
+        platform="RESEND",
+        kind=SourceKind.PERSON,
+        external_user_id="asha@example.com",
+        **fields,
+    )
+
+
+async def test_an_email_from_the_members_own_conversation_belongs_to_it(
+    conversations,
+):
+    """The brief a scheduled run sent is that run's conversation's: the email
+    is written there, and the reply will continue it."""
+    surface = _email_surface()
+    brief = uuid4()
+    outbound = _outbound(conversation_id=brief)
+    conversations.surface_conversation.return_value = _theirs(outbound, brief)
+    egress = _egress(_egress_double())
+
+    found = await egress.conversation_for(
+        DeliveryChannel(surface=surface, email_address="asha@example.com"),
+        outbound=outbound,
+    )
+    await egress.persist_outbound(
+        conversation_id=found, outbound=outbound, message="Your brief"
+    )
+
+    assert found == brief
+    conversations.open_surface_conversation.assert_not_awaited()
+    # Its own words are already its history.
+    conversations.append_notification_message.assert_not_awaited()
+
+
+async def test_another_members_conversation_is_never_where_the_email_goes(
+    conversations,
+):
+    """A run of somebody else's posting to them: they answer in a conversation
+    of their own, never in the asker's."""
+    surface = _email_surface()
+    asker = uuid4()
+    outbound = _outbound(conversation_id=asker)
+    conversations.surface_conversation.return_value = SurfaceConversation(
+        id=asker,
+        user_id=uuid4(),
+        pod_id=outbound.pod_id,
+        agent_id=None,
+        title="Plan the offsite",
+        updated_at=datetime.now(timezone.utc),
+    )
+    opened = uuid4()
+    conversations.open_surface_conversation.return_value = _Conversation(opened)
+
+    found = await _egress(_egress_double()).conversation_for(
+        DeliveryChannel(surface=surface, email_address="asha@example.com"),
+        outbound=outbound,
+    )
+
+    assert found == opened
+
+
+async def test_a_notice_opens_a_conversation_of_its_own_once(conversations):
+    """Every email is a conversation; a retried push is the same one."""
+    surface = _email_surface()
+    outbound = _outbound()
+    opened = uuid4()
+    conversations.open_surface_conversation.return_value = _Conversation(opened)
+    egress = _egress(_egress_double())
+    channel = DeliveryChannel(surface=surface, email_address="asha@example.com")
+
+    first = await egress.conversation_for(channel, outbound=outbound)
+    conversations.conversation_opened_for_line.return_value = first
+    again = await egress.conversation_for(channel, outbound=outbound)
+
+    assert first == again == opened
+    conversations.open_surface_conversation.assert_awaited_once()
+    _, kwargs = conversations.open_surface_conversation.call_args
+    assert kwargs["metadata"] == {"channel_message_id": str(outbound.id)}
+
+
+async def test_a_conversations_first_email_is_seeded_by_the_conversation():
+    surface = _email_surface()
+    brief = uuid4()
+    outbound = _outbound(conversation_id=brief)
+    egress_port = _egress_double()
+
+    await _egress(egress_port).send(
+        DeliveryChannel(surface=surface, email_address="asha@example.com"),
+        conversation_id=brief,
+        outbound=outbound,
+        message="Your brief",
+    )
+
+    _, kwargs = egress_port.open_cold_email_thread.call_args
+    assert kwargs["thread_seed_id"] == conversation_thread_seed_id(
+        conversation_id=brief, surface=surface
+    )
+    egress_port.deliver_message.assert_not_awaited()
+
+
+async def test_a_conversations_next_email_answers_the_one_before():
+    """The reported bug: "On it" went in the thread, the next message in a new
+    one. A conversation that has emailed them writes in that thread again."""
+    surface = _email_surface()
+    brief = uuid4()
+    outbound = _outbound(conversation_id=brief, title="Draft ready")
+    seats = InMemoryChannelSeats()
+    place = seats.add(_email_place(surface, outbound))
+    seats.sent(
+        brief,
+        platform="RESEND",
+        recipient_user_id=outbound.recipient_user_id,
+        external_message_id="email-1",
+    )
+    egress_port = _egress_double()
+    egress_port.sent_email.return_value = SentEmail(
+        message_id="<m-1@resend.dev>", subject="Morning brief"
+    )
+
+    sent = await _egress(egress_port, seats=seats).send(
+        DeliveryChannel(surface=surface, email_address="asha@example.com"),
+        conversation_id=brief,
+        outbound=outbound,
+        message="I added it to your drafts.",
+    )
+
+    assert sent is not None
+    egress_port.open_cold_email_thread.assert_not_awaited()
+    egress_port.sent_email.assert_awaited_once_with(
+        surface=surface, external_message_id="email-1"
+    )
+    _, kwargs = egress_port.deliver_message.call_args
+    assert kwargs["conversation_id"] == brief
+    assert kwargs["at"].id == place.id
+    # To them alone: a push is theirs, never copied to whoever their mail did.
+    assert kwargs["sender_only"] is True
+    target = kwargs["at"].delivery_ref["reply_target"]
+    assert target["in_reply_to"] == "<m-1@resend.dev>"
+    assert target["references"] == [
+        conversation_thread_seed_id(conversation_id=brief, surface=surface),
+        "<m-1@resend.dev>",
+    ]
+    assert target["subject"] == "Morning brief"
+
+
+async def test_their_last_email_in_the_conversation_is_what_the_next_answers():
+    surface = _email_surface()
+    brief = uuid4()
+    outbound = _outbound(conversation_id=brief)
+    seats = InMemoryChannelSeats()
+    place = _email_place(surface, outbound)
+    theirs = {
+        "external_thread_id": "<lemma-conversation-x@ops.lemma.work>",
+        "sender_external_user_id": "asha@example.com",
+        "reply_target": {
+            "recipient_email": "asha@example.com",
+            "subject": "Re: Morning brief",
+            "in_reply_to": "<reply-1@example.com>",
+            "references": [
+                "<lemma-conversation-x@ops.lemma.work>",
+                "<reply-1@example.com>",
+            ],
+        },
+    }
+    seats.answer(brief, place, theirs)
+    egress_port = _egress_double()
+
+    await _egress(egress_port, seats=seats).send(
+        DeliveryChannel(surface=surface, email_address="asha@example.com"),
+        conversation_id=brief,
+        outbound=outbound,
+        message="Done.",
+    )
+
+    _, kwargs = egress_port.deliver_message.call_args
+    assert kwargs["at"].delivery_ref == theirs
+    assert kwargs["sender_only"] is True
+    egress_port.sent_email.assert_not_awaited()
+    egress_port.open_cold_email_thread.assert_not_awaited()
+
+
+async def test_another_conversations_thread_is_never_borrowed():
+    """One place on the inbox carries every conversation's email with them:
+    its last word is somebody else's thread, so a conversation that never
+    wrote to them starts its own."""
+    surface = _email_surface()
+    outbound = _outbound(conversation_id=uuid4())
+    seats = InMemoryChannelSeats()
+    other = {"reply_target": {"in_reply_to": "<someone-else@example.com>"}}
+    place = seats.add(
+        _email_place(surface, outbound, delivery_ref=other),
+        account=account_of(surface),
+    )
+    seats.answer(uuid4(), place, other)
+    egress_port = _egress_double()
+    egress_port.open_cold_email_thread.return_value = _thread_for(
+        surface, "<seed@ops.lemma.work>", "asha@example.com"
+    )
+
+    await _egress(egress_port, seats=seats).send(
+        DeliveryChannel(surface=surface, email_address="asha@example.com"),
+        conversation_id=outbound.conversation_id,
+        outbound=outbound,
+        message="A new thread.",
+    )
+
+    egress_port.deliver_message.assert_not_awaited()
+    egress_port.open_cold_email_thread.assert_awaited_once()
+    # Nor does the new thread re-aim the place.
+    [kept] = seats.sources.values()
+    assert kept.delivery_ref == other

@@ -52,6 +52,7 @@ from app.modules.agent_surfaces.domain.surface_config import ReengageTemplate
 from app.modules.agent_surfaces.domain.models import (
     ColdEmailSendResult,
     ProgressHandle,
+    SentEmail,
     StreamAppendResult,
     SurfaceChannelInfo,
     SurfaceContextMessage,
@@ -308,6 +309,14 @@ class OutboundDelivery(Protocol):
     ) -> ColdEmailSendResult | None:
         """Start a thread with somebody who has never written. None on every
         platform but mail."""
+        ...
+
+    async def sent_email(
+        self, *, credentials: SurfaceCredentials, external_message_id: str
+    ) -> SentEmail | None:
+        """An email this surface sent, by the id its send returned: its
+        ``Message-ID`` and subject. None on every platform but mail, and
+        wherever the provider will not say."""
         ...
 
 

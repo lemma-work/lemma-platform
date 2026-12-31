@@ -27,6 +27,10 @@ class CacheNamespace:
 _DAY = 24 * 60 * 60
 
 DECISION_CARDS = CacheNamespace("surface:decision-card", 30 * _DAY)
+#: Where a paused run's prompt was shown and its platform id, for the pause's
+#: line to record as its delivery (``services/shown_prompts``). The line is
+#: posted as the run ends; a day is room to spare.
+SHOWN_PROMPTS = CacheNamespace("surface:shown-prompt", _DAY)
 #: A run's live Slack stream, so its reply can finish that message in place.
 #: Outlives the longest reply retry (30 min) with room to spare.
 LIVE_DISPLAYS = CacheNamespace("surface:live-display", _DAY)

@@ -6,12 +6,17 @@ itself (no platform). There is one per agent, person and platform
 (``uq_agent_conversations_channel_person``): however many threads, numbers or
 days the person writes across on a platform, their messages there continue
 it, and what they say on another is another conversation -- so an answer, and
-what the agent reads, never crosses from one to the other. These are the reads and
-writes of that placement, and of whom a conversation answers.
+what the agent reads, never crosses from one to the other. A member's email is
+the exception: one conversation per thread, recorded on it as it opens
+(``opened_for_thread``). These are the reads and writes of that placement, and
+of whom a conversation answers.
 """
 
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import TypeVar
 from uuid import UUID
 
 from sqlalchemy import (
@@ -25,14 +30,39 @@ from sqlalchemy import (
     text,
     update,
 )
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import aliased
 
 from app.core.authorization.delegation import effective_agent_id
+from app.core.infrastructure.db.integrity import violated_constraint
+from app.core.log.log import get_logger
+from app.modules.agent.domain.value_objects import ConversationOrigin
 from app.modules.agent.infrastructure.db.base import UnitOfWorkRepository
 from app.modules.agent.infrastructure.models.conversation import (
     IN_LEMMA,
     ConversationModel,
 )
+from app.modules.agent.infrastructure.models.seat_predicates import (
+    EMAIL_PLATFORM,
+    MEMBER_EMAIL,
+)
+
+#: The metadata a member's email conversation records its thread under.
+EMAIL_THREAD_KEY = "email_thread"
+
+_SEAT_INDEX = "uq_agent_conversations_channel_person"
+
+logger = get_logger(__name__)
+
+T = TypeVar("T")
+
+
+@dataclass(frozen=True, slots=True)
+class Held:
+    """The member's one email conversation, which the schema before migration
+    0082 would not let a second open beside."""
+
+    conversation_id: UUID
 
 
 def _platform(conversation: type[ConversationModel]) -> ColumnElement[str]:
@@ -50,10 +80,15 @@ def in_channel_query(
 ) -> Select[tuple[UUID]]:
     """Spelled as ``uq_agent_conversations_channel_person`` spells its columns
     and predicate, so that index answers it: ``coalesce`` for the platform,
-    the agent and the person, and ``NOT is_archived`` -- ``is_archived IS
-    false`` is not taken to imply the index's predicate. A contact's id never
-    names a member, so the person's id alone tells the two apart. ``platform``
-    None is the person's conversation kept in Lemma itself."""
+    the agent and the person, ``NOT is_archived`` -- ``is_archived IS
+    false`` is not taken to imply the index's predicate -- and the member's
+    email it leaves out, verbatim. A contact's id never names a member, so the
+    person's id alone tells the two apart. ``platform`` None is the person's
+    conversation kept in Lemma itself.
+
+    A member's email has no one conversation to find here: it is one per
+    thread (``agent_surfaces/services/email_conversations``), so this finds
+    none of them."""
     conversation = ConversationModel
     agent = effective_agent_id(agent_id, pod_id=pod_id)
     return (
@@ -66,8 +101,27 @@ def in_channel_query(
             func.coalesce(conversation.contact_id, conversation.user_id) == person_id,
             conversation.parent_id.is_(None),
             ~conversation.is_archived,
+            text(f"NOT ({MEMBER_EMAIL})"),
         )
         .limit(1)
+    )
+
+
+def _members_own(
+    *, channel_id: UUID, pod_id: UUID, agent_id: UUID | None, user_id: UUID
+) -> tuple[ColumnElement[bool], ...]:
+    """A member's own live, top-level conversation with this agent in this
+    channel -- never a contact's, nor one a run handed off to."""
+    conversation = ConversationModel
+    agent = effective_agent_id(agent_id, pod_id=pod_id)
+    return (
+        conversation.channel_id == channel_id,
+        conversation.pod_id == pod_id,
+        func.coalesce(conversation.agent_id, conversation.pod_id) == agent,
+        conversation.user_id == user_id,
+        conversation.contact_id.is_(None),
+        conversation.parent_id.is_(None),
+        ~conversation.is_archived,
     )
 
 
@@ -119,6 +173,131 @@ class ChannelConversations(UnitOfWorkRepository):
             )
         )
 
+    async def opened_for_line(
+        self, *, pod_id: UUID, user_id: UUID, line_id: UUID
+    ) -> UUID | None:
+        """The conversation a push of this line opened for this person, if
+        one did: a retried push continues it rather than opening another."""
+        conversation = ConversationModel
+        return await self.session.scalar(
+            select(conversation.id)
+            .where(
+                conversation.pod_id == pod_id,
+                conversation.user_id == user_id,
+                conversation.origin == ConversationOrigin.NOTIFICATION,
+                conversation.conversation_metadata.contains(
+                    {"channel_message_id": str(line_id)}
+                ),
+                conversation.parent_id.is_(None),
+            )
+            .order_by(conversation.created_at)
+            .limit(1)
+        )
+
+    async def opened_for_thread(
+        self,
+        *,
+        channel_id: UUID,
+        pod_id: UUID,
+        agent_id: UUID | None,
+        user_id: UUID,
+        thread: str,
+    ) -> UUID | None:
+        """The member's email conversation with this agent opened for this
+        thread (``EMAIL_THREAD_KEY``), live: recorded as it opens, before any
+        line of the thread is, so a second email racing the first finds it."""
+        conversation = ConversationModel
+        return await self.session.scalar(
+            select(conversation.id)
+            .where(
+                *_members_own(
+                    channel_id=channel_id,
+                    pod_id=pod_id,
+                    agent_id=agent_id,
+                    user_id=user_id,
+                ),
+                conversation.conversation_metadata.contains({EMAIL_THREAD_KEY: thread}),
+            )
+            .order_by(conversation.created_at)
+            .limit(1)
+        )
+
+    async def held_email(
+        self, *, channel_id: UUID, pod_id: UUID, agent_id: UUID | None, user_id: UUID
+    ) -> UUID | None:
+        """The member's one live email conversation with this agent in this
+        channel, as the schema before migration 0082 holds it to one."""
+        conversation = ConversationModel
+        return await self.session.scalar(
+            select(conversation.id)
+            .where(
+                *_members_own(
+                    channel_id=channel_id,
+                    pod_id=pod_id,
+                    agent_id=agent_id,
+                    user_id=user_id,
+                ),
+                _platform(conversation) == EMAIL_PLATFORM,
+            )
+            .limit(1)
+        )
+
+    async def still_members_email(
+        self,
+        conversation_id: UUID,
+        *,
+        channel_id: UUID,
+        pod_id: UUID,
+        agent_id: UUID | None,
+        user_id: UUID,
+    ) -> UUID | None:
+        """``conversation_id``, if it is still the member's live email
+        conversation with this agent in this channel."""
+        conversation = ConversationModel
+        return await self.session.scalar(
+            select(conversation.id).where(
+                conversation.id == conversation_id,
+                *_members_own(
+                    channel_id=channel_id,
+                    pod_id=pod_id,
+                    agent_id=agent_id,
+                    user_id=user_id,
+                ),
+                _platform(conversation) == EMAIL_PLATFORM,
+            )
+        )
+
+    async def opened_or_held(
+        self,
+        opening: Callable[[], Awaitable[T]],
+        *,
+        channel_id: UUID,
+        pod_id: UUID,
+        agent_id: UUID | None,
+        user_id: UUID,
+    ) -> T | Held:
+        """``opening()`` in a savepoint -- or, refused by the schema before
+        migration 0082, which holds a member's email to one conversation per
+        agent, the one they have (``held_email``). The savepoint leaves the
+        transaction usable after the refusal."""
+        try:
+            async with self.session.begin_nested():
+                return await opening()
+        except IntegrityError as error:
+            if violated_constraint(error) != _SEAT_INDEX:
+                raise
+            held = await self.held_email(
+                channel_id=channel_id, pod_id=pod_id, agent_id=agent_id, user_id=user_id
+            )
+            if held is None:
+                raise
+            logger.info(
+                "agent.channel_conversations.email_held_to_one.observed",
+                conversation_id=str(held),
+                channel_id=str(channel_id),
+            )
+            return Held(conversation_id=held)
+
     async def lock_person(
         self,
         *,
@@ -127,18 +306,18 @@ class ChannelConversations(UnitOfWorkRepository):
         agent_id: UUID | None,
         person_id: UUID,
         platform: str | None,
+        thread: str | None = None,
     ) -> None:
         """Serialise finding-or-opening one person's conversation on a
-        platform until this transaction ends."""
+        platform until this transaction ends -- in one ``thread`` of it, where
+        a thread is a conversation of its own (a member's email)."""
         agent = effective_agent_id(agent_id, pod_id=pod_id)
+        key = f"channel-person:{channel_id}:{platform or IN_LEMMA}:{agent}:{person_id}"
+        if thread:
+            key = f"{key}:{thread}"
         await self.session.execute(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
-            {
-                "key": (
-                    f"channel-person:{channel_id}:{platform or IN_LEMMA}:"
-                    f"{agent}:{person_id}"
-                )
-            },
+            {"key": key},
         )
 
     async def place(

@@ -55,6 +55,7 @@ from app.modules.channels.domain.entities import (
 from app.modules.channels.infrastructure.delivery_models import (
     ChannelMessageDeliveryModel,
 )
+from app.modules.channels.infrastructure.message_models import ChannelMessageModel as _M
 from app.modules.channels.infrastructure.revisions import touch_line, touch_lines
 from app.modules.channels.infrastructure.rows import MAX_LINES, delivery_entity
 
@@ -494,6 +495,33 @@ class DeliveryRepository:
             statement.order_by(_D.created_at.desc()).limit(1)
         )
         return delivery_entity(row) if row is not None else None
+
+    async def last_sent_by_conversation(
+        self,
+        *,
+        conversation_id: UUID,
+        platform: str,
+        recipient_user_id: UUID,
+        source_id: UUID | None,
+    ) -> str | None:
+        """The platform's id for the newest of a conversation's lines that reached
+        this person on ``platform``: pushed, or sent to their place (``source_id``)."""
+        to_them = _D.recipient_user_id == recipient_user_id
+        if source_id is not None:
+            to_them = or_(to_them, _D.source_id == source_id)
+        return await self.session.scalar(
+            select(_D.external_message_id)
+            .join(_M, and_(_M.id == _D.message_id, _M.channel_id == _D.channel_id))
+            .where(
+                _M.conversation_id == conversation_id,
+                _D.status == DeliveryStatus.SENT.value,
+                _D.platform == platform,
+                _D.external_message_id.is_not(None),
+                to_them,
+            )
+            .order_by(func.coalesce(_D.sent_at, _D.created_at).desc())
+            .limit(1)
+        )
 
     async def sent_as(self, source_id: UUID, external_message_id: str) -> UUID | None:
         """The line written in Lemma that went to this place as that platform

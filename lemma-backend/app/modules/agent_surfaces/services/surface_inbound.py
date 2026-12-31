@@ -537,7 +537,7 @@ class SurfaceInboundMixin:
             parsed=parsed,
             resolved_user=resolved_user,
             user_id=user_id,
-            route=route,
+            route=bound.route or route,  # its own agent's, on a member's email
             conversation_id=bound.conversation_id,
             source_id=bound.source_id,
             created_conversation_title=bound.created_title,

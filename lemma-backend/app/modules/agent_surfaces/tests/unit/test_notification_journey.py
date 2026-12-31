@@ -24,6 +24,7 @@ that the caller asked.
 
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -95,6 +96,11 @@ def _now() -> datetime:
 
 
 # ---------------------------------------------------------------- the agent side
+
+
+@asynccontextmanager
+async def _savepoint():
+    yield
 
 
 class AgentSide:
@@ -183,6 +189,7 @@ class AgentSide:
         **_,
     ):
         conversation = self.open(agent_name=agent_name, user_id=user_id, title=title)
+        conversation.metadata = dict(metadata or {})
         if channel_id is not None:
             self.seats.seat(
                 conversation.id,
@@ -193,6 +200,33 @@ class AgentSide:
                 person=contact_id or user_id,
             )
         return conversation
+
+    async def conversation_opened_for_line(self, uow, *, pod_id, user_id, line_id):
+        return next(
+            (
+                conversation.id
+                for conversation in self.conversations.values()
+                if conversation.user_id == user_id
+                and getattr(conversation, "metadata", {}).get("channel_message_id")
+                == str(line_id)
+            ),
+            None,
+        )
+
+    async def conversation_opened_for_thread(
+        self, uow, *, channel_id, pod_id, agent_id, user_id, thread
+    ):
+        """The conversation opened for this email thread, by what it recorded."""
+        return next(
+            (
+                conversation.id
+                for conversation in self.conversations.values()
+                if conversation.user_id == user_id
+                and conversation.agent_id == (agent_id or self.pod_id)
+                and getattr(conversation, "metadata", {}).get("email_thread") == thread
+            ),
+            None,
+        )
 
     async def append_notification_message(
         self, uow, *, conversation_id, message, notification_id
@@ -312,7 +346,10 @@ class World:
         self.recipient_user_id = uuid4()
         self.seats = agent_side.seats
         self.egress = RecordingEgress(agent_side)
-        self.uow = SimpleNamespace(commit=AsyncMock())
+        # Opening a member's email conversation is a savepoint.
+        self.uow = SimpleNamespace(
+            commit=AsyncMock(), session=SimpleNamespace(begin_nested=_savepoint)
+        )
         self.email = "asha@example.com"
         identities = (
             []
@@ -359,6 +396,14 @@ class World:
                 f"app.modules.agent.contracts.channels.{name}",
                 getattr(agent_side, name),
             )
+        monkeypatch.setattr(
+            "app.modules.agent.contracts.email_threads.conversation_opened_for_line",
+            agent_side.conversation_opened_for_line,
+        )
+        monkeypatch.setattr(
+            "app.modules.agent.contracts.email_threads.conversation_opened_for_thread",
+            agent_side.conversation_opened_for_thread,
+        )
         monkeypatch.setattr(
             "app.modules.agent.contracts.agents.agent_name_for_id",
             AsyncMock(

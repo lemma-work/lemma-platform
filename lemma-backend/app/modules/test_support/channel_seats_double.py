@@ -83,6 +83,9 @@ class InMemoryChannelSeats:
         self._lines: list[_Line] = []
         #: ``(chat, surface, agent)`` where that agent answers every line.
         self.every_line: set[tuple[str, UUID, UUID]] = set()
+        #: What each conversation last sent each person, by platform: the
+        #: platform's id for it (``sent``).
+        self._sent: dict[tuple[UUID, str, UUID], str] = {}
 
     @property
     def sources(self) -> dict[_PlaceKey, Source]:
@@ -167,6 +170,18 @@ class InMemoryChannelSeats:
         self._seated[(channel_id, platform, agent, person)] = conversation_id
         self.placed[conversation_id] = channel_id
 
+    def sent(
+        self,
+        conversation_id: UUID,
+        *,
+        platform: str,
+        recipient_user_id: UUID,
+        external_message_id: str,
+    ) -> None:
+        """A line of ``conversation_id`` reached this person on ``platform``,
+        as the platform message ``external_message_id``."""
+        self._sent[(conversation_id, platform, recipient_user_id)] = external_message_id
+
     # -- ChannelSeats ----------------------------------------------------------
 
     async def source_for(self, *, pod_id: UUID, place: Place, home: Home) -> Source:
@@ -216,6 +231,7 @@ class InMemoryChannelSeats:
         agent_id: UUID | None,
         person_id: UUID,
         platform: str | None,
+        thread: str | None = None,
     ) -> None:
         self.locked.append(person_id)
 
@@ -343,6 +359,27 @@ class InMemoryChannelSeats:
             ):
                 return line.conversation_id
         return None
+
+    async def last_sent_by_conversation(
+        self,
+        *,
+        conversation_id: UUID,
+        platform: str,
+        recipient_user_id: UUID,
+        source_id: UUID | None = None,
+    ) -> str | None:
+        del source_id
+        return self._sent.get((conversation_id, platform, recipient_user_id))
+
+    async def heard_in(
+        self, conversation_id: UUID, *, source_id: UUID
+    ) -> Mapping[str, object] | None:
+        """What answers the latest line ``answer`` said this conversation took
+        up at ``source_id`` -- never the place's last word."""
+        answer = self._answers.get(conversation_id)
+        if answer is None or answer.source.id != source_id or not answer.ref:
+            return None
+        return dict(answer.ref)
 
     # -- keeping ---------------------------------------------------------------
 

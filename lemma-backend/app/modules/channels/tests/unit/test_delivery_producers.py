@@ -120,6 +120,9 @@ PRODUCERS: dict[str, Producer] = {
             f"{_PRODUCERS_E2E}::test_asking_a_member_to_connect_plans_their_push",
         )
     ),
+    # Pushed when its run was asked nowhere; asked at a platform place, it is a
+    # row to that place instead, its surface's prompt (``pause_places``), proved
+    # by agent_surfaces/tests/e2e/test_pause_asked_once_e2e.py.
     "agent/services/pause_questions.py:_ask": Producer(
         Sends.PUSH,
         f"{_PRODUCERS_E2E}::test_a_paused_run_asks_its_member_and_plans_their_push",

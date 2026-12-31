@@ -47,9 +47,8 @@ from app.modules.agent_surfaces.services.channel_exposure import (
     deliver_withheld,
     outsiders_would_see,
 )
-from app.modules.agent_surfaces.services.cold_email_thread import (
-    build_cold_email_thread,
-)
+from app.modules.agent_surfaces.services import cold_email_thread
+from app.modules.agent_surfaces.services.egress_sent_emails import SentEmails
 from app.modules.agent_surfaces.services.display_resource_content import (
     apply_file_facts,
     apply_table_rows,
@@ -83,7 +82,7 @@ from app.modules.agent_surfaces.services.surface_sign_in import (
 logger = get_logger(__name__)
 
 
-class SurfaceEgress:
+class SurfaceEgress(SentEmails):
     """Everything an agent run can say on a surface, as envelopes."""
 
     def __init__(
@@ -148,7 +147,7 @@ class SurfaceEgress:
             )
         if sent is None:
             return None
-        return build_cold_email_thread(
+        return cold_email_thread.build_cold_email_thread(
             surface=surface, recipient_email=recipient_email, sent=sent
         )
 

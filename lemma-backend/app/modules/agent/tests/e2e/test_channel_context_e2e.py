@@ -54,14 +54,19 @@ from app.modules.agent.tests.e2e.lifecycle_helpers import (
     seeded_conversation,
 )
 from app.modules.channels.contracts import (
+    AccountKey,
     ChannelMessage,
+    MembersHome,
     NewLine,
+    Place,
     Sender,
+    SourceKind,
     contact_channel,
     direct_channel,
     erase_line,
     post,
     revise_line,
+    source_for,
 )
 from app.modules.channels.infrastructure.models import (
     ChannelLineAnswerModel,
@@ -494,26 +499,29 @@ async def test_a_contact_merge_waits_for_a_placement_of_the_merged_contact(
 async def test_a_person_has_one_conversation_with_an_agent_on_each_platform(
     scenario,
 ):
-    """Their WhatsApp chat, their email and Lemma itself are three places of
+    """Their WhatsApp chat, their Telegram and Lemma itself are three places of
     their one DIRECT channel, and three conversations with the agent -- found
-    each by its platform. A second on the same platform is refused."""
+    each by its platform. A second on the same platform is refused. Their email
+    is not one of these: it is one conversation per thread, found by the thread
+    (``agent_surfaces/services/email_conversations``), never by this seat."""
     first = await seeded_conversation(scenario)
     others = []
-    for title in ("Email", "Lemma", "WhatsApp again"):
+    for title in ("Telegram", "Lemma", "Email", "WhatsApp again"):
         made = await scenario.owner_client.post(
             f"/pods/{scenario.pod_id}/conversations",
             json={"agent_name": first.agent_name, "title": title, "type": "CHAT"},
         )
         assert made.status_code == 201, made.text
         others.append(UUID(made.json()["id"]))
-    on_email, in_lemma, duplicate = others
-    whatsapp, email = "WHATSAPP", "RESEND"
+    on_telegram, in_lemma, by_email, duplicate = others
+    whatsapp, telegram, email = "WHATSAPP", "TELEGRAM", "RESEND"
     async with create_uow_from_session_maker(async_session_maker) as uow:
         channel = await direct_channel(uow, pod_id=first.pod_id, user_id=first.user_id)
         for conversation_id, place in (
             (first.conversation_id, whatsapp),
-            (on_email, email),
+            (on_telegram, telegram),
             (in_lemma, None),
+            (by_email, email),
         ):
             await place_in_channel(
                 uow,
@@ -534,9 +542,16 @@ async def test_a_person_has_one_conversation_with_an_agent_on_each_platform(
                 contact_id=None,
                 platform=place,
             )
-            for place in (whatsapp, email, None, "TELEGRAM")
+            for place in (whatsapp, telegram, None, email, "SLACK")
         }
-    assert list(found.values()) == [first.conversation_id, on_email, in_lemma, None]
+        assert await channel_of_conversation(uow, by_email) == channel.id
+    assert list(found.values()) == [
+        first.conversation_id,
+        on_telegram,
+        in_lemma,
+        None,
+        None,
+    ]
 
     # Placing a second on a taken seat leaves it out -- as a conversation a
     # contact merge unseated stays out -- rather than doubling the seat.
@@ -550,3 +565,107 @@ async def test_a_person_has_one_conversation_with_an_agent_on_each_platform(
         await uow.commit()
     async with create_uow_from_session_maker(async_session_maker) as uow:
         assert await channel_of_conversation(uow, duplicate) is None
+
+
+async def test_an_agent_named_in_an_email_answers_in_that_threads_conversation(
+    scenario,
+):
+    """A member's email naming an agent other than the inbox's starts that
+    agent here, at the email's place. Email is one conversation per thread, so
+    the next email in the thread continues the conversation the first opened
+    -- not a new one per email -- and an email in another thread is another
+    conversation."""
+    email = await _members_email(scenario, "Named by email")
+
+    first = await email.answered("draft the invoice", thread="<t-1@x>", id="<t-1@x>")
+    again = await email.answered("make it March", thread="<t-1@x>", id="<t-1b@x>")
+    other = await email.answered("book the venue", thread="<t-2@x>", id="<t-2@x>")
+
+    assert first is not None and other is not None
+    assert again == first
+    assert other != first
+
+
+async def test_an_email_thread_an_agent_answered_before_threads_were_kept_stays_there(
+    scenario,
+):
+    """An agent that answered a member's email thread in a conversation that
+    names no thread -- their one email conversation from before email was one
+    per thread, or the one the old schema held a new thread to as the release
+    rolled out -- keeps answering that thread there: it is found by the lines
+    it answered. Another thread never borrows it, and once archived it is not
+    continued."""
+    email = await _members_email(scenario, "Kept from before")
+    before = await email.answered("draft the invoice", thread="<old@x>", id="<old@x>")
+    assert before is not None
+    async with create_uow_from_session_maker(async_session_maker) as uow:
+        await uow.session.execute(
+            text(
+                "UPDATE agent_conversations"
+                " SET conversation_metadata = conversation_metadata - 'email_thread'"
+                " WHERE id = :id"
+            ),
+            {"id": before},
+        )
+        await uow.commit()
+
+    again = await email.answered("make it March", thread="<old@x>", id="<old-b@x>")
+    other = await email.answered("book the venue", thread="<new@x>", id="<new@x>")
+    assert again == before
+    assert other is not None and other != before
+
+    async with create_uow_from_session_maker(async_session_maker) as uow:
+        await uow.session.execute(
+            text("UPDATE agent_conversations SET is_archived = true WHERE id = :id"),
+            {"id": before},
+        )
+        await uow.commit()
+    after = await email.answered("and April", thread="<old@x>", id="<old-c@x>")
+    assert after is not None and after not in (before, other)
+
+
+class _MembersEmail:
+    """A member's email place, and the pod's agent answering what they say
+    there as an agent their email names."""
+
+    def __init__(self, *, pod_id: UUID, owner: UUID, place) -> None:
+        self.pod_id, self.owner, self.place = pod_id, owner, place
+
+    async def answered(self, words: str, *, thread: str, id: str) -> UUID | None:
+        """Email ``words`` in ``thread``; the conversation that answers."""
+        async with create_uow_from_session_maker(async_session_maker) as uow:
+            line = await post(
+                uow,
+                channel_id=self.place.channel_id,
+                line=NewLine(
+                    sender=Sender.member(self.owner),
+                    text=words,
+                    source_id=self.place.id,
+                    external_thread_id=thread,
+                    external_message_id=id,
+                ),
+            )
+            await uow.commit()
+        assert line is not None
+        return await answer_line(_uows(), message_id=line.id, agent_id=self.pod_id)
+
+
+async def _members_email(scenario, name_prefix: str) -> _MembersEmail:
+    await scenario.create_org_with_pod(name_prefix=name_prefix)
+    pod_id, owner = UUID(scenario.pod_id), UUID(scenario.owner_user["id"])
+    async with create_uow_from_session_maker(async_session_maker) as uow:
+        place = await source_for(
+            uow,
+            pod_id=pod_id,
+            place=Place(
+                surface_id=None,
+                platform="RESEND",
+                account=AccountKey(workspace="inbox"),
+                kind=SourceKind.PERSON,
+                external_channel_id=None,
+                external_user_id="asha@example.com",
+            ),
+            home=MembersHome(user_id=owner),
+        )
+        await uow.commit()
+    return _MembersEmail(pod_id=pod_id, owner=owner, place=place)
