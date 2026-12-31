@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional
 from uuid import UUID
 
 from app.core.authorization.scope import uow_scope
+from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.schedule.domain.schedule import ScheduleEntity
 from app.modules.schedule.contracts.webhook_source import NormalizedWebhook
 from app.modules.schedule.domain.errors import ScheduleSourceEventIdRequiredError
@@ -214,10 +215,12 @@ async def fire_heard_event(
 
 
 #: Members' own instances of PER_MEMBER schedules that hold a subscription.
-MemberInstances = Callable[[Any, str], Awaitable[list[ScheduleEntity]]]
+MemberInstances = Callable[[SqlAlchemyUnitOfWork, str], Awaitable[list[ScheduleEntity]]]
 
 
-async def _listening_members(uow: Any, subscription: str) -> list[ScheduleEntity]:
+async def _listening_members(
+    uow: SqlAlchemyUnitOfWork, subscription: str
+) -> list[ScheduleEntity]:
     found = await members_listening_through(uow.session, [subscription])
     return [one for one in found if one.is_active]
 
@@ -325,7 +328,7 @@ class WebhookHandler:
 
     async def _fire_members(
         self,
-        uow: Any,
+        uow: SqlAlchemyUnitOfWork,
         subscription: str,
         normalized: NormalizedWebhook | None,
         event: TriggerEvent,
