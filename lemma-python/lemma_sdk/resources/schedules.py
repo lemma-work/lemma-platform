@@ -6,6 +6,9 @@ from ..errors import LemmaNotFoundError
 from ..openapi_client.api.schedules import (
     schedule_create,
     schedule_delete,
+    schedule_enrolment_list,
+    schedule_enrolment_turn_off,
+    schedule_enrolment_turn_on,
     schedule_event_list,
     schedule_get,
     schedule_list,
@@ -16,6 +19,8 @@ from ..openapi_client.api.schedules import (
     schedule_update,
 )
 from ..openapi_client.models.create_schedule_request import CreateScheduleRequest
+from ..openapi_client.models.enrolment_list_response import EnrolmentListResponse
+from ..openapi_client.models.enrolment_response import EnrolmentResponse
 from ..openapi_client.models.event_catalog_response import EventCatalogResponse
 from ..openapi_client.models.schedule_detail_response import ScheduleDetailResponse
 from ..openapi_client.models.schedule_list_response import ScheduleListResponse
@@ -174,4 +179,32 @@ class PodSchedules(BoundResource):
             self._pod_uuid(),
             self._schedule_id(schedule_id),
             as_uuid(run_id),
+        )
+
+    def enrolments(self, schedule_id: str) -> EnrolmentListResponse:
+        """Who has a PER_MEMBER schedule on: everyone, if you may change it;
+        otherwise only you."""
+        return self._call(
+            schedule_enrolment_list, self._pod_uuid(), self._schedule_id(schedule_id)
+        )
+
+    def turn_on_for_me(
+        self, schedule_id: str, *, pod_account_id: str | None = None
+    ) -> EnrolmentResponse:
+        """Turn a PER_MEMBER schedule on for yourself: it runs as you, with your
+        accounts, from now on. One that listens for an event listens on your own
+        account: ``pod_account_id`` says which, when you have several."""
+        return self._call(
+            schedule_enrolment_turn_on,
+            self._pod_uuid(),
+            self._schedule_id(schedule_id),
+            pod_account_id=as_uuid(pod_account_id) if pod_account_id else UNSET,
+        )
+
+    def turn_off_for_me(self, schedule_id: str) -> None:
+        """Turn a PER_MEMBER schedule off for yourself. Others' stay on."""
+        self._call(
+            schedule_enrolment_turn_off,
+            self._pod_uuid(),
+            self._schedule_id(schedule_id),
         )

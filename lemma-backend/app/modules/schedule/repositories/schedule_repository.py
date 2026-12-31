@@ -78,6 +78,7 @@ class ScheduleRepository(ScheduleRepositoryInterface):
             filter_output_schema=entity.filter_output_schema,
             include_outside_rows=entity.include_outside_rows,
             pod_connector_slug=entity.pod_connector_slug,
+            kind=entity.kind,
             pod_account_id=entity.pod_account_id,
             connector_trigger_id=entity.connector_trigger_id,
             visibility=entity.visibility,
@@ -271,7 +272,7 @@ class ScheduleRepository(ScheduleRepositoryInterface):
         # was there to prevent, now handled by the write itself.
         armed_row = await recompute_cursor(self.session, schedule_id, update_data)
         if update_data.get("is_active") is True:
-            update_data["paused_reason"] = None
+            update_data.update(paused_reason=None, paused_by_user_id=None)
 
         if (
             "visibility" in update_data

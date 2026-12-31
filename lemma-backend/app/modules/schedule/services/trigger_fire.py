@@ -37,6 +37,7 @@ from app.modules.schedule.domain.schedule import ScheduleEntity, runs_as_row_own
 from app.modules.schedule.repositories.fire_ledger import FireLedger
 from app.modules.schedule.services.fire_cap import at_daily_ceiling, pause_at_fire_cap
 from app.modules.schedule.services.run_admission import admit_fire
+from app.modules.schedule.services.schedule_processor import has_filter
 from app.modules.schedule.work import registration as _registration  # noqa: F401  registers the kinds this writes
 from app.modules.schedule.work.kinds import (
     SCHEDULE_FILTER,
@@ -75,6 +76,8 @@ class TriggerEvent:
     #: the owner, and its filter is not asked: the person is the decision the
     #: filter would make, and whoever may start a run may also edit the filter.
     started_by_user_id: UUID | None = None
+    #: The member one fire of a per-member schedule is for. It runs as them.
+    for_user_id: UUID | None = None
 
 
 def run_person(schedule: ScheduleEntity, row_owner_user_id: UUID | None) -> UUID | None:
@@ -161,7 +164,7 @@ async def _fire_trigger(
     writer = work or WorkWriter.of(uow)
     if not schedule.is_active:
         return FireOutcome.INACTIVE
-    if schedule.filter_instruction and event.started_by_user_id is None:
+    if has_filter(schedule.filter_instruction) and event.started_by_user_id is None:
         await writer.add(
             SCHEDULE_FILTER,
             schedule_namespace(schedule.pod_id),
@@ -172,10 +175,11 @@ async def _fire_trigger(
                 metadata=dict(event.metadata),
                 row_owner_user_id=event.row_owner_user_id,
                 source_occurred_at=event.source_occurred_at,
+                member_id=schedule.member_id,
             ),
             dedup_key=f"filter:{schedule.id}:{event.source_event_id}",
-            concurrency_key=schedule_key(schedule.id),
-            rate_key=schedule_key(schedule.id),
+            concurrency_key=schedule_key(schedule.id, schedule.member_id),
+            rate_key=schedule_key(schedule.id, schedule.member_id),
         )
         return FireOutcome.FILTERING
     if not cap_checked and await at_daily_ceiling(uow, schedule):
@@ -183,7 +187,11 @@ async def _fire_trigger(
             uow, schedule, source_event_id=event.source_event_id, work=writer
         )
         return FireOutcome.FIRE_CAP
-    person = event.started_by_user_id or run_person(schedule, event.row_owner_user_id)
+    person = (
+        event.started_by_user_id
+        or event.for_user_id
+        or run_person(schedule, event.row_owner_user_id)
+    )
     if not await admit_fire(
         uow,
         schedule,
@@ -290,7 +298,7 @@ async def add_start_work(
         StartTarget(schedule_run_id=run_id),
         dedup_key=f"start:{run_id}",
         delay=delay,
-        rate_key=schedule_key(schedule.id),
+        rate_key=schedule_key(schedule.id, schedule.member_id),
     )
 
 

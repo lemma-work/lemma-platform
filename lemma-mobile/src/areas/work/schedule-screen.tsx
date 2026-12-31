@@ -19,7 +19,7 @@ import { Heading, Line, Note, Tags, Trouble } from "./parts";
 import { NEW_SCHEDULE, workRoutes } from "./routes";
 import { Screen, Title } from "./screen";
 import {
-    blankDraft, canRetry, CADENCES, copyNeedOf, copyRequest, createRequest, draftProblems, healthOf, humanizeName, may, SCHEDULE_EDIT, SCOPE_LABEL, serverGroups, WHENS,
+    blankDraft, canFlipSharing, canRetry, CADENCES, copyNeedOf, copyRequest, createRequest, draftProblems, healthOf, humanizeName, may, SCHEDULE_EDIT, serverGroups, tagOf, WHENS,
     type ScheduleDraft, type ScheduleRun, type StandingJob,
 } from "@web/schedule/schedules";
 
@@ -68,14 +68,14 @@ function OneSchedule({ podId, id, name, back }: { podId: string; id: string; nam
         <Screen podId={podId} back={back} onRefresh={() => schedules.refetch()}>
             <Title glyph={<Icon name="clock" size={24} tone={color.ink2} />} title={job.title}>
                 <Tags tags={[
-                    { text: SCOPE_LABEL[job.scope] },
+                    { text: tagOf(job).label },
                     ...(job.needsSetup ? [{ text: "Needs setup", tone: "amber" as const }] : []),
                     ...(!mine ? [{ text: "by " + (owner ?? "someone else") }] : []),
                     ...(mine && job.visibility === "POD" && job.kind !== "DATASTORE" ? [{ text: "Shared" }] : []),
                     ...(job.filter && job.kind !== "TIME" ? [{ text: "Filtered" }] : []),
                     ...(!job.active ? [{ text: "Paused" }] : []),
                 ]} />
-                <Text size={13} tone={color.ink3}>{SCOPE_NOTE[job.scope]}</Text>
+                <Text size={13} tone={color.ink3}>{job.whose === "PERSONAL" && job.scope === "space" ? tagOf(job).note : SCOPE_NOTE[job.scope]}</Text>
             </Title>
 
             <View style={{ gap: 6, paddingHorizontal: 4, paddingTop: 8 }}>
@@ -106,7 +106,7 @@ function OneSchedule({ podId, id, name, back }: { podId: string; id: string; nam
                             disabled={!editable}
                             onPress={() => writes.active.mutate({ id: job.id, active: !job.active }, done)}
                         />
-                        {job.kind !== "DATASTORE" ? (
+                        {job.kind !== "DATASTORE" && canFlipSharing(job) ? (
                             <Button
                                 title={job.visibility === "POD" ? "Make private" : "Share with everyone"}
                                 kind="outline"

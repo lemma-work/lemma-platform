@@ -30,6 +30,7 @@ from app.core.infrastructure.db.transaction_locks import connection_released
 from app.core.log.log import get_logger
 from app.modules.schedule.domain.errors import (
     ScheduleAccessDeniedError,
+    ScheduleChangedMeanwhileError,
     ScheduleInfrastructureError,
     ScheduleValidationError,
 )
@@ -44,6 +45,8 @@ logger = get_logger(__name__)
 
 class _RowWriter(Protocol):
     async def create(self, entity: ScheduleEntity) -> ScheduleEntity: ...
+
+    async def get_for_update(self, schedule_id: UUID) -> ScheduleEntity | None: ...
 
     async def update(
         self, schedule_id: UUID, **kwargs: object
@@ -102,7 +105,12 @@ async def resubscribe_for_new_config(
     config = dict(authored)
     provisioned.apply_to(config)
     update_data["config"] = config
-    if not provisioned.provider_trigger_id:
+    if provisioned.provider_trigger_id in (
+        None,
+        # The provider answered with the one it already has -- the same account
+        # and filter, under a new owner -- so there is no old one to drop.
+        existing.config.get("provider_trigger_id"),
+    ):
         return None
     return SubscriptionSwap(
         old=existing, new=candidate.model_copy(update={"config": config})
@@ -210,6 +218,24 @@ async def create_listening(
     return created
 
 
+async def _refuse_if_no_longer_whose_it_was(
+    existing: ScheduleEntity, rows: _RowWriter
+) -> None:
+    """Hold the row, and refuse if its owner or kind moved since it was read.
+
+    Who may make this edit, and whom the schedule runs as after it, was decided
+    from ``existing``, read without a lock and before the provider calls above.
+    An owner making it personal meanwhile would otherwise have it taken over by
+    an edit that was only allowed while it was the team's.
+    """
+    current = await rows.get_for_update(existing.id)
+    if current is not None and (current.user_id, current.kind) != (
+        existing.user_id,
+        existing.kind,
+    ):
+        raise ScheduleChangedMeanwhileError()
+
+
 async def update_schedule_resubscribing(
     existing: ScheduleEntity,
     update_data: dict[str, object],
@@ -238,6 +264,7 @@ async def update_schedule_resubscribing(
         )
     updated: ScheduleEntity | None = None
     try:
+        await _refuse_if_no_longer_whose_it_was(existing, service.schedule_repository)
         updated = await service.schedule_repository.update(existing.id, **update_data)
     finally:
         fresh = swap.new if swap is not None else made

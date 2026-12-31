@@ -76,7 +76,11 @@ async def admit_fire(
     ):
         return True
     in_flight = await runs.count_in_flight(
-        schedule.id, excluding_source_event_id=source_event_id, limit=cap
+        schedule.id,
+        excluding_source_event_id=source_event_id,
+        limit=cap,
+        # An event on one member's account takes only their own places.
+        user_id=schedule.member_id,
     )
     if in_flight < cap:
         return True

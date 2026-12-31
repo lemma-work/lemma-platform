@@ -159,7 +159,6 @@ async def _retry_later(
         # Nobody asked: the retry runs as the failed run's own owner, and the
         # empty ``redriven_by`` is what marks it as automatic.
         redriven_by_user_id=None,
-        fallback_user_id=schedule.user_id,
     )
     if result is None:
         return None

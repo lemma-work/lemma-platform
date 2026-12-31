@@ -7,8 +7,9 @@ import { connectLinkLabel, failureOf } from "@/data/pod-connectors";
 import { isPodDefaultAgent } from "@/data/agent-names";
 import { readableName } from "@/library/reading";
 import { useRunNow, useScheduleActive, useScheduleRuns, useSchedules } from "@/schedule/queries";
-import { SCHEDULE_EDIT, agoOf, healthOf, may, type ScheduleRun, type StandingJob } from "@/schedule/schedules";
+import { SCHEDULE_EDIT, agoOf, healthOf, may, pauseShortOf, whoseLine, type ScheduleRun, type StandingJob } from "@/schedule/schedules";
 import { isForbidden } from "@/session/auth-state";
+import { useMe } from "@/session/use-me";
 import { capabilityList } from "@/stage/colleagues";
 import { byNewest, sayStatus, sayWhen, type RunRow, type WorkflowRow } from "@/workflow/runs";
 import { SPACE_RUNS_PAGE, useSpaceRuns, useWorkflowList } from "@/workflow/use-run";
@@ -216,6 +217,7 @@ function recent(run: Pick<ScheduleRun, "at" | "startedAt">): boolean {
 function scheduleState(job: StandingJob, busy: boolean): { tone: Tone; last: string } {
     if (busy) return { tone: "busy", last: "Running now…" };
     if (job.pausedByFailures) return { tone: "bad", last: `Stopped after ${job.failures} failures` };
+    if (!job.active && job.pausedReason) return { tone: "bad", last: pauseShortOf(job.pausedReason) };
     if (!job.active && job.lastError.startsWith("Turned off:")) return { tone: "bad", last: "Turned off" };
     if (!job.active) return { tone: "off", last: "Paused" };
     if (job.target.kind === "none") return { tone: "bad", last: "Has nothing to run" };
@@ -267,6 +269,7 @@ function firingView(podId: string, run: ScheduleRun): View | null {
 function ScheduleRow({ pod, job, open, onOpen, go }: { pod: Pod; job: StandingJob; open: boolean; onOpen: () => void; go: Go }) {
     const active = useScheduleActive(pod.id);
     const runNow = useRunNow(pod.id, job.id);
+    const me = useMe();
     const fresh = runNow.data ?? null;
     /* The same cache entry the workspace's schedule list reads, watched here
        while something in it is moving. */
@@ -319,7 +322,7 @@ function ScheduleRow({ pod, job, open, onOpen, go }: { pod: Pod; job: StandingJo
                     <span className="ox-work__dot" data-tone={state.tone} aria-hidden="true" />
                     <span className="ox-work__name">
                         <span className="ox-work__t">{job.title}</span>
-                        <span className="ox-work__when">{job.trigger}</span>
+                        <span className="ox-work__when">{whoseLine(job, me, owner)} · {job.trigger}</span>
                     </span>
                     <span className="ox-work__does">{doer && <><Icon name={doer.icon} size={13} /><span>{doer.word}</span></>}</span>
                     <span className="ox-work__last" data-tone={state.tone}>{state.last}</span>

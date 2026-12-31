@@ -2013,6 +2013,11 @@ export const liveSource: PodSource = {
         ));
     },
 
+    async setMyEnrolment(podId: string, scheduleId: string, on: boolean): Promise<void> {
+        const schedules = lemma(podId).schedules;
+        await (on ? schedules.turnOnForMe(scheduleId) : schedules.turnOffForMe(scheduleId));
+    },
+
     async setScheduleActive(podId: string, scheduleId: string, active: boolean): Promise<StandingJob> {
         /* The PATCH answers the saved schedule, and it is worth reading rather
            than assuming: resuming one the breaker stopped clears the failure

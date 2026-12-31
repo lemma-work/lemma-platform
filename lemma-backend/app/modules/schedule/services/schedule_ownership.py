@@ -20,8 +20,15 @@ from collections.abc import Awaitable, Callable, Mapping, MutableMapping
 from app.core.authorization.context import Context, ResourceRef, ResourceType
 from app.core.authorization.delegation import is_pod_default_agent
 from app.core.authorization.permissions import Permissions
+from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.schedule.domain.errors import (
     ScheduleValidationError,
+)
+from app.modules.schedule.domain.kinds import PauseReason, ScheduleKind
+from app.modules.schedule.services.schedule_kinds import (
+    moves_authority,
+    refuse_personal_edit_by_others,
+    require_shared_kind,
 )
 from app.modules.schedule.domain.schedule import (
     ScheduleCreateEntity,
@@ -74,6 +81,56 @@ def _comparable(field: str, value: object) -> object:
     return value
 
 
+def _refuse_running_as_somebody_gone(
+    existing: ScheduleEntity, update_data: Mapping[str, object], ctx: Context | None
+) -> None:
+    """A personal schedule stopped because its owner left stays stopped.
+
+    It is theirs alone, so nobody can take it over, and turned on by somebody
+    else it would only stop again on its next fire.
+    """
+    if (
+        update_data.get("is_active") is True
+        and existing.kind == ScheduleKind.PERSONAL.value
+        and existing.paused_reason == PauseReason.OWNER_LEFT_POD.value
+        and (ctx is None or ctx.user_id != existing.user_id)
+    ):
+        raise _ran_as_somebody_gone()
+
+
+def _ran_as_somebody_gone() -> ScheduleValidationError:
+    return ScheduleValidationError(
+        "This ran as somebody who has left, so it cannot run any more. Make "
+        "your own to carry on what it did"
+    )
+
+
+async def refuse_resuming_for_a_leaver(
+    existing: ScheduleEntity,
+    update_data: Mapping[str, object],
+    *,
+    ctx: Context | None,
+    uow: SqlAlchemyUnitOfWork,
+) -> None:
+    """The same, for one its owner had paused themselves before leaving.
+
+    Nothing marks such a schedule when they go, so whether they are still in
+    the pod is asked when somebody else turns it on.
+    """
+    if (
+        update_data.get("is_active") is not True
+        or existing.is_active
+        or existing.kind != ScheduleKind.PERSONAL.value
+        or existing.pod_id is None
+        or (ctx is not None and ctx.user_id == existing.user_id)
+    ):
+        return
+    from app.modules.pod.contracts.members import pod_members_among
+
+    if not await pod_members_among(uow, existing.pod_id, [existing.user_id]):
+        raise _ran_as_somebody_gone()
+
+
 async def take_ownership_if_behaviour_changes(
     existing: ScheduleEntity,
     update_data: MutableMapping[str, object],
@@ -99,10 +156,16 @@ async def take_ownership_if_behaviour_changes(
     the account is the connector's decision now, and never the author's to
     keep or the editor's to borrow.
     """
+    _refuse_running_as_somebody_gone(existing, update_data, ctx)
     if not changes_behaviour(existing, update_data):
         return
     if ctx is None:
         raise RuntimeError("Context is required to change what a schedule does")
+    refuse_personal_edit_by_others(existing, ctx)
+    if not moves_authority(existing):
+        await require_shared_kind(
+            ScheduleKind.PER_MEMBER, pod_id=existing.pod_id, ctx=ctx
+        )
     if ctx.user_id is None:
         # Nobody to hand the schedule to: a run with no person behind it
         # cannot take on a schedule's authority.
@@ -117,8 +180,12 @@ async def take_ownership_if_behaviour_changes(
         update={**update_data, "user_id": ctx.user_id, "pod_account_id": None}
     )
     await require_target_execute(candidate, ctx)
-    candidate = await require_connector_use(candidate, ctx)
     update_data["user_id"] = ctx.user_id
+    if not moves_authority(existing):
+        # A per-member definition runs as each enrolled member: its editor
+        # becomes who last changed it, and borrows nobody's authority.
+        return
+    candidate = await require_connector_use(candidate, ctx)
     if candidate.pod_connector_slug is not None:
         update_data["pod_account_id"] = candidate.pod_account_id
 
@@ -165,6 +232,7 @@ async def require_target_edit_for_row_owner_runs(
 __all__ = [
     "BEHAVIOUR_FIELDS",
     "changes_behaviour",
+    "refuse_resuming_for_a_leaver",
     "require_target_edit_for_row_owner_runs",
     "take_ownership_if_behaviour_changes",
 ]

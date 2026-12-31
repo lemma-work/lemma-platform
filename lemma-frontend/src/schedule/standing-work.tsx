@@ -10,10 +10,10 @@ import { isForbidden } from "@/session/auth-state";
 import { isPodDefaultAgent } from "@/data/agent-names";
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon, RefreshIcon } from "@/ui/icons";
 import {
-    useCreateSchedule, useRetryRun, useRunNow, useScheduleActive, useScheduleRuns, useScheduleTargets, useSchedules, useServerEvents,
+    useCreateSchedule, useMyEnrolment, useRetryRun, useRunNow, useScheduleActive, useScheduleRuns, useScheduleTargets, useSchedules, useServerEvents,
 } from "./queries";
 import {
-    CADENCES, SCHEDULE_EDIT, SCOPE_LABEL, SCOPE_NOTE, WHENS, agoOf, copyNeedOf, copyRequest, blankDraft, canRetry, draftProblems, healthOf, may, serverGroups,
+    CADENCES, SCHEDULE_EDIT, WHENS, agoOf, copyNeedOf, copyRequest, blankDraft, canFlipSharing, canRetry, draftProblems, healthOf, may, serverGroups, tagOf,
     type DraftWhen, type ScheduleDraft, type StandingJob,
 } from "./schedules";
 
@@ -150,6 +150,7 @@ function Row({ podId, job, mine, owner, open, onOpen, onOpenRun, onOpenConversat
     /* Only a time schedule can be run by hand: a webhook's or a table's run
        carries the event that fired it, and there is none to give it here. */
     const runnable = mine && job.kind === "TIME" && job.active;
+    const tag = tagOf(job);
     /* "Started" is said once, then the button is Run now again: the run is
        the row's "fired just now", and it may have finished long before the
        page is left. */
@@ -178,7 +179,10 @@ function Row({ podId, job, mine, owner, open, onOpen, onOpenRun, onOpenConversat
                 <span className="sched-row__body">
                     <span className="sched-row__title">
                         <strong>{job.title}</strong>
-                        <em className="sched-tag sched-tag--scope" data-scope={job.scope} title={SCOPE_NOTE[job.scope]}>{SCOPE_LABEL[job.scope]}</em>
+                        <em className="sched-tag sched-tag--scope" data-scope={job.scope} title={tag.note}>{tag.label}</em>
+                        {job.whose === "PER_MEMBER" && (
+                            <em className="sched-tag" title="How many members have it on">{job.enrolledCount} on</em>
+                        )}
                         {job.needsSetup && <em className="sched-tag sched-tag--setup">needs setup</em>}
                         {!mine && <em className="sched-tag sched-tag--owner">by {owner ?? "someone else"}</em>}
                         {mine && job.visibility === "POD" && job.kind !== "DATASTORE" && <em className="sched-tag sched-tag--owner">shared</em>}
@@ -227,9 +231,12 @@ function Row({ podId, job, mine, owner, open, onOpen, onOpenRun, onOpenConversat
             </button>
 
             <div className="sched-row__acts">
+                {/* Off for you stays possible while the whole schedule is
+                    paused: it would otherwise run for you again on resume. */}
+                {job.whose === "PER_MEMBER" && (job.active || job.myEnrolment?.active) && <ForMe podId={podId} job={job} />}
                 {mine ? (
                     <>
-                        {job.kind !== "DATASTORE" && <ShareToggle podId={podId} job={job} />}
+                        {job.kind !== "DATASTORE" && canFlipSharing(job) && <ShareToggle podId={podId} job={job} />}
                         {runnable && (
                             <button
                                 className="btn"
@@ -267,6 +274,32 @@ function Row({ podId, job, mine, owner, open, onOpen, onOpenRun, onOpenConversat
 
             {open && <Runs podId={podId} job={job} onOpenRun={onOpenRun} onOpenConversation={onOpenConversation} />}
         </div>
+    );
+}
+
+/* ── each member's own ─────────────────────────────────────────────── */
+
+/** On or off for the viewer alone. It runs as them, with their accounts, so
+ *  only they ever turn theirs on. */
+function ForMe({ podId, job }: { podId: string; job: StandingJob }) {
+    const enrol = useMyEnrolment(podId);
+    const on = job.myEnrolment?.active === true;
+    return (
+        <>
+            <button
+                className="btn"
+                disabled={enrol.isPending}
+                title={on ? "Stop running it for you; everyone else's stays on" : "Run it for you too, as you, at every time it fires"}
+                onClick={() => enrol.mutate({ id: job.id, on: !on })}
+            >
+                {enrol.isPending ? "…" : on ? "Turn off for me" : "Turn on for me"}
+            </button>
+            {enrol.isError && (
+                <p className="sched-row__problem" role="alert">
+                    {enrol.error instanceof Error ? enrol.error.message : "Couldn’t change it for you."}
+                </p>
+            )}
+        </>
     );
 }
 

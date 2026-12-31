@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
     CADENCES, MINIMUM_MINUTES, RETRYABLE, SCHEDULE_EDIT,
-    agoOf, blankDraft, canRetry, copyRequest, createRequest, describeCron, draftProblems, healthOf, judgementOf, may,
-    readRun, readRuns, readSchedule, readSchedules, skipReason, triggerOf,
+    agoOf, blankDraft, canFlipSharing, canRetry, copyRequest, createRequest, describeCron, draftProblems, healthOf, judgementOf, may,
+    readRun, readRuns, readSchedule, readSchedules, skipReason, tagOf, triggerOf, whoseLine,
 } from "../src/schedule/schedules.ts";
 
 /* A schedule as `ScheduleDetailResponse` serialises one. Every test below
@@ -422,7 +422,8 @@ test("a schedule says why its last event started nothing, and does not blame the
     const line = (because?: string | null) =>
         healthOf(readSchedule({ ...wire, last_fire_status: "FILTERED", last_skipped_because: because })).line;
     assert.equal(line("filter"), "Skipped. The filter turned the event down.");
-    assert.equal(line("run_person_account_inactive"), "Skipped. The row belongs to someone whose account is closed.");
+    assert.equal(line("run_person_account_inactive"), "Skipped. The person it was for has a closed account.");
+    assert.equal(line("enrolment_off"), "Skipped. The person it was for turned theirs off, or it was paused, before the run could start.");
     assert.equal(line("max_concurrent_runs"), "Skipped. It already had as many runs going as it allows.");
     for (const unknown of ["a_reason_added_later", null, undefined]) {
         assert.equal(line(unknown), "The last event was skipped, so nothing ran.");
@@ -541,4 +542,65 @@ test("a schedule the system turned off says why, rather than reading as paused",
     });
     assert.deepEqual(healthOf(job), { tone: "bad", line: why });
     assert.equal(healthOf(readSchedule({ ...job.raw, last_error: null })).tone, "off", "a plain pause is still just off");
+});
+
+/* ── whose it is, and why it stopped ────────────────────────────────── */
+
+test("a schedule Lemma turned off says why, not just that it is paused", () => {
+    const job = readSchedule({ ...wire, is_active: false, paused_reason: "STEWARD_LEFT" });
+    const health = healthOf(job);
+    assert.equal(health.tone, "bad");
+    assert.match(health.line, /left the space/);
+    assert.match(health.line, /take it over/);
+});
+
+test("an unknown pause reason falls back to what the server wrote", () => {
+    const job = readSchedule({ ...wire, is_active: false, paused_reason: "SOMETHING_NEW", last_error: "Turned off: why." });
+    assert.equal(healthOf(job).line, "Turned off: why.");
+});
+
+test("a person's pause is not a fault", () => {
+    const job = readSchedule({ ...wire, is_active: false, paused_by_user_id: "u2" });
+    assert.equal(healthOf(job).tone, "off");
+    assert.equal(job.pausedBy, "u2");
+});
+
+test("a per-member schedule reads whose it is and the viewer's own enrolment", () => {
+    const job = readSchedule({
+        ...wire,
+        kind: "PER_MEMBER",
+        visibility: "POD",
+        enrolled_count: 3,
+        my_enrolment: { is_active: false, paused_reason: "consecutive_failures", consecutive_failures: 5 },
+    });
+    assert.equal(job.whose, "PER_MEMBER");
+    assert.equal(job.scope, "person");
+    assert.equal(job.enrolledCount, 3);
+    assert.equal(job.myEnrolment?.active, false);
+    assert.match(healthOf(job).line, /^Paused for you\./);
+});
+
+test("a schedule that runs for each member is never offered as private", () => {
+    const each = { ...wire, kind: "PER_MEMBER" };
+    assert.equal(canFlipSharing(readSchedule({ ...each, visibility: "POD" })), false);
+    assert.equal(canFlipSharing(readSchedule({ ...each, visibility: "RESTRICTED" })), true);
+    assert.equal(canFlipSharing(readSchedule({ ...wire, kind: "TEAM", visibility: "POD" })), true);
+});
+
+test("a schedule its owner shared is still theirs, not the team's", () => {
+    const shared = readSchedule({ ...wire, kind: "PERSONAL", visibility: "POD", schedule_type: "TIME" });
+    assert.equal(tagOf(shared).label, "Personal");
+    assert.match(tagOf(shared).note, /only they change what it does/);
+    assert.equal(whoseLine(shared, "u2", "Priya Shah"), "by Priya Shah");
+    assert.equal(whoseLine(shared, "u2", null), "by someone else");
+    assert.equal(whoseLine(shared, "u1", "Priya Shah"), "Yours");
+    assert.equal(tagOf(readSchedule({ ...wire, kind: "PERSONAL", visibility: "PERSONAL", schedule_type: "TIME" })).label, "Only you");
+    const teams = readSchedule({ ...wire, kind: "TEAM", visibility: "POD" });
+    assert.deepEqual([tagOf(teams).label, whoseLine(teams, "u1", "Priya Shah")], ["Team", "Team"]);
+    assert.equal(whoseLine(readSchedule({ ...wire, kind: "PER_MEMBER", visibility: "POD" }), "u1", null), "Each member");
+});
+
+test("a row from a server without kinds reads as PERSONAL", () => {
+    assert.equal(readSchedule(wire).whose, "PERSONAL");
+    assert.equal(readSchedule(wire).myEnrolment, null);
 });

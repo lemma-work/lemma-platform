@@ -12,6 +12,9 @@ The table below is generated from the committed OpenAPI specification by `script
 | --- | --- | --- | --- |
 | `schedule.create` | POST | `/pods/{pod_id}/schedules` | Create Schedule |
 | `schedule.delete` | DELETE | `/pods/{pod_id}/schedules/{schedule_id}` | Delete Schedule |
+| `schedule.enrolment.list` | GET | `/pods/{pod_id}/schedules/{schedule_id}/enrolments` | List Enrolments |
+| `schedule.enrolment.turn_off` | DELETE | `/pods/{pod_id}/schedules/{schedule_id}/enrolments/me` | Turn Off For Me |
+| `schedule.enrolment.turn_on` | PUT | `/pods/{pod_id}/schedules/{schedule_id}/enrolments/me` | Turn On For Me |
 | `schedule.event.list` | GET | `/pods/{pod_id}/events` | List Events |
 | `schedule.get` | GET | `/pods/{pod_id}/schedules/{schedule_id}` | Get Schedule |
 | `schedule.list` | GET | `/pods/{pod_id}/schedules` | List Schedules |

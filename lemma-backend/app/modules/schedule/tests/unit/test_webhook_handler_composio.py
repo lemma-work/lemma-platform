@@ -28,6 +28,10 @@ async def _bound(_uow, _schedule):
     return uuid4()
 
 
+async def _nobodys_own(_uow, _subscription):
+    return []
+
+
 def _null_uow_factory():
     """A unit of work that opens nothing.
 
@@ -57,6 +61,7 @@ async def test_handle_webhook_composio_success(composio_gmail_event):
     handler = WebhookHandler(
         matcher_factory=lambda _uow: matcher,
         uow_factory=_null_uow_factory,
+        members=_nobodys_own,
         fire=fired,
         bound_account=_bound,
     )
@@ -99,6 +104,7 @@ async def test_handle_webhook_composio_missing_provider_id():
     handler = WebhookHandler(
         matcher_factory=lambda _uow: matcher,
         uow_factory=_null_uow_factory,
+        members=_nobodys_own,
         fire=_Fired(),
     )
 
@@ -120,6 +126,7 @@ async def test_handle_webhook_composio_v3_success():
     handler = WebhookHandler(
         matcher_factory=lambda _uow: matcher,
         uow_factory=_null_uow_factory,
+        members=_nobodys_own,
         fire=fired,
         bound_account=_bound,
     )

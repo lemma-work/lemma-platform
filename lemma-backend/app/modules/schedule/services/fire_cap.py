@@ -23,7 +23,11 @@ from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.work import WorkWriter
 from app.core.infrastructure.work.rates import default_rates, rates_from_json
 from app.core.log.log import get_logger
+from app.modules.schedule.domain.kinds import ScheduleKind
 from app.modules.schedule.domain.schedule import ScheduleEntity
+from app.modules.schedule.repositories.enrolment_repository import (
+    EnrolmentRepository,
+)
 from app.modules.schedule.repositories.fire_ledger import FireLedger
 from app.modules.schedule.repositories.schedule_repository import ScheduleRepository
 from app.modules.schedule.repositories.trigger_records import TriggerRecords
@@ -52,14 +56,31 @@ async def daily_ceiling(session: AsyncSession, ns: str) -> int:
 async def fires_left_today(
     uow: SqlAlchemyUnitOfWork, schedule: ScheduleEntity
 ) -> int | None:
-    """How many more fires the ceiling allows in the last day; ``None``: no ceiling."""
+    """How many more fires the ceiling allows in the last day; ``None``: no ceiling.
+
+    A per-member schedule fires once per occurrence, however many members it
+    then runs for: counted per run, a large team would reach the ceiling at an
+    ordinary cadence. An event on one member's account counts for them alone.
+    """
     ceiling = await daily_ceiling(uow.session, schedule_namespace(schedule.pod_id))
     if ceiling <= 0:
         return None
     since = datetime.now(timezone.utc) - _WINDOW
-    fired = await FireLedger(uow.session).fires_since(
-        schedule.id, since=since, limit=ceiling
+    ledger = FireLedger(uow.session)
+    if schedule.member_id is not None:
+        return max(
+            0,
+            ceiling
+            - await ledger.fires_since(
+                schedule.id, since=since, limit=ceiling, user_id=schedule.member_id
+            ),
+        )
+    count = (
+        ledger.occurrences_since
+        if schedule.kind == ScheduleKind.PER_MEMBER.value
+        else ledger.fires_since
     )
+    fired = await count(schedule.id, since=since, limit=ceiling)
     return max(0, ceiling - fired)
 
 
@@ -74,7 +95,8 @@ async def pause_at_fire_cap(
     source_event_id: str,
     work: WorkWriter,
 ) -> None:
-    """Pause once, tell the owner once, and record the fire that hit the cap."""
+    """Pause once, tell the owner once, and record the fire that hit the cap.
+    One member's own instance pauses alone, and it is they who are told."""
     await TriggerRecords(uow.session).record_skips(
         schedule.id,
         reason=FIRE_CAP,
@@ -82,7 +104,13 @@ async def pause_at_fire_cap(
         last=source_event_id,
         count=1,
     )
-    if not await ScheduleRepository(uow=uow).pause(schedule.id, reason=FIRE_CAP):
+    if schedule.member_id is not None:
+        paused = await EnrolmentRepository(uow).pause(
+            schedule.id, schedule.member_id, reason=FIRE_CAP
+        )
+    else:
+        paused = await ScheduleRepository(uow=uow).pause(schedule.id, reason=FIRE_CAP)
+    if not paused:
         return
     logger.warning(
         "schedule.fire_cap.paused",

@@ -247,6 +247,7 @@ _NAME_TO_MODULE = {
     'CreateScheduleRequest': 'create_schedule_request',
     'CreateScheduleRequestConfig': 'create_schedule_request_config',
     'CreateScheduleRequestFilterOutputSchemaType0': 'create_schedule_request_filter_output_schema_type_0',
+    'CreateScheduleRequestKindType0': 'create_schedule_request_kind_type_0',
     'CreateTableRequest': 'create_table_request',
     'CreateTableRequestConfigType0': 'create_table_request_config_type_0',
     'CurrentPageUrlResponse': 'current_page_url_response',
@@ -295,6 +296,8 @@ _NAME_TO_MODULE = {
     'EndNodePositionType0': 'end_node_position_type_0',
     'EndNodeResponse': 'end_node_response',
     'EndNodeResponsePositionType0': 'end_node_response_position_type_0',
+    'EnrolmentListResponse': 'enrolment_list_response',
+    'EnrolmentResponse': 'enrolment_response',
     'ErrorResponse': 'error_response',
     'EventCatalogResponse': 'event_catalog_response',
     'EventDescriptorResponse': 'event_descriptor_response',
@@ -703,6 +706,7 @@ _NAME_TO_MODULE = {
     'ScheduleDetailResponse': 'schedule_detail_response',
     'ScheduleDetailResponseConfig': 'schedule_detail_response_config',
     'ScheduleDetailResponseFilterOutputSchemaType0': 'schedule_detail_response_filter_output_schema_type_0',
+    'ScheduleDetailResponseKind': 'schedule_detail_response_kind',
     'ScheduleFireStatus': 'schedule_fire_status',
     'ScheduleListResponse': 'schedule_list_response',
     'ScheduleRunListResponse': 'schedule_run_list_response',
@@ -872,6 +876,7 @@ _NAME_TO_MODULE = {
     'UpdateScheduleRequest': 'update_schedule_request',
     'UpdateScheduleRequestConfigType0': 'update_schedule_request_config_type_0',
     'UpdateScheduleRequestFilterOutputSchemaType0': 'update_schedule_request_filter_output_schema_type_0',
+    'UpdateScheduleRequestKindType0': 'update_schedule_request_kind_type_0',
     'UpdateTableRequest': 'update_table_request',
     'UpdateTableRequestConfigType0': 'update_table_request_config_type_0',
     'UploadResponse': 'upload_response',
@@ -1187,6 +1192,7 @@ if TYPE_CHECKING:
     from .create_schedule_request import CreateScheduleRequest
     from .create_schedule_request_config import CreateScheduleRequestConfig
     from .create_schedule_request_filter_output_schema_type_0 import CreateScheduleRequestFilterOutputSchemaType0
+    from .create_schedule_request_kind_type_0 import CreateScheduleRequestKindType0
     from .create_table_request import CreateTableRequest
     from .create_table_request_config_type_0 import CreateTableRequestConfigType0
     from .current_page_url_response import CurrentPageUrlResponse
@@ -1235,6 +1241,8 @@ if TYPE_CHECKING:
     from .end_node_position_type_0 import EndNodePositionType0
     from .end_node_response import EndNodeResponse
     from .end_node_response_position_type_0 import EndNodeResponsePositionType0
+    from .enrolment_list_response import EnrolmentListResponse
+    from .enrolment_response import EnrolmentResponse
     from .error_response import ErrorResponse
     from .event_catalog_response import EventCatalogResponse
     from .event_descriptor_response import EventDescriptorResponse
@@ -1643,6 +1651,7 @@ if TYPE_CHECKING:
     from .schedule_detail_response import ScheduleDetailResponse
     from .schedule_detail_response_config import ScheduleDetailResponseConfig
     from .schedule_detail_response_filter_output_schema_type_0 import ScheduleDetailResponseFilterOutputSchemaType0
+    from .schedule_detail_response_kind import ScheduleDetailResponseKind
     from .schedule_fire_status import ScheduleFireStatus
     from .schedule_list_response import ScheduleListResponse
     from .schedule_run_list_response import ScheduleRunListResponse
@@ -1812,6 +1821,7 @@ if TYPE_CHECKING:
     from .update_schedule_request import UpdateScheduleRequest
     from .update_schedule_request_config_type_0 import UpdateScheduleRequestConfigType0
     from .update_schedule_request_filter_output_schema_type_0 import UpdateScheduleRequestFilterOutputSchemaType0
+    from .update_schedule_request_kind_type_0 import UpdateScheduleRequestKindType0
     from .update_table_request import UpdateTableRequest
     from .update_table_request_config_type_0 import UpdateTableRequestConfigType0
     from .upload_response import UploadResponse
@@ -2140,6 +2150,7 @@ __all__ = [
     'CreateScheduleRequest',
     'CreateScheduleRequestConfig',
     'CreateScheduleRequestFilterOutputSchemaType0',
+    'CreateScheduleRequestKindType0',
     'CreateTableRequest',
     'CreateTableRequestConfigType0',
     'CurrentPageUrlResponse',
@@ -2188,6 +2199,8 @@ __all__ = [
     'EndNodePositionType0',
     'EndNodeResponse',
     'EndNodeResponsePositionType0',
+    'EnrolmentListResponse',
+    'EnrolmentResponse',
     'ErrorResponse',
     'EventCatalogResponse',
     'EventDescriptorResponse',
@@ -2596,6 +2609,7 @@ __all__ = [
     'ScheduleDetailResponse',
     'ScheduleDetailResponseConfig',
     'ScheduleDetailResponseFilterOutputSchemaType0',
+    'ScheduleDetailResponseKind',
     'ScheduleFireStatus',
     'ScheduleListResponse',
     'ScheduleRunListResponse',
@@ -2765,6 +2779,7 @@ __all__ = [
     'UpdateScheduleRequest',
     'UpdateScheduleRequestConfigType0',
     'UpdateScheduleRequestFilterOutputSchemaType0',
+    'UpdateScheduleRequestKindType0',
     'UpdateTableRequest',
     'UpdateTableRequestConfigType0',
     'UploadResponse',

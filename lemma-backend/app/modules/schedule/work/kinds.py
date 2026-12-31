@@ -33,6 +33,11 @@ SCHEDULE_PAUSED_NOTICE = "schedule.paused_notice"
 #: Periodic: re-arm any active TIME schedule left without a fire item.
 SCHEDULE_ARM_AUDIT = "schedule.arm_audit"
 
+#: Drop a member's subscription nothing holds any more, and make one again after
+#: its schedule's filter changed (``services/member_triggers.py``).
+SCHEDULE_DROP_TRIGGER = "schedule.drop_trigger"
+SCHEDULE_MEMBER_RESUBSCRIBE = "schedule.member_resubscribe"
+
 #: ``paused_reason`` of a TIME schedule whose fire item ran out of tries.
 FIRE_FAILED = "fire_failed"
 
@@ -66,6 +71,19 @@ class FilterEvent(BaseModel):
     #: them is decided when the filter answers, from the schedule as it is then.
     row_owner_user_id: UUID | None = None
     source_occurred_at: datetime | None = None
+    #: The member whose own instance of a PER_MEMBER schedule the event is for.
+    member_id: UUID | None = None
+
+
+class DropTrigger(BaseModel):
+    provider_trigger_id: str
+    #: An MCP server's subscription, rather than a connector trigger's.
+    mcp: bool
+
+
+class MemberResubscribe(BaseModel):
+    schedule_id: UUID
+    user_id: UUID
 
 
 class TargetOutcome(BaseModel):
@@ -125,6 +143,8 @@ def time_event_metadata(config: Mapping[str, object] | None) -> dict[str, JsonVa
     return {"repo": {"owner": owner, "repo": name}}
 
 
-def schedule_key(schedule_id: UUID) -> str:
-    """Concurrency and rate key for one trigger."""
-    return f"schedule:{schedule_id}"
+def schedule_key(schedule_id: UUID, member_id: UUID | None = None) -> str:
+    """Concurrency and rate key for one trigger -- one member's own, when the
+    events are theirs, so a busy inbox holds up nobody else's."""
+    key = f"schedule:{schedule_id}"
+    return key if member_id is None else f"{key}:{member_id}"

@@ -153,6 +153,9 @@ SCHEDULE_APPLY_FIELDS = frozenset(
         # so an imported schedule silently stopped seeing those rows.
         "include_outside_rows",
         "visibility",
+        # Mine, the team's, or each member's own. A PER_MEMBER schedule
+        # imported as TEAM would run everyone's job as the importer.
+        "kind",
     }
 )
 

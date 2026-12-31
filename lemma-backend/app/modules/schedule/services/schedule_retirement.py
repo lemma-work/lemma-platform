@@ -14,6 +14,7 @@ from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.schedule.contracts.webhook_source import WebhookPayload
+from app.modules.schedule.domain.kinds import PauseReason
 from app.modules.schedule.domain.schedule import ScheduleType
 from app.modules.schedule.infrastructure.models.schedule import Schedule
 
@@ -37,6 +38,7 @@ async def deactivate_matching_schedules(
         )
         .values(
             is_active=False,
+            paused_reason=PauseReason.SOURCE_GONE.value,
             config=Schedule.config.op("||")({"deactivated_reason": reason}),
         )
     )
@@ -93,6 +95,7 @@ async def stand_down_organization_schedules(
         .where(Schedule.id.in_([schedule_id for schedule_id, _ in ours]))
         .values(
             is_active=False,
+            paused_reason=PauseReason.ORG_STOOD_DOWN.value,
             config=Schedule.config.op("||")({"deactivated_reason": reason}),
         )
     )
@@ -125,6 +128,10 @@ async def reactivate_organization_schedules(
     result = await session.execute(
         update(Schedule)
         .where(Schedule.id.in_([schedule_id for schedule_id, _ in ours]))
-        .values(is_active=True, config=Schedule.config.op("-")("deactivated_reason"))
+        .values(
+            is_active=True,
+            paused_reason=None,
+            config=Schedule.config.op("-")("deactivated_reason"),
+        )
     )
     return int(result.rowcount or 0)

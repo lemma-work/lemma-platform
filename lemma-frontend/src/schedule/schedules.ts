@@ -71,6 +71,18 @@ export interface StandingJob {
      *  (`paused_by_failures`), because the threshold is a deployment setting
      *  this client cannot see. */
     pausedByFailures: boolean;
+    /** Why the platform paused it (`paused_reason`), "" when it runs or a
+     *  person paused it. Said in words by `PAUSE_WHY`. */
+    pausedReason: string;
+    /** Who paused it, when a person did; "" otherwise. */
+    pausedBy: string;
+    /** Mine, the team's, or each member's own (`kind` on the wire). */
+    whose: Whose;
+    /** PER_MEMBER: whether it runs for the viewer, and why not. Null when they
+     *  never turned it on, and for every other kind. */
+    myEnrolment: Enrolment | null;
+    /** PER_MEMBER: how many members have it on. */
+    enrolledCount: number;
     /** Created by workflow execution for its own waits and timeouts. */
     internal: boolean;
     since: string;
@@ -85,8 +97,8 @@ export interface StandingJob {
     /** Set when the item was not a schedule shape at all. The row still draws;
      *  it just says so. */
     broken: boolean;
-    /** Whose work it is. `space` fires once for the whole space — set up by
-     *  whoever runs the space, so "Admin" on screen. `person` fires once per
+    /** Whose work it is. `space` fires once and others can see it — the
+     *  team's, or somebody's own that they shared (`whose` says which). `person` fires once per
      *  person it concerns (a DATASTORE schedule runs as the row's owner).
      *  `mine` is a PERSONAL schedule nobody else sees. */
     scope: Scope;
@@ -109,6 +121,71 @@ export interface StandingJob {
 
 export type Scope = "space" | "person" | "mine";
 
+/** PERSONAL: yours, runs as you. TEAM: the pod's, runs as whoever last changed
+ *  what it does. PER_MEMBER: each member turns it on for themselves, and every
+ *  fire runs once for each of them, as them. */
+export type Whose = "PERSONAL" | "TEAM" | "PER_MEMBER";
+
+export interface Enrolment {
+    active: boolean;
+    pausedReason: string;
+    failures: number;
+}
+
+function whoseOf(raw: unknown): Whose {
+    const value = text(raw).toUpperCase();
+    return value === "TEAM" || value === "PER_MEMBER" ? value : "PERSONAL";
+}
+
+function enrolmentOf(raw: unknown): Enrolment | null {
+    if (raw === null || raw === undefined) return null;
+    const row = record(raw);
+    return {
+        active: row["is_active"] === true,
+        pausedReason: text(row["paused_reason"]),
+        failures: count(row["consecutive_failures"]),
+    };
+}
+
+/** Why the platform turned a schedule off, in words a person can act on.
+ *  Keyed by `paused_reason`; an unknown reason falls back to the server's
+ *  own `last_error`, then to a generic line. */
+export const PAUSE_WHY: Record<string, string> = {
+    consecutive_failures: "Stopped by itself after failing several times in a row. Resuming clears the count.",
+    fire_cap: "Stopped because it fired more times in a day than it is allowed to.",
+    fire_failed: "Stopped because a scheduled run could not be started.",
+    SCHEDULE_VALIDATION_ERROR: "Stopped because its timing never fires again.",
+    SCHEDULE_ONE_TIME_MISSED: "Stopped because its one-time run was missed.",
+    SCHEDULE_OWNER_LEFT_POD: "Turned off because the person it runs as left the space.",
+    SCHEDULE_OWNER_INACTIVE: "Turned off because the account it runs as is no longer active.",
+    STEWARD_LEFT: "Paused because the person it ran as left the space. Change what it does to take it over; it then runs as you.",
+    NEEDS_YOUR_SETUP: "Changed in a way that needs your say. Look it over, then turn it back on.",
+    MCP_AUTHOR_LEFT_POD: "Turned off because the person whose connection it listened through left the space.",
+    MCP_SUBSCRIPTION_LAPSED: "Turned off because its server stopped sending events.",
+    MCP_CONNECTOR_UNRESOLVED: "Turned off because the connector it listened through is gone.",
+    SOURCE_GONE: "Turned off because the app or installation it listened to was removed.",
+    ORG_STOOD_DOWN: "Turned off because your organization gave up the connection it listened through.",
+};
+
+/** The same, short enough for a row. */
+export function pauseShortOf(reason: string): string {
+    if (reason === "consecutive_failures") return "Stopped after failures";
+    if (reason === "fire_cap") return "Stopped: fired too often";
+    if (reason === "SCHEDULE_OWNER_LEFT_POD" || reason === "STEWARD_LEFT" || reason === "MCP_AUTHOR_LEFT_POD") {
+        return "Paused: its runner left";
+    }
+    if (reason === "SCHEDULE_OWNER_INACTIVE") return "Off: its runner's account is closed";
+    if (reason === "NEEDS_YOUR_SETUP") return "Needs your say";
+    return "Turned off by Lemma";
+}
+
+export const WHOSE_LABEL: Record<Whose, string> = { PERSONAL: "Personal", TEAM: "Team", PER_MEMBER: "Each member" };
+export const WHOSE_NOTE: Record<Whose, string> = {
+    PERSONAL: "Runs as its owner; only they change what it does",
+    TEAM: "The space's; runs as whoever last changed what it does",
+    PER_MEMBER: "Each member turns it on for themselves; it runs as each of them",
+};
+
 export interface Listening {
     state: "listening" | "retrying" | "lapsed" | "pending";
     lastError: string;
@@ -122,12 +199,28 @@ function listeningOf(raw: unknown): Listening | null {
     return { state, lastError: text(row["last_error"]), server: text(row["server"]) };
 }
 
-export const SCOPE_LABEL: Record<Scope, string> = { space: "Admin", person: "Each person", mine: "Only you" };
+export const SCOPE_LABEL: Record<Scope, string> = { space: "Shared", person: "Each person", mine: "Only you" };
 export const SCOPE_NOTE: Record<Scope, string> = {
     space: "Runs once for the whole space",
     person: "Runs separately for each person, as them",
     mine: "Yours alone; nobody else sees it",
 };
+
+/** The tag a schedule wears, and what it means. A personal one says who it
+ *  reaches; one its owner shared is still theirs, so it never reads as the
+ *  team's. */
+export function tagOf(job: Pick<StandingJob, "whose" | "scope">): { label: string; note: string } {
+    return job.whose === "PERSONAL" && job.scope !== "space"
+        ? { label: SCOPE_LABEL[job.scope], note: SCOPE_NOTE[job.scope] }
+        : { label: WHOSE_LABEL[job.whose], note: WHOSE_NOTE[job.whose] };
+}
+
+/** Whose it is, in a word or two, for a row that carries no tags. `owner` is
+ *  their name, where the reader's list of members has it. */
+export function whoseLine(job: Pick<StandingJob, "whose" | "ownerId">, me: string | null | undefined, owner: string | null): string {
+    if (job.whose !== "PERSONAL") return WHOSE_LABEL[job.whose];
+    return !job.ownerId || job.ownerId === me ? "Yours" : "by " + (owner ?? "someone else");
+}
 
 export function scopeOf(kind: ScheduleKind, visibility: string): Scope {
     if (kind === "DATASTORE") return "person";
@@ -308,6 +401,11 @@ export function readSchedule(raw: unknown): StandingJob {
            the field is not a paused row. */
         active: row["is_active"] !== false,
         pausedByFailures: row["paused_by_failures"] === true,
+        pausedReason: text(row["paused_reason"]),
+        pausedBy: text(row["paused_by_user_id"]),
+        whose: whoseOf(row["kind"]),
+        myEnrolment: enrolmentOf(row["my_enrolment"]),
+        enrolledCount: count(row["enrolled_count"]),
         internal: row["is_internal"] === true,
         since: text(row["created_at"]),
         lastFiredAt: text(row["last_fired_at"]),
@@ -317,7 +415,7 @@ export function readSchedule(raw: unknown): StandingJob {
         failures: count(row["consecutive_failures"]),
         actions: Array.isArray(row["allowed_actions"]) ? (row["allowed_actions"] as unknown[]).map(text).filter(Boolean) : [],
         broken: !id,
-        scope: scopeOf(kind, text(row["visibility"])),
+        scope: whoseOf(row["kind"]) === "PER_MEMBER" ? "person" : scopeOf(kind, text(row["visibility"])),
         ownerId: text(row["user_id"]),
         visibility: text(row["visibility"]).toUpperCase(),
         raw: row,
@@ -368,10 +466,17 @@ export function healthOf(job: StandingJob): { tone: Tone; line: string } {
             line: "Stopped by itself after " + job.failures + " failures in a row. Resuming clears the count.",
         };
     }
-    /* Turned off by the system for a reason it wrote down -- its author left,
-       or its server stopped listening. That is a fault to read, not a pause. */
+    /* Turned off by the platform for a reason it wrote down. That is a fault
+       to read, not a pause. */
+    if (!job.active && job.pausedReason) {
+        return { tone: "bad", line: PAUSE_WHY[job.pausedReason] ?? (job.lastError || "Turned off by Lemma.") };
+    }
     if (!job.active && job.lastError.startsWith("Turned off:")) return { tone: "bad", line: job.lastError };
-    if (!job.active) return { tone: "off", line: "It will not fire until somebody resumes it." };
+    if (!job.active) return { tone: "off", line: "A person turned it off. It will not fire until somebody resumes it." };
+    /* Per member: the definition runs, but maybe not for the viewer. */
+    if (job.whose === "PER_MEMBER" && job.myEnrolment && !job.myEnrolment.active && job.myEnrolment.pausedReason) {
+        return { tone: "bad", line: "Paused for you. " + (PAUSE_WHY[job.myEnrolment.pausedReason] ?? "") };
+    }
     if (job.target.kind === "none") return { tone: "bad", line: "No agent or workflow is assigned to this schedule." };
     if (job.needsSetup) return { tone: "warn", line: job.needsSetup };
     if (job.listening?.state === "lapsed") {
@@ -414,9 +519,10 @@ const SKIPS: Record<string, string> = {
     outside_row: "The row came from outside, which it leaves out.",
     owner_not_a_member: "The person it runs as is no longer in this Lemma.",
     owner_account_inactive: "The account it runs as is closed.",
-    run_person_not_a_member: "The row belongs to someone who is no longer in this Lemma.",
-    run_person_account_inactive: "The row belongs to someone whose account is closed.",
-    run_person_cannot_run_target: "The row belongs to someone who may not run what this starts.",
+    run_person_not_a_member: "The person it was for is no longer in this Lemma.",
+    run_person_account_inactive: "The person it was for has a closed account.",
+    run_person_cannot_run_target: "The person it was for may not run what this starts.",
+    enrolment_off: "The person it was for turned theirs off, or it was paused, before the run could start.",
 };
 
 /** The reason in a person's words, or empty for a code this build does not
@@ -849,6 +955,12 @@ export function copyNeedOf(job: StandingJob): CopyNeed {
     if (job.kind === "WEBHOOK") return job.needsSetup ? "impossible" : "none";
     if (job.kind === "TIME") return "none";
     return "impossible";
+}
+
+/** Whether its visibility may be flipped. One that runs for each member is for
+ *  the pod for good, so it is never made private. */
+export function canFlipSharing(job: StandingJob): boolean {
+    return job.whose !== "PER_MEMBER" || job.visibility !== "POD";
 }
 
 /** The create request for your own copy — personal, so it is yours alone. */

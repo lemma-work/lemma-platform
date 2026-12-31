@@ -987,6 +987,9 @@ export interface PodSource {
      *  breaker was holding — see `is_explicit_reactivation` in the schedule
      *  service — so the row is re-read from what comes back. */
     setScheduleActive(podId: string, scheduleId: string, active: boolean): Promise<StandingJob>;
+    /** Turn a per-member schedule on or off for the caller alone. Everyone
+     *  else's enrolment is theirs and stays as it is. */
+    setMyEnrolment(podId: string, scheduleId: string, on: boolean): Promise<void>;
     /** Run a failed firing again, with the event it originally carried. */
     retryScheduleRun(podId: string, scheduleId: string, runId: string): Promise<ScheduleRun>;
     /** Start one run of a time schedule now, outside its timing, as the

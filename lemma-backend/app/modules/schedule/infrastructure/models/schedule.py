@@ -100,6 +100,10 @@ class Schedule(UUIDAuditBase):
         Boolean, default=False, server_default="false", nullable=False
     )
     visibility: Mapped[str] = mapped_column(String(30), default="POD", nullable=False)
+    # ``ScheduleKind`` (``domain/kinds.py``): PERSONAL, TEAM or PER_MEMBER.
+    kind: Mapped[str] = mapped_column(
+        String(16), default="PERSONAL", server_default="PERSONAL", nullable=False
+    )
     # Active status
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
 
@@ -128,7 +132,11 @@ class Schedule(UUIDAuditBase):
         default=0,
     )
     # Why the platform turned it off; NULL while active or when a person did.
-    paused_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    paused_reason: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    # Who paused it, when a person did; NULL when the platform did or it runs.
+    paused_by_user_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
     # When a person last reactivated it. The breaker's streak is counted back
     # from the run ledger and stops here, so failures from before a resume
     # cannot switch it off again on the next one.
@@ -154,6 +162,9 @@ class Schedule(UUIDAuditBase):
         CheckConstraint(
             "(agent_id IS NOT NULL)::int + (workflow_id IS NOT NULL)::int <= 1",
             name="ck_schedules_single_target",
+        ),
+        CheckConstraint(
+            "kind IN ('PERSONAL', 'TEAM', 'PER_MEMBER')", name="ck_schedules_kind"
         ),
         Index("ix_schedules_user_pod", "user_id", "pod_id"),
         Index("ix_schedules_pod_connector", "pod_id", "pod_connector_slug"),

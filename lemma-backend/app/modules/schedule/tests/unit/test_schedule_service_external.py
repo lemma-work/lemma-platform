@@ -69,6 +69,7 @@ async def test_only_explicit_reactivation_resets_failure_streak(
         consecutive_failures=3,
     )
     schedule_repo.get.return_value = schedule
+    schedule_repo.get_for_update.return_value = schedule
     schedule_repo.update.return_value = schedule.model_copy(update={"is_active": True})
     service._resolve_update_target = AsyncMock(  # type: ignore[method-assign]
         return_value={"is_active": True}

@@ -19,6 +19,10 @@ export type UpdateScheduleRequest = {
     include_outside_rows?: (boolean | null);
     instruction?: (string | null);
     is_active?: (boolean | null);
+    /**
+     * Make a schedule yours (PERSONAL) or the pod's (TEAM). A PER_MEMBER schedule stays one.
+     */
+    kind?: ('PERSONAL' | 'TEAM' | null);
     name?: (string | null);
     visibility?: (string | null);
     workflow_name?: (string | null);

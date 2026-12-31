@@ -54,6 +54,9 @@ def _schedule(**overrides: object) -> ScheduleEntity:
         "config": {"cron": "0 9 * * *"},
         "instruction": "Summarise the week.",
         "visibility": "POD",
+        # The pod's: whoever changes what it does runs it. A PERSONAL one is
+        # changed by its owner only (see the tests at the end).
+        "kind": "TEAM",
     }
     values.update(overrides)
     return ScheduleEntity(**values)
@@ -77,6 +80,7 @@ def _service(
 ) -> tuple[ScheduleService, AsyncMock]:
     repository = AsyncMock()
     repository.get.return_value = existing
+    repository.get_for_update.return_value = existing
     repository.get_by_name.return_value = None
     repository.update.side_effect = lambda _id, **data: existing.model_copy(update=data)
     service = ScheduleService(
@@ -216,3 +220,33 @@ def test_a_config_is_compared_as_authored_not_with_its_routing_keys():
 
     assert not changes_behaviour(existing, {"config": {"source": "composio"}})
     assert changes_behaviour(existing, {"config": {"source": "slack"}})
+
+
+async def test_only_its_owner_changes_what_a_personal_schedule_does():
+    from app.modules.schedule.services.schedule_kinds import (
+        PersonalScheduleEditRefused,
+    )
+
+    existing = _schedule(kind="PERSONAL")
+    service, repository = _service(existing)
+
+    with pytest.raises(PersonalScheduleEditRefused):
+        await service.update_schedule(
+            existing.id,
+            ScheduleUpdateEntity(instruction="Do something else."),
+            ctx=_Ctx(EDITOR),
+        )
+    repository.update.assert_not_awaited()
+
+
+async def test_a_per_member_definition_moves_no_authority_to_its_editor():
+    existing = _schedule(kind="PER_MEMBER", pod_connector_slug=None)
+    connectors = _Connectors(refuse=ScheduleAccessDeniedError("no connector.use"))
+    service, _ = _service(existing, connectors)
+    ctx = _Ctx(EDITOR)
+
+    await service.update_schedule(
+        existing.id, ScheduleUpdateEntity(instruction="Weekly, please."), ctx=ctx
+    )
+
+    assert connectors.asked == []

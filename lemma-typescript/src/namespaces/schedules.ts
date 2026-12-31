@@ -119,4 +119,29 @@ export class SchedulesNamespace {
       SchedulesService.scheduleRunRetry(this.podId(), scheduleId, runId),
     );
   }
+
+  /** Who has a PER_MEMBER schedule on: everyone, if you may change it; otherwise only you. */
+  enrolments(scheduleId: string) {
+    return this.client.request(() =>
+      SchedulesService.scheduleEnrolmentList(this.podId(), scheduleId),
+    );
+  }
+
+  /**
+   * Turn a PER_MEMBER schedule on for yourself: it runs as you, with your
+   * accounts, from now on. One that listens for an event listens on your own
+   * account: `podAccountId` says which, when you have several.
+   */
+  turnOnForMe(scheduleId: string, options: { podAccountId?: string } = {}) {
+    return this.client.request(() =>
+      SchedulesService.scheduleEnrolmentTurnOn(this.podId(), scheduleId, options.podAccountId),
+    );
+  }
+
+  /** Turn a PER_MEMBER schedule off for yourself. Others' stay on. */
+  turnOffForMe(scheduleId: string) {
+    return this.client.request(() =>
+      SchedulesService.scheduleEnrolmentTurnOff(this.podId(), scheduleId),
+    );
+  }
 }

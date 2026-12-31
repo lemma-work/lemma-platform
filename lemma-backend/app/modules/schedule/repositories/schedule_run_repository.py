@@ -13,6 +13,7 @@ from sqlalchemy.dialects.postgresql import insert
 from app.core.infrastructure.db.transaction_locks import mark_transaction_scoped_lock
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.modules.function.contracts.failure_types import CAPACITY_FAILURE
+from app.modules.schedule.repositories.fire_ledger import REDRIVE_EVENT_PREFIX
 from app.modules.schedule.config import BREAKER_STREAK_SCAN_LIMIT
 from app.modules.schedule.domain.schedule import (
     ScheduleRunEntity,
@@ -189,14 +190,15 @@ class ScheduleRunRepository:
         mark_transaction_scoped_lock(self.session)
 
     async def count_in_flight(
-        self, schedule_id: UUID, *, excluding_source_event_id: str, limit: int
+        self,
+        schedule_id: UUID,
+        *,
+        excluding_source_event_id: str,
+        limit: int,
+        user_id: UUID | None = None,
     ) -> int:
-        """Runs started and not yet finished, counted up to ``limit``.
-
-        In flight is claimed (PROCESSING) or handed to its target (DISPATCHED)
-        with no outcome back yet. The caller only compares against ``limit``,
-        so counting further would read more history for nothing.
-        """
+        """Runs (``user_id``'s alone, if given) claimed or handed to their target
+        with no outcome yet, up to ``limit``: the caller compares only to that."""
         in_flight = (
             select(ScheduleRun.id)
             .where(
@@ -209,6 +211,7 @@ class ScheduleRunRepository:
                     )
                 ),
                 ScheduleRun.source_event_id != excluding_source_event_id,
+                *([] if user_id is None else [ScheduleRun.user_id == user_id]),
             )
             .limit(limit)
             .subquery()
@@ -397,15 +400,13 @@ class ScheduleRunRepository:
         return model.to_entity()
 
     async def consecutive_terminal_failures(
-        self, schedule_id: UUID, *, since: datetime | None = None
+        self, schedule_id: UUID, *, since: datetime | None = None, user_id=None
     ) -> int:
         """Length of the current failure streak, counted back from the newest run.
 
-        Bounded, because this runs on *every* run completion and the ledger is
-        append-only. Unbounded, it read every completed run the schedule had
-        ever had, plus a sort — work proportional to the schedule's whole
-        history, paid again on each new run, and growing without limit while
-        nothing pruned the ledger.
+        Bounded: this runs on *every* run completion over an append-only
+        ledger, so unbounded it paid for the schedule's whole history each time.
+        ``user_id`` narrows it to one member's runs (a PER_MEMBER enrolment).
 
         The window is safe because of what the caller does with the number: it
         compares against a threshold of five, and ``schedule_max_consecutive_
@@ -439,6 +440,8 @@ class ScheduleRunRepository:
         reactivation forgave.
         """
         after_reset = [] if since is None else [ScheduleRun.completed_at > since]
+        if user_id is not None:
+            after_reset.append(ScheduleRun.user_id == user_id)
         rows = (
             await self.session.execute(
                 select(ScheduleRun.status, ScheduleRun.target_outcome)
@@ -477,7 +480,6 @@ class ScheduleRunRepository:
         schedule_id: UUID,
         run_id: UUID,
         redriven_by_user_id: UUID | None,
-        fallback_user_id: UUID,
         required_user_id: UUID | None = None,
     ) -> tuple[ScheduleRunEntity, bool] | None:
         source_query = select(ScheduleRun).where(
@@ -489,13 +491,11 @@ class ScheduleRunRepository:
         source = await self.session.scalar(source_query.with_for_update())
         if source is None:
             return None
-
         existing = await self.session.scalar(
             select(ScheduleRun).where(ScheduleRun.redrive_of_run_id == source.id)
         )
         if existing is not None:
             return existing.to_entity(), False
-
         effective_status = source.target_outcome or source.status
         if effective_status not in {
             ScheduleRunStatus.FAILED.value,
@@ -503,14 +503,16 @@ class ScheduleRunRepository:
             ScheduleRunStatus.TARGET_FAILED.value,
         }:
             return None
-
+        # As whoever asked for it again, never borrowing the first person's
+        # access; an automatic retry, as that person. Once their account is
+        # gone nobody is left to run it as, the schedule's owner least of all.
+        user_id = redriven_by_user_id or source.user_id
+        if user_id is None:
+            return None
         redrive = ScheduleRun(
             schedule_id=schedule_id,
-            # Runs as the person who asked for it again, with their access --
-            # not as whoever the first attempt ran as. Somebody retrying a
-            # run cannot borrow its owner's authority to finish it.
-            user_id=redriven_by_user_id or source.user_id or fallback_user_id,
-            source_event_id=f"redrive:{source.id}",
+            user_id=user_id,
+            source_event_id=f"{REDRIVE_EVENT_PREFIX}{source.id}",
             status=ScheduleRunStatus.PROCESSING.value,
             attempts=0,
             target_kind=source.target_kind,
