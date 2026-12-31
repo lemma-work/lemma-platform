@@ -1,0 +1,189 @@
+{
+ "web": {
+  "steps": [
+   {
+    "do": "goto",
+    "path": "/auth/signup"
+   },
+   {
+    "do": "click",
+    "say": "Sign up with a password",
+    "selector": "text=Use a password instead"
+   },
+   {
+    "do": "fill",
+    "value": "maya-{{new}}@example.com",
+    "selector": "#email"
+   },
+   {
+    "do": "fill",
+    "value": "QaMaya!2026",
+    "selector": "#password"
+   },
+   {
+    "do": "click",
+    "say": "Maya makes her account",
+    "selector": "role=button[name=\"Make my account\"]"
+   },
+   {
+    "do": "wait",
+    "say": "Maya is asked her name",
+    "selector": "text=What should we call you?"
+   },
+   {
+    "do": "fill",
+    "value": "Maya",
+    "selector": "input[placeholder=\"Your first name\"]"
+   },
+   {
+    "do": "click",
+    "say": "Maya gives her name",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "say": "Her new Lemma greets her by name",
+    "selector": "text=Nice to meet you, Maya"
+   },
+   {
+    "do": "click",
+    "say": "Maya continues past her Lemma's greeting",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "selector": "text=What do you do"
+   },
+   {
+    "do": "click",
+    "say": "She adds no apps",
+    "selector": "role=button[name=\"Skip\"]"
+   },
+   {
+    "do": "wait",
+    "selector": "text=Write to me from anywhere"
+   },
+   {
+    "do": "click",
+    "say": "She goes on without turning on any place to reach it",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "selector": "text=is ready, Maya"
+   },
+   {
+    "do": "screenshot",
+    "say": "Her Lemma is ready"
+   },
+   {
+    "do": "click",
+    "say": "She opens her Lemma",
+    "selector": "button.ar__btn--primary"
+   },
+   {
+    "do": "wait",
+    "selector": "text=Or bring your work in from"
+   },
+   {
+    "do": "request",
+    "url": "http://localhost:8710/organizations",
+    "save": {
+     "orgId": "\"id\":\"([0-9a-f-]{36})\"",
+     "orgslug": "\"slug\":\"([a-z0-9-]+)\""
+    },
+    "method": "GET",
+    "expect_status": 200
+   },
+   {
+    "do": "request",
+    "url": "http://localhost:8710/pods",
+    "json": {
+     "name": "Returns",
+     "config": {
+      "join_policy": "INVITE_ONLY"
+     },
+     "organization_id": "{{orgId}}"
+    },
+    "method": "POST",
+    "expect_status": 201
+   },
+   {
+    "do": "goto",
+    "say": "Maya opens the app with her Lemma Returns in the sidebar",
+    "path": "/home"
+   },
+   {
+    "do": "wait",
+    "selector": "a.ox-group__name:has-text(\"Returns\")"
+   },
+   {
+    "do": "click",
+    "say": "She opens Returns from the sidebar",
+    "selector": "a.ox-group__name:has-text(\"Returns\")"
+   },
+   {
+    "do": "wait",
+    "selector": "h1.ox-lp__name:has-text(\"Returns\")"
+   },
+   {
+    "do": "click",
+    "say": "She opens its Tables",
+    "selector": "a.ox-part:has-text(\"Tables\")"
+   },
+   {
+    "do": "wait",
+    "selector": "h1.ph__t:has-text(\"Tables\")"
+   },
+   {
+    "do": "expect_url",
+    "say": "The address names Returns in words a person can read",
+    "contains": "/returns/tables"
+   },
+   {
+    "do": "goto",
+    "say": "She reloads the page",
+    "path": "/l/{{orgslug}}/returns/tables"
+   },
+   {
+    "do": "wait",
+    "selector": "h1.ph__t:has-text(\"Tables\")"
+   },
+   {
+    "do": "expect_text",
+    "say": "The reload opens on Tables of Returns",
+    "text": "Returns",
+    "selector": ".ph"
+   },
+   {
+    "do": "goto",
+    "say": "She goes somewhere else in the app",
+    "path": "/home"
+   },
+   {
+    "do": "wait",
+    "selector": "a.ox-group__name:has-text(\"Returns\")"
+   },
+   {
+    "do": "goto",
+    "say": "She opens the same address again",
+    "path": "/l/{{orgslug}}/returns/tables"
+   },
+   {
+    "do": "wait",
+    "selector": "h1.ph__t:has-text(\"Tables\")"
+   },
+   {
+    "do": "expect_text",
+    "say": "The address opens on Tables of Returns",
+    "text": "Returns",
+    "selector": ".ph"
+   },
+   {
+    "do": "expect_url",
+    "contains": "/returns/tables"
+   }
+  ]
+ },
+ "for": "4a7610d8332d"
+}
