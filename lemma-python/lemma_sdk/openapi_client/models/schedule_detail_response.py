@@ -51,7 +51,10 @@ class ScheduleDetailResponse:
         workflow_id (None | UUID):
         account_id (None | Unset | UUID): Deprecated and always null; see `pod_connector`.
         agent_name (None | str | Unset):
-        allowed_actions (list[str] | Unset):
+        allowed_actions (list[str] | Unset): What the caller may do with this schedule. `schedule.update` covers pausing
+            and resuming it as well as changing it. On somebody else's `PERSONAL` schedule (`user_id` is not the caller) it
+            covers only the former: changing what the schedule does is its owner's alone, and is refused with
+            `SCHEDULE_PERSONAL_EDIT_REFUSED`.
         consecutive_failures (int | Unset):  Default: 0.
         enrolled_count (int | None | Unset): PER_MEMBER: how many members have it on.
         include_outside_rows (bool | Unset):  Default: False.

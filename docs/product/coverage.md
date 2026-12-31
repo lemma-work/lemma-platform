@@ -14,9 +14,9 @@ only a promise marked `covered` with no test is.
 | `covered` | 181 |
 | `gap` | 7 |
 | `manual` | 38 |
-| `planned` | 38 |
+| `planned` | 40 |
 | `withdrawn` | 2 |
-| **total** | **266** |
+| **total** | **268** |
 
 Scenario tests declaring a promise: 463.
 
@@ -271,6 +271,8 @@ working one. It is listed because `covered` otherwise reads as
 | `PS-SCHED-030` A schedule can drive an agent, a workflow, or a message | `gap` | `test_a_schedule_can_target_a_workflow`, `test_the_schedule_outlives_its_deleted_target`, `test_a_firing_starts_a_conversation_with_the_assistant` |
 | `PS-SCHED-031` A schedule says what the work is, not just when it happens | `covered` | `test_a_schedule_keeps_its_instruction`, `test_the_instruction_and_the_condition_are_both_kept`, `test_the_instruction_can_be_edited` |
 | `PS-SCHED-032` The pod's own assistant can be put on a schedule | `covered` | `test_the_default_assistant_is_a_schedulable_target`, `test_the_assistant_needs_an_instruction`, `test_retargeting_to_the_assistant_replaces_the_agent`, `test_a_firing_starts_a_conversation_with_the_assistant` |
+| `PS-SCHED-040` A person says whether an automation is theirs or the team's | `planned` | — |
+| `PS-SCHED-041` A member turns a shared automation on for themselves | `planned` | — |
 
 ## [Sharing and permissions](journeys/sharing-and-permissions.md)
 

@@ -411,7 +411,16 @@ class ScheduleResponse(BaseModel):
 class ScheduleDetailResponse(ScheduleResponse):
     """Schedule detail response."""
 
-    allowed_actions: list[str] = Field(default_factory=list)
+    allowed_actions: list[str] = Field(
+        default_factory=list,
+        description=(
+            "What the caller may do with this schedule. `schedule.update` covers "
+            "pausing and resuming it as well as changing it. On somebody else's "
+            "`PERSONAL` schedule (`user_id` is not the caller) it covers only the "
+            "former: changing what the schedule does is its owner's alone, and is "
+            "refused with `SCHEDULE_PERSONAL_EDIT_REFUSED`."
+        ),
+    )
 
 
 class ScheduleListResponse(BaseModel):
