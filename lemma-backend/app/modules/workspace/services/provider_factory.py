@@ -31,6 +31,8 @@ def build_provider(name: str | None = None):
     chosen = name or workspace_settings.provider
     if chosen == "e2b":
         return _with_host_execution(_build_e2b_provider())
+    if chosen == "floo":
+        return _with_host_execution(_build_floo_provider())
     if chosen == "lemma_local":
         return _with_host_execution(_build_lemma_local_provider())
     if chosen == "docker":
@@ -151,6 +153,33 @@ def _build_e2b_provider():
             workspace_template_size=workspace_settings.e2b_workspace_template_size,
             domain=workspace_settings.e2b_domain,
             metadata_namespace=resolve_metadata_namespace(),
+        )
+    )
+
+
+def _build_floo_provider():
+    from app.core.config import reveal_secret
+    from app.modules.workspace.providers.floo import (
+        FlooProviderConfig,
+        FlooSandboxProvider,
+    )
+
+    api_key = reveal_secret(workspace_settings.floo_api_key)
+    if not api_key:
+        raise RuntimeError("FLOO_API_KEY is required when workspace_provider is floo")
+    return FlooSandboxProvider(
+        FlooProviderConfig(
+            api_key=api_key,
+            org_id=workspace_settings.floo_org_id,
+            app_name=workspace_settings.floo_app_name,
+            workspace_image=(
+                workspace_settings.floo_workspace_image
+                or workspace_settings.workspace_image
+            ),
+            function_image=(
+                workspace_settings.floo_function_image
+                or workspace_settings.function_image
+            ),
         )
     )
 
