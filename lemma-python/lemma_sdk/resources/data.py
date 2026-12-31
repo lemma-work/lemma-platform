@@ -16,6 +16,7 @@ from ..openapi_client.api.records import (
     record_delete,
     record_get,
     record_list,
+    record_owner_set,
     record_update,
 )
 from ..openapi_client.api.tables import (
@@ -31,6 +32,7 @@ from ..openapi_client.api.tables import (
     table_public_rows_list,
     table_public_rows_open,
     table_update,
+    table_access_set,
 )
 from ..openapi_client.models.add_column_request import AddColumnRequest
 from ..openapi_client.models.bulk_create_records_request import BulkCreateRecordsRequest
@@ -43,6 +45,8 @@ from ..openapi_client.models.datastore_query_response import DatastoreQueryRespo
 from ..openapi_client.models.open_table_request import OpenTableRequest
 from ..openapi_client.models.open_tables_response import OpenTablesResponse
 from ..openapi_client.models.record_list_response import RecordListResponse
+from ..openapi_client.models.record_owner_request import RecordOwnerRequest
+from ..openapi_client.models.table_access_schema import TableAccessSchema
 from ..openapi_client.models.table_detail_response import TableDetailResponse
 from ..openapi_client.models.table_list_response import TableListResponse
 from ..openapi_client.models.table_opening_response import TableOpeningResponse
@@ -148,6 +152,22 @@ class PodTables(BoundResource):
         self, name: str, payload: dict[str, Any]
     ) -> TableDetailResponse:
         return self.update(name, UpdateTableRequest.from_dict(payload))
+
+    def set_access(self, name: str, rules: dict[str, Any]) -> TableDetailResponse:
+        """Say which rows each role sees and changes.
+
+        ``rules`` is ``{"roles": {ROLE: {"see", "change", "unassigned",
+        "reassign"}}, "everyone": {...}, "people_columns": [...]}``; scopes are
+        ``NONE``, ``OWN`` or ``ALL``. Needs table.update, and that you see every
+        row yourself. Rows are then read as ``mode="VISIBLE"`` to get all your
+        rules allow; the default stays your own rows.
+        """
+        return self._call(
+            table_access_set,
+            self._pod_uuid(),
+            name,
+            body=TableAccessSchema.from_dict(rules),
+        )
 
     def delete(self, name: str) -> None:
         self._call(table_delete, self._pod_uuid(), name)
@@ -317,6 +337,22 @@ class PodRecords(BoundResource):
 
     def delete(self, table: str, record_id: str) -> None:
         self._call(record_delete, self._pod_uuid(), table, record_id)
+
+    def set_owner(self, table: str, record_id: str, user_id: str | UUID) -> RecordData:
+        """Hand a row to another member, or claim an unowned one (your own id).
+
+        The table's row rules decide who may: ``reassign`` hands rows on,
+        ``unassigned`` claims them.
+        """
+        return _as_record(
+            self._call(
+                record_owner_set,
+                self._pod_uuid(),
+                table,
+                record_id,
+                body=RecordOwnerRequest(user_id=UUID(str(user_id))),
+            )
+        )
 
     def bulk_create(
         self,

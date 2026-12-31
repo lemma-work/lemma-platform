@@ -60,3 +60,18 @@ async def require_pod_grantee(
         code="UNSUPPORTED_GRANTEE_TYPE",
         status_code=422,
     )
+
+
+async def pod_role_names(session: AsyncSession, *, pod_id: UUID) -> set[str]:
+    """Every role this pod has, system and custom, by name: what a row rule
+    may name. Names are unique within a pod (``uq_roles_pod_name``)."""
+    pod = await session.get(Pod, pod_id)
+    if pod is None:
+        return set()
+    await AuthorizationDataService(session).ensure_pod_system_roles(
+        organization_id=pod.organization_id, pod_id=pod_id
+    )
+    names = await session.scalars(
+        select(RoleModel.name).where(RoleModel.pod_id == pod_id).limit(1000)
+    )
+    return set(names.all())

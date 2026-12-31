@@ -296,7 +296,9 @@ run `uv run python scripts/generate_route_inventory.py`.
 | POST | `/pods/{pod_id}/datastore/tables/{table_name}/records/bulk/create` | `record.bulk_create` | Bulk Create |
 | POST | `/pods/{pod_id}/datastore/tables/{table_name}/records/bulk/delete` | `record.bulk_delete` | Bulk Delete |
 | POST | `/pods/{pod_id}/datastore/tables/{table_name}/records/bulk/update` | `record.bulk_update` | Bulk Update |
+| POST | `/pods/{pod_id}/datastore/tables/{table_name}/records/{record_id}/owner` | `record.owner.set` | Hand On or Claim a Record |
 | PUT | `/pods/{pod_id}/datastore/files/by-path/markdown` | `file.markdown.attach` | Attach Document Markdown |
+| PUT | `/pods/{pod_id}/datastore/tables/{table_name}/access` | `table.access.set` | Set Row Rules |
 | PUT | `/pods/{pod_id}/datastore/tables/{table_name}/public-rows` | `table.public_rows.open` | Let People Outside Add Rows |
 
 ## decisions

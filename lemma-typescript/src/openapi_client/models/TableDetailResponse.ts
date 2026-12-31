@@ -3,10 +3,15 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ColumnSchema } from './ColumnSchema.js';
+import type { TableAccessSchema } from './TableAccessSchema.js';
 /**
  * Schema for table detail response.
  */
 export type TableDetailResponse = {
+    /**
+     * Which rows each role sees and changes: the stored rules, or the defaults the table has always had.
+     */
+    access?: (TableAccessSchema | null);
     allowed_actions?: Array<string>;
     columns: Array<ColumnSchema>;
     config: (Record<string, any> | null);

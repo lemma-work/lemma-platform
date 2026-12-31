@@ -234,6 +234,23 @@ class DatastoreQueryUnavailableError(DatastoreDomainError):
         )
 
 
+class DatastoreRowRulesUnavailableError(DatastoreDomainError):
+    """This deployment's database cannot hold a table to row rules.
+
+    Its login skips row policies, and the role that would be bound by them
+    could not be made (``infrastructure/row_role``). Refused when the rules are
+    set, so rules are never stored and then ignored.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This installation's database login skips row policies, so a table's "
+            "row rules would not be held here",
+            code="DATASTORE_ROW_RULES_UNAVAILABLE",
+            status_code=503,
+        )
+
+
 class DocumentExtractionUnavailableError(RuntimeError):
     """The extractor is down -- the document was never judged.
 

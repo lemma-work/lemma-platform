@@ -23,6 +23,10 @@ ALLOWED_BOOT_HOOKS: dict[str, str] = {
         "loads one embedding model (or starts it in the background); "
         "independent of stored data"
     ),
+    "api:datastore._row_role": (
+        "looks up one database role, and creates it where the login skips row "
+        "policies; the same one statement however many pods there are"
+    ),
     "api:agent._report_system_model_pricing": (
         "compares the static model catalog with the static price table"
     ),
@@ -40,6 +44,10 @@ ALLOWED_BOOT_HOOKS: dict[str, str] = {
     "worker:datastore._preload_local_embeddings": (
         "loads one embedding model (or starts it in the background); "
         "independent of stored data"
+    ),
+    "worker:datastore._row_role": (
+        "looks up one database role, and creates it where the login skips row "
+        "policies; the same one statement however many pods there are"
     ),
     "worker:datastore._change_handoff": (
         "starts the change-handoff loop and its LISTEN connection; reads nothing"

@@ -13,6 +13,7 @@ from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
     from ..models.column_schema import ColumnSchema
+    from ..models.table_access_schema import TableAccessSchema
     from ..models.table_detail_response_config_type_0 import (
         TableDetailResponseConfigType0,
     )
@@ -35,6 +36,8 @@ class TableDetailResponse:
         pod_id (UUID):
         primary_key_column (str):
         updated_at (datetime.datetime):
+        access (None | TableAccessSchema | Unset): Which rows each role sees and changes: the stored rules, or the
+            defaults the table has always had.
         allowed_actions (list[str] | Unset):
         contact_columns (list[str] | Unset):
         contact_owned (bool | Unset):  Default: False.
@@ -50,6 +53,7 @@ class TableDetailResponse:
     pod_id: UUID
     primary_key_column: str
     updated_at: datetime.datetime
+    access: None | TableAccessSchema | Unset = UNSET
     allowed_actions: list[str] | Unset = UNSET
     contact_columns: list[str] | Unset = UNSET
     contact_owned: bool | Unset = False
@@ -57,6 +61,7 @@ class TableDetailResponse:
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
+        from ..models.table_access_schema import TableAccessSchema
         from ..models.table_detail_response_config_type_0 import (
             TableDetailResponseConfigType0,
         )
@@ -86,6 +91,14 @@ class TableDetailResponse:
 
         updated_at = self.updated_at.isoformat()
 
+        access: dict[str, Any] | None | Unset
+        if isinstance(self.access, Unset):
+            access = UNSET
+        elif isinstance(self.access, TableAccessSchema):
+            access = self.access.to_dict()
+        else:
+            access = self.access
+
         allowed_actions: list[str] | Unset = UNSET
         if not isinstance(self.allowed_actions, Unset):
             allowed_actions = self.allowed_actions
@@ -113,6 +126,8 @@ class TableDetailResponse:
                 "updated_at": updated_at,
             }
         )
+        if access is not UNSET:
+            field_dict["access"] = access
         if allowed_actions is not UNSET:
             field_dict["allowed_actions"] = allowed_actions
         if contact_columns is not UNSET:
@@ -127,6 +142,7 @@ class TableDetailResponse:
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.column_schema import ColumnSchema
+        from ..models.table_access_schema import TableAccessSchema
         from ..models.table_detail_response_config_type_0 import (
             TableDetailResponseConfigType0,
         )
@@ -168,6 +184,23 @@ class TableDetailResponse:
 
         updated_at = isoparse(d.pop("updated_at"))
 
+        def _parse_access(data: object) -> None | TableAccessSchema | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            try:
+                if not isinstance(data, dict):
+                    raise TypeError()
+                access_type_0 = TableAccessSchema.from_dict(data)
+
+                return access_type_0
+            except TypeError, ValueError, AttributeError, KeyError:
+                pass
+            return cast(None | TableAccessSchema | Unset, data)
+
+        access = _parse_access(d.pop("access", UNSET))
+
         allowed_actions = cast(list[str], d.pop("allowed_actions", UNSET))
 
         contact_columns = cast(list[str], d.pop("contact_columns", UNSET))
@@ -186,6 +219,7 @@ class TableDetailResponse:
             pod_id=pod_id,
             primary_key_column=primary_key_column,
             updated_at=updated_at,
+            access=access,
             allowed_actions=allowed_actions,
             contact_columns=contact_columns,
             contact_owned=contact_owned,

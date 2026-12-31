@@ -296,7 +296,7 @@ def prepare_bulk_updates(
             continue
         where_clauses = [f'"{ctx.primary_key_column}" = :id']
         if ctx.enable_rls and enforce_user_scope:
-            where_clauses.append('"user_id" = :current_user_id')
+            where_clauses.append(ctx.own_rows_sql())
             params["current_user_id"] = str(user_id)
         sql, previous_alias = build_update_statement(
             ctx,

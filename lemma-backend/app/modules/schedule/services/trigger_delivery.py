@@ -29,8 +29,8 @@ nothing.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from enum import StrEnum
 from uuid import UUID
@@ -56,6 +56,7 @@ from app.modules.schedule.services.trigger_fire import (
     FireOutcome,
     TriggerEvent,
     fire_trigger,
+    run_person,
 )
 
 BULK_WRITE = "bulk_write"
@@ -133,8 +134,48 @@ def write_mode(
     return TriggerWriteMode.EACH
 
 
+#: Which rows of a table with row rules the trigger's owner reads
+#: (``trigger_row_view``): given the row's owner and the row.
+RowView = Callable[[UUID | None, Mapping[str, JsonValue]], bool]
+
+
+def without_columns(
+    changes: Sequence[TriggerChange], hidden: frozenset[str]
+) -> list[TriggerChange]:
+    """``changes`` without the ``hidden`` columns, and without any update
+    that changed only those."""
+    if not hidden:
+        return list(changes)
+    return [
+        redacted(change, hidden)
+        for change in changes
+        if not change.changed or not hidden.issuperset(change.changed)
+    ]
+
+
+def redacted(change: TriggerChange, hidden: frozenset[str]) -> TriggerChange:
+    """``change`` with nothing in it about the ``hidden`` columns."""
+    return replace(
+        change,
+        row={k: v for k, v in change.row.items() if k not in hidden},
+        changed=None
+        if change.changed is None
+        else [name for name in change.changed if name not in hidden],
+        previous=None
+        if change.previous is None
+        else {k: v for k, v in change.previous.items() if k not in hidden},
+    )
+
+
+#: The columns of the changed table a person may not read.
+HiddenColumns = Callable[[UUID], Awaitable[frozenset[str]]]
+
+
 def owner_can_see(
-    schedule: ScheduleEntity, config: DatastoreScheduleConfig, change: TriggerChange
+    schedule: ScheduleEntity,
+    config: DatastoreScheduleConfig,
+    change: TriggerChange,
+    row_view: RowView | None = None,
 ) -> bool:
     """Whether a ``rows: OWNER_READABLE`` trigger may be handed ``change``.
 
@@ -144,6 +185,8 @@ def owner_can_see(
     """
     if config.rows != "OWNER_READABLE":
         return True
+    if row_view is not None:
+        return row_view(change.row_user_id, change.row)
     return change.row_user_id is None or change.row_user_id == schedule.user_id
 
 
@@ -177,13 +220,14 @@ def _sort(
     config: DatastoreScheduleConfig,
     changes: Sequence[TriggerChange],
     pod_bulk_default: TriggerWriteMode | None,
+    row_view: RowView | None = None,
 ) -> _Sorted:
     """The page's matching changes, by what the trigger does with each."""
     sorted_page = _Sorted()
     for change in sorted(changes, key=lambda c: c.position):
         if config.operations and change.operation not in config.operations:
             continue
-        if not owner_can_see(schedule, config, change):
+        if not owner_can_see(schedule, config, change, row_view):
             # Not even counted as a skip: how often other people's rows
             # change is itself something the owner could not read.
             continue
@@ -210,11 +254,13 @@ class _Page:
         schedule: ScheduleEntity,
         writer: WorkWriter,
         budget: int | None,
+        hidden_from: HiddenColumns | None = None,
     ) -> None:
         self.uow = uow
         self.schedule = schedule
         self.writer = writer
         self.budget = budget
+        self.hidden_from = hidden_from
         self.result = PageResult()
         self.capped: list[TriggerChange] = []
 
@@ -235,6 +281,19 @@ class _Page:
         self.result.paused = True
         return True
 
+    async def _event_for_its_person(self, change: TriggerChange) -> TriggerEvent:
+        """The change, without the columns the row's owner may not read when
+        the run is theirs. The schedule's owner, who may read them, still
+        decides what fires: only what the run is handed is cut down."""
+        event = _event(change)
+        person = change.owner_user_id
+        if self.hidden_from is None or person is None:
+            return event
+        if run_person(self.schedule, person) != person:
+            return event
+        hidden = await self.hidden_from(person)
+        return _event(redacted(change, hidden)) if hidden else event
+
     async def fire_each(self, changes: Sequence[TriggerChange]) -> None:
         for change in changes:
             if await self.at_ceiling(change):
@@ -243,7 +302,7 @@ class _Page:
             outcome = await fire_trigger(
                 self.uow,
                 self.schedule,
-                _event(change),
+                await self._event_for_its_person(change),
                 work=self.writer,
                 cap_checked=True,
             )
@@ -261,14 +320,20 @@ async def deliver_page(
     *,
     pod_bulk_default: TriggerWriteMode | None = None,
     work: WorkWriter | None = None,
+    row_view: RowView | None = None,
+    hidden_from: HiddenColumns | None = None,
 ) -> PageResult:
     config = schedule.datastore_config
     if config is None or not schedule.is_active:
         return PageResult()
     records = TriggerRecords(uow.session)
-    sorted_page = _sort(schedule, config, changes, pod_bulk_default)
+    sorted_page = _sort(schedule, config, changes, pod_bulk_default, row_view)
     page = _Page(
-        uow, schedule, work or WorkWriter.of(uow), await fires_left_today(uow, schedule)
+        uow,
+        schedule,
+        work or WorkWriter.of(uow),
+        await fires_left_today(uow, schedule),
+        hidden_from,
     )
     for reason, skipped in sorted_page.skips.items():
         await _record(records, schedule.id, reason, skipped, page.result)
@@ -401,6 +466,8 @@ __all__ = [
     "TriggerChange",
     "WriteIntent",
     "deliver_page",
+    "HiddenColumns",
+    "RowView",
     "owner_can_see",
     "skip_reason",
     "write_mode",

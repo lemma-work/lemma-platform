@@ -15,10 +15,13 @@ table and each get exactly their own share of it.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING
 from uuid import UUID
+
+from app.modules.datastore.domain.row_rules import ReadMode
 
 if TYPE_CHECKING:
     from app.core.authorization.context import Context
@@ -35,6 +38,19 @@ USER_SETTING = "app.current_user_id"
 ADMIN_SETTING = "app.current_user_is_pod_admin"
 AUDIENCE_SETTING = "app.rls_audience"
 CONTACT_SETTING = "app.current_contact_id"
+#: The reader's role names, a JSON array, for tables with row rules.
+ROLES_SETTING = "app.role_keys"
+#: ``own``, ``visible`` or ``platform``; see ``row_rules.ReadMode``.
+MODE_SETTING = "app.read_mode"
+
+ALL_SETTINGS = (
+    USER_SETTING,
+    ADMIN_SETTING,
+    AUDIENCE_SETTING,
+    CONTACT_SETTING,
+    ROLES_SETTING,
+    MODE_SETTING,
+)
 
 
 class RowAudience(StrEnum):
@@ -55,10 +71,26 @@ class RowPrincipal:
     audience: RowAudience
     user_id: UUID | None = None
     contact_id: UUID | None = None
+    #: Tables without rules: this reader sees every row. With rules it reads
+    #: as ``VISIBLE`` instead, and the rules decide.
     is_pod_admin: bool = False
+    role_keys: tuple[str, ...] = ()
+    read_mode: ReadMode = ReadMode.OWN
+
+    @property
+    def mode(self) -> ReadMode:
+        if self.read_mode is ReadMode.OWN and self.is_pod_admin:
+            return ReadMode.VISIBLE
+        return self.read_mode
 
     @classmethod
-    def of(cls, ctx: "Context", *, is_pod_admin: bool = False) -> "RowPrincipal":
+    def of(
+        cls,
+        ctx: "Context",
+        *,
+        is_pod_admin: bool = False,
+        read_mode: ReadMode = ReadMode.OWN,
+    ) -> "RowPrincipal":
         """The principal an authorization context reads as.
 
         A context naming a contact reads as that contact whatever its actor
@@ -73,11 +105,17 @@ class RowPrincipal:
             audience=RowAudience.MEMBER,
             user_id=ctx.user_id,
             is_pod_admin=is_pod_admin,
+            role_keys=row_role_keys(ctx),
+            read_mode=read_mode,
         )
 
     @classmethod
     def for_user(
-        cls, user_id: UUID | None, *, is_pod_admin: bool = False
+        cls,
+        user_id: UUID | None,
+        *,
+        is_pod_admin: bool = False,
+        role_keys: tuple[str, ...] = (),
     ) -> "RowPrincipal":
         """The principal of a record write or read that carries only a user.
 
@@ -86,7 +124,10 @@ class RowPrincipal:
         if user_id is None:
             return cls(audience=RowAudience.OUTSIDER)
         return cls(
-            audience=RowAudience.MEMBER, user_id=user_id, is_pod_admin=is_pod_admin
+            audience=RowAudience.MEMBER,
+            user_id=user_id,
+            is_pod_admin=is_pod_admin,
+            role_keys=role_keys,
         )
 
     @classmethod
@@ -99,7 +140,9 @@ class RowPrincipal:
         security. Only for a caller that then decides, per row, who may see
         it: the change feed, by each change's ``owner_user_id``.
         """
-        return cls(audience=RowAudience.MEMBER, is_pod_admin=True)
+        return cls(
+            audience=RowAudience.MEMBER, is_pod_admin=True, read_mode=ReadMode.PLATFORM
+        )
 
     @classmethod
     def contact(cls, contact_id: UUID) -> "RowPrincipal":
@@ -112,4 +155,16 @@ class RowPrincipal:
             ADMIN_SETTING: "true" if self.is_pod_admin else "false",
             AUDIENCE_SETTING: self.audience.value,
             CONTACT_SETTING: str(self.contact_id) if self.contact_id else "",
+            ROLES_SETTING: json.dumps(sorted(self.role_keys)),
+            MODE_SETTING: self.mode.value,
         }
+
+
+def row_role_keys(ctx: "Context") -> tuple[str, ...]:
+    """The roles a person's rows are decided by.
+
+    A delegated agent reads as the person it acts for, so their own roles --
+    never the workload's -- name which rows it sees.
+    """
+    names = ctx.invoker_role_names if ctx.is_delegated else ctx.role_names
+    return tuple(sorted(names))

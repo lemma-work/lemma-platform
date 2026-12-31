@@ -25,6 +25,10 @@ from pydantic import JsonValue
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.log.log import get_logger
 from app.core.origin import Origin, OriginKind, origin_scope
+from app.modules.datastore.contracts.schedule_tables import (
+    trigger_hidden_columns,
+    trigger_row_view,
+)
 from app.modules.datastore.contracts.changes import (
     Change,
     ChangeOp,
@@ -50,6 +54,7 @@ from app.modules.schedule.services.trigger_delivery import (
     TriggerChange,
     WriteIntent,
     deliver_page,
+    without_columns,
     write_mode,
 )
 
@@ -124,6 +129,30 @@ class ScheduleChangeSubscriber:
         page = [
             trigger_change(change, table_name=config.table_name) for change in changes
         ]
+        hidden_by_person: dict[UUID, frozenset[str]] = {}
+
+        async def hidden_from(person: UUID) -> frozenset[str]:
+            if person not in hidden_by_person:
+                hidden_by_person[person] = await trigger_hidden_columns(
+                    uow,
+                    pod_id=pod_id,
+                    table_name=config.table_name,
+                    user_id=person,
+                )
+            return hidden_by_person[person]
+
+        if schedule.user_id is not None:
+            # The trigger hears only of the columns its owner may read; a
+            # change to nothing else is not theirs to hear about.
+            page = without_columns(page, await hidden_from(schedule.user_id))
+        row_view = None
+        if config.rows == "OWNER_READABLE" and schedule.user_id is not None:
+            row_view = await trigger_row_view(
+                uow,
+                pod_id=pod_id,
+                table_name=config.table_name,
+                user_id=schedule.user_id,
+            )
         # This work exists because a table changed, whatever the write came
         # through: runs it starts say so.
         with origin_scope(Origin(OriginKind.DATA_TRIGGER)):
@@ -132,6 +161,8 @@ class ScheduleChangeSubscriber:
                 schedule,
                 page,
                 pod_bulk_default=TriggerWriteMode(pod_default) if pod_default else None,
+                row_view=row_view,
+                hidden_from=hidden_from,
             )
         if result.paused:
             logger.info(

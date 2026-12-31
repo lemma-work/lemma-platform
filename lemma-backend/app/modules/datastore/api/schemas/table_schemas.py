@@ -6,10 +6,17 @@ other datastore schema is about records and files.
 """
 
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from app.modules.datastore.domain.datastore_entities import ColumnSchema
 from app.modules.datastore.infrastructure.sql_identifiers import (
@@ -169,6 +176,66 @@ class UpdateColumnRequest(BaseModel):
         return self
 
 
+Scope = Literal["NONE", "OWN", "ALL"]
+
+
+class RoleRuleSchema(BaseModel):
+    """What one role sees and changes of a table's rows."""
+
+    see: Scope = Field(
+        default="OWN",
+        description="NONE: no rows. OWN: rows they own or are named in by a "
+        "people column. ALL: every row.",
+    )
+    change: Scope = Field(
+        default="OWN", description="Which rows they may add, edit and delete."
+    )
+    unassigned: bool = Field(
+        default=False,
+        description="Also see rows nobody owns, and claim them.",
+    )
+    reassign: bool = Field(
+        default=False,
+        description="Hand a row they may change to another member.",
+    )
+    hidden_columns: List[str] = Field(
+        default_factory=list,
+        description="Columns this role never reads, filters, sorts on or "
+        "writes. Someone with several roles reads a column any of them reads.",
+    )
+    read_only_columns: List[str] = Field(
+        default_factory=list,
+        description="Columns this role reads but never writes.",
+    )
+
+
+class TableAccessSchema(BaseModel):
+    """Which rows and columns of a table each role sees and changes.
+
+    Read with `mode=OWN` (the default) a call returns only the caller's own
+    and people-column rows, whatever these rules allow; `mode=VISIBLE` returns
+    everything they allow.
+    """
+
+    roles: Dict[str, RoleRuleSchema] = Field(
+        default_factory=dict,
+        description="Per role, by name (POD_ADMIN, POD_EDITOR, or a custom "
+        "role's name). Someone with several roles gets the union.",
+    )
+    everyone: RoleRuleSchema = Field(
+        default_factory=RoleRuleSchema,
+        description="For anyone whose roles are not named above.",
+    )
+    people_columns: List[str] = Field(
+        default_factory=list,
+        description="USER columns whose person counts as owning the row, "
+        "e.g. `assignee`.",
+    )
+    owner_sees_all: bool = Field(
+        default=True, description="The table's owner sees and changes every row."
+    )
+
+
 class TableResponse(BaseModel):
     """Schema for table response."""
 
@@ -184,8 +251,20 @@ class TableResponse(BaseModel):
     visibility: str = "POD"
     contact_owned: bool = False
     contact_columns: List[str] = Field(default_factory=list)
+    access: Optional[TableAccessSchema] = Field(
+        default=None,
+        validation_alias=AliasChoices("rules", "access"),
+        description="Which rows each role sees and changes: the stored rules, "
+        "or the defaults the table has always had.",
+    )
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("access", mode="before")
+    @classmethod
+    def _rules_as_json(cls, value: object) -> object:
+        as_json = getattr(value, "as_json", None)
+        return as_json() if callable(as_json) else value
 
 
 class TableDetailResponse(TableResponse):

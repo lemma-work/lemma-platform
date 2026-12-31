@@ -528,6 +528,7 @@ export type { RecentChatResponse } from './models/RecentChatResponse.js';
 export { RecordAccessMode } from './models/RecordAccessMode.js';
 export type { RecordInstallPartsRequest } from './models/RecordInstallPartsRequest.js';
 export type { RecordListResponse } from './models/RecordListResponse.js';
+export type { RecordOwnerRequest } from './models/RecordOwnerRequest.js';
 export type { ReportFeedbackRequest } from './models/ReportFeedbackRequest.js';
 export type { ReportFeedbackResponse } from './models/ReportFeedbackResponse.js';
 export { ReportReason } from './models/ReportReason.js';
@@ -541,6 +542,7 @@ export type { ResourceAccessResponse } from './models/ResourceAccessResponse.js'
 export type { ResourcePreviewResponse } from './models/ResourcePreviewResponse.js';
 export { ResourceType } from './models/ResourceType.js';
 export { ResourceVisibility } from './models/ResourceVisibility.js';
+export { RoleRuleSchema } from './models/RoleRuleSchema.js';
 export type { RowRequest } from './models/RowRequest.js';
 export { RunsAsKind } from './models/RunsAsKind.js';
 export { RuntimeModelCapability } from './models/RuntimeModelCapability.js';
@@ -649,6 +651,7 @@ export type { SurfaceWhatsAppConfigInput } from './models/SurfaceWhatsAppConfigI
 export { SyncRequest } from './models/SyncRequest.js';
 export type { SyncResponse } from './models/SyncResponse.js';
 export { TabCommand } from './models/TabCommand.js';
+export type { TableAccessSchema } from './models/TableAccessSchema.js';
 export type { TableColumn } from './models/TableColumn.js';
 export type { TableDetailResponse } from './models/TableDetailResponse.js';
 export type { TableGrantRequest } from './models/TableGrantRequest.js';

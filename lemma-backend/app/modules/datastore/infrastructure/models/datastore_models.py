@@ -56,6 +56,9 @@ class DatastoreTable(UUIDAuditBase):
     )
     #: What a contact may read of their own rows: a member's explicit choice.
     contact_columns: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    #: Which rows each role sees and changes (``domain/row_rules.py``). Null:
+    #: the rules ``enable_rls`` always meant.
+    access: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
 
     __table_args__ = (
         Index(
@@ -81,6 +84,7 @@ class DatastoreTable(UUIDAuditBase):
             visibility=self.visibility,
             contact_owned=self.contact_owned,
             contact_columns=list(self.contact_columns or []),
+            access=self.access,
             created_at=self.created_at,
             updated_at=self.updated_at,
         )

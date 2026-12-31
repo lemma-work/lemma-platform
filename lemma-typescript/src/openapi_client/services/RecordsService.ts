@@ -9,6 +9,7 @@ import type { CreateRecordRequest } from '../models/CreateRecordRequest.js';
 import type { DatastoreCountResponse } from '../models/DatastoreCountResponse.js';
 import type { RecordAccessMode } from '../models/RecordAccessMode.js';
 import type { RecordListResponse } from '../models/RecordListResponse.js';
+import type { RecordOwnerRequest } from '../models/RecordOwnerRequest.js';
 import type { UpdateRecordRequest } from '../models/UpdateRecordRequest.js';
 import type { CancelablePromise } from '../core/CancelablePromise.js';
 import { OpenAPI } from '../core/OpenAPI.js';
@@ -272,6 +273,37 @@ export class RecordsService {
             },
             query: {
                 'mode': mode,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation Error`,
+            },
+        });
+    }
+    /**
+     * Hand On or Claim a Record
+     * Make a row another member's, or claim one nobody owns. The table's row rules decide who may: a role with `reassign` hands on rows it may change, one with `unassigned` claims unowned rows. A row you may not hand on reads as not found.
+     * @param podId
+     * @param tableName
+     * @param recordId
+     * @param requestBody
+     * @returns any Successful Response
+     * @throws ApiError
+     */
+    public static recordOwnerSet(
+        podId: string,
+        tableName: string,
+        recordId: string,
+        requestBody: RecordOwnerRequest,
+    ): CancelablePromise<Record<string, any>> {
+        return __request(OpenAPI, {
+            method: 'POST',
+            url: '/pods/{pod_id}/datastore/tables/{table_name}/records/{record_id}/owner',
+            path: {
+                'pod_id': podId,
+                'table_name': tableName,
+                'record_id': recordId,
             },
             body: requestBody,
             mediaType: 'application/json',

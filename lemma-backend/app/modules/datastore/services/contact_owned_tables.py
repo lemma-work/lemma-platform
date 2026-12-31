@@ -145,6 +145,11 @@ async def apply_row_policies(
     """
     per_user = table.enable_rls if enable_rls is None else enable_rls
     owned = table.contact_owned if contact_owned is None else contact_owned
+    if table.access is not None and (per_user != table.enable_rls or owned):
+        # Its row rules own its policies; the on/off switch would drop them.
+        raise DatastoreValidationError(
+            "This table has row rules: change them with PUT .../access"
+        )
     refuse_conflicts(
         per_user=per_user, contact_owned=owned, visibility=table.visibility
     )

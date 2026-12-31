@@ -13,6 +13,8 @@ export interface UseWatchChangesOptions {
   podId?: string;
   /** Restrict to one table; omit to watch every readable table in the pod. */
   table?: string;
+  /** Your own rows (`USER`, the default), or every row you may see (`VISIBLE`). */
+  mode?: "USER" | "VISIBLE";
   /** Invoked for every record change frame (insert / update / delete). */
   onChange: (frame: DatastoreChangeFrame) => void;
   /**
@@ -57,6 +59,7 @@ export function useWatchChanges({
   client,
   podId,
   table,
+  mode,
   onChange,
   onResync,
   onStatus,
@@ -87,6 +90,7 @@ export function useWatchChanges({
     const scoped = resolvePodClient(clientRef.current, podId);
     const handle = scoped.datastore.watchChanges({
       table,
+      mode,
       useCookie,
       maxRetries,
       onChange: (frame) => onChangeRef.current(frame),
@@ -100,7 +104,7 @@ export function useWatchChanges({
 
     return () => handle.close();
     // Resubscribe only when the connection identity changes — never on a new callback.
-  }, [clientRef, podId, table, enabled, useCookie, maxRetries]);
+  }, [clientRef, podId, table, mode, enabled, useCookie, maxRetries]);
 
   return { status };
 }

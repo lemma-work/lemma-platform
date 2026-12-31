@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
 from .errors import LemmaConfigError
@@ -332,11 +332,13 @@ class Pod:
         ops: "Sequence[LiveOp] | None" = None,
         since: str | None = None,
         when: "Mapping[str, object] | None" = None,
+        mode: "Literal['USER', 'VISIBLE'] | None" = None,
         max_reconnects: int | None = None,
     ) -> "AsyncIterator[LiveEvent]":
         """Live record changes for one table (or every readable one), as an
         async iterator over the pod's live socket. Reconnects and resumes on
-        its own; see ``lemma_sdk.live``. Needs ``lemma-sdk[live]``."""
+        its own; see ``lemma_sdk.live``. ``mode="VISIBLE"`` sends every row the
+        table's rules let you see, not only your own. Needs ``lemma-sdk[live]``."""
         from .live import watch_changes
 
         generated = self._transport.generated
@@ -349,6 +351,7 @@ class Pod:
             ops=ops,
             since=since,
             when=when,
+            mode=mode,
             verify_ssl=bool(generated._verify_ssl),
             max_reconnects=max_reconnects,
         )

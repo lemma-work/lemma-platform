@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query, Response, status
 
 from app.core.api.pagination import parse_uuid_page_token
+from app.core.api.dependencies import UoWDep
 from app.core.authorization.dependencies import PodContextDep, require_pod_membership
 from app.modules.datastore.api.dependencies import (
     TableServiceDep,
@@ -14,6 +15,7 @@ from app.modules.datastore.api.responses import detail_response
 from app.modules.datastore.api.schemas.table_schemas import (
     AddColumnRequest,
     CreateTableRequest,
+    TableAccessSchema,
     TableDetailResponse,
     TableListResponse,
     TableResponse,
@@ -40,7 +42,9 @@ router = APIRouter(
 async def _table_detail_response(
     table: DatastoreTableEntity,
 ) -> TableDetailResponse:
-    return detail_response(TableDetailResponse, TableResponse, table)
+    from app.modules.datastore.services.column_rules import table_as_seen
+
+    return detail_response(TableDetailResponse, TableResponse, table_as_seen(table))
 
 
 @router.post(
@@ -210,6 +214,40 @@ async def update_table(
         contact_columns=data.contact_columns,
     )
     return await _table_detail_response(updated_table)
+
+
+@router.put(
+    "/tables/{table_name}/access",
+    response_model=TableDetailResponse,
+    operation_id="table.access.set",
+    summary="Set Row Rules",
+    description=(
+        "Say which rows each role sees and changes. Needs table.update, and "
+        "that you see every row of the table yourself. Turns row security on "
+        "for a shared table; existing rows keep their owner or stay unowned."
+    ),
+)
+async def set_table_access(
+    pod_id: UUID,
+    table_name: str,
+    data: TableAccessSchema,
+    table_service: TableServiceDep,
+    ctx: PodContextDep,
+    uow: UoWDep,
+) -> TableDetailResponse:
+    from app.modules.datastore.services.table_access import (
+        set_table_access as apply,
+    )
+
+    table = await apply(
+        table_service,
+        uow.session,
+        pod_id=pod_id,
+        table_name=table_name,
+        access=data.model_dump(),
+        ctx=ctx,
+    )
+    return await _table_detail_response(table)
 
 
 @router.post(

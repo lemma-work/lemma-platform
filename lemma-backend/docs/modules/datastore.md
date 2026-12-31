@@ -326,6 +326,104 @@ one takes reading it. A pod keeps at most 50 hooks.
 - Signed URLs are purpose-bound, expire, and can have a Redis-enforced hit cap.
 - The changes WebSocket filters emitted rows through the caller's visibility.
 
+### Row rules
+
+A table's `access` (`PUT .../tables/{name}/access`) says, per role, which
+rows it **sees** and **changes** (`NONE`, `OWN`, `ALL`). It can also grant two
+abilities: `unassigned` sees, edits and claims rows nobody owns, and
+`reassign` hands a row it may change to another member. A person with several
+roles gets the union of their rules. Roles the rules don't name fall back to
+`everyone`. The table's owner keeps every row unless `owner_sees_all` is off.
+`people_columns` names USER columns whose person counts as the row's own,
+alongside `user_id`.
+
+The rules are stored once and read in two places:
+
+- **The database:** `infrastructure/row_policies.py` compiles them to `rr_*`
+  Postgres policies. These read `app.role_keys`, `app.read_mode` and
+  `app.current_user_id` from the session's `RowPrincipal`, and they serve
+  every record read and write.
+- **Python:** `RowRuleSet.sees` (`domain/row_rules.py`) is used by readers
+  that see every row and decide per person, namely the live socket and table
+  triggers (`trigger_row_view`).
+
+`tests/e2e/test_row_rules_e2e.py` checks the two give the same answers.
+
+**Read mode.** Rules are a ceiling, not a default. A record or query call
+reads as `mode=USER`, which returns the caller's own rows and rows a people
+column names them in, whatever their role. That way an app built on "my rows"
+stays that way when a Lead opens it. `mode=VISIBLE` returns everything the
+caller's rules allow and is never refused. `mode=ADMIN` is deprecated: it
+means the same as VISIBLE, but on a table without stored rules it is refused
+(403) to anyone who doesn't see every row.
+
+**Without stored rules** a table keeps its old policy, and the defaults decide
+who reads every row of it. A shared table gives everyone `ALL`. A per-user
+table gives `POD_ADMIN` and the table's owner `ALL`, and everyone else `OWN`.
+This used to be a `datastore.table.delete` grant, which let an editor read
+every member's rows. An agent or function still needs that grant itself,
+besides working for somebody who sees every row (`may_read_widely`).
+
+**Who may set rules:** anyone with `table.update` who sees every row of the
+table under its current rules. Nobody can grant sight of rows they can't see
+themselves. A role the pod doesn't have is refused, as is a people column that
+isn't a USER column. A contact-owned table takes no rules. Setting rules on a
+shared table turns it per-user: existing rows stay unowned, so only roles
+with `unassigned` or `ALL` see them. Once a table has rules, the
+`enable_rls` switch is refused.
+
+**Handing a row on:** `POST .../records/{id}/owner` is the only write that
+sets `user_id`; every other path drops it. Both the policies and the service
+check the rules, because a policy can't tell a row's owner before the write
+from after it.
+
+Known gaps:
+
+- The live socket decides per change without the row, so a people column does
+  not, by itself, bring a row to someone whose rules don't otherwise see it.
+- Renaming or deleting a role leaves the rules naming it. Its holders fall
+  back to `everyone`.
+
+### Column rules
+
+A role's rule may also list `hidden_columns`, which it never reads, filters,
+sorts on or writes, and `read_only_columns`, which it reads but never writes.
+Someone with several roles reads a column if any of their roles reads it; a
+role that sees no rows lends no columns. The table's owner reads every column.
+Someone outside the pod gets `everyone`'s columns. A column is present or
+absent for a person, never blanked per row.
+
+Postgres cannot hide a column from one member when every member reads through
+the pod's one query role, so column rules are enforced where rows leave the
+platform, from the same `RowRuleSet`:
+
+- **Record service** (`services/column_rules.py`): every record returned is
+  projected. A write naming a hidden column is refused as a column the table
+  lacks (400); a read-only one, as not allowed (403). A filter or sort on a
+  hidden column is refused. Agents, channel answers, MCP events and workflow
+  context read through it.
+- **Ad-hoc SQL** (`services/query_columns.py`): only when the caller has
+  hidden columns on a table the query names. `sqlglot`'s qualifier resolves
+  every column against a schema without the hidden ones. A hidden column is
+  refused, and so is a whole-row reference (`to_jsonb(t)`, `t::text`). `*` and
+  `t.*` are rewritten to the visible columns. The error lists the columns the
+  caller can read.
+- **Live socket:** each change is projected per subscriber; the encode cache
+  keys on the hidden set, and `when` is applied to the projected row.
+- **Table triggers:** a run is handed only the columns its owner reads
+  (`trigger_hidden_columns`). An update that changed only hidden columns does
+  not fire.
+- **Table schema:** `GET .../tables/{name}` leaves hidden columns out of
+  `columns` and out of the rules it shows.
+
+Setting column rules follows the row rules' conferral, and also needs the
+setter to see every column. Rules may not name a column the table lacks, the
+key, `user_id`, the timestamps, or hide a people column.
+
+Known gaps: bundle export writes every column (it runs as the table's owner);
+the table list's `column_count` counts hidden columns; outcome measures that
+name a hidden column fail for a person who cannot read it.
+
 ## Dependencies and consumers
 
 Agents expose datastore/file tools; DATASTORE triggers and MCP event

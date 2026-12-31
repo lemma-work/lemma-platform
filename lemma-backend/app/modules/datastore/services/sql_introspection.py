@@ -134,6 +134,9 @@ def _effective_name(node: exp.Expression, raw: str) -> str:
     return raw
 
 
+effective_name = _effective_name
+
+
 def analyze_query(sql: str) -> QueryAnalysis:
     """Parse and validate an ad-hoc datastore SQL query.
 

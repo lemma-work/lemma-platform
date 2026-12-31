@@ -52,6 +52,7 @@ from app.modules.agent.infrastructure.tools.pod.pod_file_tools import (
     pod_write_file,
 )
 from app.modules.datastore.contracts import (
+    RowAccess,
     TableContext,
     describe_column,
 )
@@ -138,7 +139,10 @@ async def pod_get_records(
         table_ctx = await _table_context(services, request.table_name)
         if request.record_id is not None:
             record = await services.record.get_record(
-                table_ctx, request.record_id, services.ctx.user_id
+                table_ctx,
+                request.record_id,
+                services.ctx.user_id,
+                admin_mode=RowAccess.RULES,
             )
             return {"success": True, "record": to_json_value(record.data)}
         records, total = await services.record.list_records(
@@ -148,6 +152,7 @@ async def pod_get_records(
             offset=request.offset,
             sorts=[(s.column, s.direction) for s in request.sorts] or None,
             filters=[(f.column, f.op, f.value) for f in request.filters] or None,
+            admin_mode=RowAccess.RULES,
         )
         shown, left_out = bounded_rows([to_json_value(r.data) for r in records])
         result: JsonObject = {"success": True, "records": shown, "total": total}
@@ -220,10 +225,14 @@ async def pod_write_record(
                 request.record_id,
                 dict(request.data or {}),
                 services.ctx.user_id,
+                admin_mode=RowAccess.RULES,
             )
             return {"success": True, "record": to_json_value(record.data)}
         deleted = await services.record.delete_record(
-            table_ctx, request.record_id, services.ctx.user_id
+            table_ctx,
+            request.record_id,
+            services.ctx.user_id,
+            admin_mode=RowAccess.RULES,
         )
         return {"success": bool(deleted), "deleted": bool(deleted)}
 
@@ -243,8 +252,9 @@ async def pod_query(
     """Run a read-only SQL query against the pod.
 
     Reads across tables (joins, aggregates, subqueries) including RLS-enabled
-    tables; rows of an RLS table are always scoped to the agent's user (the same
-    per-user view its other record reads get). Only a single read-only SELECT is
+    tables. From an RLS table you get what the person you work for may see: their
+    own rows, or more where the table's rules give their role more (the same view
+    the other record tools get). Only a single read-only SELECT is
     allowed. A column shown in double quotes, or with `quote_required`, must be
     written in double quotes here too: `SELECT "check" FROM audits`.
     """
@@ -256,6 +266,7 @@ async def pod_query(
             user_id=services.ctx.user_id,
             table_service=services.table,
             ctx=services.ctx,
+            admin_mode=RowAccess.RULES,
         )
         shown, left_out = bounded_rows([to_json_value(row) for row in rows])
         result: JsonObject = {

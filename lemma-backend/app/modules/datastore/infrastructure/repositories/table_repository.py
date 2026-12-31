@@ -210,6 +210,8 @@ class DatastoreTableRepository(DatastoreRepositoryBase, DatastoreTableRepository
             visibility=model.visibility,
             contact_owned=model.contact_owned,
             contact_columns=list(model.contact_columns or []),
+            access=model.access,
+            user_id=model.user_id,
             allowed_actions=list(allowed),
             created_at=model.created_at,
             updated_at=model.updated_at,

@@ -7,7 +7,8 @@ must never hold a database connection while it fans out.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
+from typing import Protocol
 from uuid import UUID
 
 from app.core.authorization.context import Context, ResourceRef
@@ -18,6 +19,8 @@ from app.core.infrastructure.db.session import async_session_maker
 from app.core.infrastructure.db.uow_factory import SessionUnitOfWorkFactory
 from app.core.live.protocol import LiveAccessDenied, LiveErrorCode
 from app.modules.datastore.domain.live import LiveTable, UnsubscribedReason
+from app.modules.datastore.domain.row_rules import RowRuleSet, Viewer
+from app.modules.datastore.domain.row_security import row_role_keys
 from app.modules.datastore.services.table_service import TableService
 from app.modules.datastore.services.wiring import build_table_service
 
@@ -47,9 +50,34 @@ async def _visible(
             # decided each table's actions in its one query (``ctx.can``'s rule,
             # in SQL), so this costs nothing per table.
             if Permissions.DATASTORE_RECORD_READ in table.allowed_actions:
-                tables.append(LiveTable(id=table.id, name=table.table_name))
+                tables.append(_live_table(table, ctx))
         if not cursor:
             return tables
+
+
+class _Table(Protocol):
+    id: UUID
+    table_name: str
+    access: Mapping[str, object] | None
+    user_id: UUID | None
+
+
+def _live_table(table: _Table, ctx: Context) -> LiveTable:
+    """What a subscription needs of a table: its name, and its rules if stored."""
+    access = table.access
+    if access is None:
+        return LiveTable(id=table.id, name=table.table_name)
+    user_id = ctx.user_id
+    return LiveTable(
+        id=table.id,
+        name=table.table_name,
+        rules=RowRuleSet.from_json(access),
+        viewer=Viewer(
+            user_id=user_id,
+            role_keys=frozenset(row_role_keys(ctx)),
+            owns_table=user_id is not None and user_id == table.user_id,
+        ),
+    )
 
 
 class TableLiveAccess:
@@ -73,7 +101,7 @@ class TableLiveAccess:
                 )
         except DomainError as exc:
             raise _denied(exc) from exc
-        return LiveTable(id=entity.id, name=entity.table_name)
+        return _live_table(entity, ctx)
 
     async def readable_tables(self, user_id: UUID, pod_id: UUID) -> list[LiveTable]:
         try:

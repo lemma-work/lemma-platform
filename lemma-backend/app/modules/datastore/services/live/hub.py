@@ -41,6 +41,7 @@ from app.modules.datastore.domain.live import (
     UnsubscribedReason,
     merge_change,
 )
+from app.modules.datastore.domain.row_rules import ReadMode
 from app.modules.datastore.domain.ports import LiveAccessPort, LiveChangeFeedPort
 from app.modules.datastore.services.live.subscription import (
     LiveSubscription,
@@ -187,6 +188,12 @@ class PodHub:
                 id=request.id,
                 connection=connection,
                 tables={table.id: table.name for table in tables},
+                rules={
+                    table.id: (table.rules, table.viewer)
+                    for table in tables
+                    if table.rules is not None and table.viewer is not None
+                },
+                read_mode=(ReadMode.VISIBLE if request.all_visible else ReadMode.OWN),
                 all_tables=request.table is None,
                 ops=frozenset(request.ops) if request.ops else None,
                 position=self._position,
@@ -260,7 +267,7 @@ class PodHub:
                 if change.position > self._position:
                     return merged
                 if change.table_id in subscription.tables and subscription.wants(
-                    change.op, change.owner_user_id
+                    change.op, change.owner_user_id, change.table_id
                 ):
                     merged[change.record_id] = merge_change(
                         merged.get(change.record_id), change

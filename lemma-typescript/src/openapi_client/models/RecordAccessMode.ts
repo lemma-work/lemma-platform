@@ -6,10 +6,9 @@
  * Row-visibility mode for record reads/writes on RLS-enabled tables.
  *
  * ``USER`` (the default when the ``mode`` param is omitted) scopes rows to the
- * caller's own ``user_id`` so app apps keep their per-user semantics — pod
- * admins included. ``ADMIN`` returns and operates on every member's rows and
- * requires the caller to administer the table (otherwise the request is
- * rejected). The mode is a no-op for non-RLS tables, whose rows are shared by
+ * caller's own ``user_id`` -- and rows a people column names them in -- so
+ * apps keep their per-user semantics, pod admins included. ``VISIBLE``
+ * returns and operates on every row the caller's row rules allow. The mode is a no-op for non-RLS tables, whose rows are shared by
  * every member regardless.
  *
  * Endpoints expose this as an *optional* query param (default ``None`` ==
@@ -21,5 +20,6 @@
  */
 export enum RecordAccessMode {
     USER = 'USER',
+    VISIBLE = 'VISIBLE',
     ADMIN = 'ADMIN',
 }

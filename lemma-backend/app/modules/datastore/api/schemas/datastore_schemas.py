@@ -1,4 +1,5 @@
 from datetime import datetime
+from app.modules.datastore.domain.row_rules import RowAccess
 from enum import Enum
 from collections.abc import Sequence
 from typing import List, Optional, Dict, Any, Union
@@ -148,10 +149,9 @@ class RecordAccessMode(str, Enum):
     """Row-visibility mode for record reads/writes on RLS-enabled tables.
 
     ``USER`` (the default when the ``mode`` param is omitted) scopes rows to the
-    caller's own ``user_id`` so app apps keep their per-user semantics — pod
-    admins included. ``ADMIN`` returns and operates on every member's rows and
-    requires the caller to administer the table (otherwise the request is
-    rejected). The mode is a no-op for non-RLS tables, whose rows are shared by
+    caller's own ``user_id`` -- and rows a people column names them in -- so
+    apps keep their per-user semantics, pod admins included. ``VISIBLE``
+    returns and operates on every row the caller's row rules allow. The mode is a no-op for non-RLS tables, whose rows are shared by
     every member regardless.
 
     Endpoints expose this as an *optional* query param (default ``None`` ==
@@ -163,7 +163,19 @@ class RecordAccessMode(str, Enum):
     """
 
     USER = "USER"
+    #: Everything the caller's row rules allow (``table.access``). Never
+    #: refused: someone whose rules stop at their own rows gets those.
+    VISIBLE = "VISIBLE"
+    #: Deprecated: VISIBLE, refused (403) on a table without stored rules to
+    #: anyone who does not see every row of it.
     ADMIN = "ADMIN"
+
+    @property
+    def row_access(self) -> "bool | RowAccess":
+        """What the record and query services are told: nothing to widen, or how."""
+        if self is RecordAccessMode.USER:
+            return False
+        return RowAccess(self.value)
 
 
 class RecordFilterOperator(str, Enum):

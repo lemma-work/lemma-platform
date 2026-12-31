@@ -23,12 +23,31 @@ depends_on = None
 def upgrade() -> None:
     _upgrade_schedule_kinds()
     _upgrade_schedule_names()
+    _upgrade_row_rules()
 
 
 def downgrade() -> None:
+    _downgrade_row_rules()
     _hold_the_schedules()
     op.drop_constraint("ck_schedules_pod_name", "schedules", type_="check")
     _downgrade_schedule_kinds()
+
+
+def _upgrade_row_rules() -> None:
+    """Which rows of a table each role sees and changes (``row_rules``).
+
+    Null for every existing table: it keeps the rules it always had, derived
+    from ``enable_rls``. Only a table someone gives rules to stores them, and
+    its pod-database policies are rewritten then, not here.
+    """
+    op.add_column(
+        "datastore_tables",
+        sa.Column("access", sa.dialects.postgresql.JSONB(), nullable=True),
+    )
+
+
+def _downgrade_row_rules() -> None:
+    op.drop_column("datastore_tables", "access")
 
 
 _KINDS = ("PERSONAL", "TEAM", "PER_MEMBER")

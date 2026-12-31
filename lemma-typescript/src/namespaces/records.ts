@@ -108,6 +108,12 @@ export class RecordsNamespace {
     return this.client.request(() => RecordsService.recordDelete(this.podId(), table, recordId));
   }
 
+  /** Hand a row to another member, or claim an unowned one (your own id). The
+   * table's row rules decide who may. */
+  setOwner(table: string, recordId: string, userId: string) {
+    return this.client.request(() => RecordsService.recordOwnerSet(this.podId(), table, recordId, { user_id: userId }));
+  }
+
   query(table: string, payload: RecordQueryRequest) {
     return this.client.request(() => RecordsService.recordList(
       this.podId(),
