@@ -13,6 +13,7 @@ from app.modules.datastore.domain.errors import (
     DatastoreConflictError,
     DatastoreValidationError,
 )
+from app.modules.datastore.infrastructure.verbatim_sql import execute_verbatim
 
 #: SQLSTATE ``check_violation``: ``ADD CHECK`` found an existing row it rejects.
 _CHECK_VIOLATION = "23514"
@@ -80,10 +81,9 @@ async def replace_column_check(
                         text(f'ALTER TABLE {relation} DROP CONSTRAINT "{quoted}"')
                     )
             if check_clause is not None:
-                # `text()` reads ":word" as a bind parameter, and an option
-                # may well hold a colon ("ref:42"): escaped, it stays literal.
-                literal = check_clause.replace(":", "\\:")
-                await conn.execute(text(f"ALTER TABLE {relation} ADD{literal}"))
+                await execute_verbatim(
+                    conn, f"ALTER TABLE {relation} ADD{check_clause}"
+                )
     except DBAPIError as exc:
         sqlstate = getattr(exc.orig, "sqlstate", None)
         if sqlstate == _LOCK_NOT_AVAILABLE:

@@ -39,6 +39,7 @@ from app.modules.datastore.infrastructure.sql_identifiers import (
     quote_sql_literal,
     sanitize_identifier,
 )
+from app.modules.datastore.infrastructure.verbatim_sql import execute_verbatim
 from app.core.log.log import get_logger
 from app.modules.datastore.domain.row_security import RowPrincipal
 from app.modules.datastore.infrastructure.rls_context import apply_row_principal
@@ -299,7 +300,7 @@ class SchemaManager:
         try:
             async with self._engine.begin() as conn:
                 await bootstrap_pod_schema(conn, schema_name, grant=True)
-                await conn.execute(text(create_table_sql))
+                await execute_verbatim(conn, create_table_sql)
 
                 if enable_rls:
                     await conn.execute(
@@ -333,10 +334,9 @@ class SchemaManager:
                     self._sanitize_identifier(col.name)
                     validate_computed_expression(col.expression, known_column_names)
                     col_type = self._get_postgres_type_for_computed(col)
-                    await conn.execute(
-                        text(
-                            f'ALTER TABLE "{schema_name}"."{table_name}" ADD COLUMN "{col.name}" {col_type} GENERATED ALWAYS AS ({col.expression}) STORED'
-                        )
+                    await execute_verbatim(
+                        conn,
+                        f'ALTER TABLE "{schema_name}"."{table_name}" ADD COLUMN "{col.name}" {col_type} GENERATED ALWAYS AS ({col.expression}) STORED',
                     )
         except DBAPIError as exc:
             raise self._map_db_error(
@@ -383,10 +383,9 @@ class SchemaManager:
 
         try:
             async with self._engine.begin() as conn:
-                await conn.execute(
-                    text(
-                        f'ALTER TABLE "{schema_name}"."{table_name}" ADD COLUMN {col_def}'
-                    )
+                await execute_verbatim(
+                    conn,
+                    f'ALTER TABLE "{schema_name}"."{table_name}" ADD COLUMN {col_def}',
                 )
                 await create_numbered_indexes(conn, schema_name, table_name, [column])
         except DBAPIError as exc:
