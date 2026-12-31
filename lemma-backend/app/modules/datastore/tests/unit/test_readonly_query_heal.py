@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 from uuid import uuid4
 
 import pytest
+from sqlalchemy.engine.result import IteratorResult, SimpleResultMetaData
 from sqlalchemy.exc import DBAPIError
 
 from app.modules.datastore.config import datastore_settings
@@ -44,24 +45,6 @@ class _Result:
 
     def one(self):
         return self._settings
-
-
-class _Stream:
-    def __init__(self):
-        self._rows = iter([{"one": 1}])
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self):
-        try:
-            row = next(self._rows)
-        except StopIteration:
-            raise StopAsyncIteration from None
-        return type("_Row", (), {"_mapping": row})()
-
-    async def close(self) -> None:
-        return None
 
 
 @dataclass
@@ -103,21 +86,28 @@ class _SchemaManager:
     def session_factory(self):
         manager = self
 
+        class _Connection:
+            async def exec_driver_sql(self, sql: str):
+                assert sql.startswith("EXPLAIN")
+                manager.runs += 1
+                if manager.refusal is not None and manager.refusals > 0:
+                    manager.refusals -= 1
+                    raise _DriverError(*manager.refusal)
+                return _Result()
+
+            async def run_sync(self, open_cursor):
+                return IteratorResult(SimpleResultMetaData(["one"]), iter([(1,)]))
+
         class _Session:
             async def execute(self, statement, params=None):
                 if str(statement).startswith("SET LOCAL ROLE"):
                     manager.roles.append(str(statement))
-                if str(statement).startswith("EXPLAIN"):
-                    manager.runs += 1
-                    if manager.refusal is not None and manager.refusals > 0:
-                        manager.refusals -= 1
-                        raise _DriverError(*manager.refusal)
                 if "current_setting" in str(statement) and manager.principal:
                     return _Result(tuple(manager.principal.settings().values()))
                 return _Result()
 
-            async def stream(self, statement):
-                return _Stream()
+            async def connection(self):
+                return _Connection()
 
         @asynccontextmanager
         async def session():

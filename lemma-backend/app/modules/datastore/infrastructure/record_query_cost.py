@@ -29,13 +29,13 @@ from __future__ import annotations
 
 import json
 
-from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from app.core.log.log import get_logger
 from app.modules.datastore.config import datastore_settings
 from app.modules.datastore.domain.errors import DatastoreQueryError
 from app.modules.datastore.infrastructure.record_errors import raise_record_read_error
+from app.modules.datastore.infrastructure.sql_identifiers import execute_verbatim
 
 logger = get_logger(__name__)
 
@@ -80,7 +80,9 @@ async def _explain(session, query: str) -> PlanDocument:
     It costs nothing at plan time and no extra round trip.
     """
     try:
-        explain = await session.execute(text(f"EXPLAIN (FORMAT JSON, VERBOSE) {query}"))
+        explain = await execute_verbatim(
+            await session.connection(), f"EXPLAIN (FORMAT JSON, VERBOSE) {query}"
+        )
         plan_json = explain.scalar_one()
     except DBAPIError as exc:
         logger.debug("datastore.record.query_plan.propagated", exc_info=True)

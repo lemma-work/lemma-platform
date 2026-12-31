@@ -139,11 +139,13 @@ async def test_a_change_the_condition_does_not_hold_for_is_recorded_as_skipped(
     assert (result.fired, result.skipped) == (1, {"condition_not_met": 2})
     shown = (await authenticated_client.get(path)).json()
     assert shown["last_fire_status"] == "TRIGGERED", shown
+    assert shown["last_skipped_because"] is None, shown
 
     result = await _deliver(schedule, _changes(4, 2, WriteIntent.NORMAL))
     assert (result.fired, result.skipped) == (0, {"condition_not_met": 2})
     shown = (await authenticated_client.get(path)).json()
     assert shown["last_fire_status"] == "FILTERED", shown
+    assert shown["last_skipped_because"] == "condition_not_met", shown
     assert len(await runs(schedule.id)) == 1
     skips = (await authenticated_client.get(f"{path}/skips")).json()["items"]
     assert [(s["reason"], s["count"]) for s in skips] == [

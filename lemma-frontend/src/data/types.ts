@@ -979,7 +979,7 @@ export interface PodSource {
      *  and whether the last fire worked — the fields the profile threw away. */
     listSchedules(podId: string): Promise<StandingJob[]>;
     /** Recent firings of one schedule, newest first. `skipped: false` (the
-     *  default) leaves out the events the schedule's filter skipped, which on a
+     *  default) leaves out the events that started nothing, which on a
      *  busy webhook would otherwise crowd out every real firing; `true` lists
      *  only those. */
     listScheduleRuns(podId: string, scheduleId: string, options?: { skipped?: boolean }): Promise<ScheduleRun[]>;
