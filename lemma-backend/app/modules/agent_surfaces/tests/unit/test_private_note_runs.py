@@ -44,6 +44,7 @@ def _refusing_observer(touched: list[str]) -> SurfaceAgentRunProgressObserver:
 
     return SurfaceAgentRunProgressObserver(
         contact_gate=_no_contact_refuses,
+        ok_gate=_nothing_waits,
         uow_factory=_uow_factory,
         egress_factory=_egress_factory,
     )
@@ -76,6 +77,11 @@ async def test_a_private_notes_run_never_reaches_the_platform():
     await observer.on_run_finished(conversation, ctx)
 
     assert touched == []
+
+
+async def _nothing_waits(conversation_id, run_id) -> bool:
+    del conversation_id, run_id
+    return False
 
 
 async def _no_contact_refuses(_conversation_id) -> bool:

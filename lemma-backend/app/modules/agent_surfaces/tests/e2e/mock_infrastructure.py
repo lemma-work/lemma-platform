@@ -1269,6 +1269,7 @@ class FakeTelegramServer:
         app.router.add_post(
             "/bot{token}/editMessageReplyMarkup", self._edit_message_reply_markup
         )
+        app.router.add_post("/bot{token}/deleteMessage", self._delete_message)
         app.router.add_post("/bot{token}/sendVoice", self._send_voice)
         app.router.add_post("/bot{token}/sendDocument", self._send_document)
         app.router.add_post("/bot{token}/sendChatAction", self._send_chat_action)
@@ -1422,6 +1423,13 @@ class FakeTelegramServer:
                 },
             }
         )
+
+    async def _delete_message(self, request: web.Request) -> web.Response:
+        failure = self._maybe_fail("deleteMessage")
+        if failure is not None:
+            return failure
+        self._store.add("TELEGRAM_DELETE", await request.json())
+        return web.json_response({"ok": True, "result": True})
 
     async def _send_rich_message(self, request: web.Request) -> web.Response:
         """The method Telegram sends are *actually* made with.

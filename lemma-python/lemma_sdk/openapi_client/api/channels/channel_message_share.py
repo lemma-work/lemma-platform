@@ -91,7 +91,9 @@ def sync_detailed(
 
      Share an agent's answer made with your own access with everybody in the
     channel. Until then only you read it; the others are shown that it was
-    given. Yours alone to share; sharing it again changes nothing.
+    given. Yours alone to share; sharing it again changes nothing. One that
+    waited for your OK, because people outside the pod read the group, is
+    posted there now -- which an agent acting for you may not do.
 
     Args:
         pod_id (UUID):
@@ -130,7 +132,9 @@ def sync(
 
      Share an agent's answer made with your own access with everybody in the
     channel. Until then only you read it; the others are shown that it was
-    given. Yours alone to share; sharing it again changes nothing.
+    given. Yours alone to share; sharing it again changes nothing. One that
+    waited for your OK, because people outside the pod read the group, is
+    posted there now -- which an agent acting for you may not do.
 
     Args:
         pod_id (UUID):
@@ -164,7 +168,9 @@ async def asyncio_detailed(
 
      Share an agent's answer made with your own access with everybody in the
     channel. Until then only you read it; the others are shown that it was
-    given. Yours alone to share; sharing it again changes nothing.
+    given. Yours alone to share; sharing it again changes nothing. One that
+    waited for your OK, because people outside the pod read the group, is
+    posted there now -- which an agent acting for you may not do.
 
     Args:
         pod_id (UUID):
@@ -201,7 +207,9 @@ async def asyncio(
 
      Share an agent's answer made with your own access with everybody in the
     channel. Until then only you read it; the others are shown that it was
-    given. Yours alone to share; sharing it again changes nothing.
+    given. Yours alone to share; sharing it again changes nothing. One that
+    waited for your OK, because people outside the pod read the group, is
+    posted there now -- which an agent acting for you may not do.
 
     Args:
         pod_id (UUID):

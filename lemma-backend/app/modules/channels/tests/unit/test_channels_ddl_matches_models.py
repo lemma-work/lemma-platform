@@ -28,7 +28,13 @@ _ADDED_BY_0082 = {
     "channel_questions": {
         "columns": ["group_ref TEXT"],
         "indexes": ["ix_channel_questions_group"],
+        "checks": [("'MESSAGE', 'DRAFT')", "'MESSAGE')")],
     },
+    "channel_message_deliveries": {
+        "columns": ["part_message_ids JSONB"],
+        "checks": [("'LINE_GONE', 'AWAITING_OK', 'NOT_POSTED',", "'LINE_GONE',")],
+    },
+    "channel_sources": {"columns": ["confirm_answers BOOLEAN"]},
 }
 
 
@@ -81,6 +87,9 @@ def _from_models(table: str) -> set[str]:
     for column in _added_later(table):
         assert column + "," in create, f"{table} declares no {column}"
         create = create.replace(column + ",", "", 1)
+    for now, before in _ADDED_BY_0082.get(table, {}).get("checks", []):
+        assert _normal(now) in create, f"{table} does not allow {now}"
+        create = create.replace(_normal(now), _normal(before), 1)
     return {create} | {
         _normal(str(CreateIndex(index).compile(dialect=dialect)))
         for index in model.indexes

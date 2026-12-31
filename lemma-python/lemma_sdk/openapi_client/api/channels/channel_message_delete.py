@@ -87,9 +87,11 @@ def sync_detailed(
 ) -> Response[Any | ErrorResponse]:
     """Delete Message
 
-     Delete a line: it keeps its place, saying nothing. One's own -- or,
-    for who may change the channel, anybody's, shown as removed by them. A
-    copy already sent outside Lemma stays as sent.
+     Delete a line: it keeps its place, saying nothing. One's own, an
+    agent's answer made for you -- or, for who may change the channel,
+    anybody's, shown as removed by them. A copy sent outside Lemma is deleted
+    there too on Slack, Teams and Telegram; elsewhere it stays, and the line's
+    sends say so.
 
     Args:
         pod_id (UUID):
@@ -126,9 +128,11 @@ def sync(
 ) -> Any | ErrorResponse | None:
     """Delete Message
 
-     Delete a line: it keeps its place, saying nothing. One's own -- or,
-    for who may change the channel, anybody's, shown as removed by them. A
-    copy already sent outside Lemma stays as sent.
+     Delete a line: it keeps its place, saying nothing. One's own, an
+    agent's answer made for you -- or, for who may change the channel,
+    anybody's, shown as removed by them. A copy sent outside Lemma is deleted
+    there too on Slack, Teams and Telegram; elsewhere it stays, and the line's
+    sends say so.
 
     Args:
         pod_id (UUID):
@@ -160,9 +164,11 @@ async def asyncio_detailed(
 ) -> Response[Any | ErrorResponse]:
     """Delete Message
 
-     Delete a line: it keeps its place, saying nothing. One's own -- or,
-    for who may change the channel, anybody's, shown as removed by them. A
-    copy already sent outside Lemma stays as sent.
+     Delete a line: it keeps its place, saying nothing. One's own, an
+    agent's answer made for you -- or, for who may change the channel,
+    anybody's, shown as removed by them. A copy sent outside Lemma is deleted
+    there too on Slack, Teams and Telegram; elsewhere it stays, and the line's
+    sends say so.
 
     Args:
         pod_id (UUID):
@@ -197,9 +203,11 @@ async def asyncio(
 ) -> Any | ErrorResponse | None:
     """Delete Message
 
-     Delete a line: it keeps its place, saying nothing. One's own -- or,
-    for who may change the channel, anybody's, shown as removed by them. A
-    copy already sent outside Lemma stays as sent.
+     Delete a line: it keeps its place, saying nothing. One's own, an
+    agent's answer made for you -- or, for who may change the channel,
+    anybody's, shown as removed by them. A copy sent outside Lemma is deleted
+    there too on Slack, Teams and Telegram; elsewhere it stays, and the line's
+    sends say so.
 
     Args:
         pod_id (UUID):

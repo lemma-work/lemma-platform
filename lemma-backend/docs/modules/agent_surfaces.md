@@ -376,6 +376,13 @@ is answered *for the pod*, in a group the pod has opened to them.
   member's own access shows its words to everybody in the group, unless the
   group keeps such answers to whoever asked (`answers_shared`, see
   [channels](channels.md#answers-made-with-a-members-access)).
+- **Where strangers read, an answer waits.** An answer made with a member's
+  access is not streamed, spoken or sent to a group people outside the pod are
+  in until that member says so (`services/channel_exposure`,
+  `contact_stream_gate.answer_waits_for_ok`; the rule is
+  [channels](channels.md#answers-that-wait-for-an-ok)). Typing still shows.
+  `confirm_answers` on the source's settings turns it on, off, or back to
+  deciding by who is there.
 - **A Telegram group can be added from Lemma.** `POST /pods/{pod_id}/channels/telegram-links`
   mints a one-use, hour-long code in Redis and returns
   `t.me/<bot>?startgroup=<code>` (`services/telegram_group_links.py`); Telegram
@@ -806,6 +813,18 @@ answered with who does answer.
   is in Slack now", a teammate's hello) is a work item
   (`surface.slack_manager_message`, `surface.slack_teammate_hello`) staged in
   the transaction that owes it and keyed by its cause.
+
+### Taking an answer back
+
+Deleting a line in Lemma deletes the copy a platform holds. The channel's
+`ChannelDeliveryRetracted` becomes `surface.line_retract`
+(`services/retractions`), which deletes every message the send became
+(`channel_message_deliveries.part_message_ids`; a send from before migration
+0082 knows only its first) through the adapter's `delete_sent_message`: Slack,
+Teams and Telegram. A line deleted while it is being sent is taken back as the
+send is recorded. WhatsApp, email and web chat have no such call, and Telegram
+refuses after about two days: the delivery then says the copy may still be
+there. Files sent beside an answer are not deleted.
 
 ## Authorization and security
 

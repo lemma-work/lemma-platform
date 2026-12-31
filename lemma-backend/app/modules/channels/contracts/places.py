@@ -31,6 +31,7 @@ from app.modules.channels.infrastructure.source_repository import (
     GROUP_SETTINGS,
     SourceRepository,
 )
+from app.modules.channels.services.drafts import confirms_answers
 from app.modules.channels.services.places import (
     ChannelPlaces,
     GroupHome,
@@ -46,6 +47,7 @@ __all__ = [
     "answers_every_line_at",
     "change_place",
     "confirm_group",
+    "confirms_answers_at",
     "conversation_at",
     "find_place",
     "forget_chat",
@@ -340,6 +342,13 @@ async def confirm_group(
         title=title,
         invite_link=invite_link,
     )
+
+
+async def confirms_answers_at(uow: SqlAlchemyUnitOfWork, source: Source) -> bool:
+    """Whether an agent's answer for a member waits for their OK before it is
+    posted here (``services/drafts``)."""
+    channel = await ChannelRepository(uow.session).get(source.channel_id)
+    return channel is not None and await confirms_answers(uow, channel, source)
 
 
 async def change_place(

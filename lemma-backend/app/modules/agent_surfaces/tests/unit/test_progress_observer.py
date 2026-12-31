@@ -129,6 +129,7 @@ class _SurfaceService:
 def _observer(service: _SurfaceService) -> SurfaceAgentRunProgressObserver:
     return SurfaceAgentRunProgressObserver(
         contact_gate=_no_contact_refuses,
+        ok_gate=_nothing_waits,
         uow_factory=_UowFactory(),
         egress_factory=lambda _uow: service,
     )
@@ -1121,6 +1122,11 @@ async def test_the_observer_never_sends_the_answer_it_only_takes_display_down():
     assert service.messages == []
     assert service.finished == []
     assert len(service.cleared) == 1
+
+
+async def _nothing_waits(conversation_id, run_id) -> bool:
+    del conversation_id, run_id
+    return False
 
 
 async def _no_contact_refuses(_conversation_id) -> bool:

@@ -19,6 +19,14 @@ export type SourceSettingsDetailResponse = {
     can_manage?: boolean;
     channel_id: string;
     /**
+     * An agent's answer for a member waits for that member's OK before it is posted here: `true` always, `false` never, `null` when people outside the pod are known to be in the group.
+     */
+    confirm_answers?: (boolean | null);
+    /**
+     * Answers here wait for an OK today, whichever way that is set.
+     */
+    confirms_answers_now?: boolean;
+    /**
      * The source's id, as the channel lists it.
      */
     id: string;

@@ -50,12 +50,14 @@ from app.modules.agent_surfaces.platforms.slack.message_blocks import (
 )
 from app.modules.agent_surfaces.platforms.delivery import (
     RetryPolicy,
+    note_message,
     note_partial_delivery,
     with_retry,
 )
 from app.modules.agent_surfaces.platforms.slack.streaming import (
     remove_processing_reaction,
 )
+from app.modules.agent_surfaces.platforms.slack.errors import is_slack_api_error
 from app.modules.agent_surfaces.platforms.slack.client import (
     build_slack_client,
     classify_slack_error,
@@ -263,6 +265,7 @@ class SlackPlatformService(SlackChannelReadsMixin, SlackFilesMixin):
                 payload.update(identity_kwargs)
                 payload["ephemeral_user"] = ephemeral_user
                 ts = await self._post_message(client, payload)
+                note_message(ts)
                 first = first or ts
         except Exception:
             if index:
@@ -275,6 +278,30 @@ class SlackPlatformService(SlackChannelReadsMixin, SlackFilesMixin):
         if not ephemeral_user:
             await remove_processing_reaction(self.credentials, event)
         return first
+
+    async def delete_message(
+        self, *, event: ParsedInboundSurfaceEvent, message_id: str
+    ) -> None:
+        """Delete one of the bot's own messages from the chat ``event`` is in."""
+        token = slack_access_token(self.credentials)
+        channel = reply_target_as(event, SlackReplyTarget).channel
+        if not token or not channel:
+            raise unsendable("Slack", access_token=token, channel=channel)
+        client = await build_slack_client(self.credentials)
+        try:
+            await with_retry(
+                lambda: client.chat_delete(channel=channel, ts=message_id),
+                policy=self._retry_policy,
+                classify=classify_slack_error,
+                retry_after=slack_retry_after,
+            )
+        except Exception as exc:
+            if (
+                is_slack_api_error(exc)
+                and (exc.response or {}).get("error") == "message_not_found"
+            ):
+                return
+            raise
 
     async def acknowledge_interaction(
         self,

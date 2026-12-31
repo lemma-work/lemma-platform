@@ -41,6 +41,7 @@ from app.modules.agent_surfaces.platforms.base import BaseSurfaceAdapter
 from app.modules.agent_surfaces.platforms.common import platform_transport_errors
 from app.modules.agent_surfaces.platforms.delivery import (
     RetryPolicy,
+    note_message,
     note_partial_delivery,
     with_retry,
 )
@@ -181,8 +182,36 @@ class TeamsSurfaceEgress(BaseSurfaceAdapter):
                         exc_info=True,
                     )
                 raise
+            note_message(activity_id)
             first = first or activity_id
         return first
+
+    async def delete_sent_message(
+        self,
+        *,
+        credentials: SurfaceCredentials,
+        event: ParsedInboundSurfaceEvent,
+        message_id: str,
+    ) -> None:
+        """Delete one of the bot's own activities; one already gone is deleted."""
+        del credentials
+        url, token = await self._activities_endpoint(event, None)
+
+        async def delete() -> None:
+            async with outbound_http(_BOT_FRAMEWORK_TIMEOUT) as http:
+                response = await http.delete(
+                    f"{url}/{quote(message_id, safe='')}",
+                    headers=client.auth_headers(token),
+                )
+            if response.status_code != httpx.codes.NOT_FOUND:
+                response.raise_for_status()
+
+        await with_retry(
+            delete,
+            policy=self._retry_policy,
+            classify=client.classify_teams_error,
+            retry_after=client.teams_retry_after,
+        )
 
     async def _activities_endpoint(
         self, event: ParsedInboundSurfaceEvent, metadata: dict[str, Any] | None

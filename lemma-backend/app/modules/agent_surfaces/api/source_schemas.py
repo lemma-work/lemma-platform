@@ -35,11 +35,19 @@ class WhatsAppGroupRequest(BaseModel):
 
 
 class SourceUpdateRequest(BaseModel):
-    """Absent is unchanged; neither field can be cleared."""
+    """Absent is unchanged. Only `confirm_answers` can be cleared."""
 
     answers_outsiders: bool | None = Field(
         default=None,
         description="Answer people outside the pod here, or stop.",
+    )
+    confirm_answers: bool | None = Field(
+        default=None,
+        description=(
+            "Hold an agent's answer until the member it was made for says it can "
+            "be posted here: `true` always, `false` never, `null` when people "
+            "outside the pod are known to be in the group."
+        ),
     )
     owner: Literal["me"] | None = Field(
         default=None,
@@ -77,6 +85,8 @@ def settings_response(
         shared_externally=group.shared_externally,
         owner=owner,
         answers_outsiders=group.answers_outsiders,
+        confirm_answers=group.confirm_answers,
+        confirms_answers_now=state.confirms_answers_now,
         welcomes_outsiders=state.answers_outsiders_now,
         bot_answers_outsiders=state.bot_answers_outsiders,
         can_manage=can_manage,

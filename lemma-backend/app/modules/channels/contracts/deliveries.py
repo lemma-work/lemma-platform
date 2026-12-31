@@ -23,9 +23,14 @@ from uuid import UUID
 
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
 from app.core.infrastructure.work import facts
-from app.modules.channels.contracts.facts import ChannelDeliveryDue
+from app.modules.channels.contracts.facts import (
+    ChannelDeliveryDue,
+    ChannelDeliveryRetracted,
+)
 from app.modules.channels.domain.entities import Delivery, DeliveryReasonCode
 from app.modules.channels.infrastructure.deliveries import DeliveryRepository
+from app.modules.channels.infrastructure.lines import LineRepository
+from app.modules.channels.infrastructure.settled_deliveries import SettledDeliveries
 from app.modules.channels.services.pushes import fold_back
 
 __all__ = [
@@ -39,13 +44,16 @@ __all__ = [
     "delivery_folded",
     "delivery_interrupted",
     "delivery_noted",
+    "delivery_parts_sent",
     "delivery_sent",
     "delivery_skipped",
+    "delivery_taken_back",
     "delivery_undelivered",
     "delivery_unnoted",
     "due_fact",
     "lapsed_delivery",
     "reclaim_delivery",
+    "retracted_fact",
     "retry_delivery",
 ]
 
@@ -197,6 +205,33 @@ async def delivery_dead(
         code=code,
         reason=reason,
         platform=platform,
+    )
+
+
+async def delivery_parts_sent(
+    uow: SqlAlchemyUnitOfWork, delivery: Delivery, message_ids: Sequence[str]
+) -> None:
+    """The messages the platform made of the line. One whose line was deleted
+    while it was being sent is taken back now that they are known: deleting
+    it found nothing sent yet."""
+    if delivery.source_id is None or not message_ids:
+        return
+    await SettledDeliveries(uow.session).remember_parts(delivery.id, message_ids)
+    line = await LineRepository(uow.session).get(delivery.message_id)
+    if line is not None and line.is_deleted:
+        await facts.emit(uow, retracted_fact(delivery))
+
+
+async def delivery_taken_back(
+    uow: SqlAlchemyUnitOfWork, delivery_id: UUID, *, reason: str
+) -> None:
+    """What became of deleting the sent copy, for a member to read."""
+    await SettledDeliveries(uow.session).taken_back(delivery_id, reason=reason)
+
+
+def retracted_fact(delivery: Delivery) -> ChannelDeliveryRetracted:
+    return ChannelDeliveryRetracted(
+        pod_id=delivery.pod_id, delivery_id=delivery.id, target=delivery.target_key
     )
 
 

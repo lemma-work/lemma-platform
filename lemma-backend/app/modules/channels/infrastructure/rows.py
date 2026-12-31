@@ -131,6 +131,7 @@ def source_entity(row: ChannelSourceModel, *, surface_id: UUID | None = None) ->
         owner_user_id=row.owner_user_id,
         answers_outsiders=row.answers_outsiders,
         shared_externally=row.shared_externally,
+        confirm_answers=row.confirm_answers,
         invite_link=row.invite_link,
         request_id=row.request_id,
         created_at=row.created_at,
@@ -198,7 +199,11 @@ def sender_of(row: ChannelMessageModel) -> Sender:
 
 
 def _asked_by(row: ChannelQuestionModel) -> Asker | None:
-    if row.asker_conversation_id is None and row.asker_workflow_run_id is None:
+    if (
+        row.asker_conversation_id is None
+        and row.asker_workflow_run_id is None
+        and row.asker != QuestionAsker.DRAFT.value
+    ):
         return None
     return Asker(
         kind=QuestionAsker(row.asker),
@@ -288,6 +293,7 @@ def delivery_entity(row: ChannelMessageDeliveryModel) -> Delivery:
         lines=row.lines,
         urgent=row.urgent,
         external_message_id=row.external_message_id,
+        part_message_ids=tuple(row.part_message_ids or ()),
         attempts=row.attempts,
         next_attempt_at=row.next_attempt_at,
         claimed_at=row.claimed_at,

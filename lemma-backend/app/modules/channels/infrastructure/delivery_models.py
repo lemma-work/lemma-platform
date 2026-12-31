@@ -32,6 +32,7 @@ from sqlalchemy import (
     Text,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.infrastructure.db.base import Base, UUIDAuditBase
@@ -170,6 +171,9 @@ class ChannelMessageDeliveryModel(UUIDAuditBase):
     urgent: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=False, server_default=text("false")
     )
+    #: Every message the platform made of the line, when it named any: what
+    #: taking the line back deletes. ``external_message_id`` is the first.
+    part_message_ids: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     external_message_id: Mapped[str | None] = mapped_column(Text, nullable=True)
     attempts: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default=text("0")

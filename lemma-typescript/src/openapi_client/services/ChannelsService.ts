@@ -637,9 +637,11 @@ export class ChannelsService {
     }
     /**
      * Delete Message
-     * Delete a line: it keeps its place, saying nothing. One's own -- or,
-     * for who may change the channel, anybody's, shown as removed by them. A
-     * copy already sent outside Lemma stays as sent.
+     * Delete a line: it keeps its place, saying nothing. One's own, an
+     * agent's answer made for you -- or, for who may change the channel,
+     * anybody's, shown as removed by them. A copy sent outside Lemma is deleted
+     * there too on Slack, Teams and Telegram; elsewhere it stays, and the line's
+     * sends say so.
      * @param podId
      * @param channelId
      * @param messageId
@@ -891,7 +893,9 @@ export class ChannelsService {
      * Share Message
      * Share an agent's answer made with your own access with everybody in the
      * channel. Until then only you read it; the others are shown that it was
-     * given. Yours alone to share; sharing it again changes nothing.
+     * given. Yours alone to share; sharing it again changes nothing. One that
+     * waited for your OK, because people outside the pod read the group, is
+     * posted there now -- which an agent acting for you may not do.
      * @param podId
      * @param channelId
      * @param messageId

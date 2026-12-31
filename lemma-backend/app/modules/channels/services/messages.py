@@ -21,6 +21,8 @@ from uuid import UUID
 
 from app.core.authorization.delegation import effective_agent_id
 from app.core.infrastructure.db.uow import SqlAlchemyUnitOfWork
+from app.core.infrastructure.work import facts
+from app.modules.channels.contracts.facts import ChannelDeliveryRetracted
 from app.modules.channels.domain.entities import (
     Channel,
     ChannelKind,
@@ -30,6 +32,7 @@ from app.modules.channels.domain.entities import (
     SenderKind,
     Source,
 )
+from app.modules.channels.domain.deliveries import DeliveryReasonCode
 from app.modules.channels.domain.idempotency import member_line_name
 from app.modules.channels.domain.parts import MAX_PARTS, MentionPart, Part
 from app.modules.channels.domain.projection import shareable_by
@@ -39,6 +42,8 @@ from app.modules.channels.infrastructure.names import Names
 from app.modules.channels.infrastructure.mentions import drop_mentions, sync_mentions
 from app.modules.channels.infrastructure.repository import ChannelRepository
 from app.modules.channels.infrastructure.source_repository import SourceRepository
+from app.modules.channels.infrastructure.settled_deliveries import SettledDeliveries
+from app.modules.channels.services import drafts
 from app.modules.channels.services.posting import Post, Timeline
 from app.modules.channels.services.pushes import push_named
 from app.modules.channels.services.viewers import member_sees
@@ -252,27 +257,53 @@ class MemberLines:
         moderates: bool = False,
     ) -> ChannelMessage:
         """Delete one's own line -- or, for whoever ``moderates`` the channel
-        (may change it), anybody's: a member's, a contact's, an agent's. A copy
-        already sent outside Lemma stays as sent."""
+        (may change it), anybody's: a member's, a contact's, an agent's. An
+        agent's answer is also deleted by the member it was made for. A copy
+        sent outside Lemma is deleted there too, where its platform allows it,
+        and one still waiting for an OK never goes."""
         line = await self._in_this(channel, message_id)
         sender = line.sender
         wrote_it = sender.kind is SenderKind.MEMBER and sender.user_id == user_id
-        if not wrote_it and not moderates:
+        theirs = sender.kind is SenderKind.AGENT and drafts.made_for(sender) == user_id
+        if not wrote_it and not theirs and not moderates:
             raise LineRefused(
-                "Only who wrote a line, or who may change the channel, can delete it",
+                "Only who wrote a line, or asked for it, or may change the "
+                "channel, can delete it",
                 status_code=403,
             )
         deleted = await erase_line(self.uow, message_id=line.id, by_user_id=user_id)
         if deleted is None:
             raise LineRefused("That line was deleted already")
+        await drafts.keep_back(
+            self.uow,
+            line.id,
+            by=user_id if theirs else None,
+            code=DeliveryReasonCode.LINE_GONE,
+            reason="The line was deleted before it went.",
+        )
+        for delivery in await SettledDeliveries(self.uow.session).at_places(line.id):
+            await facts.emit(
+                self.uow,
+                ChannelDeliveryRetracted(
+                    pod_id=delivery.pod_id,
+                    delivery_id=delivery.id,
+                    target=delivery.target_key,
+                ),
+            )
         return deleted
 
     async def share(
-        self, channel: Channel, message_id: UUID, *, user_id: UUID
+        self,
+        channel: Channel,
+        message_id: UUID,
+        *,
+        user_id: UUID,
+        through_agent: bool = False,
     ) -> ChannelMessage:
         """Share an agent's answer made with ``user_id``'s own access with
         everybody in the channel. Only theirs to share; sharing one already
-        shared changes nothing."""
+        shared changes nothing. One that waited for their OK to be posted
+        outside goes now -- which is never an agent's to say."""
         line = await self.lines.get(message_id)
         if line is None or line.channel_id != channel.id:
             raise LineRefused("That line is not in this channel", status_code=404)
@@ -287,6 +318,11 @@ class MemberLines:
                     status_code=403,
                 )
             raise LineRefused("Everybody here can read that line already")
+        if through_agent and await drafts.is_held(self.uow, line.id):
+            raise LineRefused(
+                "Only the person it was made for can say this may be posted",
+                status_code=403,
+            )
         shared = await self.lines.share(line.id)
         if shared is None:
             # Shared, or deleted, meanwhile: as it is now.
@@ -294,6 +330,7 @@ class MemberLines:
             if now is None or now.is_deleted:
                 raise LineRefused("That line was deleted")
             return now
+        await drafts.release(self.uow, line.id, by=user_id)
         return shared
 
     async def _in_this(self, channel: Channel, message_id: UUID) -> ChannelMessage:

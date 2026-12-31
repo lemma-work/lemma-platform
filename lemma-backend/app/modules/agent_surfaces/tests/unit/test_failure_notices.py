@@ -122,6 +122,7 @@ async def test_the_observer_says_nothing_itself_when_a_run_fails():
 
     observer = SurfaceAgentRunProgressObserver(
         contact_gate=_no_contact_refuses,
+        ok_gate=_nothing_waits,
         uow_factory=_UowFactory(),
         egress_factory=lambda _uow: egress,
     )
@@ -319,6 +320,11 @@ def test_a_plan_item_never_shows_reasoning_or_a_credential():
     assert secret not in drawn
     assert "should I?" not in drawn
     assert "Open the PR" in drawn
+
+
+async def _nothing_waits(conversation_id, run_id) -> bool:
+    del conversation_id, run_id
+    return False
 
 
 async def _no_contact_refuses(_conversation_id) -> bool:

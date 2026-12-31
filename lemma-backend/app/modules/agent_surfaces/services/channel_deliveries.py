@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from uuid import UUID
@@ -104,6 +105,7 @@ from app.modules.channels.contracts.deliveries import (
     delivery_folded,
     delivery_interrupted,
     delivery_noted,
+    delivery_parts_sent,
     delivery_sent,
     delivery_skipped,
     lapsed_delivery,
@@ -206,7 +208,7 @@ class ChannelDeliveries:
                 transient=outcome.result is Result.FAILED,
                 seconds=elapsed,
             )
-        await self._record(work.delivery, outcome)
+        await self._record(work.delivery, outcome, message_ids=sends.message_ids)
 
     async def _outcome(self, work: _Work) -> Outcome:
         if work.line.is_deleted:
@@ -518,7 +520,9 @@ class ChannelDeliveries:
             line=work.line,
         )
 
-    async def _record(self, delivery: Delivery, outcome: Outcome) -> None:
+    async def _record(
+        self, delivery: Delivery, outcome: Outcome, *, message_ids: Sequence[str] = ()
+    ) -> None:
         reason = outcome.reason or "Not sent."
         code = outcome.code or Code.TRANSIENT
         async with self.uow_factory() as uow:
@@ -560,6 +564,11 @@ class ChannelDeliveries:
                         platform=outcome.platform,
                         retry_after=outcome.retry_after,
                     )
+            # A live stream the answer closed is a message too, noted by nobody.
+            first = [outcome.external_message_id] if outcome.external_message_id else []
+            await delivery_parts_sent(
+                uow, delivery, list(dict.fromkeys([*first, *message_ids]))
+            )
             # The next line to this target was waiting on this one.
             await announce_next_for_target(uow, delivery)
             await uow.commit()

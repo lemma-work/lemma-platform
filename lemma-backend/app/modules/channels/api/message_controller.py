@@ -331,9 +331,11 @@ async def edit_message(
 async def delete_message(
     pod_id: UUID, channel_id: UUID, message_id: UUID, uow: UoWDep, caller: CallerDep
 ) -> None:
-    """Delete a line: it keeps its place, saying nothing. One's own -- or,
-    for who may change the channel, anybody's, shown as removed by them. A
-    copy already sent outside Lemma stays as sent."""
+    """Delete a line: it keeps its place, saying nothing. One's own, an
+    agent's answer made for you -- or, for who may change the channel,
+    anybody's, shown as removed by them. A copy sent outside Lemma is deleted
+    there too on Slack, Teams and Telegram; elsewhere it stays, and the line's
+    sends say so."""
     channel = await _writable(uow, caller, channel_id)
     try:
         deleted = await MemberLines(uow).delete(
@@ -361,14 +363,26 @@ async def delete_message(
     dependencies=[require_action(Permissions.CHANNEL_WRITE)],
 )
 async def share_message(
-    pod_id: UUID, channel_id: UUID, message_id: UUID, uow: UoWDep, caller: CallerDep
+    pod_id: UUID,
+    channel_id: UUID,
+    message_id: UUID,
+    uow: UoWDep,
+    caller: CallerDep,
+    ctx: PodContextDep,
 ) -> ChannelMessageResponse:
     """Share an agent's answer made with your own access with everybody in the
     channel. Until then only you read it; the others are shown that it was
-    given. Yours alone to share; sharing it again changes nothing."""
+    given. Yours alone to share; sharing it again changes nothing. One that
+    waited for your OK, because people outside the pod read the group, is
+    posted there now -- which an agent acting for you may not do."""
     channel = await _writable(uow, caller, channel_id)
     try:
-        line = await MemberLines(uow).share(channel, message_id, user_id=caller.user_id)
+        line = await MemberLines(uow).share(
+            channel,
+            message_id,
+            user_id=caller.user_id,
+            through_agent=ctx.actor_type is ActorType.DELEGATED_USER_WORKLOAD,
+        )
     except LineRefused as refused:
         raise _refused(refused) from refused
     await uow.commit()

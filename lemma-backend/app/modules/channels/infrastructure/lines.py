@@ -188,11 +188,12 @@ class LineRepository:
     # -- writing -------------------------------------------------------------------
 
     async def append(
-        self, channel_id: UUID, line: NewLine
+        self, channel_id: UUID, line: NewLine, *, held: bool = False
     ) -> tuple[ChannelMessage, bool]:
         """Add a line, or return the one this message already made. ``True``
         only for a line written now. Inside ``revisions.holding``: the
-        channel's head is written once the post is done."""
+        channel's head is written once the post is done. ``held``: it waits
+        for the OK of whoever it was made for, and is theirs alone until then."""
         earlier = await self._written_before(channel_id, line)
         if earlier is not None:
             return earlier, False
@@ -204,7 +205,7 @@ class LineRepository:
         if earlier is not None:
             return earlier, False
         # An answer asked for in front of a group is the group's to read.
-        shared = shared_when_posted(
+        shared = not held and shared_when_posted(
             line.sender, kind=ChannelKind(head.kind), answers_shared=head.answers_shared
         )
         row = ChannelMessageModel(

@@ -32,6 +32,8 @@ from app.modules.agent_surfaces.platforms.rendering import (
 )
 from app.modules.agent_surfaces.services.contact_stream_gate import (
     ContactGate,
+    OkGate,
+    answer_waits_for_ok,
     contact_refuses_answers,
 )
 from app.modules.agent_surfaces.services.egress_service import SurfaceEgress
@@ -112,6 +114,7 @@ class SurfaceAgentRunProgressObserver(
         uow_factory: UnitOfWorkFactory,
         egress_factory: Callable[[SqlAlchemyUnitOfWork], SurfaceEgress],
         contact_gate: ContactGate | None = None,
+        ok_gate: OkGate | None = None,
     ) -> None:
         self.uow_factory = uow_factory
         self.egress_factory = egress_factory
@@ -120,6 +123,12 @@ class SurfaceAgentRunProgressObserver(
         self.contact_gate: ContactGate = contact_gate or (
             lambda conversation_id: contact_refuses_answers(
                 uow_factory, conversation_id
+            )
+        )
+        #: Whether a member's answer waits for their OK before it is posted.
+        self.ok_gate: OkGate = ok_gate or (
+            lambda conversation_id, run_id: answer_waits_for_ok(
+                uow_factory, conversation_id, run_id
             )
         )
         self._typing_task: asyncio.Task[None] | None = None
@@ -171,6 +180,9 @@ class SurfaceAgentRunProgressObserver(
         # platform -- no stream, no typing, no answer. See `domain/private_notes`
         # in the agent module; the run's context says so from its first event.
         self._stays_in_lemma = False
+        #: The answer will wait for its asker's OK before it is posted: the
+        #: chat sees that the agent is working, and nothing it writes.
+        self._answer_waits = False
         #: The platform the run talks over, from its context
         #: (``agent_surfaces`` records it; the agent hands it to the run).
         self._platform: str | None = None
@@ -192,8 +204,14 @@ class SurfaceAgentRunProgressObserver(
             # Their answer will not go; neither does anything leading up to it.
             self._stays_in_lemma = True
             return
+        if conversation.contact_id is None:
+            self._answer_waits = await self.ok_gate(conversation.id, ctx.agent_run_id)
         capabilities = PLATFORM_CAPABILITIES.get(platform or "")
-        if capabilities is not None and capabilities.finishes_stream_with_answer:
+        if (
+            capabilities is not None
+            and capabilities.finishes_stream_with_answer
+            and not self._answer_waits
+        ):
             # Open the stream up front. Slack shows a live indicator on an open
             # stream, which is the only "working on it" signal a *channel* gets
             # — setStatus is assistant-DM only, and waiting for the first token
@@ -233,7 +251,8 @@ class SurfaceAgentRunProgressObserver(
             return
 
         if event.type == AgentEventType.TOKEN:
-            await self._on_token(event, conversation)
+            if not self._answer_waits:
+                await self._on_token(event, conversation)
             return
 
         if _is_agent_host_permission_event(event):
@@ -241,6 +260,9 @@ class SurfaceAgentRunProgressObserver(
             # like any other approval, but leave the run's delivery state alone
             # so the answer that follows still arrives as its final message.
             await self._handle_waiting_event(event, conversation, ends_run=False)
+            return
+
+        if self._answer_waits:
             return
 
         platform = self._platform

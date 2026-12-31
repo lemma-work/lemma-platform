@@ -99,12 +99,12 @@ def _question_lines(waiting: Waiting) -> list[str]:
 
 def shown_to_the_agent(question: Question) -> bool:
     """What a member's agent may answer for them: a question or a form put to
-    them -- never an approval (their own tap only), and never a question an
-    agent paused on (its run takes the answer)."""
-    return (
-        question.kind in (QuestionKind.ASK, QuestionKind.FORM)
-        and question.asker is not QuestionAsker.TOOL
-    )
+    them -- never an approval or an answer waiting to be posted (their own tap
+    only), and never a question an agent paused on (its run takes it)."""
+    return question.kind in (
+        QuestionKind.ASK,
+        QuestionKind.FORM,
+    ) and question.asker not in (QuestionAsker.TOOL, QuestionAsker.DRAFT)
 
 
 def render_open_questions(questions: list[Waiting]) -> str:

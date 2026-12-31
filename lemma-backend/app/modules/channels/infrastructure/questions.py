@@ -111,6 +111,8 @@ def _orphaned() -> ColumnElement[bool]:
     q = ChannelQuestionModel
     return and_(
         still_waiting(),
+        # A draft's question is asked by a line, never by either.
+        q.asker != QuestionAsker.DRAFT.value,
         q.asker_conversation_id.is_(None),
         q.asker_workflow_run_id.is_(None),
     )

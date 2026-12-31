@@ -27,6 +27,7 @@ from app.modules.agent_surfaces.domain.adapter_port import (
     InboundReader,
     InChatSetup,
     OutboundDelivery,
+    MessageRetractor,
     PlacePrivacyReader,
     ReplyWindowReopener,
     in_chat_setup,
@@ -75,6 +76,7 @@ _PORT = (
 _IN_CHAT_SETUP = _port_methods(InChatSetup)
 _REPLY_WINDOW = _port_methods(ReplyWindowReopener)
 _PLACE_PRIVACY = _port_methods(PlacePrivacyReader)
+_RETRACTS = _port_methods(MessageRetractor)
 
 
 @pytest.mark.parametrize("platform, adapter", _registered_adapters())
@@ -87,7 +89,7 @@ def test_adapter_exposes_nothing_the_port_does_not_name(platform, adapter):
         for name in _public_methods(cls)
     }
     undeclared = sorted(
-        exposed - _PORT - _IN_CHAT_SETUP - _REPLY_WINDOW - _PLACE_PRIVACY
+        exposed - _PORT - _IN_CHAT_SETUP - _REPLY_WINDOW - _PLACE_PRIVACY - _RETRACTS
     )
     assert not undeclared, (
         f"{platform} exposes {undeclared}, which no port declares. Shared code "

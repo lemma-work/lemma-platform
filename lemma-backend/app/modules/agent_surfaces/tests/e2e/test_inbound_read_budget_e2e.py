@@ -81,17 +81,20 @@ def _no_typing_keepalive(monkeypatch):
 #: that one answers, so the send replies to it in place rather than to
 #: whatever the place heard last. (The questions waiting on the member are
 #: ``channel_questions`` now.)
+#:
+#: And once more as the send is recorded: a line deleted while it was going out
+#: is taken back then, since deleting it found nothing sent.
 _FIRST_MESSAGE = {
     "agent_surfaces": 7,
     "channel_sources": 10,
-    "channel_messages": 9,
+    "channel_messages": 10,
     "agent_surface_external_users": 4,
     "surface_verified_identities": 2,
 }
 _LATER_MESSAGE = {
     "agent_surfaces": 5,
     "channel_sources": 8,
-    "channel_messages": 9,
+    "channel_messages": 10,
     "agent_surface_external_users": 4,
     "surface_verified_identities": 2,
 }

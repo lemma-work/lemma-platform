@@ -18,14 +18,17 @@ T = TypeVar("T", bound="SourceUpdateRequest")
 
 @_attrs_define
 class SourceUpdateRequest:
-    """Absent is unchanged; neither field can be cleared.
+    """Absent is unchanged. Only `confirm_answers` can be cleared.
 
     Attributes:
         answers_outsiders (bool | None | Unset): Answer people outside the pod here, or stop.
+        confirm_answers (bool | None | Unset): Hold an agent's answer until the member it was made for says it can be
+            posted here: `true` always, `false` never, `null` when people outside the pod are known to be in the group.
         owner (Literal['me'] | None | Unset): `me`: answer for its outsiders yourself from now on.
     """
 
     answers_outsiders: bool | None | Unset = UNSET
+    confirm_answers: bool | None | Unset = UNSET
     owner: Literal["me"] | None | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
@@ -35,6 +38,12 @@ class SourceUpdateRequest:
             answers_outsiders = UNSET
         else:
             answers_outsiders = self.answers_outsiders
+
+        confirm_answers: bool | None | Unset
+        if isinstance(self.confirm_answers, Unset):
+            confirm_answers = UNSET
+        else:
+            confirm_answers = self.confirm_answers
 
         owner: Literal["me"] | None | Unset
         if isinstance(self.owner, Unset):
@@ -47,6 +56,8 @@ class SourceUpdateRequest:
         field_dict.update({})
         if answers_outsiders is not UNSET:
             field_dict["answers_outsiders"] = answers_outsiders
+        if confirm_answers is not UNSET:
+            field_dict["confirm_answers"] = confirm_answers
         if owner is not UNSET:
             field_dict["owner"] = owner
 
@@ -65,6 +76,15 @@ class SourceUpdateRequest:
 
         answers_outsiders = _parse_answers_outsiders(d.pop("answers_outsiders", UNSET))
 
+        def _parse_confirm_answers(data: object) -> bool | None | Unset:
+            if data is None:
+                return data
+            if isinstance(data, Unset):
+                return data
+            return cast(bool | None | Unset, data)
+
+        confirm_answers = _parse_confirm_answers(d.pop("confirm_answers", UNSET))
+
         def _parse_owner(data: object) -> Literal["me"] | None | Unset:
             if data is None:
                 return data
@@ -82,6 +102,7 @@ class SourceUpdateRequest:
 
         source_update_request = cls(
             answers_outsiders=answers_outsiders,
+            confirm_answers=confirm_answers,
             owner=owner,
         )
 

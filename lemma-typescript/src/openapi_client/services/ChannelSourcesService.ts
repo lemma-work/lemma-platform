@@ -110,8 +110,9 @@ export class ChannelSourcesService {
     }
     /**
      * Update Source
-     * Switch outsiders on or off in one group, or take it over (`owner: "me"`).
-     * Absent is unchanged; neither can be cleared.
+     * Switch outsiders on or off in one group, take it over (`owner: "me"`),
+     * or say whether agents' answers wait for an OK there (`confirm_answers`,
+     * which `null` leaves to who is in the group). Absent is unchanged.
      *
      * The member who answers for the group may; so may anybody who configures the
      * bot when nobody in the pod answers for it, and an admin of the pod, whose

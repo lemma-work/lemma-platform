@@ -47,6 +47,7 @@ from app.modules.agent_surfaces.domain.surface_event_metadata import (
 from app.modules.agent_surfaces.platforms import common
 from app.modules.agent_surfaces.platforms.delivery import (
     RetryPolicy,
+    note_message,
     note_partial_delivery,
     with_retry,
 )
@@ -63,6 +64,7 @@ from app.modules.agent_surfaces.platforms.telegram.client import (
 )
 from app.modules.agent_surfaces.platforms.telegram.message_experience import (
     acknowledge_interaction as acknowledge_telegram_interaction,
+    delete_message,
     end_progress as end_telegram_progress,
     first_message_id,
     reply_parameters as telegram_reply_parameters,
@@ -226,6 +228,7 @@ class TelegramPlatformService:
                 payload["reply_markup"] = reply_markup
             try:
                 sent.append(await self._send_chunk(payload, raw_chunk))
+                note_message(first_message_id(sent[-1:]))
             except platform_transport_errors():
                 if index:
                     # Earlier chunks are already in the chat. The caller only
@@ -280,6 +283,11 @@ class TelegramPlatformService:
             show_alert=show_alert,
             clear_actions=clear_actions,
         )
+
+    async def delete_message(
+        self, event: ParsedInboundSurfaceEvent, message_id: str
+    ) -> None:
+        await delete_message(self._call_with_retry, event, message_id)
 
     async def _call_with_retry(
         self, method: str, payload: dict[str, Any]

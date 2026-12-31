@@ -33,7 +33,7 @@ from app.modules.agent_surfaces.domain.ingress_request import (
 from app.modules.agent_surfaces.infrastructure.adapters.registry import (
     SurfacePlatformAdapterRegistry,
 )
-from app.modules.channels.contracts.places import place_heard_on
+from app.modules.channels.contracts.places import confirms_answers_at, place_heard_on
 from app.modules.agent_surfaces.services.group_updates import apply_group_updates
 from app.modules.agent_surfaces.services.whatsapp_groups import WhatsAppGroupOpener
 from app.modules.agent_surfaces.tests.e2e.helpers import (
@@ -318,7 +318,7 @@ async def test_a_member_is_answered_as_themselves_when_they_name_the_bot(
     await _set_user_mobile_number(
         db_session, user_id=fixed_test_user["id"], mobile_number=MEMBER
     )
-    await _open_group(
+    _, group = await _open_group(
         surface_id=UUID(surface["id"]), owner=owner, message_store=message_store
     )
 
@@ -340,6 +340,15 @@ async def test_a_member_is_answered_as_themselves_when_they_name_the_bot(
     sent = await wait_for_messages(message_store, "WHATSAPP", min_count=1)
     answer = [message for message in sent if message.get("type") == "text"][-1]
     assert (answer["recipient_type"], answer["to"]) == ("group", GROUP)
+    # Heard before their number was recognised, and still nobody outside: the
+    # line is theirs, and the answer did not wait for an OK.
+    [asked] = [
+        line
+        for line in await timeline(db_session, group, limit=10)
+        if line.external_message_id == "wamid.g2"
+    ]
+    assert (asked.sender.user_id, asked.sender.contact_id) == (owner, None)
+    assert not await confirms_answers_at(SqlAlchemyUnitOfWork(db_session), group)
 
 
 async def test_talk_nobody_put_to_the_bot_is_logged_and_left_alone(

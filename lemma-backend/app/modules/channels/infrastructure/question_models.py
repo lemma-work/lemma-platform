@@ -50,7 +50,7 @@ class ChannelQuestionModel(Base):
             name="ck_channel_questions_awaits_one",
         ),
         CheckConstraint(
-            "asker IN ('TOOL', 'WORKFLOW', 'MESSAGE')",
+            "asker IN ('TOOL', 'WORKFLOW', 'MESSAGE', 'DRAFT')",
             name="ck_channel_questions_asker",
         ),
         # Which of the asker's ids it may name. Not that it names one: each is
@@ -165,7 +165,8 @@ class ChannelQuestionModel(Base):
     #: ``TOOL``: an agent's paused ``ask_user`` or approval, in
     #: ``asker_conversation_id``. ``WORKFLOW``: a workflow's form, in
     #: ``asker_workflow_run_id``. ``MESSAGE``: a question one member's agent
-    #: put to another, from ``asker_conversation_id``.
+    #: put to another, from ``asker_conversation_id``. ``DRAFT``: an answer
+    #: waiting for an OK to be posted, whose line is ``asker_key``.
     asker: Mapped[str] = mapped_column(String(10), nullable=False)
     asker_conversation_id: Mapped[UUID | None] = mapped_column(
         ForeignKey("agent_conversations.id", ondelete="SET NULL"), nullable=True

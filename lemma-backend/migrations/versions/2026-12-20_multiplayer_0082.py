@@ -25,9 +25,11 @@ def upgrade() -> None:
     _upgrade_schedule_names()
     _upgrade_row_rules()
     _upgrade_role_asks()
+    _upgrade_answers_that_wait()
 
 
 def downgrade() -> None:
+    _downgrade_answers_that_wait()
     _downgrade_role_asks()
     _downgrade_row_rules()
     _hold_the_schedules()
@@ -82,6 +84,90 @@ def _downgrade_role_asks() -> None:
     op.drop_column("workflow_run_waits", "assigned_role")
     op.drop_index("ix_channel_questions_group", table_name="channel_questions")
     op.drop_column("channel_questions", "group_ref")
+
+
+#: ``channel_message_deliveries.reason_code``, as 0058 left it.
+_REASONS_BEFORE = (
+    "LINE_GONE",
+    "MEMBERS_ONLY",
+    "PLACE_GONE",
+    "NOTHING_TO_SEND",
+    "CANNOT_WRITE_FIRST",
+    "SUPPRESSED",
+    "NO_HANDLE",
+    "OUTSIDE_WINDOW",
+    "RATE_LIMITED",
+    "FORGOTTEN",
+    "UNREACHABLE",
+    "IN_APP",
+    "FOLDED",
+    "TRANSIENT",
+    "TIMED_OUT",
+    "PARTIAL",
+    "MAY_HAVE_ARRIVED",
+    "REFUSED",
+    "INTERRUPTED",
+    "UNDELIVERED",
+)
+_REASONS_ADDED = ("AWAITING_OK", "NOT_POSTED")
+
+
+def _reason_codes_are(codes: tuple[str, ...]) -> None:
+    listed = ", ".join(f"'{code}'" for code in codes)
+    _check_is(
+        "channel_message_deliveries",
+        "ck_channel_message_deliveries_reason_code",
+        f"reason_code IS NULL OR reason_code IN ({listed})",
+    )
+
+
+def _askers_are(codes: tuple[str, ...]) -> None:
+    listed = ", ".join(f"'{code}'" for code in codes)
+    _check_is("channel_questions", "ck_channel_questions_asker", f"asker IN ({listed})")
+
+
+def _check_is(table: str, name: str, condition: str) -> None:
+    """Replace a CHECK without reading the table while it is locked: added
+    unvalidated, then validated under a lock that lets writes through."""
+    op.drop_constraint(name, table, type_="check")
+    op.execute(
+        f"ALTER TABLE {table} ADD CONSTRAINT {name} CHECK ({condition}) NOT VALID"
+    )
+    op.execute(f"ALTER TABLE {table} VALIDATE CONSTRAINT {name}")
+
+
+def _upgrade_answers_that_wait() -> None:
+    """An agent's answer that waits for its asker's OK, and taking one back.
+
+    ``channel_sources.confirm_answers``: whether answers wait at this place.
+    Null, for every place there is: when people outside the pod are known to
+    be in it. The question put to the asker has an asker of its own (``DRAFT``)
+    and its send two reasons. ``part_message_ids`` is every message a send
+    became on its platform, so a deleted line can be deleted there; a send
+    from before this names only its first.
+    """
+    op.add_column(
+        "channel_sources", sa.Column("confirm_answers", sa.Boolean(), nullable=True)
+    )
+    op.add_column(
+        "channel_message_deliveries",
+        sa.Column("part_message_ids", sa.dialects.postgresql.JSONB(), nullable=True),
+    )
+    _askers_are(("TOOL", "WORKFLOW", "MESSAGE", "DRAFT"))
+    _reason_codes_are(_REASONS_BEFORE + _REASONS_ADDED)
+
+
+def _downgrade_answers_that_wait() -> None:
+    # An answer still waiting stays unsent, and nobody is asked about it.
+    op.execute("DELETE FROM channel_questions WHERE asker = 'DRAFT'")
+    op.execute(
+        "UPDATE channel_message_deliveries SET reason_code = 'NOTHING_TO_SEND' "
+        "WHERE reason_code IN ('AWAITING_OK', 'NOT_POSTED')"
+    )
+    _reason_codes_are(_REASONS_BEFORE)
+    _askers_are(("TOOL", "WORKFLOW", "MESSAGE"))
+    op.drop_column("channel_message_deliveries", "part_message_ids")
+    op.drop_column("channel_sources", "confirm_answers")
 
 
 _KINDS = ("PERSONAL", "TEAM", "PER_MEMBER")

@@ -1,7 +1,7 @@
 """Every question a line can ask has something that takes its answer.
 
 A question names its asker by type (``QuestionAsker``: ``TOOL``,
-``WORKFLOW``, ``MESSAGE``), and answering looks the asker up by it
+``WORKFLOW``, ``MESSAGE``, ``DRAFT``), and answering looks the asker up by it
 (``answers_for``). A type nobody registered is a question whose answer is
 recorded and acted on by nothing -- the paused run never resumes, the
 workflow never moves. So: every module that asks a question
@@ -23,6 +23,7 @@ APP = Path(__file__).resolve().parents[4]
 ASKERS: dict[str, QuestionAsker] = {
     "modules/agent/services/pause_questions.py": QuestionAsker.TOOL,
     "modules/agent/infrastructure/tools/messaging/tools.py": QuestionAsker.MESSAGE,
+    "modules/channels/services/drafts.py": QuestionAsker.DRAFT,
     "modules/workflow/infrastructure/form_questions.py": QuestionAsker.WORKFLOW,
 }
 

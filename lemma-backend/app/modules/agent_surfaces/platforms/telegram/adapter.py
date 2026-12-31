@@ -331,6 +331,15 @@ class TelegramSurfaceAdapter(BaseSurfaceAdapter):
             event, progress_text, progress_handle
         )
 
+    async def delete_sent_message(
+        self,
+        *,
+        credentials: SurfaceCredentials,
+        event: ParsedInboundSurfaceEvent,
+        message_id: str,
+    ) -> None:
+        await TelegramPlatformService(credentials).delete_message(event, message_id)
+
     async def end_progress(
         self,
         *,

@@ -341,6 +341,7 @@ async def test_without_a_stream_the_answer_is_posted(monkeypatch) -> None:
 def _observer(egress: _Egress) -> SurfaceAgentRunProgressObserver:
     return SurfaceAgentRunProgressObserver(
         contact_gate=_no_contact_refuses,
+        ok_gate=_nothing_waits,
         uow_factory=_Uow(),
         egress_factory=lambda _uow: egress,
     )
@@ -398,6 +399,11 @@ async def test_a_run_with_no_answer_to_close_it_takes_the_stream_down(
 
     assert len(egress.cleared) == 1
     assert await take_live_display(run_id, wait_seconds=0) is None
+
+
+async def _nothing_waits(conversation_id, run_id) -> bool:
+    del conversation_id, run_id
+    return False
 
 
 async def _no_contact_refuses(_conversation_id) -> bool:

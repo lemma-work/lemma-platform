@@ -23,6 +23,7 @@ from app.modules.channels.contracts.facts import (
     ChannelMessagePosted,
 )
 from app.modules.channels.domain.answering import answering_agents
+from app.modules.channels.domain.deliveries import DeliveryReasonCode
 from app.modules.channels.domain.entities import (
     Channel,
     ChannelKind,
@@ -31,6 +32,7 @@ from app.modules.channels.domain.entities import (
     Question,
     SeatedBy,
     Sender,
+    Source,
 )
 from app.modules.channels.infrastructure.cases import CaseRepository
 from app.modules.channels.infrastructure.deliveries import DeliveryRepository
@@ -49,6 +51,7 @@ from app.modules.channels.infrastructure.repository import ChannelRepository
 from app.modules.channels.infrastructure.revisions import holding
 from app.modules.channels.infrastructure.source_repository import SourceRepository
 from app.modules.channels.infrastructure.taken_up import answered_in
+from app.modules.channels.services import drafts
 
 
 class ChannelNotFound(LookupError):
@@ -70,6 +73,9 @@ class Post:
     #: For a line heard on a platform: the agent of the bot it came through,
     #: which answers it there (``domain/answering``).
     door_agent_id: UUID | None = None
+    #: It says something went wrong, and nothing the agent found: never held
+    #: for an OK (``services/drafts``).
+    is_notice: bool = False
 
 
 class Timeline:
@@ -90,11 +96,14 @@ class Timeline:
         if not line.text.strip() and not line.parts and post.question is None:
             return None
         await self._in_place(channel, post)
+        held = await self._held_for_an_ok(channel, post)
         # The channel's row is held from the line's number to the end of the
         # block, and its head written once, there (``revisions.holding``).
         async with holding(self.session, channel.id):
             try:
-                message, written = await self.lines.append(channel.id, line)
+                message, written = await self.lines.append(
+                    channel.id, line, held=bool(held)
+                )
             except LookupError as gone:
                 raise ChannelNotFound(str(gone)) from gone
             question = await self._ask(channel, message, post.question)
@@ -107,7 +116,7 @@ class Timeline:
         if not written:
             return message.model_copy(update={"question": question or message.question})
         agents = await self._answering(channel, message, post)
-        await self._deliver(channel, message, post, question)
+        await self._deliver(channel, message, post, held)
         await facts.emit(
             self.uow,
             ChannelMessagePosted(
@@ -125,7 +134,27 @@ class Timeline:
                 assignee_user_id=channel.assignee_user_id,
             ),
         )
+        if held:
+            await drafts.ask_to_post(self, channel, message, held)
         return message.model_copy(update={"question": question})
+
+    async def _held_for_an_ok(self, channel: Channel, post: Post) -> list[Source]:
+        """The places this line may only go to once the member it was made for
+        says so. A question it asks is not an answer, and is never held."""
+        if (
+            channel.kind is not ChannelKind.GROUP
+            or post.is_notice
+            or post.question is not None
+            or post.line.members_only
+            or drafts.made_for(post.line.sender) is None
+        ):
+            return []
+        return [
+            source
+            for source_id in dict.fromkeys(post.deliver_to)
+            if (source := await self.sources.get(source_id)) is not None
+            and await drafts.confirms_answers(self.uow, channel, source)
+        ]
 
     async def answered_in(
         self,
@@ -254,11 +283,12 @@ class Timeline:
         channel: Channel,
         message: ChannelMessage,
         post: Post,
-        question: Question | None,
+        held: Sequence[Source],
     ) -> None:
-        """Plan the line's sends to the outside places it is for. Pushes to
-        the members who hear of it come after the commit (``pushes``)."""
-        del question
+        """Plan the line's sends to the outside places it is for; one it is
+        ``held`` for waits for an OK. Pushes to the members who hear of it
+        come after the commit (``pushes``)."""
+        waits = {source.id for source in held}
         if message.members_only:
             return
         for source_id in dict.fromkeys(post.deliver_to):
@@ -269,6 +299,14 @@ class Timeline:
                 pod_id=channel.pod_id,
                 source_id=source_id,
             )
+            if source_id in waits:
+                await self.deliveries.skipped(
+                    delivery.id,
+                    code=DeliveryReasonCode.AWAITING_OK,
+                    reason=drafts.AWAITING_OK,
+                    platform=None,
+                )
+                continue
             await facts.emit(
                 self.uow,
                 ChannelDeliveryDue(

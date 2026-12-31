@@ -116,6 +116,13 @@ def _checked(
         raise AnswerRefused(
             "This question is somebody else's to answer", status_code=403
         )
+    if through_agent and question.asker is QuestionAsker.DRAFT:
+        # Whether their data goes to outsiders is theirs to say: an agent may
+        # be repeating what one of those outsiders wrote.
+        raise AnswerRefused(
+            "Only the person it was made for can say an answer may be posted",
+            status_code=403,
+        )
     if through_agent and question.asker is QuestionAsker.TOOL:
         # A paused ``ask_user`` belongs to the conversation that asked it: an
         # agent answering it from another conversation would answer for the
