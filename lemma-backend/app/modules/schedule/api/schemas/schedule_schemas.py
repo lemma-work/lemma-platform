@@ -252,6 +252,17 @@ class ScheduleResponse(BaseModel):
     last_fired_at: datetime | None = None
     last_run_id: str | None = None
     last_fire_status: ScheduleFireStatus | None = None
+    last_skipped_because: str | None = Field(
+        default=None,
+        description=(
+            "Why the last event started nothing, when `last_fire_status` is "
+            "`FILTERED`: `filter` (the schedule's filter said no, or could not "
+            "tell), `condition_not_met`, `max_concurrent_runs`, `fire_cap`, "
+            "`run_person_account_inactive`, or another of the reasons a run's "
+            "`metadata.skipped_because` and a skip's `reason` give. Absent when "
+            "the event started something, or no reason was kept."
+        ),
+    )
     last_error: str | None = None
     consecutive_failures: int = 0
     next_fire_at: datetime | None = Field(

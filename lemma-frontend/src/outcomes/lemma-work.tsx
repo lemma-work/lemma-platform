@@ -6,7 +6,7 @@ import { source, type Pod } from "@/data";
 import { connectLinkLabel, failureOf } from "@/data/pod-connectors";
 import { isPodDefaultAgent } from "@/data/agent-names";
 import { readableName } from "@/library/reading";
-import { useRunNow, useScheduleActive, useSchedules } from "@/schedule/queries";
+import { useRunNow, useScheduleActive, useScheduleRuns, useSchedules } from "@/schedule/queries";
 import { SCHEDULE_EDIT, agoOf, healthOf, may, type ScheduleRun, type StandingJob } from "@/schedule/schedules";
 import { isForbidden } from "@/session/auth-state";
 import { capabilityList } from "@/stage/colleagues";
@@ -280,6 +280,12 @@ function ScheduleRow({ pod, job, open, onOpen, go }: { pod: Pod; job: StandingJo
     const listed = runs.data ?? [];
     const shown = fresh && !listed.some((run) => run.id === fresh.id) ? [fresh, ...listed] : listed;
     const freshNow = fresh ? shown.find((run) => run.id === fresh.id) ?? fresh : null;
+    /* What it skipped stays a click away: on a busy trigger the skips would
+       push every real run out of the few shown. */
+    const [skips, setSkips] = useState(false);
+    const skipped = useScheduleRuns(pod.id, open && skips ? job.id : null, true);
+    const reading = skips ? skipped : runs;
+    const rows = skips ? skipped.data ?? [] : shown;
     const busy = runNow.isPending || Boolean(freshNow && STARTING.has(freshNow.status) && recent(freshNow));
 
     if (job.broken) {
@@ -342,16 +348,16 @@ function ScheduleRow({ pod, job, open, onOpen, go }: { pod: Pod; job: StandingJo
                         <p className="ox-work__health" data-tone={health.tone}>{health.line}</p>
                     )}
 
-                    {runs.isPending && !fresh ? <p className="ox-work__note" role="status">Reading its runs…</p>
-                        : runs.isError && shown.length === 0 ? (
-                            isForbidden(runs.error)
+                    {reading.isPending && rows.length === 0 ? <p className="ox-work__note" role="status">Reading its runs…</p>
+                        : reading.isError && rows.length === 0 ? (
+                            isForbidden(reading.error)
                                 ? <p className="ox-work__note">You can’t see its runs.</p>
-                                : <Problem retrying={runs.isFetching} onRetry={() => void runs.refetch()}>Couldn’t read its runs.</Problem>
+                                : <Problem retrying={reading.isFetching} onRetry={() => void reading.refetch()}>Couldn’t read its runs.</Problem>
                         )
-                        : shown.length === 0 ? <p className="ox-work__note">No runs yet.</p>
+                        : rows.length === 0 ? <p className="ox-work__note">{skips ? "No skipped runs." : "No runs yet."}</p>
                         : (
-                            <ol className="ox-work__runs" aria-label="Recent runs">
-                                {shown.slice(0, RUNS_SHOWN).map((run, at) => {
+                            <ol className="ox-work__runs" aria-label={skips ? "Skipped runs" : "Recent runs"}>
+                                {rows.slice(0, RUNS_SHOWN).map((run, at) => {
                                     const view = firingView(pod.id, run);
                                     const why = run.status === "FILTERED" && !run.error ? run.judgement : run.error;
                                     const body = (
@@ -372,10 +378,13 @@ function ScheduleRow({ pod, job, open, onOpen, go }: { pod: Pod; job: StandingJo
 
                     <div className="ox-work__acts">
                         {cannotRun ? <span className="ox-work__cannot">{cannotRun}</span> : (
-                            <button type="button" className="ox-btn ox-btn--small" disabled={busy} onClick={() => runNow.mutate()}>
+                            <button type="button" className="ox-btn ox-btn--small" disabled={busy} onClick={() => { setSkips(false); runNow.mutate(); }}>
                                 {runNow.isPending ? "Starting…" : busy ? "Running…" : "Run now"}
                             </button>
                         )}
+                        <button type="button" className="ox-link" aria-pressed={skips} onClick={() => setSkips(!skips)}>
+                            {skips ? "Show its runs" : "Show skipped runs"}
+                        </button>
                     </div>
                     {runNow.isError && <Failed error={runNow.error} fallback="Couldn’t start it." retrying={runNow.isPending} onRetry={() => runNow.mutate()} />}
                 </div>

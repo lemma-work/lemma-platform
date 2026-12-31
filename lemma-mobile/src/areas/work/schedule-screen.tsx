@@ -156,14 +156,12 @@ function CopyForMe({ podId, job }: { podId: string; job: StandingJob }) {
 const runDot = (tone: "ok" | "off" | "warn" | "bad") => (tone === "bad" ? color.amber : tone === "warn" ? color.violet : null);
 
 /** Its firings, newest first, each opening the run or the chat it made; the
- *  events its filter skipped are a tap away when the question is "why
- *  didn't it run?". */
+ *  runs it skipped are a tap away when the question is "why didn't it run?". */
 function Firings({ podId, job, editable }: { podId: string; job: StandingJob; editable: boolean }) {
     const router = useRouter();
     const [skipped, setSkipped] = useState(false);
     const runs = useScheduleRuns(podId, job.id, skipped);
     const retry = useRetryFiring(podId, job.id);
-    const filtered = Boolean(job.filter) && job.kind !== "TIME";
     const open = (run: ScheduleRun) => {
         if (!run.targetRunId) return undefined;
         if (run.targetKind === "workflow") return () => router.push(workRoutes.run(podId, run.targetRunId) as never);
@@ -172,10 +170,10 @@ function Firings({ podId, job, editable }: { podId: string; job: StandingJob; ed
     };
     return (
         <View>
-            <Heading right={filtered ? <Quiet text={skipped ? "Show firings" : "Show skipped events"} onPress={() => setSkipped((was) => !was)} /> : undefined}>{skipped ? "Events the filter skipped" : "Firings"}</Heading>
+            <Heading right={<Quiet text={skipped ? "Show firings" : "Show skipped runs"} onPress={() => setSkipped((was) => !was)} />}>{skipped ? "Skipped runs" : "Firings"}</Heading>
             {runs.isPending ? <Loading label="Reading its firings" /> : runs.isError ? (
                 <Trouble text={(runs.error as { statusCode?: number }).statusCode === 403 ? "You may not read this schedule’s firings." : "Couldn’t read its firings."} onRetry={() => void runs.refetch()} />
-            ) : runs.data.length === 0 ? <Note>{skipped ? "Nothing skipped yet." : "No firings yet."}</Note> : runs.data.map((run, at) => {
+            ) : runs.data.length === 0 ? <Note>{skipped ? "No skipped runs." : "No firings yet."}</Note> : runs.data.map((run, at) => {
                 const dot = runDot(run.tone);
                 const why = run.status === "FILTERED" && !run.error ? run.judgement : run.error;
                 const tags = [run.retryOf ? "a retry" : null, run.attempts > 1 ? run.attempts + " attempts" : null].filter(Boolean).join(" · ");

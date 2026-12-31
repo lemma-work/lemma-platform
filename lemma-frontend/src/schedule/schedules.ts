@@ -76,6 +76,8 @@ export interface StandingJob {
     since: string;
     lastFiredAt: string;
     lastFireStatus: FireStatus;
+    /** Why the last event started nothing, as the server's code for it. */
+    lastSkippedBecause: string;
     lastError: string;
     /** The number that turns "it ran" into "it has been broken since Tuesday". */
     failures: number;
@@ -310,6 +312,7 @@ export function readSchedule(raw: unknown): StandingJob {
         since: text(row["created_at"]),
         lastFiredAt: text(row["last_fired_at"]),
         lastFireStatus: fireStatusOf(row["last_fire_status"]),
+        lastSkippedBecause: text(row["last_skipped_because"]),
         lastError: text(row["last_error"]),
         failures: count(row["consecutive_failures"]),
         actions: Array.isArray(row["allowed_actions"]) ? (row["allowed_actions"] as unknown[]).map(text).filter(Boolean) : [],
@@ -391,9 +394,40 @@ export function healthOf(job: StandingJob): { tone: Tone; line: string } {
         return { tone: "bad", line: "Failed " + times + "." };
     }
     if (job.lastFireStatus === "ERROR") return { tone: "bad", line: "The last trigger failed." };
-    if (job.lastFireStatus === "FILTERED") return { tone: "warn", line: "Skipped because the event did not match the filter." };
+    if (job.lastFireStatus === "FILTERED") return { tone: "warn", line: skipLine(job.lastSkippedBecause) };
     if (!job.lastFiredAt) return { tone: "warn", line: "Not triggered yet." };
     return { tone: "ok", line: "" };
+}
+
+/** Why an event started nothing, by the code the server keeps: on the run
+ *  (`metadata.skipped_because`), or on the skip (`reason`) for changes a
+ *  trigger let pass with no run. The schedule carries the newest of them. */
+const SKIPS: Record<string, string> = {
+    filter: "The filter turned the event down.",
+    condition_not_met: "The change did not meet its condition.",
+    max_concurrent_runs: "It already had as many runs going as it allows.",
+    fire_cap: "It reached its limit of runs for the day.",
+    inactive: "It was paused before the run could start.",
+    bulk_write: "The change was part of a bulk write, which it leaves out.",
+    import_write: "The change was part of an import, which it leaves out.",
+    lag_exceeded: "It had fallen too far behind the table.",
+    outside_row: "The row came from outside, which it leaves out.",
+    owner_not_a_member: "The person it runs as is no longer in this Lemma.",
+    owner_account_inactive: "The account it runs as is closed.",
+    run_person_not_a_member: "The row belongs to someone who is no longer in this Lemma.",
+    run_person_account_inactive: "The row belongs to someone whose account is closed.",
+    run_person_cannot_run_target: "The row belongs to someone who may not run what this starts.",
+};
+
+/** The reason in a person's words, or empty for a code this build does not
+ *  know: a guess sends somebody to fix the wrong thing. */
+export function skipReason(because: string): string {
+    return SKIPS[because] ?? "";
+}
+
+function skipLine(because: string): string {
+    const why = skipReason(because);
+    return why ? "Skipped. " + why : "The last event was skipped, so nothing ran.";
 }
 
 /* ── one firing ─────────────────────────────────────────────────────── */
@@ -428,8 +462,12 @@ export interface ScheduleRun {
     subjectId: string;
     /** Set when this run is itself a retry of an earlier one. */
     retryOf: string;
-    /** What the schedule's filter concluded about this event, in a person's
-     *  words — "The filter said no (82% sure)" — or empty when nothing judged it. */
+    /** Why this event started nothing when that was not the filter's doing, as
+     *  the server's code for it: the schedule was full, an account was closed. */
+    skippedBecause: string;
+    /** Why it was skipped, in a person's words: that reason, or what the
+     *  filter concluded — "The filter said no (82% sure)" — or empty when
+     *  neither was kept. */
     judgement: string;
     error: string;
     at: string;
@@ -482,18 +520,21 @@ export function readRun(raw: unknown): ScheduleRun {
        Both are often null on a target failure — the detail lives on the
        target's own run — so the outcome word has to stand on its own. */
     const errorType = text(row["error_type"]);
+    const skippedBecause = status === "FILTERED" ? text(record(row["metadata"])["skipped_because"]) : "";
     const error = [FILTER_FAILURES[errorType] ?? errorType, text(row["error_code"])].filter(Boolean).join(" · ");
     return {
         id,
         status,
-        outcome: known?.word ?? (status || "Unreadable"),
+        /* "Filtered out" is the filter's word; nothing filtered these. */
+        outcome: skippedBecause ? "Skipped" : known?.word ?? (status || "Unreadable"),
         tone: known?.tone ?? "warn",
         attempts: count(row["attempts"]),
         targetKind: text(row["target_kind"]).toLowerCase(),
         targetRunId: text(row["target_run_id"]),
         subjectId: text(record(row["payload"])["id"]) || text(record(row["metadata"])["record_id"]),
         retryOf: text(row["redrive_of_run_id"]),
-        judgement: judgementOf(record(row["llm_output"])),
+        skippedBecause,
+        judgement: skippedBecause ? skipReason(skippedBecause) : judgementOf(record(row["llm_output"])),
         error,
         /* When the event happened, falling back to when the row was written.
            A TIME schedule has no source event, so `source_occurred_at` is the
